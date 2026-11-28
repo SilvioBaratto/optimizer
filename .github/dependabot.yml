@@ -1,7 +1,11 @@
+# Dependabot reads its configuration from the default branch only. The development
+# target below therefore takes effect once a release carries this file to main.
+# Until then its pull requests still open against main.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "development"
     schedule:
       interval: "weekly"
     commit-message:
@@ -15,14 +19,22 @@ updates:
       - "/ingestion"
       - "/packages/portopt-db"
       - "/fund"
+    target-branch: "development"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "deps"
     open-pull-requests-limit: 5
+    ignore:
+      # botocore, reached through langchain-aws in the aws and all-llm extras, caps
+      # python-dateutil below 3.0, so the 4.x major cannot resolve. Drop this rule
+      # when that cap lifts. Minor and patch updates still flow.
+      - dependency-name: "python-dateutil"
+        update-types: ["version-update:semver-major"]
     groups:
       # Exact pins repeated across members: bumping one copy alone leaves a
       # workspace that `uv sync` cannot resolve, so they ship as one pull request.
+      # setuptools and wheel are the build-system pins, repeated the same way.
       shared-pins:
         patterns:
           - "numpy"
@@ -32,12 +44,15 @@ updates:
           - "pytest-asyncio"
           - "pytest-cov"
           - "scikit-learn"
+          - "setuptools"
           - "sqlalchemy"
+          - "wheel"
   # Base images and the pinned uv binary used by the service Dockerfiles.
   - package-ecosystem: "docker"
     directories:
       - "/ingestion"
       - "/fund"
+    target-branch: "development"
     schedule:
       interval: "weekly"
     commit-message:
