@@ -755,7 +755,7 @@ def _initial_mandate(portfolio_id: uuid.UUID, submission: OnboardingSubmission) 
     """Build a new portfolio's initial run-policy mandate from the onboarding form.
 
     Capital + base currency come from the questionnaire; the drift trigger and L1
-    threshold take conservative defaults the user can tune later in Mandate.
+    threshold take conservative defaults the user can tune later in Constraints.
     Raises ``pydantic.ValidationError`` on an out-of-contract value (e.g. a
     non-positive capital), which the caller surfaces as a status line.
     """

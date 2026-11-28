@@ -214,7 +214,7 @@ class QuestionnaireScreen(ModalScreen["OnboardingSubmission | None"]):
 
         A blank tolerance leaves ``look_through_tolerance`` out of the constructor
         instead of passing 0.0: only an omitted figure is flagged as assumed at the
-        confirmation gate, while an explicit ``0`` is the client saying "none at all".
+        confirmation gate, while an explicit ``0`` is the user saying "none at all".
         """
         from fund.schemas.questionnaire import EsgAnswers
 

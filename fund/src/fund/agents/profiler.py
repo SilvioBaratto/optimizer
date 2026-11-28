@@ -804,7 +804,7 @@ def _extract_interrupt(result: Any) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class ProfilerRun:
-    """Handle for one profiling run paused at the user-confirmation gate.
+    """Handle for one profiling run paused at the confirmation gate.
 
     Carries the interpreted ``answers``, the deterministically-mapped
     ``constraint_set`` + ``suitability`` (with any ``inconsistency_flags``), the
@@ -1135,7 +1135,7 @@ def run_profiler(
     asof: dt.date | None = None,
     thread_id: str | None = None,
 ) -> ProfilerRun:
-    """Run the MiFID profiler to the user-confirmation gate (runtime step 0).
+    """Run the MiFID profiler to the confirmation gate (runtime step 0).
 
     Orchestrates: (1) obtain a typed ``MiFIDAnswers`` — a ``questionnaire`` that
     already is one (an instance, or its JSON as the TUI form hands it over) is used

@@ -927,7 +927,7 @@ def run_fund(
     thread_id: str | None = None,
     seed: int | None = None,
 ) -> FundRun:
-    """Run one paper rebalance to the user-confirmation gate.
+    """Run one paper rebalance to the confirmation gate.
 
     Orchestrates: (1) resolve the portfolio's active ``ConstraintSet`` from the
     Store via a Phase-4 ``ConstraintSetRef`` — **missing raises ``RuntimeError``**,

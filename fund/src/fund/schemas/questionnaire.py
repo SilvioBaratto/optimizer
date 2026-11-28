@@ -24,9 +24,9 @@ The answer models also *close* the object (``extra="forbid"``) and require every
 pillar, ESG included, with no defaults. A small tool-calling model extracts these
 from free text, and an omitted ``esg`` pillar or a mis-keyed one (``excluded_sectors``
 next to a valid ``exclusions``) must raise and trigger the retry rather than read as
-"no exclusions" and silently drop a client's hard ESG block.
+"no exclusions" and silently drop a user's hard ESG block.
 
-Because every datum is required, a client text that never mentions one (a cash
+Because every datum is required, a user text that never mentions one (a cash
 buffer, say) would otherwise force the extractor to invent it. ``MiFIDAnswers.
 unanswered`` is the escape hatch: the extractor lists the datum it could not ground in
 the text, the profiler turns each entry into an inconsistency flag shown at the HITL
