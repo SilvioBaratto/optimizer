@@ -155,9 +155,12 @@ URL could reach a database they must not touch (`tests/_live_database_guard.py`)
   one host, and an omitted port as 5432). A `_test` database on the same server as
   `DATABASE_URL` is allowed: CI runs that way, with one service container.
 
-The host, port and database are read wherever libpq would take them from: the URL, its
-query string (`?host=`, `?hostaddr=`, `?port=`, `?dbname=`, comma-separated hosts
-included) and, when the URL leaves one out, `PGHOST`, `PGPORT` and `PGDATABASE`.
+The guard reads the connection parameters SQLAlchemy's psycopg2 dialect would hand libpq
+for that URL: the host, port and database in the URL itself and in its query string
+(`?host=`, including `host:port` and comma-separated lists, `?hostaddr=`, `?port=`,
+`?dbname=`). When those leave a host, port or database out, it uses `PGHOST` or
+`PGHOSTADDR`, `PGPORT` and `PGDATABASE`. It does not read a `service=` entry
+(`PGSERVICE`, `pg_service.conf`), so do not use one for the test database.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \

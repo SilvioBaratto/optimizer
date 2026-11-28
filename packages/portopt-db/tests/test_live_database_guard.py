@@ -51,6 +51,14 @@ def test_ci_s_own_pair_of_urls_passes_the_guard() -> None:
 
 
 @pytest.mark.criterion("REQ-DB-012")
+def test_ci_s_pair_passes_without_reading_the_workflow() -> None:
+    """Validates _live_database_guard.live_database_refusal on CI's URLs as literals,
+    so the regression test still runs where PyYAML is missing (the test above then
+    skips)."""
+    assert _refusal(_CI_TEST, live_url=_CI_LIVE) is None
+
+
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_scratch_database_on_another_server_is_accepted() -> None:
     """Validates _live_database_guard.live_database_refusal on the README example."""
     assert _refusal(_SCRATCH, live_url=_CI_LIVE) is None
@@ -108,8 +116,16 @@ def test_loopback_spellings_and_the_default_port_count_as_one_server() -> None:
         "postgresql://postgres:postgres@localhost/scratch_test?port=54320",
         "postgresql://postgres:postgres@/scratch_test?host=localhost&port=54320",
         "postgresql://postgres:postgres@/scratch_test?host=a,b&port=5432,54320",
+        "postgresql://postgres:postgres@/scratch_test?host=localhost:54320",
+        "postgresql://postgres:postgres@/scratch_test?host=a:5432&host=b:54320",
     ],
-    ids=["port-in-query", "host-and-port-in-query", "multi-host"],
+    ids=[
+        "port-in-query",
+        "host-and-port-in-query",
+        "multi-host",
+        "host-colon-port",
+        "repeated-host-colon-port",
+    ],
 )
 def test_a_port_given_in_the_query_string_is_checked_too(url: str) -> None:
     """Validates _live_database_guard.live_database_refusal: libpq takes host and port

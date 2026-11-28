@@ -44,9 +44,10 @@ database is configured, and they refuse any database that is the live one. Never
 them at `optimizer_db`. The `portopt-db` suite fails before connecting when
 `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the compose
 stack's database), or the same host, port and database as `DATABASE_URL`. It reads the
-host, port and database from the URL, its query string, and `PGHOST`, `PGPORT` and
-`PGDATABASE` when the URL leaves them out. A `_test` database next to `DATABASE_URL`'s on
-the same server is fine; see `packages/portopt-db/README.md`.
+host, port and database the psycopg2 driver would get from the URL and its query string
+(`host:port` included), and `PGHOST`, `PGPORT` and `PGDATABASE` for what those leave out;
+it does not read a `service=` entry. A `_test` database next to `DATABASE_URL`'s on the
+same server is fine; see `packages/portopt-db/README.md`.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \

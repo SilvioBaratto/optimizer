@@ -235,8 +235,10 @@ Behaviour changes to know about:
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It
-  reads the host, port and database from the URL, its query string and `PGHOST`, `PGPORT`
-  and `PGDATABASE`. A `_test` database on `DATABASE_URL`'s server stays allowed, as in CI.
+  reads the host, port and database the psycopg2 driver would get from the URL and its
+  query string (`host:port` and comma-separated hosts included), and `PGHOST`,
+  `PGPORT` and `PGDATABASE` for what those leave out; a `service=` entry is not read. A
+  `_test` database on `DATABASE_URL`'s server stays allowed, as in CI.
 
 - **fund (BREAKING)**: a rebalance round no longer produces one proposal for you
   to approve. The allocator runs `compute_candidates`, which returns four
