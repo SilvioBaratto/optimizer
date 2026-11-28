@@ -15,6 +15,7 @@ database. What is asserted is the contract the shell drivers depend on:
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -28,7 +29,7 @@ import pytest
 import typer.main
 from typer.testing import CliRunner
 
-from app.cli import app
+from app.cli import _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
 from app.setup import terms
 
 runner = CliRunner()
@@ -448,7 +449,7 @@ class TestMigrateCommand:
         ):
             result = runner.invoke(app, ["migrate", "--yes"])
 
-        assert result.exit_code == 1
+        assert result.exit_code == _MIGRATE_FAILED_EXIT
         assert "Migrate failed: The backup failed" in result.output
 
     @pytest.mark.criterion("REQ-ING-033")
@@ -457,7 +458,8 @@ class TestMigrateCommand:
         self, signum: int
     ) -> None:
         """Validates app.cli.migrate when run_migrate ends on SIGTERM or SIGHUP: after
-        its cleanup, the command exits 128 + the signal and says what happened."""
+        its cleanup, the command exits with the shell's code for that signal and
+        says what happened."""
         from app.setup.migration import TerminationSignal
 
         with patch(
@@ -465,13 +467,14 @@ class TestMigrateCommand:
         ):
             result = runner.invoke(app, ["migrate", "--yes"])
 
-        assert result.exit_code == 128 + signum
+        assert result.exit_code == _SIGNAL_EXIT_BASE + signum
         assert signal.Signals(signum).name in result.output
 
     @pytest.mark.criterion("REQ-ING-033")
     def test_a_hung_up_terminal_does_not_change_the_signal_exit_status(self) -> None:
         """Validates app.cli.migrate after SIGHUP: writing the note to a terminal that
-        is gone raises EIO, which must not turn exit 129 into a crash."""
+        is gone raises EIO, which must not turn the signal's exit status into a
+        crash."""
         from app.setup.migration import TerminationSignal
 
         with (
@@ -479,11 +482,11 @@ class TestMigrateCommand:
                 "app.setup.migration.run_migrate",
                 side_effect=TerminationSignal(signal.SIGHUP),
             ),
-            patch("typer.echo", side_effect=OSError(5, "Input/output error")),
+            patch("typer.echo", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))),
         ):
             result = runner.invoke(app, ["migrate", "--yes"])
 
-        assert result.exit_code == 128 + signal.SIGHUP
+        assert result.exit_code == _SIGNAL_EXIT_BASE + signal.SIGHUP
 
     @pytest.mark.criterion("REQ-ING-033")
     def test_the_prompt_defaults_to_no(self) -> None:

@@ -9,6 +9,9 @@ reaches Alembic and that no command line carries the database password.
 
 from __future__ import annotations
 
+import errno
+import logging
+import os
 import signal
 import stat
 import subprocess
@@ -37,6 +40,9 @@ _PENDING_STEPS = (
 )
 _TABLES = ("public.instruments", "public.price_history")
 _NOW = datetime(2026, 11, 28, 13, 5, 1)
+# Far longer than a faked run takes; a hung worker fails the test instead of the
+# session.
+_WORKER_JOIN_TIMEOUT_SECONDS = 30
 
 
 def _status(state: MigrationState) -> MigrationStatus:
@@ -549,7 +555,7 @@ def test_off_the_main_thread_no_handler_is_installed(stack: _Stack) -> None:
 
     worker = threading.Thread(target=_work)
     worker.start()
-    worker.join(timeout=30)
+    worker.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
 
     assert len(outcome) == 1
     assert isinstance(outcome[0], migration.MigrateResult), outcome
@@ -558,19 +564,31 @@ def test_off_the_main_thread_no_handler_is_installed(stack: _Stack) -> None:
 
 @pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize(
-    "restart_error",
-    [KeyboardInterrupt(), OSError("docker: Bad file descriptor")],
+    ("restart_error", "reported"),
+    [
+        (
+            KeyboardInterrupt(),
+            "was cut short (KeyboardInterrupt); fund, scheduler may still be stopped",
+        ),
+        (
+            OSError("docker: Bad file descriptor"),
+            "could not restart fund, scheduler: docker: Bad file descriptor",
+        ),
+    ],
     ids=["second-ctrl-c", "oserror"],
 )
 def test_a_restart_cut_short_never_replaces_the_original_error(
     stack: _Stack,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
     restart_error: BaseException,
+    reported: str,
 ) -> None:
     """Validates app.setup.migration.run_migrate's recovery: a second Ctrl-C or an OS
-    error while the daemons are restarted is reported, and the error that started
-    the recovery is the one that propagates."""
+    error while the daemons are restarted is told to the operator in plain words,
+    logged with its traceback, and the error that started the recovery is the one
+    that propagates."""
     stack.backup_error = db_backup.BackupError("pg_dump failed")
     stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
 
@@ -579,12 +597,84 @@ def test_a_restart_cut_short_never_replaces_the_original_error(
 
     monkeypatch.setattr(migration.docker_bootstrap, "restart_services", _restart)
 
-    with pytest.raises(migration.MigrateError, match="pg_dump failed"):
+    with (
+        caplog.at_level(logging.WARNING, logger=migration.__name__),
+        pytest.raises(migration.MigrateError, match="pg_dump failed"),
+    ):
         _run(stack, assume_yes=True)
 
     out = capsys.readouterr().out
-    assert "fund, scheduler" in out
-    assert "may still be stopped" in out or "could not restart" in out
+    assert reported in out
+    assert repr(restart_error) not in out
+    logged = [record for record in caplog.records if record.name == migration.__name__]
+    assert [record.exc_info[1] for record in logged if record.exc_info] == [
+        restart_error
+    ]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_the_state_read_that_recovery_swallows_is_logged(
+    stack: _Stack, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates app.setup.migration.run_migrate's recovery when the state cannot be
+    read after a failure: the daemons are restarted anyway, and the read error is
+    logged with its traceback instead of disappearing."""
+    unreadable = MigrationStateError("connection refused")
+    stack.backup_error = db_backup.BackupError("pg_dump failed")
+    stack.states = [_status(MigrationState.PENDING), unreadable]
+
+    with (
+        caplog.at_level(logging.WARNING, logger=migration.__name__),
+        pytest.raises(migration.MigrateError, match="pg_dump failed"),
+    ):
+        _run(stack, assume_yes=True)
+
+    assert stack.events[-1] == "restart:fund,scheduler"
+    logged = [record for record in caplog.records if record.name == migration.__name__]
+    assert [record.exc_info[1] for record in logged if record.exc_info] == [unreadable]
+
+
+_LATE_NOTE = "warning: SIGTERM received while cleaning up; finishing that first.\n"
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_late_signal_is_noted_straight_on_stderr_without_print(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Validates app.setup.migration._note_late_signal: it runs inside a signal
+    handler, where ``print`` can land in the middle of another write to the same
+    stream and raise ``RuntimeError: reentrant call``, so the note goes to file
+    descriptor 2 directly."""
+
+    def _reentrant_print(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("reentrant call inside <_io.BufferedWriter name='<stdout>'>")
+
+    monkeypatch.setattr(migration, "print", _reentrant_print, raising=False)
+
+    migration._note_late_signal(signal.SIGTERM, None)
+
+    captured = capfd.readouterr()
+    assert captured.err == _LATE_NOTE
+    assert captured.out == ""
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_late_signal_note_on_a_closed_terminal_is_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates app.setup.migration._note_late_signal after SIGHUP: writing to a
+    terminal that is gone raises EIO, which must not interrupt the cleanup."""
+    written: list[int] = []
+
+    def _gone(fd: int, data: bytes) -> int:
+        written.append(fd)
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(migration.os, "write", _gone)
+
+    migration._note_late_signal(signal.SIGHUP, None)
+
+    assert written == [migration._STDERR_FD]
 
 
 @pytest.mark.criterion("REQ-ING-033")

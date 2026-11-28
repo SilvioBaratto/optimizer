@@ -68,7 +68,7 @@ class Backup:
 
 
 def default_backup_dir() -> Path:
-    """Return the ``backups`` folder in portopt's own directory, outside any checkout."""
+    """Return the ``backups`` folder in portopt's directory, outside any checkout."""
     return config_file.DEFAULT_CONFIG_PATH.parent / BACKUP_DIRNAME
 
 
@@ -112,7 +112,7 @@ def prepare_backup_dir(directory: Path) -> Path:
 
 
 def shared_access_warning(directory: Path) -> str | None:
-    """Return a warning when users other than the owner can read or change ``directory``.
+    """Return a warning when anyone but the owner can read or change ``directory``.
 
     Args:
         directory: An existing backup directory.

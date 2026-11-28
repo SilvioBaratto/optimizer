@@ -235,6 +235,15 @@ def options() -> None:
 _BACKFILL_SESSION_CAP = 1000
 # The shell convention for a process ended by a signal: 128 + the signal number.
 _SIGNAL_EXIT_BASE = 128
+_MIGRATE_FAILED_EXIT = 1
+_MIGRATE_HELP = (
+    "Back up the database (verified pg_dump), then apply pending migrations.\n\n"
+    f"An empty or current database is left alone. Exits {_MIGRATE_FAILED_EXIT} when "
+    "it refuses or fails: the database is unchanged, except when the check that runs "
+    "after a finished upgrade fails (the message says so). Exits "
+    f"{_SIGNAL_EXIT_BASE} + the signal number on SIGTERM or SIGHUP, after the same "
+    "cleanup as Ctrl-C."
+)
 
 
 @app.command(name="daily-events")
@@ -776,7 +785,7 @@ def stop(
         typer.echo("fund stopped (ingestion daemon still running).")
 
 
-@app.command()
+@app.command(help=_MIGRATE_HELP)
 def migrate(
     backup_dir: Path | None = typer.Option(
         None,
@@ -798,13 +807,7 @@ def migrate(
         False, "--yes", help="Do not ask before stopping the daemons and migrating."
     ),
 ) -> None:
-    """Back up the database (verified pg_dump), then apply pending migrations.
-
-    An empty or current database is left alone. Exits 1 when it refuses or fails:
-    the database is unchanged, except when the check that runs after a finished
-    upgrade fails (the message says so). Exits 128 + the signal on SIGTERM or SIGHUP,
-    after the same cleanup as Ctrl-C.
-    """
+    """Back up the database, then apply pending migrations (help: ``_MIGRATE_HELP``)."""
     logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
     install_secret_redaction()
     from app.setup import migration
@@ -821,7 +824,7 @@ def migrate(
         )
     except (migration.MigrateError, DockerError, PromptError) as exc:
         typer.echo(f"Migrate failed: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
+        raise typer.Exit(code=_MIGRATE_FAILED_EXIT) from exc
     except migration.TerminationSignal as exc:
         # After SIGHUP the terminal is gone and writing to it raises EIO; the exit
         # status is what a wrapper script still sees.

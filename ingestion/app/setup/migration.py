@@ -20,6 +20,8 @@ still commit; rerun ``portopt migrate``, then ``portopt start``.
 
 from __future__ import annotations
 
+import logging
+import os
 import signal
 import threading
 from collections.abc import Callable, Iterator
@@ -41,16 +43,22 @@ from sqlalchemy import make_url
 
 from app.setup import config_file, db_backup, docker_bootstrap, host_database
 
+logger = logging.getLogger(__name__)
+
 PROCEED_PROMPT = "Proceed?"
 APP_SERVICES = frozenset({"scheduler", "fund"})
 NO_BACKUP_NEEDS_YES = (
     "--no-backup migrates without a safety net; add --yes to confirm you want that."
 )
 _UPGRADE_TAIL_LINES = 10
+_STDERR_FD = 2
 
 
 class MigrateError(RuntimeError):
-    """Raised when ``portopt migrate`` refuses or fails; the message says what was left."""
+    """Raised when ``portopt migrate`` refuses or fails.
+
+    The message says what state the database and the daemons were left in.
+    """
 
 
 @dataclass(frozen=True)
@@ -190,7 +198,7 @@ def _stop_back_up_and_upgrade(
 
 
 class TerminationSignal(BaseException):
-    """Raised in the main thread when SIGTERM or SIGHUP arrives during ``portopt migrate``.
+    """Raised in the main thread on SIGTERM or SIGHUP during ``portopt migrate``.
 
     A ``BaseException``, like ``KeyboardInterrupt``, so only the cleanup meant to see
     every way out catches it.
@@ -221,10 +229,15 @@ def _raise_termination(signum: int, frame: FrameType | None) -> None:
 
 
 def _note_late_signal(signum: int, frame: FrameType | None) -> None:
-    _say(
+    # Straight to the descriptor: this runs inside a signal handler, and print()
+    # landing in the middle of another write to the same buffered stream raises
+    # "RuntimeError: reentrant call", which would cut the cleanup short.
+    note = (
         f"warning: {signal.Signals(signum).name} received while cleaning up; "
-        "finishing that first."
+        "finishing that first.\n"
     )
+    with suppress(OSError):
+        os.write(_STDERR_FD, note.encode())
 
 
 @contextmanager
@@ -390,11 +403,17 @@ def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
         # Broad on purpose: whatever happens here must not replace the propagating
         # error, which the operator needs to see.
         except (Exception, KeyboardInterrupt, TerminationSignal) as exc:
+            logger.warning("Restoring the daemons was cut short", exc_info=True)
             _say(
-                f"warning: putting the daemons back was cut short ({exc!r}); "
+                f"warning: putting the daemons back was cut short ({_reason(exc)}); "
                 f"{', '.join(stopped)} may still be stopped. Run `portopt migrate` "
                 "again, or `portopt start` once the database is at head."
             )
+
+
+def _reason(exc: BaseException) -> str:
+    """Return the exception's message, or its type when it has none (Ctrl-C)."""
+    return str(exc) or type(exc).__name__
 
 
 def _restore(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
@@ -410,6 +429,7 @@ def _restore(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
         after = host_database.read_state(host_database.db_package_dir(repo))
     # Broad on purpose: any failure to read means "unknown", handled the same way.
     except Exception as exc:
+        logger.warning("Could not read the migration state to recover", exc_info=True)
         _say(
             f"warning: could not read the migration state after the failure ({exc}); "
             f"restarting {names} anyway."
@@ -431,6 +451,7 @@ def _restart(repo: Path, stopped: list[str]) -> None:
     try:
         docker_bootstrap.restart_services(stopped, repo=repo)
     except (docker_bootstrap.DockerError, OSError) as exc:
+        logger.warning("Could not restart %s", ", ".join(stopped), exc_info=True)
         _say(f"warning: could not restart {', '.join(stopped)}: {exc}")
 
 
