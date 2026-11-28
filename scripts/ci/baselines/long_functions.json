@@ -148,7 +148,7 @@
   "ingestion/app/services/universe/yfinance_source.py::YFinanceUniverseSource._build_shape": 86,
   "ingestion/app/services/universe/yfinance_source.py::YFinanceUniverseSource._paginate": 39,
   "ingestion/app/setup/docker_bootstrap.py::build_and_up": 48,
-  "ingestion/app/setup/lifecycle.py::run_start": 48,
+  "ingestion/app/setup/lifecycle.py::run_start": 37,
   "ingestion/app/setup/wizard.py::_configure_llm_interactive": 47,
   "ingestion/app/setup/wizard.py::_configure_llm_noninteractive": 42,
   "ingestion/app/setup/wizard.py::run_setup_interactive": 31,

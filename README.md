@@ -227,6 +227,7 @@ portopt start     # decrypt secrets → render as compose secrets → docker com
 portopt stop      # stop the fund engine + delete its plaintext LLM keys (daemon + db keep running)
 portopt stop --all  # stop the whole stack + delete every rendered plaintext secret
 portopt status    # report Docker + service health (non-zero exit if anything is down)
+portopt migrate   # back up the database (verified pg_dump), then apply pending migrations; asks first (--yes, --backup-dir, --no-backup)
 ```
 
 > `portopt start` brings up the fund engine only when an LLM backend is configured
@@ -246,6 +247,43 @@ portopt status    # report Docker + service health (non-zero exit if anything is
 > Both refuse while a `fund run`, `fund approve` or `fund-tui` is running inside
 > the fund container, because stopping it would kill that round mid-flight; add
 > `--force` to stop anyway.
+
+**Upgrading.** After you pull a new version, `portopt start` checks the database
+before it rebuilds or starts anything. If the new code brings migrations the
+database has not run yet and the database already holds data, the start stops and
+says which revision the database is at and how far behind it is, because some
+migrations delete data (see "Destructive migrations" in
+[`packages/portopt-db/README.md`](packages/portopt-db/README.md)). Run
+`portopt migrate`. It lists the revisions and asks, refuses while a `fund` command
+started with `docker compose exec` (a round, an approval, the cockpit) runs in the fund
+container, stops the scheduler and fund, writes a `pg_dump` of the whole database to
+`~/.portopt/backups/optimizer_db-<YYYYmmdd>-<HHMMSS>-pre-migrate.dump`, checks that the
+dump lists every table and reads back in full, and only then applies the
+migrations. A folder portopt creates for the dumps is private (mode `0700`), and the
+default one is outside the checkout; `--backup-dir` or a `backup_dir` key in
+`~/.portopt/config.toml` picks another, which keeps its own mode (with a warning when
+other users can read it), and old dumps are never deleted. If the dump, its check or
+the upgrade fails or is interrupted by Ctrl-C, SIGTERM or SIGHUP (a closed terminal or a
+dropped SSH session), the partial dump is removed and the scheduler and fund come back
+on their previous code while the database is still at its earlier revision. Under
+`nohup` an ignored SIGHUP stays ignored, so the migrate carries on; on Windows only
+SIGTERM is handled. A `kill -9` or a power loss cannot be caught: it may leave the
+`.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+leaves Alembic running, which can still commit. Delete a leftover `.partial`, rerun
+`portopt migrate` (it says when nothing is left to do), then run `portopt start`
+again. `portopt setup` does not
+migrate such a database either. The scheduler and fund containers refuse it on their
+own as well (exit status 3), so a plain `docker compose up` stops there too (`--wait`
+fails at once, and `docker compose logs scheduler` shows the reason): Docker retries
+them with a growing delay (measured at 3, 7, 13, 25 and 52 seconds, then about once a
+minute), and they start once the database is at head. A
+fresh install is still migrated on its first start. For an unattended setup,
+`PORTOPT_AUTO_MIGRATE=true` (in the shell or the root `.env`) restores migrating on
+every start, without a backup. A database whose tables carry no Alembic stamp is never
+migrated, not even with that variable or `portopt migrate --no-backup`: nothing can tell
+which migrations already ran there. The refusal says how to go on: dump it yourself,
+record the revision its schema matches with Alembic's stamp command, then run
+`portopt migrate`, or restore a dump of a stamped database into a new database.
 
 **First run.** Setup seeds no data, so a fresh database has an empty `instruments`
 table. The first `daily_pipeline` (07:00, or run it straight away with
@@ -350,7 +388,7 @@ Full CLI surface (`portopt <command>` or `python -m app.cli <command>`):
 `market-structure`, `calendars`, `market-summary`, `options`, `add-instrument`
 (validates one Yahoo ticker, stores 5y of prices; `--pin` keeps it through the
 weekly universe build), `daily-events` (`--backfill START:END` rebuilds a date
-range), plus the lifecycle commands `setup`, `start`, `stop`, `status`.
+range), plus the lifecycle commands `setup`, `start`, `stop`, `status`, `migrate`.
 
 ### The fund component (`fund`)
 

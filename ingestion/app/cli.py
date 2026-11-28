@@ -41,7 +41,9 @@ import importlib
 import logging
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from enum import Enum
+from pathlib import Path
 from typing import NoReturn
 
 import typer
@@ -231,6 +233,17 @@ def options() -> None:
 
 
 _BACKFILL_SESSION_CAP = 1000
+# The shell convention for a process ended by a signal: 128 + the signal number.
+_SIGNAL_EXIT_BASE = 128
+_MIGRATE_FAILED_EXIT = 1
+_MIGRATE_HELP = (
+    "Back up the database (verified pg_dump), then apply pending migrations.\n\n"
+    f"An empty or current database is left alone. Exits {_MIGRATE_FAILED_EXIT} when "
+    "it refuses or fails: the database is unchanged, except when the check that runs "
+    "after a finished upgrade fails (the message says so). Exits "
+    f"{_SIGNAL_EXIT_BASE} + the signal number on SIGTERM or SIGHUP, after the same "
+    "cleanup as Ctrl-C."
+)
 
 
 @app.command(name="daily-events")
@@ -770,6 +783,54 @@ def stop(
         typer.echo("stack stopped; rendered secrets removed.")
     else:
         typer.echo("fund stopped (ingestion daemon still running).")
+
+
+@app.command(help=_MIGRATE_HELP)
+def migrate(
+    backup_dir: Path | None = typer.Option(
+        None,
+        "--backup-dir",
+        file_okay=False,
+        help=(
+            "Where the dump goes (default: the backup_dir key of config.toml, else "
+            "~/.portopt/backups, which is outside the checkout). Avoid a folder the "
+            "checkout's sync copies: a dump holds the whole database."
+        ),
+    ),
+    no_backup: bool = typer.Option(
+        False,
+        "--no-backup",
+        help="Migrate without a backup. Revisions that delete data cannot be undone; "
+        "needs --yes.",
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="Do not ask before stopping the daemons and migrating."
+    ),
+) -> None:
+    """Back up the database, then apply pending migrations (help: ``_MIGRATE_HELP``)."""
+    logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
+    install_secret_redaction()
+    from app.setup import migration
+    from app.setup.docker_bootstrap import DockerError
+    from app.setup.prompts import PromptError, make_prompter
+
+    options = migration.MigrateOptions(
+        backup_dir=backup_dir, no_backup=no_backup, assume_yes=yes
+    )
+    try:
+        migration.run_migrate(
+            options,
+            confirm=lambda message: make_prompter().confirm(message, default=False),
+        )
+    except (migration.MigrateError, DockerError, PromptError) as exc:
+        typer.echo(f"Migrate failed: {exc}", err=True)
+        raise typer.Exit(code=_MIGRATE_FAILED_EXIT) from exc
+    except migration.TerminationSignal as exc:
+        # After SIGHUP the terminal is gone and writing to it raises EIO; the exit
+        # status is what a wrapper script still sees.
+        with suppress(OSError):
+            typer.echo(f"Migrate stopped: {exc}.", err=True)
+        raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
 @app.command()

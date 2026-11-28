@@ -15,6 +15,10 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Security
 
+- **ingestion**: the log redaction (`redact_secrets` and the `SecretRedactingFilter` on
+  every ingestion log handler) now also masks the password of a `scheme://user:password@`
+  URL, which a driver or compose error can quote whole. Query-string keys were already
+  masked.
 - **fund**: the daemon log no longer shows the `HTTP Request: <method> <url>` lines of
   the SDKs that use the `httpx2` stack (`openai`, which also serves OpenRouter and Azure
   OpenAI, `anthropic`, `langsmith` and, from 2.0, `huggingface-hub`). The line carries the
@@ -91,6 +95,66 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: `portopt migrate`, the way through a start that stopped on pending
+  migrations.
+  - It brings the db service up and does nothing for an empty or current database.
+    Otherwise it lists the revisions that will run and asks `Proceed?` (`--yes` skips it).
+  - It stops the scheduler and fund one at a time and takes a `pg_dump --format=custom`
+    with the db container's own client tools, streamed to
+    `~/.portopt/backups/optimizer_db-YYYYmmdd-HHMMSS-pre-migrate.dump`. The dump counts
+    only after `pg_restore --list` shows data for every table and the Alembic stamp and
+    a full `pg_restore` read succeeds. Then it runs the Alembic upgrade on the host,
+    reads the state back, and prints the dump's path and size.
+  - A folder portopt creates is `0700`, and the default one is outside the checkout.
+    `--backup-dir` or a `backup_dir` key in `~/.portopt/config.toml` picks another,
+    which keeps its own mode, with a warning when other users can read or change it.
+    The dump file is `0600`.
+  - An existing dump is never deleted. It is never overwritten either, with one
+    exception: on a filesystem without hard links (exFAT, some network shares) the final
+    name is given by a rename after a check, so two runs started in the same second
+    could collide there.
+  - It refuses a database with tables but no Alembic stamp. It also refuses, before the
+    prompt and again after it, while a `fund` or `fund-tui` command started with
+    `docker compose exec` runs in the fund container (a round, an approval, the
+    cockpit); the check cannot see other processes and finds nothing when Docker cannot
+    be asked. `--no-backup` needs `--yes`.
+  - No password appears on a command line: the dump uses the container's local socket
+    and Alembic gets the URL through its environment.
+  - An error the recovery has to swallow is shown and logged as one line with any URL
+    password masked; its traceback is logged only at DEBUG.
+  - A failed or interrupted dump or check deletes the partial file it created and leaves
+    the database unmigrated. "Interrupted" means Ctrl-C, SIGTERM or SIGHUP (a closed
+    terminal or a dropped SSH session), which `portopt migrate` catches while it runs.
+  - When anything between the first stop and the end of the upgrade fails or is
+    interrupted that way, it reads the state again. It restarts every daemon it had
+    begun to stop (an interrupted stop may already have stopped one) if the database is
+    still at its earlier revision or the state cannot be read; if the database moved,
+    they stay stopped for `portopt start`. An interruption after the upgrade finished
+    says so and points to `portopt start`.
+  - Once the first signal arrives, further SIGTERM or SIGHUP are only noted, so they
+    cannot cut the cleanup or the restart short. A second Ctrl-C can, and the warning
+    names the daemons that may still be stopped.
+  - Exit status: 0 on success or nothing to do, 1 on a refusal or failure, 128 + the
+    signal number on SIGTERM or SIGHUP.
+  - A SIGHUP that was ignored when it started stays ignored, so
+    `nohup portopt migrate --yes` survives a dropped session. On Windows only SIGTERM is
+    handled; closing the console window is not.
+  - SIGKILL (`kill -9`) and a power loss cannot be handled. They may leave the
+    `.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+    does not stop the Alembic child, which can still commit. Delete a leftover
+    `.partial`, rerun `portopt migrate` (it says when there is nothing left to do), then
+    `portopt start`.
+- **portopt-db**: `portopt_db.migration_state`. `inspect_migration_state(url, alembic_dir)`
+  reads a database's tables and Alembic stamp over a read-only connection and returns
+  `EMPTY` (no table in `public`, the schema the tree owns; the fund's `langgraph` tables do
+  not count), `AT_HEAD`, `PENDING` with the revisions an upgrade would run, oldest first,
+  or `UNSTAMPED` (tables in `public` but no stamp: nothing can tell which revisions ran);
+  a stamp the tree does not hold (a newer version migrated it) is an error.
+  `start_refusal(status, auto_migrate=...)` is the one policy the entrypoints and
+  `portopt` apply: `PENDING` is refused unless `PORTOPT_AUTO_MIGRATE` is on, and
+  `UNSTAMPED` is refused even then. Run as `python -m portopt_db.migration_state`, it
+  reads the state (also with the opt-out on) and exits 0 (proceed), 3 (refused, with the
+  reason on stderr) or 1 (the state could not be read).
 - **portopt-db**: `portopt_db.config.pin_postgres_driver(url)`, public and exported. It
   rewrites a URL that starts with `postgresql://` to `postgresql+psycopg2://` and leaves every
   other URL (an explicit driver, SQLite, an empty string) untouched. The engine, Alembic's
@@ -169,6 +233,33 @@ The entries under Security affect privacy or configuration and come first.
 ### Changed
 
 Behaviour changes to know about:
+
+- **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
+  has pending migrations now stops instead of migrating it. Both container entrypoints
+  ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with
+  code 3, printing the current and head revision, how far behind the database is and what
+  to run, without applying anything. `portopt start` runs the same check on the host
+  before it restarts, builds or starts a container, and `portopt setup` no longer
+  migrates such a database either. Run `portopt migrate` (it takes a verified backup
+  first), then start again. A fresh install is unchanged: an empty database is still
+  migrated on start, and one already at head starts as before.
+  `PORTOPT_AUTO_MIGRATE=true` (compose passes it to both containers) restores the old
+  migrate-on-every-start behaviour, without a backup, for unattended setups, on a stamped
+  database. A database with tables but no Alembic stamp is refused (exit 3) even then, and
+  by `portopt migrate` with any flags, because an upgrade would replay every revision from
+  the start over its data; the refusal says how to stamp it by hand. Under
+  `restart: unless-stopped` Docker retries a refusing container with a growing delay
+  (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
+  once the database reaches head.
+- **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
+  `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
+  compose stack's database) or the same host, port and database as `DATABASE_URL`. It
+  reads the host, port and database the psycopg2 driver would get from the URL and its
+  query string (`host:port` and comma-separated hosts included), and `PGHOST`,
+  `PGHOSTADDR`, `PGPORT` (those three may be comma-separated) and `PGDATABASE` for what
+  those leave out; a `service=` entry is not read. A URL or a needed `PGPORT` it cannot
+  read is refused, with a reason naming it. A `_test` database on `DATABASE_URL`'s server
+  stays allowed, as in CI.
 
 - **fund (BREAKING)**: a rebalance round no longer produces one proposal for you
   to approve. The allocator runs `compute_candidates`, which returns four

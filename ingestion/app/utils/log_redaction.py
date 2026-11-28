@@ -1,4 +1,4 @@
-"""Keep credentials that travel in URL query strings out of logs and errors."""
+"""Keep credentials that travel in URLs out of logs and errors."""
 
 from __future__ import annotations
 
@@ -16,28 +16,33 @@ _QUERY_CREDENTIAL = re.compile(
     =[^&\s"')]+
     """
 )
+# The password of a ``scheme://user:password@host`` URL. Neither part may hold a
+# ``/``, so a port followed by a path with an ``@`` in it is left alone.
+_URL_PASSWORD = re.compile(r"(?i)(\b[a-z][a-z0-9+.\-]*://[^\s:/@]*:)[^\s@/]+@")
 
 
 def redact_secrets(text: str) -> str:
-    """Mask the value of credential-bearing query parameters in *text*.
+    """Mask credential-bearing query parameters and URL passwords in *text*.
 
     Providers such as FRED accept their API key only as ``?api_key=``, and
     ``requests``/``urllib3`` embed the full URL in connection errors and debug
     records, so the key would otherwise be echoed to the terminal or a log
-    shipper.
+    shipper. A database or proxy URL carries its password before the host, and a
+    driver or compose error can echo that URL whole.
 
     Args:
         text: An error message or log line that may contain a URL.
 
     Returns:
         *text* with each ``api_key``/``key``/``token``/``access_token`` query
-        value replaced by ``***``; text without such parameters is unchanged.
+        value and each ``user:password@`` password replaced by ``***``; text
+        without either is unchanged.
     """
-    return _QUERY_CREDENTIAL.sub(r"\1=***", text)
+    return _URL_PASSWORD.sub(r"\1***@", _QUERY_CREDENTIAL.sub(r"\1=***", text))
 
 
 class SecretRedactingFilter(logging.Filter):
-    """Logging filter that masks credential query parameters in each record."""
+    """Logging filter that masks credentials in each record's message."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Rewrite *record* in place so its rendered message carries no key.
