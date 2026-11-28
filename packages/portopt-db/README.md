@@ -146,8 +146,18 @@ cd packages/portopt-db && uv run pytest
 
 The tests marked `integration` need a real PostgreSQL, because SQLite drops the
 `ON CONFLICT ON CONSTRAINT` target and never installs the `human_audit_log` triggers.
-They skip unless `PORTOPT_TEST_DATABASE_URL` is set, and they refuse a database whose name
-does not end in `_test`:
+They skip unless `PORTOPT_TEST_DATABASE_URL` is set. They fail before connecting when that
+URL could reach a database they must not touch (`tests/_live_database_guard.py`):
+
+- a database whose name does not end in `_test`;
+- port 54320, where the compose stack publishes its database;
+- the same host, port and database as `DATABASE_URL` (`localhost` and `127.0.0.1` count as
+  one host, and an omitted port as 5432). A `_test` database on the same server as
+  `DATABASE_URL` is allowed: CI runs that way, with one service container.
+
+The host, port and database are read wherever libpq would take them from: the URL, its
+query string (`?host=`, `?hostaddr=`, `?port=`, `?dbname=`, comma-separated hosts
+included) and, when the URL leaves one out, `PGHOST`, `PGPORT` and `PGDATABASE`.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \

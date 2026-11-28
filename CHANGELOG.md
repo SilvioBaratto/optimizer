@@ -222,6 +222,11 @@ Behaviour changes to know about:
   `restart: unless-stopped` Docker retries a refusing container with a growing delay
   (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
   once the database reaches head.
+- **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
+  `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
+  compose stack's database) or the same host, port and database as `DATABASE_URL`. It
+  reads the host, port and database from the URL, its query string and `PGHOST`, `PGPORT`
+  and `PGDATABASE`. A `_test` database on `DATABASE_URL`'s server stays allowed, as in CI.
 
 - **fund (BREAKING)**: a rebalance round no longer produces one proposal for you
   to approve. The allocator runs `compute_candidates`, which returns four

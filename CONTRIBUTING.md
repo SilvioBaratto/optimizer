@@ -41,13 +41,18 @@ cd fund && uv run pytest tests/
 `portopt-db` and `fund` have tests that need a real server (`ON CONFLICT ON CONSTRAINT`,
 the append-only audit triggers, the LangGraph schema). They skip unless a scratch
 database is configured, and they refuse any database that is the live one. Never point
-them at `optimizer_db`.
+them at `optimizer_db`. The `portopt-db` suite fails before connecting when
+`PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the compose
+stack's database), or the same host, port and database as `DATABASE_URL`. It reads the
+host, port and database from the URL, its query string, and `PGHOST`, `PGPORT` and
+`PGDATABASE` when the URL leaves them out. A `_test` database next to `DATABASE_URL`'s on
+the same server is fine; see `packages/portopt-db/README.md`.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=portopt_test -p 127.0.0.1:54399:5432 postgres:16
 
-# portopt-db: the database name must end in _test
+# portopt-db: a _test database, not on port 54320, not DATABASE_URL's database
 cd packages/portopt-db && \
   PORTOPT_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:54399/portopt_test \
   uv run pytest tests/integration -m integration

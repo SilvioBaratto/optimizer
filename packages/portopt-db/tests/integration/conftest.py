@@ -4,7 +4,8 @@ The suite needs a real server because the code under test is PostgreSQL-specific
 ``ON CONFLICT ON CONSTRAINT`` (SQLite drops the target) and the append-only
 triggers on ``human_audit_log``. It is keyed on its own ``PORTOPT_TEST_DATABASE_URL``
 and refuses a database whose name does not end in ``_test``, the compose stack's
-published port 54320 and the server ``DATABASE_URL`` names
+published port 54320 and the very database ``DATABASE_URL`` names, reading the query
+string and ``PGHOST``/``PGPORT``/``PGDATABASE`` as libpq would
 (``_live_database_guard``), so it can never run against the live ``optimizer_db``.
 """
 
@@ -34,7 +35,9 @@ def pg_url() -> str:
     url = os.environ.get(_URL_VARIABLE, "")
     if not url:
         pytest.skip(f"{_URL_VARIABLE} is not set")
-    refusal = live_database_refusal(url, live_url=os.environ.get("DATABASE_URL"))
+    refusal = live_database_refusal(
+        url, live_url=os.environ.get("DATABASE_URL"), environ=os.environ
+    )
     if refusal is not None:
         pytest.fail(f"{_URL_VARIABLE} {refusal}")
     return url
