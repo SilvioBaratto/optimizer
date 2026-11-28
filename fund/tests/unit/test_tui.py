@@ -4004,7 +4004,7 @@ async def test_questionnaire_enter_in_the_tolerance_field_submits(shell_env) -> 
         assert not isinstance(app.screen, QuestionnaireScreen)
 
 
-@pytest.mark.criterion("REQ-FUND-055")
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
@@ -4038,7 +4038,7 @@ async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
         assert "required" in str(screen.query_one("#q-error", Static).render())
 
 
-@pytest.mark.criterion("REQ-FUND-055")
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_actions_stay_reachable_with_the_tolerance_field_shown(
