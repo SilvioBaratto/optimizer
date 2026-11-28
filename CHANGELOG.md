@@ -426,6 +426,15 @@ Behaviour changes to know about:
   21.15.9 and later also asks the package indexes in pip's configuration about yanked files
   on its periodic update (`VIRTUALENV_NO_PERIODIC_UPDATE=1` stops all contact).
 
+Wording only, no behaviour change:
+
+- **fund**: the comments and docstrings of `fund` (the source the Ask agent stages as
+  `/code` and quotes to you) no longer call the person running the tool by the old
+  role title: they say "the user", and the `SuitabilityBreachError` docstring says
+  "hard limit conflict". Prose only, no identifier or behaviour changes; the guard
+  `fund/tests/unit/test_no_advice_language.py` now also scans the comments and
+  docstrings of `fund` and `portopt_db` (REQ-FUND-052).
+
 Version moves, from 0.2.0 to now:
 
 | Member | Package | From | To |

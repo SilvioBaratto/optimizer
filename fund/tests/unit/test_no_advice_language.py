@@ -14,15 +14,19 @@ scan reads only the text a person or an agent sees: non-docstring string literal
 ``## [Unreleased]`` section of CHANGELOG.md, where the quotations of removed wording are
 listed with their reason. The model-facing scan adds the schemas the agents are bound
 to, and the package scan reads the ``description`` every ``pyproject.toml`` ships as
-its wheel summary.
+its wheel summary. A further scan reads the developer prose of ``fund`` and
+``portopt_db`` (comments and docstrings), which the Ask agent stages as ``/code`` and
+quotes to the user, so the word cannot return there either.
 """
 
 from __future__ import annotations
 
 import ast
 import functools
+import io
 import json
 import re
+import tokenize
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -89,6 +93,21 @@ _OLD_PHRASES = (
     "suitability flags",
 )
 _ADVISER = re.compile(r"\badvisers?\b", re.IGNORECASE)
+# Identifiers keep the old name (``adviser_edit``, ``current_adviser_choice``), so an
+# underscore or a digit next to the word makes it part of a name, not prose; a quote
+# or an apostrophe does not, so ``adviser's`` is still the word.
+_ADVISER_PROSE = re.compile(
+    r"(?<![A-Za-z0-9_])advis(?:er|ers|or|ors)(?![A-Za-z0-9_])", re.IGNORECASE
+)
+# A floor, not a count: when it was set fund/src/fund held 107 modules and portopt_db
+# 62, so deleting a module never trips the guard while a scan that lost most of the
+# source does. The tree
+# prefixes catch what the floor cannot, a scan that lost one tree and kept the other
+# (fund alone has more modules than the floor).
+_MIN_SCANNED_SOURCES = 100
+_SCANNED_TREES = tuple(
+    f"{tree.relative_to(_REPO)}/" for tree in (_FUND_SRC, _PORTOPT_DB_SRC)
+)
 # A wheel summary is the first line a stranger reads about a package.
 _PACKAGE_FRAMING = re.compile(
     r"LLM\s+chooses|investment[\s-]+funds?|\badvis\w*|suitability|fund\s+manag\w*",
@@ -125,15 +144,24 @@ def _is_tool(node: ast.AST) -> bool:
     )
 
 
-def _docstring_nodes(tree: ast.AST) -> set[int]:
+def _docstring_constant(node: ast.AST) -> ast.Constant | None:
+    """Return the string a module, class or function opens with, else ``None``."""
     owners = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    if not isinstance(node, owners) or not node.body:
+        return None
+    first = node.body[0]
+    value = first.value if isinstance(first, ast.Expr) else None
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value
+    return None
+
+
+def _docstring_nodes(tree: ast.AST) -> set[int]:
     found: set[int] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, owners) or not node.body or _is_tool(node):
-            continue
-        first = node.body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-            found.add(id(first.value))
+        docstring = _docstring_constant(node)
+        if docstring is not None and not _is_tool(node):
+            found.add(id(docstring))
     return found
 
 
@@ -189,6 +217,39 @@ def _phrase_haystacks() -> dict[str, str]:
             path.read_text(encoding="utf-8")
         )
     return haystacks
+
+
+def _developer_prose(source: str) -> list[tuple[str, int, str]]:
+    """Return ``(kind, first line, text)`` for each comment and docstring."""
+    prose = [
+        ("comment", token.start[0], token.string)
+        for token in tokenize.generate_tokens(io.StringIO(source).readline)
+        if token.type == tokenize.COMMENT
+    ]
+    for node in ast.walk(ast.parse(source)):
+        docstring = _docstring_constant(node)
+        if docstring is not None:
+            prose.append(("docstring", docstring.lineno, docstring.value))
+    return prose
+
+
+def _adviser_prose_hits(
+    prose: list[tuple[str, int, str]], label: str
+) -> dict[str, str]:
+    hits: dict[str, str] = {}
+    for kind, line, text in prose:
+        for match in _ADVISER_PROSE.finditer(text):
+            at = line + text.count("\n", 0, match.start())
+            hits[f"{label}:{at}"] = f"{kind}: {match.group(0)}"
+    return hits
+
+
+@functools.cache
+def _developer_prose_index() -> dict[str, list[tuple[str, int, str]]]:
+    return {
+        str(path.relative_to(_REPO)): _developer_prose(path.read_text(encoding="utf-8"))
+        for path in _phrase_python_sources()
+    }
 
 
 def _tool_descriptions() -> dict[str, str]:
@@ -387,3 +448,106 @@ def test_the_changelog_scan_flags_prose_beside_a_quotation() -> None:
     assert _hits(_ADVISER, {"entry": _without_quotations(entry)}) == {
         "entry": ["adviser"]
     }
+
+
+@pytest.mark.criterion("REQ-FUND-052")
+def test_developer_prose_never_calls_the_user_an_adviser() -> None:
+    """Validates every comment and docstring under fund/src/fund and
+    packages/portopt-db/src/portopt_db, the source the Ask agent stages as ``/code``
+    and quotes to the user: none says adviser or advisor, in any number or
+    possessive. Identifiers that keep the old name are not prose and are not read."""
+    index = _developer_prose_index()
+    kinds = {kind for prose in index.values() for kind, *_ in prose}
+    # A scan that read nothing, or only part of the source, would pass for nothing.
+    assert len(index) >= _MIN_SCANNED_SOURCES
+    assert [
+        t for t in _SCANNED_TREES if not any(key.startswith(t) for key in index)
+    ] == []
+    assert kinds == {"comment", "docstring"}
+
+    hits = {
+        key: found
+        for path, prose in index.items()
+        for key, found in _adviser_prose_hits(prose, path).items()
+    }
+
+    assert hits == {}
+
+
+@pytest.mark.criterion("REQ-FUND-052")
+def test_the_developer_prose_scan_reads_comments_and_docstrings_only() -> None:
+    """Validates ``_developer_prose`` and ``_adviser_prose_hits`` behind
+    test_developer_prose_never_calls_the_user_an_adviser: a comment and a docstring
+    that say adviser are found at the line that says it, while identifiers that keep
+    the old name and a string literal in code are not."""
+    source = (
+        '"""Module for adviser_edit."""\n'
+        "\n"
+        "\n"
+        "def adviser_edit() -> None:\n"
+        '    """Shown to the adviser."""\n'
+        "    current_adviser_choice = _NO_ADVISER_CHOICE  # adviser_edit stays\n"
+        "    # the adviser approves\n"
+        "\n"
+        "\n"
+        "def gate() -> None:\n"
+        '    """Pause the run.\n'
+        "\n"
+        "    The adviser's choice stays in force.\n"
+        '    """\n'
+        "\n"
+        "\n"
+        'GREETING = "the adviser"\n'
+    )
+
+    hits = _adviser_prose_hits(_developer_prose(source), "synthetic")
+
+    assert hits == {
+        "synthetic:5": "docstring: adviser",
+        "synthetic:7": "comment: adviser",
+        "synthetic:13": "docstring: adviser",
+    }
+
+
+@pytest.mark.criterion("REQ-FUND-052")
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "the adviser approves",
+        "The Adviser approves",
+        "the adviser's choice",
+        "both advisers agree",
+        "the advisers' vote",
+        "an advisor",
+        "the advisor's note",
+        "advisors",
+        "the adviser-confirmation gate",
+        "``adviser``",
+        "ADVISER DIRECTIVE",
+    ],
+)
+def test_the_developer_prose_pattern_flags_each_spelling(prose: str) -> None:
+    """Validates ``_ADVISER_PROSE``: the singular, plural and possessive of both
+    spellings are caught, whatever the case or the punctuation beside them."""
+    assert _ADVISER_PROSE.search(prose)
+
+
+@pytest.mark.criterion("REQ-FUND-052")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "adviser_edit",
+        "current_adviser_choice",
+        "adviser_choice_in_force",
+        "_NO_ADVISER_CHOICE",
+        "AdviserChoice",
+        "adviser2",
+        "advisory",
+    ],
+)
+def test_the_developer_prose_pattern_leaves_identifiers_and_other_words(
+    name: str,
+) -> None:
+    """Validates ``_ADVISER_PROSE``: an identifier that keeps the old name, and a
+    different word that shares its stem, are not flagged."""
+    assert _ADVISER_PROSE.search(name) is None
