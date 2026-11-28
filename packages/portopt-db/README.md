@@ -159,10 +159,11 @@ The guard reads the connection parameters SQLAlchemy's psycopg2 dialect would ha
 for that URL: the host, port and database in the URL itself and in its query string
 (`?host=`, including `host:port` and comma-separated lists, `?hostaddr=`, `?port=`,
 `?dbname=`). For each of the host, the host address, the port and the database that
-the URL leaves out, it uses `PGHOST`, `PGHOSTADDR`, `PGPORT` or `PGDATABASE`, a
-comma-separated list included. A URL, or a `PGPORT` it needs, that it cannot read is
-refused with a reason naming it. It does not read a `service=` entry (`PGSERVICE`,
-`pg_service.conf`), so do not use one for the test database.
+the URL leaves out, it uses `PGHOST`, `PGHOSTADDR`, `PGPORT` or `PGDATABASE`; the first
+three may be comma-separated lists, `PGDATABASE` is one name. A URL, or a `PGPORT` it
+needs, that it cannot read is refused with a reason naming it. It does not read a
+`service=` entry (`PGSERVICE`, `pg_service.conf`), so do not use one for the test
+database.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \

@@ -10,8 +10,9 @@ What is checked is what the code would really connect to: the connection
 parameters SQLAlchemy's psycopg2 dialect hands libpq for the URL (the netloc,
 ``?host=`` including ``host:port`` and comma-separated lists, ``?hostaddr=``,
 ``?port=``, ``?dbname=``), with ``PGHOST``, ``PGHOSTADDR``, ``PGPORT`` and
-``PGDATABASE`` (comma-separated lists too) standing in for whichever of those the
-URL leaves out. A ``service=`` entry (``PGSERVICE``, pg_service.conf) is not read.
+``PGDATABASE`` standing in for whichever of those the URL leaves out. The first three
+may be comma-separated lists; ``PGDATABASE`` is one name, as in libpq. A
+``service=`` entry (``PGSERVICE``, pg_service.conf) is not read.
 Input the guard cannot read (either URL, or a ``PGPORT`` it needs) is refused with
 a reason naming it. The check is a pure function of the URLs and the environment;
 it never connects.
