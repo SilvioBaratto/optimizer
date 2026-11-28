@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
+from portopt_db.migration_state import EXIT_ERROR, EXIT_REFUSED
 
 _ENTRYPOINT = Path(__file__).resolve().parents[2] / "entrypoint.sh"
 _SIGTERM_EXIT = 143
@@ -28,7 +29,15 @@ def _executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-_PENDING_EXIT = 3
+# The pending-check tests wait generously, so a slow CI runner does not fail them,
+# while a prompt exit stays well inside the 10 s docker stop allows before SIGKILL.
+_RUN_TIMEOUT_SECONDS = 15
+_PID_FILE_TIMEOUT_SECONDS = 5
+_STOP_TIMEOUT_SECONDS = 5
+_PROMPT_EXIT_SECONDS = 3
+_POLL_SECONDS = 0.05
+# Far longer than any wait above, so only the signal can end the stub.
+_STUB_BLOCK_SECONDS = 30
 
 
 @pytest.fixture
@@ -166,7 +175,7 @@ def test_the_pending_check_runs_in_the_migrations_dir_before_alembic(
     _ready_and_recording(stubs)
     proc = _start(stubs, "echo", "daemon-started")
 
-    output, _ = proc.communicate(timeout=15)
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
 
     assert proc.returncode == 0
     check = (stubs / "check.log").read_text().splitlines()
@@ -180,11 +189,13 @@ def test_pending_migrations_stop_the_start_with_exit_three(stubs: Path) -> None:
     """Validates fund/entrypoint.sh: a database with data and pending revisions is
     left as it is and the worker never starts."""
     _ready_and_recording(stubs)
-    proc = _start(stubs, "echo", "daemon-started", env={"CHECK_EXIT": "3"})
+    proc = _start(
+        stubs, "echo", "daemon-started", env={"CHECK_EXIT": str(EXIT_REFUSED)}
+    )
 
-    output, _ = proc.communicate(timeout=15)
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
 
-    assert proc.returncode == _PENDING_EXIT
+    assert proc.returncode == EXIT_REFUSED
     assert not (stubs / "alembic.ran").exists()
     assert "daemon-started" not in output
 
@@ -193,11 +204,11 @@ def test_pending_migrations_stop_the_start_with_exit_three(stubs: Path) -> None:
 def test_a_failed_check_stops_the_start_without_migrating(stubs: Path) -> None:
     """Validates fund/entrypoint.sh when the state cannot be read: fail closed."""
     _ready_and_recording(stubs)
-    proc = _start(stubs, "echo", "daemon-started", env={"CHECK_EXIT": "1"})
+    proc = _start(stubs, "echo", "daemon-started", env={"CHECK_EXIT": str(EXIT_ERROR)})
 
-    output, _ = proc.communicate(timeout=15)
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
 
-    assert proc.returncode == 1
+    assert proc.returncode == EXIT_ERROR
     assert not (stubs / "alembic.ran").exists()
     assert "daemon-started" not in output
 
@@ -210,21 +221,21 @@ def test_sigterm_during_the_pending_check_exits_promptly(stubs: Path) -> None:
         stubs / "bin" / "python",
         "exec >/dev/null 2>&1\n"
         f'echo $$ > "{stubs}/check.tmp" && mv "{stubs}/check.tmp" "{stubs}/check.pid"\n'
-        "exec sleep 30",
+        f"exec sleep {_STUB_BLOCK_SECONDS}",
     )
     proc = _start(stubs)
     _await_output(proc, "Checking for pending migrations")
     pid_file = stubs / "check.pid"
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + _PID_FILE_TIMEOUT_SECONDS
     while not pid_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
+        time.sleep(_POLL_SECONDS)
     check_pid = int(pid_file.read_text())
 
     started = time.monotonic()
     proc.send_signal(signal.SIGTERM)
-    proc.communicate(timeout=5)
+    proc.communicate(timeout=_STOP_TIMEOUT_SECONDS)
 
     assert proc.returncode == _SIGTERM_EXIT
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < _PROMPT_EXIT_SECONDS
     with pytest.raises(ProcessLookupError):
         os.kill(check_pid, 0)

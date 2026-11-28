@@ -1,4 +1,4 @@
-"""``portopt migrate`` under SIGTERM and SIGHUP: a closed terminal or a dropped SSH session.
+"""``portopt migrate`` under SIGTERM and SIGHUP: a closed terminal, a dropped session.
 
 Each test runs ``migration.run_migrate`` in a child Python process whose Docker,
 database and Alembic collaborators are fakes (nothing is contacted), blocks it in the
@@ -17,10 +17,17 @@ from pathlib import Path
 
 import pytest
 
+from app.cli import _SIGNAL_EXIT_BASE
+
 _SIGNAL_TIMEOUT_SECONDS = 30
 _READY_TIMEOUT_SECONDS = 30
+# A blocked step outlasts the parent's wait, so only the signal can end it in time.
+_BLOCK_SECONDS = 2 * _SIGNAL_TIMEOUT_SECONDS
+# Long enough for the parent's SIGHUP to land while the dump is still running.
+_NOHUP_DUMP_SECONDS = 2
 
-# The child: every collaborator faked, one step blocks until a signal arrives.
+# The child: every collaborator faked, one step blocks until a signal arrives. It
+# reads the parent's constants from the prelude _child_script puts in front of it.
 _CHILD = r'''
 import os, signal, subprocess, sys, time
 from pathlib import Path
@@ -39,7 +46,8 @@ behind = MigrationStatus(
     ("public.instruments",),
 )
 at_head = MigrationStatus(
-    MigrationState.AT_HEAD, "8ed6504aee6a", ("8ed6504aee6a",), (), ("public.instruments",),
+    MigrationState.AT_HEAD, "8ed6504aee6a", ("8ed6504aee6a",), (),
+    ("public.instruments",),
 )
 upgraded = []
 LISTING = (
@@ -67,13 +75,14 @@ def exec_in_service(service, argv, *, repo, stdin=None, stdout=None, timeout):
         stdout.flush()
         if phase in ("dump", "signal-during-restart", "two-signals"):
             say("BLOCKED")
-            time.sleep(60)
+            time.sleep(BLOCK_SECONDS)
         elif phase == "nohup":
             say("BLOCKED")
-            time.sleep(2)
+            time.sleep(NOHUP_DUMP_SECONDS)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
     stdin.read()
-    return subprocess.CompletedProcess(argv, 0, LISTING if "--list" in argv else b"", b"")
+    listing = LISTING if "--list" in argv else b""
+    return subprocess.CompletedProcess(argv, 0, listing, b"")
 
 
 def run_alembic_upgrade(db_dir):
@@ -82,7 +91,7 @@ def run_alembic_upgrade(db_dir):
         upgraded.append(True)
         return subprocess.CompletedProcess(["alembic"], 0, "", "")
     say("BLOCKED")
-    time.sleep(60)
+    time.sleep(BLOCK_SECONDS)
     raise AssertionError("the upgrade was never interrupted")
 
 
@@ -106,14 +115,23 @@ try:
 except migration.TerminationSignal as exc:
     after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
     say("HANDLERS-RESTORED" if after == before else "HANDLERS-LEAKED")
-    sys.exit(128 + exc.signum)
+    sys.exit(SIGNAL_EXIT_BASE + exc.signum)
 '''
+
+
+def _child_script() -> str:
+    prelude = (
+        f"SIGNAL_EXIT_BASE = {_SIGNAL_EXIT_BASE}\n"
+        f"BLOCK_SECONDS = {_BLOCK_SECONDS}\n"
+        f"NOHUP_DUMP_SECONDS = {_NOHUP_DUMP_SECONDS}\n"
+    )
+    return prelude + _CHILD
 
 
 def _run_child(tmp_path: Path, phase: str, *signums: int) -> tuple[int, str]:
     script = tmp_path / "child.py"
-    script.write_text(_CHILD, encoding="utf-8")
-    proc = subprocess.Popen(  # noqa: S603 - this interpreter running the test's own child
+    script.write_text(_child_script(), encoding="utf-8")
+    proc = subprocess.Popen(  # noqa: S603 - this interpreter, the test's own child
         [sys.executable, str(script), phase, str(tmp_path)],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -152,10 +170,11 @@ def test_a_signal_during_the_dump_removes_the_partial_and_restarts_the_daemon(
 ) -> None:
     """Validates app.setup.migration.run_migrate under SIGTERM/SIGHUP mid-dump: the
     BaseException cleanup runs, so no partial is left, the stopped scheduler comes
-    back, the handlers are put back and the exit status is 128 + the signal."""
+    back, the handlers are put back and the exit status is the shell's code for the
+    signal."""
     code, out = _run_child(tmp_path, "dump", signum)
 
-    assert code == 128 + signum, out
+    assert code == _SIGNAL_EXIT_BASE + signum, out
     assert "RESTARTED scheduler" in out
     assert "HANDLERS-RESTORED" in out
     assert _backups(tmp_path) == []
@@ -170,7 +189,7 @@ def test_a_signal_during_the_upgrade_keeps_the_backup_and_restarts_the_daemon(
     verified dump stays, the state still reads as before, so the scheduler is back."""
     code, out = _run_child(tmp_path, "upgrade", signum)
 
-    assert code == 128 + signum, out
+    assert code == _SIGNAL_EXIT_BASE + signum, out
     assert "RESTARTED scheduler" in out
     assert "HANDLERS-RESTORED" in out
     names = _backups(tmp_path)
@@ -186,7 +205,7 @@ def test_a_second_signal_during_the_restart_does_not_cut_it_short(
     signal still ends the process."""
     code, out = _run_child(tmp_path, "signal-during-restart", signal.SIGTERM)
 
-    assert code == 128 + signal.SIGTERM, out
+    assert code == _SIGNAL_EXIT_BASE + signal.SIGTERM, out
     assert "RESTARTED scheduler" in out
     assert "finishing that first" in out
     assert _backups(tmp_path) == []
@@ -215,7 +234,7 @@ def test_two_signals_in_a_row_still_clean_up_and_restart(tmp_path: Path) -> None
     only noted, so the partial is removed and the scheduler comes back."""
     code, out = _run_child(tmp_path, "two-signals", signal.SIGHUP, signal.SIGTERM)
 
-    assert code == 128 + signal.SIGHUP, out
+    assert code == _SIGNAL_EXIT_BASE + signal.SIGHUP, out
     assert "finishing that first" in out
     assert "RESTARTED scheduler" in out
     assert _backups(tmp_path) == []

@@ -1,4 +1,4 @@
-"""``app.setup.db_backup``: the verified ``pg_dump`` that ``portopt migrate`` takes first.
+"""``app.setup.db_backup``: the verified ``pg_dump`` ``portopt migrate`` takes first.
 
 ``docker_bootstrap.exec_in_service`` is replaced by a fake that plays ``pg_dump`` and
 ``pg_restore`` inside the db container, so no Docker or database is touched. What is
@@ -39,7 +39,7 @@ def _listing(*tables: str) -> bytes:
 
 @dataclass
 class _FakeDbContainer:
-    """Plays the db container: ``pg_dump`` writes an archive, ``pg_restore`` reads it."""
+    """Fake db container: ``pg_dump`` writes an archive, ``pg_restore`` reads it."""
 
     dump_exit: int = 0
     list_exit: int = 0
@@ -142,7 +142,7 @@ def test_a_new_backup_dir_is_private_to_the_user(tmp_path: Path) -> None:
 
 @pytest.mark.criterion("REQ-ING-033")
 def test_an_existing_backup_dir_is_left_as_the_user_set_it(tmp_path: Path) -> None:
-    """Validates app.setup.db_backup.prepare_backup_dir on a directory the user chose."""
+    """Validates app.setup.db_backup.prepare_backup_dir on a folder the user chose."""
     chosen = tmp_path / "shared"
     chosen.mkdir(mode=0o750)
     chosen.chmod(0o750)

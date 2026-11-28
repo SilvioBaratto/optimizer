@@ -303,8 +303,9 @@ def test_run_start_warns_and_proceeds_when_the_state_cannot_be_read(
 def test_run_start_on_a_pending_database_honours_auto_migrate(
     patched: dict, monkeypatch: pytest.MonkeyPatch, auto: str, refused: bool
 ) -> None:
-    """Validates ``lifecycle.run_start`` with the real ``host_database.pending_refusal``:
-    PORTOPT_AUTO_MIGRATE=true lets the containers migrate as before, unset refuses."""
+    """Validates ``lifecycle.run_start`` with the real
+    ``host_database.pending_refusal``: PORTOPT_AUTO_MIGRATE=true lets the containers
+    migrate as before, unset refuses."""
     monkeypatch.setattr(lifecycle.host_database, "pending_refusal", _REAL_REFUSAL)
     monkeypatch.setattr(
         lifecycle.host_database, "inspect_migration_state", lambda *a: _PENDING

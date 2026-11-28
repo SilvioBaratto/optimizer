@@ -108,6 +108,7 @@ def test_migrate_runs_alembic_from_db_package(
     assert mock_run.call_args.kwargs["cwd"] == str(tmp_path)
 
 
+@pytest.mark.criterion("REQ-ING-033")
 @patch("app.setup.docker_bootstrap._find_db_package")
 @patch("app.setup.docker_bootstrap.subprocess.run")
 def test_migrate_targets_the_compose_db_despite_an_ambient_database_url(
@@ -116,9 +117,10 @@ def test_migrate_targets_the_compose_db_despite_an_ambient_database_url(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wizard just started the compose db for exactly this migration; a
-    DATABASE_URL exported for another project (or production) must not redirect
-    `alembic upgrade head` onto that database."""
+    """Validates app.setup.docker_bootstrap.migrate through run_alembic_upgrade: the
+    wizard just started the compose db for this migration, so a DATABASE_URL exported
+    for another project (or production) must not redirect the upgrade, and the
+    compose credentials reach Alembic through its environment, never its argv."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://prod-user:secret@prod.example/app")
     mock_find.return_value = tmp_path
     mock_run.return_value = _cp(0)

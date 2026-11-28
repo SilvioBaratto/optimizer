@@ -53,7 +53,8 @@ echo "==> [fund] Database ready."
 # The dedicated `langgraph` schema is created out-of-band by the worker itself
 # (fund.audit.persistence.setup_langgraph → CREATE SCHEMA IF NOT EXISTS), so it is
 # NOT handled here.
-echo "==> [fund] Checking for pending migrations (portopt-db, the single migration owner)..."
+echo "==> [fund] Checking for pending migrations" \
+    "(portopt-db, the single migration owner)..."
 cd "${MIGRATIONS_DIR:-/app/packages/portopt-db}"
 check=0
 run python -m portopt_db.migration_state || check=$?
