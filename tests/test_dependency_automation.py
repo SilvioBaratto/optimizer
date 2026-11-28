@@ -62,14 +62,20 @@ def _normalise(name: str) -> str:
 
 
 def _repeated_exact_pins() -> set[str]:
-    """Package names pinned with ``==`` in more than one workspace member."""
+    """Package names pinned with ``==`` in more than one workspace member.
+
+    The ``[build-system]`` requirements count: setuptools and wheel are exact pins
+    repeated in every member, and Dependabot rewrites them like any dependency.
+    """
     owners: dict[str, set[str]] = collections.defaultdict(set)
     for member in _member_dirs():
         path = _REPO_ROOT / member.lstrip("/") / "pyproject.toml"
-        project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
+        project = doc["project"]
         requirements = list(project.get("dependencies", []))
         for extra in project.get("optional-dependencies", {}).values():
             requirements.extend(extra)
+        requirements.extend(doc.get("build-system", {}).get("requires", []))
         for req in requirements:
             if match := _EXACT_PIN.match(req):
                 owners[_normalise(match.group(1))].add(member)
@@ -106,6 +112,38 @@ def test_repeated_exact_pins_are_bumped_together() -> None:
         for group in update.get("groups", {}).values():
             grouped.update(_normalise(p) for p in group.get("patterns", []))
     assert _repeated_exact_pins() <= grouped
+
+
+def test_build_system_pins_count_as_shared_pins() -> None:
+    """Validates ``_repeated_exact_pins``: the build backend pin is not skipped."""
+    assert {"setuptools", "wheel"} <= _repeated_exact_pins()
+
+
+def test_every_update_targets_the_development_branch() -> None:
+    """Validates ``.github/dependabot.yml``: updates go through the normal flow.
+
+    Dependabot reads this file from the default branch, so the setting takes effect
+    once it reaches ``main`` at the next release.
+    """
+    updates = _updates()
+    assert updates
+    off_branch = [
+        u["package-ecosystem"]
+        for u in updates
+        if u.get("target-branch") != "development"
+    ]
+    assert off_branch == []
+
+
+def test_python_dateutil_major_updates_are_ignored() -> None:
+    """Validates ``.github/dependabot.yml``: the held-back 4.x major is not proposed."""
+    ignored = {
+        _normalise(rule["dependency-name"]): rule.get("update-types", [])
+        for update in _updates()
+        if update["package-ecosystem"] == "uv"
+        for rule in update.get("ignore", [])
+    }
+    assert "version-update:semver-major" in ignored.get("python-dateutil", [])
 
 
 def test_ci_never_re_resolves_the_lock() -> None:
