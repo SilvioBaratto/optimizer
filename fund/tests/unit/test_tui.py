@@ -3788,6 +3788,20 @@ async def _exclude(screen, pilot, *sectors: str) -> None:
     await pilot.pause()
 
 
+async def _focus_and_settle(pilot, widget) -> None:
+    """Focus a widget and wait until the scroll that brings it into view has landed.
+
+    Textual scrolls a newly focused widget in only after the next refresh and animates
+    the move, so ``pilot.pause()`` alone can return before the scroll starts or while
+    it is mid-flight. Waiting for the animator, then for the queue to drain again,
+    makes the offset a test reads the settled one, on a slow runner as well.
+    """
+    widget.focus()
+    await pilot.pause()
+    await pilot.wait_for_scheduled_animations()
+    await pilot.pause()
+
+
 @pytest.mark.criterion("REQ-FUND-052")
 @pytest.mark.asyncio
 async def test_questionnaire_is_titled_optimisation_inputs_with_optional_sectors(
@@ -3990,12 +4004,15 @@ async def test_questionnaire_enter_in_the_tolerance_field_submits(shell_env) -> 
         assert not isinstance(app.screen, QuestionnaireScreen)
 
 
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
     shell_env, size
 ) -> None:
-    """The form scrolls, so Submit, Cancel and the inline error stay on screen."""
+    """Validates fund.tui.questionnaire.QuestionnaireScreen.compose: the form body
+    scrolls, so Submit, Cancel and the inline error stay on screen and the sector
+    list is scrolled into view when focused."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
@@ -4006,10 +4023,14 @@ async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
             assert app.screen.region.contains_region(
                 screen.query_one(selector).region
             ), selector
+        form = screen.query_one(".q-form")
         esg = screen.query_one("#q-esg")
-        esg.focus()
-        await pilot.pause()
-        assert screen.query_one(".q-form").scroll_y > 0  # focus scrolls the field in
+        # Both sizes overflow, so the focus scroll is required at each, not optional.
+        assert form.max_scroll_y > 0
+        assert not screen.can_view_entire(esg)
+        await _focus_and_settle(pilot, esg)
+        assert form.scroll_y > 0
+        assert screen.can_view_entire(esg)
         # An empty form fails on the first required choice; the message must be seen.
         await pilot.click("#q-submit")
         await pilot.pause()
@@ -4017,11 +4038,15 @@ async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
         assert "required" in str(screen.query_one("#q-error", Static).render())
 
 
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_actions_stay_reachable_with_the_tolerance_field_shown(
     shell_env, size
 ) -> None:
+    """Validates fund.tui.questionnaire.QuestionnaireScreen.compose: the tolerance
+    field revealed by an excluded sector is scrolled into view when focused, with
+    Submit, Cancel and the inline error still on screen."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
@@ -4033,11 +4058,15 @@ async def test_questionnaire_actions_stay_reachable_with_the_tolerance_field_sho
             assert app.screen.region.contains_region(
                 screen.query_one(selector).region
             ), selector
+        form = screen.query_one(".q-form")
         field = screen.query_one(_TOLERANCE_FIELD, Input)
-        field.focus()
-        await pilot.pause()
         assert field.display is True
-        assert screen.query_one(".q-form").scroll_y > 0  # focus scrolls it into view
+        # The field sits below the sector list, so both sizes need the focus scroll.
+        assert form.max_scroll_y > 0
+        assert not screen.can_view_entire(field)
+        await _focus_and_settle(pilot, field)
+        assert form.scroll_y > 0
+        assert screen.can_view_entire(field)
 
 
 @pytest.mark.asyncio
