@@ -5,9 +5,9 @@ The suite needs a real server because the code under test is PostgreSQL-specific
 triggers on ``human_audit_log``. It is keyed on its own ``PORTOPT_TEST_DATABASE_URL``
 and refuses a database whose name does not end in ``_test``, the compose stack's
 published port 54320 and the very database ``DATABASE_URL`` names, judged on the
-connection parameters the psycopg2 dialect would pass and ``PGHOST``/``PGPORT``/
-``PGDATABASE`` (``_live_database_guard``), so it can never run against the live
-``optimizer_db``.
+connection parameters the psycopg2 dialect would pass and ``PGHOST``/``PGHOSTADDR``/
+``PGPORT``/``PGDATABASE`` (``_live_database_guard``), so it can never run against the
+live ``optimizer_db``. Input the guard cannot read is refused too.
 """
 
 from __future__ import annotations

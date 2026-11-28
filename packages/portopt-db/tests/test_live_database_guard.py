@@ -172,7 +172,10 @@ def test_a_host_given_outside_the_netloc_is_compared_with_database_url(
 def test_a_dbname_in_the_query_string_must_be_a_scratch_name_too() -> None:
     """Validates _live_database_guard.live_database_refusal: ``?dbname=`` would make
     libpq connect to that database instead of the path's ``_test`` one."""
-    url = "postgresql://postgres:postgres@localhost:54399/portopt_test?dbname=optimizer_db"
+    url = (
+        "postgresql://postgres:postgres@localhost:54399/portopt_test"
+        "?dbname=optimizer_db"
+    )
 
     assert "_test" in (_refusal(url) or "")
 
@@ -194,3 +197,85 @@ def test_a_url_with_no_host_at_all_counts_as_this_machine() -> None:
     live = "postgresql://postgres:postgres@localhost:5432/optimizer_db_test"
 
     assert _refusal(url, live_url=live) is not None
+
+
+_NO_PORT = "postgresql://postgres:postgres@localhost/scratch_test"
+_PORT_FIVE = "postgresql://postgres:postgres@localhost:five/scratch_test"
+_LIVE_PORT_FIVE = "postgresql://postgres:postgres@localhost:five/optimizer_db"
+_NOT_A_URL = "no url at all"
+_BAD_PORT = "names a port that is not a number"
+_UNPARSABLE = "is not a URL SQLAlchemy can parse"
+_LIVE_UNREADABLE = "cannot be compared with DATABASE_URL, which "
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize(
+    ("url", "live_url", "environ", "reason"),
+    [
+        (_PORT_FIVE, None, {}, _BAD_PORT),
+        (f"{_NO_PORT}?port=five", None, {}, _BAD_PORT),
+        (_NOT_A_URL, None, {}, _UNPARSABLE),
+        (_SCRATCH, _NOT_A_URL, {}, _LIVE_UNREADABLE + _UNPARSABLE),
+        (_SCRATCH, _LIVE_PORT_FIVE, {}, _LIVE_UNREADABLE + _BAD_PORT),
+        (_NO_PORT, None, {"PGPORT": "five"}, "cannot be checked: PGPORT"),
+        (
+            _SCRATCH,
+            _CI_LIVE.replace(":5432", ""),
+            {"PGPORT": "five"},
+            "cannot be checked: PGPORT",
+        ),
+    ],
+    ids=[
+        "test-url-netloc-port",
+        "test-url-query-port",
+        "test-url-unparsable",
+        "database-url-unparsable",
+        "database-url-port",
+        "pgport-for-the-test-url",
+        "pgport-for-database-url",
+    ],
+)
+def test_an_unreadable_input_is_refused_with_its_own_reason(
+    url: str, live_url: str | None, environ: dict[str, str], reason: str
+) -> None:
+    """Validates _live_database_guard.live_database_refusal on input it cannot read:
+    it fails closed, and the reason names what was unreadable (the conftest puts
+    PORTOPT_TEST_DATABASE_URL in front of it)."""
+    refusal = _refusal(url, live_url=live_url, environ=environ)
+
+    assert refusal is not None
+    assert refusal.startswith(reason), refusal
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_pgport_is_not_read_when_every_url_names_a_port() -> None:
+    """Validates _live_database_guard.live_database_refusal: libpq ignores PGPORT
+    when the URL names a port, so a PGPORT it never reads refuses nothing."""
+    assert _refusal(_SCRATCH, live_url=_CI_LIVE, environ={"PGPORT": "five"}) is None
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize("variable", ["PGHOST", "PGHOSTADDR"])
+def test_a_host_list_in_the_environment_is_split_like_the_url_s(variable: str) -> None:
+    """Validates _live_database_guard.live_database_refusal: libpq reads a
+    comma-separated PGHOST or PGHOSTADDR as several hosts, so one of them on
+    DATABASE_URL's server is enough to refuse."""
+    url = "postgresql://postgres:postgres@/optimizer_db_test"
+    live = "postgresql://postgres:postgres@localhost:5432/optimizer_db_test"
+
+    refusal = _refusal(url, live_url=live, environ={variable: "db.other, 127.0.0.1"})
+
+    assert refusal is not None and "DATABASE_URL" in refusal
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_pghostaddr_counts_even_when_the_url_names_a_host() -> None:
+    """Validates _live_database_guard.live_database_refusal: libpq fills each missing
+    parameter from its own variable, so PGHOSTADDR still points the connection at a
+    server when the URL gives only a host name."""
+    url = "postgresql://postgres:postgres@db.other:5432/optimizer_db_test"
+    live = "postgresql://postgres:postgres@localhost:5432/optimizer_db_test"
+
+    refusal = _refusal(url, live_url=live, environ={"PGHOSTADDR": "127.0.0.1"})
+
+    assert refusal is not None and "DATABASE_URL" in refusal

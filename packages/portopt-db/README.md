@@ -158,9 +158,11 @@ URL could reach a database they must not touch (`tests/_live_database_guard.py`)
 The guard reads the connection parameters SQLAlchemy's psycopg2 dialect would hand libpq
 for that URL: the host, port and database in the URL itself and in its query string
 (`?host=`, including `host:port` and comma-separated lists, `?hostaddr=`, `?port=`,
-`?dbname=`). When those leave a host, port or database out, it uses `PGHOST` or
-`PGHOSTADDR`, `PGPORT` and `PGDATABASE`. It does not read a `service=` entry
-(`PGSERVICE`, `pg_service.conf`), so do not use one for the test database.
+`?dbname=`). For each of the host, the host address, the port and the database that
+the URL leaves out, it uses `PGHOST`, `PGHOSTADDR`, `PGPORT` or `PGDATABASE`, a
+comma-separated list included. A URL, or a `PGPORT` it needs, that it cannot read is
+refused with a reason naming it. It does not read a `service=` entry (`PGSERVICE`,
+`pg_service.conf`), so do not use one for the test database.
 
 ```bash
 docker run -d --rm --name portopt_test_pg -e POSTGRES_PASSWORD=postgres \
