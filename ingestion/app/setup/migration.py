@@ -8,12 +8,14 @@ DDL needs, takes and verifies a ``pg_dump`` (:mod:`app.setup.db_backup`), runs t
 Alembic upgrade to head on the host, and reads the state back. A failed backup
 means no migration. When anything between stopping the daemons and the end of the
 upgrade fails or is interrupted (Ctrl-C, or SIGTERM and SIGHUP, which raise
-:class:`TerminationSignal` while the command runs), it reads the state again and
-restarts the daemons it stopped if the database is still at its earlier revision,
-which their previous code fits, or if the state cannot be read; a database that
-moved is left to ``portopt start``. SIGKILL and a power loss cannot be handled:
-they leave the ``.partial`` dump and the stopped daemons behind, and the start
-refuses the database until ``portopt migrate`` runs again.
+:class:`TerminationSignal` while the command runs unless they were ignored when it
+started, as ``nohup`` ignores SIGHUP), it reads the state again and restarts every
+daemon it had begun to stop if the database is still at its earlier revision, which
+their previous code fits, or if the state cannot be read; a database that moved is
+left to ``portopt start``. On Windows only SIGTERM is handled. SIGKILL and a power
+loss cannot be handled: they may leave the ``.partial`` dump and the stopped daemons
+behind, and a SIGKILL during the upgrade does not stop the Alembic child, which can
+still commit; rerun ``portopt migrate``, then ``portopt start``.
 """
 
 from __future__ import annotations
@@ -91,10 +93,13 @@ def run_migrate(
     """Back up and migrate the compose database when revisions are pending.
 
     For the duration of the call, in the main thread, SIGTERM and SIGHUP raise
-    :class:`TerminationSignal`, so a closed terminal or a dropped SSH session goes
-    through the same cleanup and recovery as Ctrl-C; the previous handlers are put
-    back afterwards. SIGKILL and a power loss cannot be caught: they leave the
-    ``.partial`` dump and the stopped daemons behind.
+    :class:`TerminationSignal` (a signal ignored when the call starts, such as SIGHUP
+    under ``nohup``, stays ignored), so a closed terminal or a dropped SSH session goes
+    through the same cleanup and recovery as Ctrl-C; once one arrives, further ones
+    are only noted, and the previous handlers are put back afterwards. On Windows
+    only SIGTERM exists to handle. SIGKILL and a power loss cannot be caught: they may
+    leave the ``.partial`` dump and the stopped daemons behind, and a SIGKILL during
+    the upgrade leaves the Alembic child running, which can still commit.
 
     Args:
         options: The command-line choices.
@@ -140,9 +145,29 @@ def _run_migrate(
     # The prompt can wait for minutes, long enough for someone to start a round.
     _refuse_while_a_fund_round_runs(repo)
     backup = _stop_back_up_and_upgrade(repo, status, directory, now())
-    _confirm_at_head(repo)
+    _confirm_after_upgrade(repo, status.head, backup)
     _report(status.head, backup)
     return MigrateResult(migrated=True, head=status.head, backup=backup)
+
+
+def _confirm_after_upgrade(
+    repo: Path, head: str, backup: db_backup.Backup | None
+) -> None:
+    """Read the state back, and say the upgrade completed if that read is interrupted.
+
+    Alembic has returned success by now, so an interruption here leaves a migrated
+    database whose daemons are still stopped: the way on is ``portopt start``.
+    """
+    try:
+        _confirm_at_head(repo)
+    except (KeyboardInterrupt, TerminationSignal):
+        kept = f" The backup taken before it is {backup.path}." if backup else ""
+        _say(
+            f"The upgrade to {head} had completed before the interruption; only the "
+            f"check after it did not run.{kept} Run `portopt start` to bring the "
+            "stack back on the new code."
+        )
+        raise
 
 
 def _stop_back_up_and_upgrade(
@@ -186,13 +211,19 @@ _SignalHandler = Callable[[int, FrameType | None], Any]
 
 
 def _raise_termination(signum: int, frame: FrameType | None) -> None:
+    # A closed terminal often sends SIGHUP twice. Before the cleanup starts, every
+    # signal this handler owns is switched to a note, so a second one cannot skip
+    # the partial-dump removal or the restart; the context's finally restores all.
+    for handled in _TERMINATING_SIGNALS:
+        if signal.getsignal(handled) is _raise_termination:
+            signal.signal(handled, _note_late_signal)
     raise TerminationSignal(signum)
 
 
 def _note_late_signal(signum: int, frame: FrameType | None) -> None:
     _say(
-        f"warning: {signal.Signals(signum).name} received while the daemons are put "
-        "back; finishing that first."
+        f"warning: {signal.Signals(signum).name} received while cleaning up; "
+        "finishing that first."
     )
 
 
@@ -200,13 +231,17 @@ def _note_late_signal(signum: int, frame: FrameType | None) -> None:
 def _terminating_signals(handler: _SignalHandler) -> Iterator[None]:
     """Route SIGTERM and SIGHUP to ``handler`` for the block, then restore the old ones.
 
+    A signal that is ignored when the block starts stays ignored: under ``nohup``,
+    SIGHUP is ignored precisely so that a dropped session does not stop the command.
     Off the main thread nothing is installed: ``signal.signal`` works only there.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
     previous = {
-        signum: signal.signal(signum, handler) for signum in _TERMINATING_SIGNALS
+        signum: signal.signal(signum, handler)
+        for signum in _TERMINATING_SIGNALS
+        if signal.getsignal(signum) is not signal.SIG_IGN
     }
     try:
         yield
@@ -277,16 +312,17 @@ def _plan(status: MigrationStatus, directory: Path | None) -> str:
 
 
 def _stop_app_services(repo: Path, stopped: list[str]) -> None:
-    """Stop the running daemons one at a time, recording each one stopped.
+    """Stop the running daemons one at a time, recording each one before its stop.
 
-    One at a time, so a failure halfway leaves ``stopped`` naming exactly the ones
-    to bring back.
+    A name is recorded before Docker is asked, because an interrupted or failed stop
+    may still have stopped the container (the scheduler drains for up to a minute);
+    restarting one that kept running is harmless, leaving one stopped silently is not.
     """
     running = sorted(docker_bootstrap.running_services(repo=repo) & APP_SERVICES)
     for name in running:
+        stopped.append(name)
         print(f"Stopping {name}...")
         docker_bootstrap.stop_services([name], repo=repo)
-        stopped.append(name)
 
 
 def _back_up(

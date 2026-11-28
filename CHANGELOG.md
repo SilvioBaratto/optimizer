@@ -111,16 +111,21 @@ The entries under Security affect privacy or configuration and come first.
   stamp and a full `pg_restore` read succeeds. A failed or interrupted dump or check
   deletes the partial file it created and leaves the database unmigrated. "Interrupted"
   means Ctrl-C, SIGTERM or SIGHUP (a closed terminal or a dropped SSH session), which
-  `portopt migrate` catches while it runs. When anything between the first stop and the
-  end of the upgrade fails or is interrupted that way, it reads the state again and
-  restarts the daemons it had stopped if the database is still at its earlier revision or
-  the state cannot be read; if the database moved, they stay stopped for `portopt start`.
-  A second signal during that restart is noted and does not cut it short. A second Ctrl-C
-  does, and the warning names the daemons that may still be stopped. SIGKILL (`kill -9`)
-  and a power loss cannot be handled: they leave the `.partial` file and the stopped
-  daemons behind. Delete the partial file and rerun `portopt migrate`; until then
-  `portopt start` and the new containers refuse the database, since it still has pending
-  migrations. Then it runs the Alembic upgrade on the host, reads the state back, and
+  `portopt migrate` catches while it runs. A SIGHUP that was ignored when it started stays
+  ignored, so `nohup portopt migrate --yes` survives a dropped session. On Windows only
+  SIGTERM is handled; closing the console window is not. When anything between the first
+  stop and the end of the upgrade fails or is interrupted that way, it reads the state
+  again and restarts every daemon it had begun to stop (an interrupted stop may already
+  have stopped one) if the database is still at its earlier revision or the state cannot
+  be read; if the database moved, they stay stopped for `portopt start`. Once the first
+  signal arrives, further SIGTERM or SIGHUP are only noted, so they cannot cut the cleanup
+  or the restart short. A second Ctrl-C can, and the warning names the daemons that may
+  still be stopped. An interruption after the upgrade finished says so and points to
+  `portopt start`. SIGKILL (`kill -9`) and a power loss cannot be handled. They may leave
+  the `.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+  does not stop the Alembic child, which can still commit. Delete a leftover `.partial`,
+  rerun `portopt migrate` (it says when there is nothing left to do), then `portopt start`.
+  Then it runs the Alembic upgrade on the host, reads the state back, and
   prints the dump's path and size. `--no-backup` needs `--yes`. No password appears on a
   command line: the dump uses the container's local socket and Alembic gets the URL
   through its environment. Exit status 0 on success or nothing to do, 1 on a refusal or

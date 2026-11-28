@@ -469,6 +469,23 @@ class TestMigrateCommand:
         assert signal.Signals(signum).name in result.output
 
     @pytest.mark.criterion("REQ-ING-033")
+    def test_a_hung_up_terminal_does_not_change_the_signal_exit_status(self) -> None:
+        """Validates app.cli.migrate after SIGHUP: writing the note to a terminal that
+        is gone raises EIO, which must not turn exit 129 into a crash."""
+        from app.setup.migration import TerminationSignal
+
+        with (
+            patch(
+                "app.setup.migration.run_migrate",
+                side_effect=TerminationSignal(signal.SIGHUP),
+            ),
+            patch("typer.echo", side_effect=OSError(5, "Input/output error")),
+        ):
+            result = runner.invoke(app, ["migrate", "--yes"])
+
+        assert result.exit_code == 128 + signal.SIGHUP
+
+    @pytest.mark.criterion("REQ-ING-033")
     def test_the_prompt_defaults_to_no(self) -> None:
         """Validates app.cli.migrate's confirmation: Enter alone does not migrate."""
         seen: dict[str, object] = {}

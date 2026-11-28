@@ -265,10 +265,12 @@ default one is outside the checkout; `--backup-dir` or a `backup_dir` key in
 other users can read it), and old dumps are never deleted. If the dump, its check or
 the upgrade fails or is interrupted by Ctrl-C, SIGTERM or SIGHUP (a closed terminal or a
 dropped SSH session), the partial dump is removed and the scheduler and fund come back
-on their previous code while the database is still at its earlier revision. A `kill -9`
-or a power loss cannot be caught: it leaves the `.partial` file and the stopped daemons
-behind, so delete the partial file and rerun `portopt migrate` (until then the start
-refuses the database, which still has pending migrations). Then run `portopt start`
+on their previous code while the database is still at its earlier revision. Under
+`nohup` an ignored SIGHUP stays ignored, so the migrate carries on; on Windows only
+SIGTERM is handled. A `kill -9` or a power loss cannot be caught: it may leave the
+`.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+leaves Alembic running, which can still commit. Delete a leftover `.partial`, rerun
+`portopt migrate` (it says when nothing is left to do), then run `portopt start`
 again. `portopt setup` does not
 migrate such a database either. The scheduler and fund containers refuse it on their
 own as well (exit status 3), so a plain `docker compose up` stops there too (`--wait`

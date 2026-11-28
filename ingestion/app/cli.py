@@ -41,6 +41,7 @@ import importlib
 import logging
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from enum import Enum
 from pathlib import Path
 from typing import NoReturn
@@ -822,7 +823,10 @@ def migrate(
         typer.echo(f"Migrate failed: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     except migration.TerminationSignal as exc:
-        typer.echo(f"Migrate stopped: {exc}.", err=True)
+        # After SIGHUP the terminal is gone and writing to it raises EIO; the exit
+        # status is what a wrapper script still sees.
+        with suppress(OSError):
+            typer.echo(f"Migrate stopped: {exc}.", err=True)
         raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 

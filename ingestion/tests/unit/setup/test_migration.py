@@ -52,12 +52,13 @@ class _Stack:
     """What the fakes saw, in order, and what they answer."""
 
     events: list[str] = field(default_factory=list)
-    states: list[MigrationStatus | Exception] = field(default_factory=list)
+    states: list[MigrationStatus | BaseException] = field(default_factory=list)
     running: set[str] = field(default_factory=lambda: {"scheduler", "fund"})
     drivers: list[str] = field(default_factory=list)
     drivers_after_prompt: list[str] = field(default_factory=list)
     driver_checks: int = 0
     stop_fails_on: str | None = None
+    stop_error: BaseException | None = None
     backup_error: BaseException | None = None
     upgrade_error: BaseException | None = None
     upgrade_exit: int = 0
@@ -82,7 +83,7 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Stack:
     def _read_state(db_dir: Path) -> MigrationStatus:
         seen.events.append("read")
         answer = seen.states.pop(0)
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         return answer
 
@@ -107,7 +108,9 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Stack:
 
     def _stop(names: list[str], **kw: Any) -> None:
         if seen.stop_fails_on in names:
-            raise docker_bootstrap.DockerError(f"`docker compose stop` failed: {names}")
+            raise seen.stop_error or docker_bootstrap.DockerError(
+                f"`docker compose stop` failed: {names}"
+            )
         seen.events.append(f"stop:{','.join(names)}")
 
     monkeypatch.setattr(
@@ -383,12 +386,13 @@ def test_an_unreadable_state_after_a_failure_still_restarts_and_says_so(
 
 
 @pytest.mark.criterion("REQ-ING-033")
-def test_a_stop_that_fails_halfway_restarts_only_what_it_stopped(
-    stack: _Stack,
+def test_a_stop_that_fails_halfway_restarts_every_daemon_it_tried_to_stop(
+    stack: _Stack, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Validates app.setup.migration.run_migrate when stopping the second daemon
-    fails: the first one comes back, nothing is dumped or migrated, and the Docker
-    error reaches the caller."""
+    fails: Docker may already have stopped it, so both come back (restarting one that
+    still runs is harmless), nothing is dumped or migrated, and the Docker error
+    reaches the caller."""
     stack.stop_fails_on = "scheduler"
     stack.states = list(_STILL_BEHIND)
 
@@ -396,7 +400,69 @@ def test_a_stop_that_fails_halfway_restarts_only_what_it_stopped(
         _run(stack, assume_yes=True)
 
     assert "backup" not in stack.events
-    assert stack.events[-3:] == ["stop:fund", "read", "restart:fund"]
+    assert stack.events[-3:] == ["stop:fund", "read", "restart:fund,scheduler"]
+    assert "Restarting fund, scheduler" in capsys.readouterr().out
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_interrupt_during_the_first_stop_restarts_that_daemon(
+    stack: _Stack,
+) -> None:
+    """Validates app.setup.migration.run_migrate on Ctrl-C while the first daemon
+    drains: Docker has the stop request already, so the daemon must come back."""
+    stack.stop_fails_on = "fund"
+    stack.stop_error = KeyboardInterrupt()
+    stack.states = list(_STILL_BEHIND)
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
+    assert stack.events[-2:] == ["read", "restart:fund"]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_ignored_sighup_stays_ignored_during_and_after_the_run(
+    stack: _Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates app.setup.migration.run_migrate under ``nohup``: an ignored SIGHUP is
+    left ignored, while SIGTERM is still handled."""
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    during: list[tuple[object, object]] = []
+    real_backup = migration.db_backup.take_verified_backup
+
+    def _backup(**kwargs: Any) -> db_backup.Backup:
+        during.append(_handlers())
+        return real_backup(**kwargs)
+
+    monkeypatch.setattr(migration.db_backup, "take_verified_backup", _backup)
+    try:
+        _run(stack, assume_yes=True)
+        after = signal.getsignal(signal.SIGHUP)
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+    term_during, hup_during = during[0]
+    assert hup_during is signal.SIG_IGN
+    assert callable(term_during) and term_during not in (signal.SIG_DFL, signal.SIG_IGN)
+    assert after is signal.SIG_IGN
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_interruption_after_a_finished_upgrade_says_the_database_moved(
+    stack: _Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates app.setup.migration.run_migrate on Ctrl-C during the check that runs
+    after Alembic returned success: the message says the upgrade had completed, so
+    the operator goes to `portopt start`, not to a rerun."""
+    stack.states = [_status(MigrationState.PENDING), KeyboardInterrupt()]
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
+    out = capsys.readouterr().out
+    assert f"upgrade to {_HEAD} had completed" in out
+    assert "portopt start" in out
+    assert not [event for event in stack.events if event.startswith("restart")]
 
 
 @pytest.mark.criterion("REQ-ING-033")
