@@ -23,12 +23,12 @@ _HEAD = "8ed6504aee6a"
 
 
 def _status(state: MigrationState) -> MigrationStatus:
-    pending = (
-        (PendingRevision(_HEAD, "drop the scraper tables"),)
-        if state is MigrationState.PENDING
-        else ()
-    )
-    current = ("2266e24c509f",) if pending else (_HEAD,)
+    behind = state in (MigrationState.PENDING, MigrationState.UNSTAMPED)
+    pending = (PendingRevision(_HEAD, "drop the scraper tables"),) if behind else ()
+    current = {
+        MigrationState.PENDING: ("2266e24c509f",),
+        MigrationState.UNSTAMPED: (),
+    }.get(state, (_HEAD,))
     return MigrationStatus(state, _HEAD, current, pending, ("public.instruments",))
 
 
@@ -56,13 +56,13 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> _StateReads:
     return recorder
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_the_db_package_sits_under_packages_portopt_db(tmp_path: Path) -> None:
     """Validates app.setup.host_database.db_package_dir."""
     assert host_database.db_package_dir(tmp_path) == tmp_path / "packages/portopt-db"
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_read_state_reads_the_compose_database_against_the_checkouts_tree(
     reads: _StateReads, tmp_path: Path
 ) -> None:
@@ -74,7 +74,7 @@ def test_read_state_reads_the_compose_database_against_the_checkouts_tree(
     assert "localhost:54320/optimizer_db" in host_database.HOST_DB_URL
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_pending_revisions_over_data_are_refused(
     reads: _StateReads, tmp_path: Path
 ) -> None:
@@ -88,7 +88,7 @@ def test_pending_revisions_over_data_are_refused(
     assert _HEAD in refusal
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 @pytest.mark.parametrize("state", [MigrationState.EMPTY, MigrationState.AT_HEAD])
 def test_an_empty_or_current_database_is_not_refused(
     reads: _StateReads, tmp_path: Path, state: MigrationState
@@ -100,21 +100,37 @@ def test_an_empty_or_current_database_is_not_refused(
     assert host_database.pending_refusal(tmp_path, environ={}) is None
 
 
-@pytest.mark.criterion("REQ-ING-030")
-def test_auto_migrate_skips_the_read(reads: _StateReads, tmp_path: Path) -> None:
-    """Validates app.setup.host_database.pending_refusal with PORTOPT_AUTO_MIGRATE:
-    the opt-out keeps the old behaviour, so the database is not even asked."""
+_AUTO = {"PORTOPT_AUTO_MIGRATE": "true"}
+
+
+@pytest.mark.criterion("REQ-ING-032")
+def test_auto_migrate_lets_a_stamped_database_behind_through(
+    reads: _StateReads, tmp_path: Path
+) -> None:
+    """Validates app.setup.host_database.pending_refusal with PORTOPT_AUTO_MIGRATE on a
+    stamped database that is behind: the old migrate-on-start."""
     reads.answer = _status(MigrationState.PENDING)
 
-    refusal = host_database.pending_refusal(
-        tmp_path, environ={"PORTOPT_AUTO_MIGRATE": "true"}
-    )
-
-    assert refusal is None
-    assert reads.calls == []
+    assert host_database.pending_refusal(tmp_path, environ=_AUTO) is None
+    assert len(reads.calls) == 1
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
+@pytest.mark.parametrize("environ", [{}, _AUTO])
+def test_tables_without_a_stamp_are_refused_even_with_auto_migrate(
+    reads: _StateReads, tmp_path: Path, environ: dict[str, str]
+) -> None:
+    """Validates app.setup.host_database.pending_refusal on an UNSTAMPED database: the
+    refusal says how to proceed by hand, since no command may replay the tree."""
+    reads.answer = _status(MigrationState.UNSTAMPED)
+
+    refusal = host_database.pending_refusal(tmp_path, environ=environ)
+
+    assert refusal is not None
+    assert "no Alembic stamp" in refusal
+
+
+@pytest.mark.criterion("REQ-ING-032")
 def test_an_unreadable_state_is_left_to_the_caller(
     reads: _StateReads, tmp_path: Path
 ) -> None:

@@ -267,7 +267,11 @@ fails at once, and `docker compose logs scheduler` shows the reason): Docker ret
 them about once a minute, and they start once the database is at head. A
 fresh install is still migrated on its first start. For an unattended setup,
 `PORTOPT_AUTO_MIGRATE=true` (in the shell or the root `.env`) restores migrating on
-every start, without a backup.
+every start, without a backup. A database whose tables carry no Alembic stamp is never
+migrated, not even with that variable or `portopt migrate --no-backup`: nothing can tell
+which migrations already ran there. The refusal says how to go on: dump it yourself,
+record the revision its schema matches with Alembic's stamp command, then run
+`portopt migrate`, or restore a dump of a stamped database into a new database.
 
 **First run.** Setup seeds no data, so a fresh database has an empty `instruments`
 table. The first `daily_pipeline` (07:00, or run it straight away with

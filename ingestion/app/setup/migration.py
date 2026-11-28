@@ -22,6 +22,7 @@ from portopt_db.migration_state import (
     MigrationStateError,
     MigrationStatus,
     describe,
+    unstamped_refusal_message,
 )
 from sqlalchemy import make_url
 
@@ -96,7 +97,7 @@ def run_migrate(
         raise MigrateError(NO_BACKUP_NEEDS_YES)
     docker_bootstrap.ensure_docker()
     repo = docker_bootstrap.compose_dir()
-    status = _read_state(repo)
+    status = _read_migratable_state(repo)
     if status.state is not MigrationState.PENDING:
         print(describe(status))
         return MigrateResult(migrated=False, head=status.head, backup=None)
@@ -117,12 +118,21 @@ def run_migrate(
     return MigrateResult(migrated=True, head=status.head, backup=backup)
 
 
-def _read_state(repo: Path) -> MigrationStatus:
+def _read_migratable_state(repo: Path) -> MigrationStatus:
+    """Read the state, refusing one no migration may act on.
+
+    Tables without an Alembic stamp are refused whatever the flags: the dump could
+    never verify (it holds no stamp) and the upgrade would replay the whole tree
+    from base over the data.
+    """
     docker_bootstrap.bring_up_db(repo=repo)
     try:
-        return host_database.read_state(host_database.db_package_dir(repo))
+        status = host_database.read_state(host_database.db_package_dir(repo))
     except MigrationStateError as exc:
         raise MigrateError(f"Could not read the migration state: {exc}") from exc
+    if status.state is MigrationState.UNSTAMPED:
+        raise MigrateError(unstamped_refusal_message(status))
+    return status
 
 
 def _backup_dir(options: MigrateOptions) -> Path | None:

@@ -23,8 +23,8 @@ from alembic.script.revision import ResolutionError
 from portopt_db import migration_state
 from portopt_db.migration_state import (
     EXIT_ERROR,
-    EXIT_PENDING,
     EXIT_PROCEED,
+    EXIT_REFUSED,
     MigrationState,
     MigrationStateError,
     MigrationStatus,
@@ -34,6 +34,8 @@ from portopt_db.migration_state import (
     inspect_migration_state,
     main,
     pending_refusal_message,
+    start_refusal,
+    unstamped_refusal_message,
 )
 
 _ALEMBIC_DIR = Path(__file__).resolve().parents[1] / "alembic"
@@ -94,7 +96,7 @@ def _classify(
     )
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_without_user_tables_is_empty() -> None:
     """Validates portopt_db.migration_state.classify on a brand-new database."""
     status = _classify(tables=())
@@ -104,13 +106,13 @@ def test_a_database_without_user_tables_is_empty() -> None:
     assert status.head == "ddd4"
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_with_a_stamp_but_no_user_tables_is_empty() -> None:
     """Validates portopt_db.migration_state.classify: nothing to lose means EMPTY."""
     assert _classify("bbb2", tables=()).state is MigrationState.EMPTY
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_at_the_tree_head_is_at_head() -> None:
     """Validates portopt_db.migration_state.classify when nothing is left to apply."""
     status = _classify("ddd4")
@@ -120,7 +122,7 @@ def test_a_database_at_the_tree_head_is_at_head() -> None:
     assert status.current == ("ddd4",)
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_behind_the_head_lists_the_pending_revisions_oldest_first() -> None:
     """Validates portopt_db.migration_state.classify: the count and the run order."""
     status = _classify("bbb2")
@@ -131,18 +133,72 @@ def test_a_database_behind_the_head_lists_the_pending_revisions_oldest_first() -
     assert status.pending[0] == PendingRevision("ccc3", "step ccc3 continued")
 
 
-@pytest.mark.criterion("REQ-DB-006")
-def test_user_tables_without_a_version_are_pending_from_base() -> None:
+@pytest.mark.criterion("REQ-DB-012")
+def test_user_tables_without_a_stamp_are_unstamped() -> None:
     """Validates portopt_db.migration_state.classify on tables Alembic never stamped:
-    data is present, so the start must stop instead of replaying the whole tree."""
+    an upgrade would replay the whole tree over existing data, so this is a state
+    of its own rather than one more pending database."""
     status = _classify()
 
-    assert status.state is MigrationState.PENDING
+    assert status.state is MigrationState.UNSTAMPED
     assert status.count == len(_CHAIN)
     assert status.current_label == "base"
 
 
-@pytest.mark.criterion("REQ-DB-006")
+_STAMPED_BEHIND = ("bbb2",)
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize("auto_migrate", [False, True])
+def test_an_unstamped_database_is_refused_even_with_the_opt_out(
+    auto_migrate: bool,
+) -> None:
+    """Validates portopt_db.migration_state.start_refusal: PORTOPT_AUTO_MIGRATE acts
+    only on a stamped database that is behind, never on one it cannot place."""
+    refusal = start_refusal(_classify(), auto_migrate=auto_migrate)
+
+    assert refusal == unstamped_refusal_message(_classify())
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_a_stamped_database_behind_is_refused_unless_the_opt_out_is_on() -> None:
+    """Validates portopt_db.migration_state.start_refusal on a PENDING database."""
+    status = _classify(*_STAMPED_BEHIND)
+
+    assert start_refusal(status, auto_migrate=False) == pending_refusal_message(status)
+    assert start_refusal(status, auto_migrate=True) is None
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize("auto_migrate", [False, True])
+@pytest.mark.parametrize("stamp", [(), ("ddd4",)])
+def test_an_empty_or_current_database_is_never_refused(
+    auto_migrate: bool, stamp: tuple[str, ...]
+) -> None:
+    """Validates portopt_db.migration_state.start_refusal for EMPTY and AT_HEAD."""
+    tables = () if not stamp else ("public.instruments",)
+    status = _classify(*stamp, tables=tables)
+
+    assert start_refusal(status, auto_migrate=auto_migrate) is None
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_the_unstamped_refusal_says_how_to_proceed_without_any_opt_out() -> None:
+    """Validates portopt_db.migration_state.unstamped_refusal_message: it names the
+    manual way through (dump, stamp, then migrate) and does not offer the opt-outs
+    as a way through, since neither may act on this database."""
+    message = unstamped_refusal_message(_classify())
+
+    assert "no Alembic stamp" in message
+    assert "pg_dump" in message
+    assert "alembic stamp" in message
+    assert "portopt migrate" in message
+    assert "new database" in message
+    assert "without a backup, as before" not in message
+    assert "not even with PORTOPT_AUTO_MIGRATE=true" in message
+
+
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_revision_the_tree_does_not_know_is_an_error() -> None:
     """Validates portopt_db.migration_state.classify on a database a newer version
     migrated: the older code cannot tell how far behind it is."""
@@ -150,7 +206,7 @@ def test_a_revision_the_tree_does_not_know_is_an_error() -> None:
         _classify("eee5")
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 @pytest.mark.parametrize("heads", [(), ("ccc3", "ddd4")])
 def test_a_tree_without_exactly_one_head_is_an_error(heads: tuple[str, ...]) -> None:
     """Validates portopt_db.migration_state.classify against an ambiguous target."""
@@ -160,7 +216,7 @@ def test_a_tree_without_exactly_one_head_is_an_error(heads: tuple[str, ...]) -> 
         classify(user_tables=(), context=_FakeContext(()), script=tree)
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_the_refusal_names_both_revisions_the_count_and_the_two_ways_out() -> None:
     """Validates portopt_db.migration_state.pending_refusal_message."""
     message = pending_refusal_message(_classify("ccc3"))
@@ -172,13 +228,13 @@ def test_the_refusal_names_both_revisions_the_count_and_the_two_ways_out() -> No
     assert "PORTOPT_AUTO_MIGRATE=true" in message
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_the_refusal_counts_several_revisions_in_the_plural() -> None:
     """Validates portopt_db.migration_state.pending_refusal_message for two or more."""
     assert "2 revisions behind" in pending_refusal_message(_classify("bbb2"))
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 @pytest.mark.parametrize(
     ("value", "enabled"),
     [
@@ -198,7 +254,7 @@ def test_auto_migrate_is_on_only_for_an_explicit_yes(value: str, enabled: bool) 
     assert auto_migrate_enabled({"PORTOPT_AUTO_MIGRATE": value}) is enabled
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_auto_migrate_is_off_when_unset() -> None:
     """Validates portopt_db.migration_state.auto_migrate_enabled without the variable."""
     assert auto_migrate_enabled({}) is False
@@ -231,7 +287,7 @@ def _sqlite_database(
     return f"sqlite:///{path}"
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_inspect_reports_an_empty_sqlite_file_as_empty(tmp_path: Path) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state on a new file."""
     url = _sqlite_database(tmp_path / "db.sqlite", version=None, user_table=False)
@@ -242,7 +298,7 @@ def test_inspect_reports_an_empty_sqlite_file_as_empty(tmp_path: Path) -> None:
     assert status.tables == ()
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_inspect_reports_the_real_head_as_at_head(tmp_path: Path) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state against the
     shipped tree; the version table is not counted as a user table."""
@@ -254,7 +310,7 @@ def test_inspect_reports_the_real_head_as_at_head(tmp_path: Path) -> None:
     assert status.tables == ("main.instruments",)
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_inspect_counts_the_revisions_after_the_stamped_one(tmp_path: Path) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state with the shipped
     tree: a database one revision behind has exactly the head left to apply."""
@@ -266,7 +322,7 @@ def test_inspect_counts_the_revisions_after_the_stamped_one(tmp_path: Path) -> N
     assert [step.revision for step in status.pending] == [_real_head()]
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_inspect_wraps_an_unreachable_database(tmp_path: Path) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state on a failed
     connect: the caller gets one error type, never a driver traceback."""
@@ -276,7 +332,7 @@ def test_inspect_wraps_an_unreachable_database(tmp_path: Path) -> None:
         inspect_migration_state(url, _ALEMBIC_DIR)
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_inspect_wraps_a_missing_migration_tree(tmp_path: Path) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state without a tree."""
     url = _sqlite_database(tmp_path / "db.sqlite", version=None)
@@ -293,7 +349,7 @@ def _run_main(
     return code, captured.out, captured.err
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_main_refuses_a_pending_database_with_exit_three(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -302,11 +358,11 @@ def test_main_refuses_a_pending_database_with_exit_three(
 
     code, _, err = _run_main(env={"DATABASE_URL": url}, capsys=capsys)
 
-    assert code == EXIT_PENDING == 3
+    assert code == EXIT_REFUSED == 3
     assert "portopt migrate" in err
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 @pytest.mark.parametrize("at_head", [False, True])
 def test_main_lets_an_empty_or_current_database_proceed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], at_head: bool
@@ -322,19 +378,52 @@ def test_main_lets_an_empty_or_current_database_proceed(
     assert out.strip()
 
 
-@pytest.mark.criterion("REQ-DB-006")
-def test_main_with_auto_migrate_skips_the_check(
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.criterion("REQ-DB-012")
+def test_main_with_auto_migrate_lets_a_stamped_database_behind_proceed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Validates portopt_db.migration_state.main with PORTOPT_AUTO_MIGRATE=true: it
-    proceeds without even needing a database URL, as the old entrypoint did."""
-    code, out, _ = _run_main(env={"PORTOPT_AUTO_MIGRATE": "true"}, capsys=capsys)
+    """Validates portopt_db.migration_state.main with PORTOPT_AUTO_MIGRATE=true on a
+    stamped database that is behind: the old migrate-on-start, said in the log."""
+    url = _sqlite_database(tmp_path / "db.sqlite", version=_one_behind_head())
+
+    code, out, _ = _run_main(
+        env={"DATABASE_URL": url, "PORTOPT_AUTO_MIGRATE": "true"}, capsys=capsys
+    )
 
     assert code == EXIT_PROCEED
     assert "PORTOPT_AUTO_MIGRATE" in out
+    assert "without a backup" in out
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
+def test_main_with_auto_migrate_still_refuses_an_unstamped_database(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates portopt_db.migration_state.main: the opt-out never replays the tree
+    from base over tables Alembic did not stamp."""
+    url = _sqlite_database(tmp_path / "db.sqlite", version=None)
+
+    code, _, err = _run_main(
+        env={"DATABASE_URL": url, "PORTOPT_AUTO_MIGRATE": "true"}, capsys=capsys
+    )
+
+    assert code == EXIT_REFUSED
+    assert "no Alembic stamp" in err
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_main_with_auto_migrate_still_needs_the_database_url(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates portopt_db.migration_state.main: with the opt-out on, the state is
+    still read (to find an unstamped database), so a missing URL is an error."""
+    code, _, err = _run_main(env={"PORTOPT_AUTO_MIGRATE": "true"}, capsys=capsys)
+
+    assert code == EXIT_ERROR
+    assert "DATABASE_URL" in err
+
+
+@pytest.mark.criterion("REQ-DB-012")
 def test_main_without_a_database_url_is_an_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -345,7 +434,7 @@ def test_main_without_a_database_url_is_an_error(
     assert "DATABASE_URL" in err
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_main_reports_an_unreadable_database_as_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -359,7 +448,7 @@ def test_main_reports_an_unreadable_database_as_an_error(
     assert "could not read" in err
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_main_never_prints_the_database_password(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -372,11 +461,17 @@ def test_main_never_prints_the_database_password(
     assert "s3cret-pw" not in out + err
 
 
-@pytest.mark.criterion("REQ-DB-006")
-def test_the_module_runs_as_a_script(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.criterion("REQ-DB-012")
+def test_the_module_runs_as_a_script(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Validates the ``python -m portopt_db.migration_state`` entry the shells call."""
-    monkeypatch.setattr(sys, "argv", ["migration_state"])
-    monkeypatch.setenv("PORTOPT_AUTO_MIGRATE", "true")
+    url = _sqlite_database(tmp_path / "db.sqlite", version=None, user_table=False)
+    monkeypatch.setattr(
+        sys, "argv", ["migration_state", "--alembic-dir", str(_ALEMBIC_DIR)]
+    )
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.delenv("PORTOPT_AUTO_MIGRATE", raising=False)
     monkeypatch.delitem(sys.modules, migration_state.__name__)
 
     with pytest.raises(SystemExit) as excinfo:

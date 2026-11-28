@@ -14,11 +14,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from portopt_db.migration_state import (
-    MigrationState,
     MigrationStatus,
     auto_migrate_enabled,
     inspect_migration_state,
-    pending_refusal_message,
+    start_refusal,
 )
 
 # The well-known compose credentials (docker-compose.yml) on the loopback-only
@@ -58,22 +57,19 @@ def read_state(db_dir: Path) -> MigrationStatus:
 def pending_refusal(db_dir: Path, *, environ: Mapping[str, str]) -> str | None:
     """Return why a migrate-on-start must not run, or ``None`` when it may.
 
+    The state is read even with ``PORTOPT_AUTO_MIGRATE`` on, because the opt-out
+    applies only to a stamped database that is behind (``start_refusal``).
+
     Args:
         db_dir: The ``packages/portopt-db`` directory of the checkout.
-        environ: The environment holding ``PORTOPT_AUTO_MIGRATE``; when it is on,
-            nothing is read and ``None`` is returned, as before the guard existed.
+        environ: The environment holding ``PORTOPT_AUTO_MIGRATE``.
 
     Returns:
-        The refusal message when revisions are pending on a database that holds
-        data, ``None`` for an empty or current database.
+        The refusal message for pending revisions over data (unless the opt-out is
+        on) or for tables without an Alembic stamp (always); ``None`` otherwise.
 
     Raises:
         MigrationStateError: The state could not be read; each caller decides
             whether that stops it.
     """
-    if auto_migrate_enabled(environ):
-        return None
-    status = read_state(db_dir)
-    if status.state is MigrationState.PENDING:
-        return pending_refusal_message(status)
-    return None
+    return start_refusal(read_state(db_dir), auto_migrate=auto_migrate_enabled(environ))

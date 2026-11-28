@@ -108,11 +108,14 @@ The entries under Security affect privacy or configuration and come first.
   environment. Exit status 0 on success or nothing to do, 1 on a refusal or failure.
 - **portopt-db**: `portopt_db.migration_state`. `inspect_migration_state(url, alembic_dir)`
   reads a database's tables and Alembic stamp over a read-only connection and returns
-  `EMPTY` (no user table), `AT_HEAD` or `PENDING` with the revisions an upgrade would run,
-  oldest first; a database with tables but no stamp counts as pending from the base, and a
-  stamp the tree does not hold (a newer version migrated it) is an error. Run as
-  `python -m portopt_db.migration_state`, it exits 0 (proceed), 3 (pending on a database
-  that holds data, with the refusal on stderr) or 1 (the state could not be read).
+  `EMPTY` (no user table), `AT_HEAD`, `PENDING` with the revisions an upgrade would run,
+  oldest first, or `UNSTAMPED` (tables but no stamp: nothing can tell which revisions ran);
+  a stamp the tree does not hold (a newer version migrated it) is an error.
+  `start_refusal(status, auto_migrate=...)` is the one policy the entrypoints and
+  `portopt` apply: `PENDING` is refused unless `PORTOPT_AUTO_MIGRATE` is on, and
+  `UNSTAMPED` is refused even then. Run as `python -m portopt_db.migration_state`, it
+  reads the state (also with the opt-out on) and exits 0 (proceed), 3 (refused, with the
+  reason on stderr) or 1 (the state could not be read).
 - **portopt-db**: `portopt_db.config.pin_postgres_driver(url)`, public and exported. It
   rewrites a URL that starts with `postgresql://` to `postgresql+psycopg2://` and leaves every
   other URL (an explicit driver, SQLite, an empty string) untouched. The engine, Alembic's
@@ -202,7 +205,10 @@ Behaviour changes to know about:
   first), then start again. A fresh install is unchanged: an empty database is still
   migrated on start, and one already at head starts as before.
   `PORTOPT_AUTO_MIGRATE=true` (compose passes it to both containers) restores the old
-  migrate-on-every-start behaviour, without a backup, for unattended setups. Under
+  migrate-on-every-start behaviour, without a backup, for unattended setups, on a stamped
+  database. A database with tables but no Alembic stamp is refused (exit 3) even then, and
+  by `portopt migrate` with any flags, because an upgrade would replay every revision from
+  the start over its data; the refusal says how to stamp it by hand. Under
   `restart: unless-stopped` a refusing container is retried by Docker about once a minute
   and starts by itself once the database reaches head.
 

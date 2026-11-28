@@ -23,8 +23,8 @@ from sqlalchemy import create_engine, make_url, text
 from alembic import command
 from portopt_db.config import pin_postgres_driver
 from portopt_db.migration_state import (
-    EXIT_PENDING,
     EXIT_PROCEED,
+    EXIT_REFUSED,
     MigrationState,
     inspect_migration_state,
 )
@@ -63,9 +63,13 @@ def _upgrade(url: str, revision: str) -> None:
         command.upgrade(config, revision)
 
 
-def _run_cli(url: str) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    url: str, *, auto_migrate: bool = False
+) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "DATABASE_URL": url}
     env.pop("PORTOPT_AUTO_MIGRATE", None)
+    if auto_migrate:
+        env["PORTOPT_AUTO_MIGRATE"] = "true"
     return subprocess.run(  # noqa: S603 - this interpreter running the module under test
         [
             sys.executable,
@@ -82,7 +86,7 @@ def _run_cli(url: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_new_database_is_empty_and_lets_the_container_migrate(
     scratch_url: str,
 ) -> None:
@@ -94,7 +98,7 @@ def test_a_new_database_is_empty_and_lets_the_container_migrate(
     assert _run_cli(scratch_url).returncode == EXIT_PROCEED
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_behind_the_destructive_pair_is_pending_and_refused(
     scratch_url: str,
 ) -> None:
@@ -111,13 +115,48 @@ def test_a_database_behind_the_destructive_pair_is_pending_and_refused(
     assert [step.revision for step in status.pending][:2] == _DESTRUCTIVE_PAIR
     assert status.pending[-1].revision == status.head
     assert "public.instruments" in status.tables
-    assert result.returncode == EXIT_PENDING, result.stderr
+    assert result.returncode == EXIT_REFUSED, result.stderr
     assert "portopt migrate" in result.stderr
     after = inspect_migration_state(scratch_url, _ALEMBIC_DIR)
     assert after.current == (_BEFORE_THE_DESTRUCTIVE_PAIR,)
 
 
-@pytest.mark.criterion("REQ-DB-006")
+@pytest.mark.criterion("REQ-DB-012")
+def test_the_opt_out_lets_a_stamped_database_behind_proceed(scratch_url: str) -> None:
+    """Validates portopt_db.migration_state.main with PORTOPT_AUTO_MIGRATE=true on a
+    stamped database: the entrypoint goes on to migrate, as before the check."""
+    _upgrade(scratch_url, _BEFORE_THE_DESTRUCTIVE_PAIR)
+
+    result = _run_cli(scratch_url, auto_migrate=True)
+
+    assert result.returncode == EXIT_PROCEED, result.stderr
+    assert "without a backup" in result.stdout
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize("auto_migrate", [False, True])
+def test_tables_whose_stamp_was_removed_are_unstamped_and_refused(
+    scratch_url: str, auto_migrate: bool
+) -> None:
+    """Validates portopt_db.migration_state.inspect_migration_state and main on a real
+    schema without its Alembic row: refused with exit 3 even with the opt-out, so no
+    upgrade replays the tree from base over it."""
+    _upgrade(scratch_url, _BEFORE_THE_DESTRUCTIVE_PAIR)
+    engine = create_engine(pin_postgres_driver(scratch_url))
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM alembic_version"))
+    engine.dispose()
+
+    status = inspect_migration_state(scratch_url, _ALEMBIC_DIR)
+    result = _run_cli(scratch_url, auto_migrate=auto_migrate)
+
+    assert status.state is MigrationState.UNSTAMPED
+    assert status.current == ()
+    assert result.returncode == EXIT_REFUSED, result.stderr
+    assert "no Alembic stamp" in result.stderr
+
+
+@pytest.mark.criterion("REQ-DB-012")
 def test_a_database_at_head_proceeds(scratch_url: str) -> None:
     """Validates portopt_db.migration_state.inspect_migration_state and main once
     every revision is applied."""

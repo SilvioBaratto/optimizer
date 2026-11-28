@@ -47,8 +47,8 @@ echo "==> [fund] Database ready."
 #
 # Some revisions delete data, so a database that holds data and has pending
 # revisions is not migrated: the check exits 3 with the reason, and `portopt
-# migrate` backs it up first. PORTOPT_AUTO_MIGRATE=true makes the check pass
-# without looking.
+# migrate` backs it up first. PORTOPT_AUTO_MIGRATE=true lets a stamped database
+# that is behind through; tables without an Alembic stamp are refused even then.
 #
 # The dedicated `langgraph` schema is created out-of-band by the worker itself
 # (fund.audit.persistence.setup_langgraph → CREATE SCHEMA IF NOT EXISTS), so it is

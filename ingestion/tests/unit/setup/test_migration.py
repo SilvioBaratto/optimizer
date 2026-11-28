@@ -313,6 +313,34 @@ def test_an_unreadable_state_is_a_failure(stack: _Stack) -> None:
     assert stack.events == ["docker", "db", "read"]
 
 
+_UNSTAMPED = MigrationStatus(
+    MigrationState.UNSTAMPED, _HEAD, (), _PENDING_STEPS, _TABLES
+)
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"assume_yes": True}, {"no_backup": True, "assume_yes": True}],
+    ids=["defaults", "yes", "no-backup-yes"],
+)
+def test_tables_without_a_stamp_are_refused_before_anything_stops(
+    stack: _Stack, options: dict[str, bool]
+) -> None:
+    """Validates app.setup.migration.run_migrate on an UNSTAMPED database: the dump
+    could never verify (no stamp in it) and an upgrade would replay the tree from
+    base over the data, so nothing is stopped, dumped or migrated, whatever the
+    flags, and the error says how to go on by hand."""
+    stack.states = [_UNSTAMPED]
+
+    with pytest.raises(migration.MigrateError, match="no Alembic stamp") as refused:
+        _run(stack, **options)
+
+    assert "alembic stamp" in str(refused.value)
+    assert stack.events == ["docker", "db", "read"]
+    assert stack.prompts == []
+
+
 @pytest.mark.criterion("REQ-ING-030")
 def test_only_the_running_daemons_are_stopped(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate with only the scheduler up."""

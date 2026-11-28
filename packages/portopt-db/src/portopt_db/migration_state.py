@@ -4,14 +4,16 @@ Some revisions delete data, so a container must not apply them on its own to a
 database that already holds data: the operator takes a backup first
 (``portopt migrate``). This module answers the question the container
 entrypoints and the ``portopt`` CLI ask before migrating: is the database empty,
-at the head of this checkout's migration tree, or behind it, and by which
-revisions.
+at the head of this checkout's migration tree, behind it (and by which
+revisions), or holding tables Alembic never stamped. :func:`start_refusal` is the
+one policy both ask with.
 
 Run as ``python -m portopt_db.migration_state [--alembic-dir DIR]`` with
 ``DATABASE_URL`` exported. The exit code is what the entrypoints branch on:
-``EXIT_PROCEED`` (empty, at head, or ``PORTOPT_AUTO_MIGRATE`` is on),
-``EXIT_PENDING`` (revisions are pending on a database with data; the refusal is
-printed to stderr) and ``EXIT_ERROR`` (the state could not be read).
+``EXIT_PROCEED`` (empty, at head, or behind while ``PORTOPT_AUTO_MIGRATE`` is on),
+``EXIT_REFUSED`` (pending revisions over data, or tables without a stamp even with
+the opt-out; the reason is printed to stderr) and ``EXIT_ERROR`` (the state could
+not be read).
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from portopt_db.config import pin_postgres_driver
 
 EXIT_PROCEED = 0
 EXIT_ERROR = 1
-EXIT_PENDING = 3
+EXIT_REFUSED = 3
 
 AUTO_MIGRATE_ENV_VAR = "PORTOPT_AUTO_MIGRATE"
 DATABASE_URL_ENV_VAR = "DATABASE_URL"
@@ -60,12 +62,17 @@ class MigrationState(str, Enum):
     Attributes:
         EMPTY: No user table: a brand-new database, safe to migrate on start.
         AT_HEAD: Every revision of the tree is applied.
-        PENDING: User tables exist and at least one revision is not applied.
+        PENDING: User tables exist, the database is stamped, and at least one
+            revision is not applied.
+        UNSTAMPED: User tables exist but Alembic never stamped the database, so no
+            upgrade can tell which revisions already ran; it would replay the whole
+            tree over the existing data.
     """
 
     EMPTY = "empty"
     AT_HEAD = "at_head"
     PENDING = "pending"
+    UNSTAMPED = "unstamped"
 
 
 @dataclass(frozen=True)
@@ -156,8 +163,8 @@ def classify(
 
     A database with no user table is ``EMPTY`` whatever it is stamped with: it
     holds nothing a migration could destroy. One with user tables but no stamp is
-    ``PENDING`` from the base of the tree, so the start stops instead of replaying
-    every revision over existing data.
+    ``UNSTAMPED``, with every revision of the tree as pending, so no start, opt-out
+    or ``portopt migrate`` replays the tree over existing data.
 
     Args:
         user_tables: The schema-qualified user tables, ``alembic_version`` excluded.
@@ -175,9 +182,14 @@ def classify(
     head = _single_head(script)
     current = tuple(context.get_current_heads())
     tables = tuple(sorted(user_tables))
+    # The tables decide before the stamp does: without one there is nothing to lose
+    # whatever the stamp says, and with tables but no stamp the stamp cannot say
+    # which revisions already ran.
     if not tables:
         return MigrationStatus(MigrationState.EMPTY, head, current, (), tables)
     pending = _pending_revisions(script, head, current)
+    if not current:
+        return MigrationStatus(MigrationState.UNSTAMPED, head, (), pending, tables)
     state = MigrationState.PENDING if pending else MigrationState.AT_HEAD
     return MigrationStatus(state, head, current, pending, tables)
 
@@ -333,12 +345,58 @@ def pending_refusal_message(status: MigrationStatus) -> str:
     )
 
 
-def describe(status: MigrationStatus) -> str:
-    """Return a one-line summary of a state that lets a start proceed.
+def unstamped_refusal_message(status: MigrationStatus) -> str:
+    """Return the message that stops everything on tables without an Alembic stamp.
 
     Args:
-        status: An ``EMPTY`` or ``AT_HEAD`` status (a ``PENDING`` one is described
-            by :func:`pending_refusal_message`).
+        status: An ``UNSTAMPED`` status.
+
+    Returns:
+        Several lines saying why nothing migrates this database and the two manual
+        ways through; the opt-outs are named only to say they do not apply.
+    """
+    return (
+        "The database has tables but no Alembic stamp (no row in alembic_version), "
+        "so nothing can tell which migrations already ran, and applying all "
+        f"{status.count} from the start would run over the existing data.\n"
+        "It is not migrated: not on start, not by `portopt migrate`, and not even "
+        f"with {AUTO_MIGRATE_ENV_VAR}=true or `portopt migrate --no-backup`.\n"
+        "To go on, take a dump yourself (pg_dump --format=custom), find the revision "
+        "whose schema these tables match and record it with `alembic stamp "
+        "<revision>` (run from packages/portopt-db with DATABASE_URL exported), then "
+        "run `portopt migrate`. Or restore a dump of a stamped database into a new "
+        "database."
+    )
+
+
+def start_refusal(status: MigrationStatus, *, auto_migrate: bool) -> str | None:
+    """Return why a migration must not run on its own, or ``None`` when it may.
+
+    This is the one policy the entrypoints and the host-side ``portopt`` commands
+    apply before an unattended upgrade.
+
+    Args:
+        status: The database's migration status.
+        auto_migrate: Whether ``PORTOPT_AUTO_MIGRATE`` is on.
+
+    Returns:
+        The unstamped refusal for ``UNSTAMPED`` (whatever ``auto_migrate`` says), the
+        pending refusal for ``PENDING`` unless ``auto_migrate`` is on, and ``None``
+        for ``EMPTY``, ``AT_HEAD`` and an opted-in ``PENDING``.
+    """
+    if status.state is MigrationState.UNSTAMPED:
+        return unstamped_refusal_message(status)
+    if status.state is MigrationState.PENDING and not auto_migrate:
+        return pending_refusal_message(status)
+    return None
+
+
+def describe(status: MigrationStatus) -> str:
+    """Return a one-line summary of a database's migration state.
+
+    Args:
+        status: Any status; the refusals carry the full explanation for
+            ``PENDING`` and ``UNSTAMPED``.
 
     Returns:
         The summary, naming the head revision.
@@ -347,14 +405,24 @@ def describe(status: MigrationStatus) -> str:
         return (
             f"The database is empty: migrating it to {status.head} creates its schema."
         )
-    return f"The database is at the head revision {status.head}: nothing to migrate."
+    if status.state is MigrationState.AT_HEAD:
+        return (
+            f"The database is at the head revision {status.head}: nothing to migrate."
+        )
+    if status.state is MigrationState.UNSTAMPED:
+        return "The database has tables but no Alembic stamp."
+    return (
+        f"The database is at revision {status.current_label}, "
+        f"{_revisions(status.count)} behind the head {status.head}."
+    )
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m portopt_db.migration_state",
         description="Exit 0 to migrate on start, 3 when revisions are pending on a "
-        "database that holds data, 1 when the state cannot be read.",
+        "database that holds data or its tables carry no Alembic stamp, 1 when the "
+        "state cannot be read.",
     )
     parser.add_argument(
         "--alembic-dir",
@@ -374,16 +442,14 @@ def main(
         environ: The environment; ``os.environ`` when omitted.
 
     Returns:
-        ``EXIT_PROCEED`` for an empty or current database, or when
-        ``PORTOPT_AUTO_MIGRATE`` is on (then no check runs, as before the check
-        existed); ``EXIT_PENDING`` with the refusal on stderr; ``EXIT_ERROR`` when
-        ``DATABASE_URL`` is unset or the state cannot be read.
+        ``EXIT_PROCEED`` for an empty or current database, or a stamped one behind
+        head while ``PORTOPT_AUTO_MIGRATE`` is on; ``EXIT_REFUSED`` with the reason
+        on stderr when :func:`start_refusal` refuses; ``EXIT_ERROR`` when
+        ``DATABASE_URL`` is unset or the state cannot be read. The state is read
+        even with the opt-out on, so an unstamped database is never migrated.
     """
     env = os.environ if environ is None else environ
     args = _parse_args(argv)
-    if auto_migrate_enabled(env):
-        print(f"{AUTO_MIGRATE_ENV_VAR} is on: migrating without the pending check.")
-        return EXIT_PROCEED
     database_url = env.get(DATABASE_URL_ENV_VAR)
     if not database_url:
         print(f"{DATABASE_URL_ENV_VAR} is not set; cannot check.", file=sys.stderr)
@@ -393,10 +459,13 @@ def main(
     except MigrationStateError as exc:
         print(f"Could not check for pending migrations: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    if status.state is MigrationState.PENDING:
-        print(pending_refusal_message(status), file=sys.stderr)
-        return EXIT_PENDING
+    refusal = start_refusal(status, auto_migrate=auto_migrate_enabled(env))
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return EXIT_REFUSED
     print(describe(status))
+    if status.state is MigrationState.PENDING:
+        print(f"{AUTO_MIGRATE_ENV_VAR} is on: applying them without a backup.")
     return EXIT_PROCEED
 
 

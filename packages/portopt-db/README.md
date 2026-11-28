@@ -98,9 +98,14 @@ their stored data is intentionally not kept, and neither revision archives it fi
 runs on its own against a database that holds data: before the upgrade, the scheduler and
 fund entrypoints ask `python -m portopt_db.migration_state`, which exits 3 when revisions
 are pending over data, and the container then stops without migrating. `portopt start`
-asks the same before it touches a container, and `portopt setup` does not migrate such a
-database either. Only an empty database (a fresh install) or one already at head is
-migrated on start, unless `PORTOPT_AUTO_MIGRATE=true` restores migrating on every start.
+asks the same before it starts or recreates the scheduler or fund (it brings up only the
+db service to ask), and `portopt setup` does not migrate such a database either. Only an
+empty database (a fresh install) or one already at head is migrated on start, unless
+`PORTOPT_AUTO_MIGRATE=true` restores migrating on every start for a stamped database that
+is behind. A database with tables but no Alembic stamp is never migrated, not even with
+that opt-out or by `portopt migrate`: nothing can tell which revisions already ran there.
+Dump it yourself, record the revision its schema matches with Alembic's stamp command,
+then run `portopt migrate`; or restore a dump of a stamped database into a new database.
 
 | Revision | What `upgrade()` deletes | What `downgrade()` restores |
 | --- | --- | --- |
@@ -116,7 +121,9 @@ dump or its check fails, nothing is migrated. The dump is written to
 `~/.portopt/backups/optimizer_db-<YYYYmmdd>-<HHMMSS>-pre-migrate.dump` (a folder created
 with mode `0700`, outside the checkout because a checkout may be synced between machines);
 `--backup-dir` or a `backup_dir` key in `~/.portopt/config.toml` chooses another folder.
-Old dumps are never deleted. `--no-backup --yes` migrates without one.
+Old dumps are never deleted. `--no-backup --yes` migrates without one. The docstring of
+`8ed6504aee6a` asks for a dump before that revision runs; `portopt migrate` is what now
+enforces it.
 
 For a database outside the compose stack, take the dump yourself before you migrate:
 

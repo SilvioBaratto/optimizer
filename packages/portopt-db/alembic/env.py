@@ -89,9 +89,11 @@ def run_migrations_online() -> None:
         )
 
         with context.begin_transaction():
-            # The scheduler and fund containers both migrate on start and come up
-            # together; taking the lock before Alembic reads alembic_version makes
-            # the second runner wait and then see nothing left to apply.
+            # The scheduler and fund containers come up together and both may
+            # migrate on start (a new or up-to-date database, or a stamped one that
+            # is behind while PORTOPT_AUTO_MIGRATE is true); taking the lock before
+            # Alembic reads alembic_version makes the second runner wait and then
+            # see nothing left to apply.
             acquire_migration_lock(connection)
             context.run_migrations()
 
