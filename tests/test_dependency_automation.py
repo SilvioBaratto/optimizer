@@ -102,8 +102,9 @@ def test_docker_ecosystem_covers_every_service_dockerfile() -> None:
     assert dockerfile_dirs <= _covered("docker")
 
 
+@pytest.mark.criterion("REQ-OPS-007")
 def test_repeated_exact_pins_are_bumped_together() -> None:
-    """A shared ``==`` pin must move in every member in the same pull request."""
+    """Validates ``.github/dependabot.yml``: a shared ``==`` pin ships as one PR."""
     assert _repeated_exact_pins()
     grouped: set[str] = set()
     for update in _updates():
@@ -114,11 +115,13 @@ def test_repeated_exact_pins_are_bumped_together() -> None:
     assert _repeated_exact_pins() <= grouped
 
 
+@pytest.mark.criterion("REQ-OPS-007")
 def test_build_system_pins_count_as_shared_pins() -> None:
     """Validates ``_repeated_exact_pins``: the build backend pin is not skipped."""
     assert {"setuptools", "wheel"} <= _repeated_exact_pins()
 
 
+@pytest.mark.criterion("REQ-OPS-007")
 def test_every_update_targets_the_development_branch() -> None:
     """Validates ``.github/dependabot.yml``: updates go through the normal flow.
 
@@ -135,6 +138,7 @@ def test_every_update_targets_the_development_branch() -> None:
     assert off_branch == []
 
 
+@pytest.mark.criterion("REQ-OPS-007")
 def test_python_dateutil_major_updates_are_ignored() -> None:
     """Validates ``.github/dependabot.yml``: the held-back 4.x major is not proposed."""
     ignored = {

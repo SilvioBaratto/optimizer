@@ -26,8 +26,9 @@ updates:
       prefix: "deps"
     open-pull-requests-limit: 5
     ignore:
-      # The python-dateutil 4.x major is held back on purpose by the maintainer;
-      # minor and patch updates still flow.
+      # botocore, reached through langchain-aws in the aws and all-llm extras, caps
+      # python-dateutil below 3.0, so the 4.x major cannot resolve. Drop this rule
+      # when that cap lifts. Minor and patch updates still flow.
       - dependency-name: "python-dateutil"
         update-types: ["version-update:semver-major"]
     groups:

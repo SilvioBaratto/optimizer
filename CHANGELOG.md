@@ -516,6 +516,20 @@ Behaviour changes to know about:
   ships an optional compiled extension (`WCWIDTH_PYTHON=1` turns it off) and `virtualenv`
   21.15.9 and later also asks the package indexes in pip's configuration about yanked files
   on its periodic update (`VIRTUALENV_NO_PERIODIC_UPDATE=1` stops all contact).
+- **ci (Dependabot)**: every update block of `.github/dependabot.yml` (github-actions, uv,
+  docker) now sets `target-branch: "development"`, so dependency pull requests go through
+  the usual feature, `development`, `main` flow. Dependabot reads this file from the default
+  branch only, so the target takes effect once this reaches `main` at the next release; until
+  then its pull requests still open against `main`.
+- **ci (Dependabot)**: `setuptools` and `wheel` join the uv `shared-pins` group. They are
+  exact `[build-system]` pins repeated in all four members, and bumping one copy alone leaves
+  members on different build backends, so they ship as one pull request. The guard
+  `tests/test_dependency_automation.py` now counts the `[build-system].requires` pins when it
+  looks for repeated exact pins (REQ-OPS-007).
+- **ci (Dependabot)**: major updates of `python-dateutil` are ignored, because `botocore`,
+  reached through `langchain-aws` (the `aws` and `all-llm` extras), caps it below 3.0 and the
+  4.x major cannot resolve. Drop the rule when that cap lifts. Minor and patch updates still
+  arrive.
 
 Wording only, no behaviour change:
 
