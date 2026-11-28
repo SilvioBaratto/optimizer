@@ -1,4 +1,4 @@
-"""``portopt_db.migration_state``: tell an empty database from one with pending revisions.
+"""``portopt_db.migration_state``: an empty database or one with pending revisions.
 
 The pure classification runs against a fake revision tree and a fake
 ``MigrationContext``, so the state and the pending count are pinned without a
@@ -298,7 +298,7 @@ def test_auto_migrate_is_on_only_for_an_explicit_yes(value: str, enabled: bool) 
 
 @pytest.mark.criterion("REQ-DB-012")
 def test_auto_migrate_is_off_when_unset() -> None:
-    """Validates portopt_db.migration_state.auto_migrate_enabled without the variable."""
+    """Validates portopt_db.migration_state.auto_migrate_enabled when it is unset."""
     assert auto_migrate_enabled({}) is False
 
 
@@ -500,6 +500,46 @@ def test_main_never_prints_the_database_password(
     code, out, err = _run_main(env={"DATABASE_URL": url}, capsys=capsys)
 
     assert code == EXIT_ERROR
+    assert "s3cret-pw" not in out + err
+
+
+_MALFORMED_URLS = [
+    pytest.param(
+        "postgresql://postgres:s3cret-pw@db:notaport/optimizer_db",
+        "port that is not a number",
+        id="port-not-a-number",
+    ),
+    pytest.param("not a database url s3cret-pw", "cannot be parsed", id="unparsable"),
+]
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize(("url", "reason"), _MALFORMED_URLS)
+def test_inspect_turns_a_malformed_url_into_the_documented_error(
+    url: str, reason: str
+) -> None:
+    """Validates portopt_db.migration_state.inspect_migration_state on a URL SQLAlchemy
+    cannot parse: its one error type, and a message that does not echo the URL."""
+    with pytest.raises(MigrationStateError, match=reason) as excinfo:
+        inspect_migration_state(url, _ALEMBIC_DIR)
+
+    assert "s3cret-pw" not in str(excinfo.value)
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize(("url", "reason"), _MALFORMED_URLS)
+def test_main_reports_a_malformed_database_url_on_one_line(
+    capsys: pytest.CaptureFixture[str], url: str, reason: str
+) -> None:
+    """Validates portopt_db.migration_state.main on a malformed DATABASE_URL: exit 1
+    with one line on stderr, no traceback, and the URL (password included) not
+    echoed."""
+    code, out, err = _run_main(env={"DATABASE_URL": url}, capsys=capsys)
+
+    assert code == EXIT_ERROR
+    assert len(err.strip().splitlines()) == 1
+    assert reason in err
+    assert "Traceback" not in err
     assert "s3cret-pw" not in out + err
 
 

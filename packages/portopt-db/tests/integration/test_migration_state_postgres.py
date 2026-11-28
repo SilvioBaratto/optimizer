@@ -70,7 +70,7 @@ def _run_cli(
     env.pop("PORTOPT_AUTO_MIGRATE", None)
     if auto_migrate:
         env["PORTOPT_AUTO_MIGRATE"] = "true"
-    return subprocess.run(  # noqa: S603 - this interpreter running the module under test
+    return subprocess.run(  # noqa: S603 - this interpreter, the module under test
         [
             sys.executable,
             "-m",

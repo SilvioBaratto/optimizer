@@ -31,9 +31,9 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.revision import RevisionError
 from alembic.util import CommandError
-from sqlalchemy import create_engine, inspect, make_url
-from sqlalchemy.engine import Inspector
-from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy import URL, create_engine, inspect, make_url
+from sqlalchemy.engine import Engine, Inspector
+from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from portopt_db.config import pin_postgres_driver
@@ -63,7 +63,10 @@ class MigrationState(str, Enum):
     """Where a database stands relative to the migration tree's head.
 
     Attributes:
-        EMPTY: No user table: a brand-new database, safe to migrate on start.
+        EMPTY: No table in the schema the migration tree owns (the connection's
+            default schema, ``public`` on PostgreSQL): a brand-new database, or one
+            holding only other schemas' tables such as the fund's ``langgraph``
+            ones; safe to migrate on start.
         AT_HEAD: Every revision of the tree is applied.
         PENDING: User tables exist, the database is stamped, and at least one
             revision is not applied.
@@ -247,33 +250,56 @@ def inspect_migration_state(database_url: str, alembic_dir: Path) -> MigrationSt
         The database's :class:`MigrationStatus`.
 
     Raises:
-        MigrationStateError: The tree cannot be loaded, the database cannot be
-            read, or :func:`classify` cannot place it. The message never carries
-            the URL's password.
+        MigrationStateError: The URL cannot be parsed, the tree cannot be loaded,
+            the database cannot be read, or :func:`classify` cannot place it. The
+            message never carries the URL's password, and a URL that cannot be
+            parsed is not echoed at all.
     """
     script = _load_script_directory(alembic_dir)
-    engine = create_engine(
-        pin_postgres_driver(database_url),
-        poolclass=NullPool,
-        connect_args=_connect_args(database_url),
-    )
+    url = _parse_database_url(database_url)
     try:
-        with engine.connect() as connection:
-            connection.execution_options(postgresql_readonly=True)
-            inspector = inspect(connection)
-            return classify(
-                user_tables=_user_tables(inspector),
-                context=MigrationContext.configure(connection),
-                script=script,
-                owned_schema=inspector.default_schema_name or OWNED_SCHEMA,
-            )
+        # A one-shot check that fails closed: one connect, and any failure is
+        # EXIT_ERROR, which Docker's restart policy or the operator retries.
+        # DatabaseManager's pool and circuit breaker keep a long-running daemon up
+        # through an outage and would add only state here; NullPool leaves nothing
+        # open after the call.
+        engine = create_engine(url, poolclass=NullPool, connect_args=_connect_args(url))
+        try:
+            return _classify_database(engine, script)
+        finally:
+            engine.dispose()
     except SQLAlchemyError as exc:
         raise MigrationStateError(
-            f"could not read the database at {_safe_url(database_url)}: "
-            f"{_describe_error(exc)}"
+            f"could not read the database at {_safe_url(url)}: {_describe_error(exc)}"
         ) from exc
-    finally:
-        engine.dispose()
+
+
+def _parse_database_url(database_url: str) -> URL:
+    # The message must not quote the string: a URL SQLAlchemy cannot split cannot
+    # be rendered with its password hidden either.
+    try:
+        return make_url(pin_postgres_driver(database_url))
+    except ArgumentError as exc:
+        raise MigrationStateError(
+            "the database URL cannot be parsed as a SQLAlchemy URL"
+        ) from exc
+    except ValueError as exc:
+        # SQLAlchemy reads the port with int() while it splits the URL.
+        raise MigrationStateError(
+            "the database URL names a port that is not a number"
+        ) from exc
+
+
+def _classify_database(engine: Engine, script: ScriptDirectory) -> MigrationStatus:
+    with engine.connect() as connection:
+        connection.execution_options(postgresql_readonly=True)
+        inspector = inspect(connection)
+        return classify(
+            user_tables=_user_tables(inspector),
+            context=MigrationContext.configure(connection),
+            script=script,
+            owned_schema=inspector.default_schema_name or OWNED_SCHEMA,
+        )
 
 
 def _load_script_directory(alembic_dir: Path) -> ScriptDirectory:
@@ -285,8 +311,8 @@ def _load_script_directory(alembic_dir: Path) -> ScriptDirectory:
         ) from exc
 
 
-def _connect_args(database_url: str) -> dict[str, Any]:
-    if make_url(database_url).get_backend_name() == "postgresql":
+def _connect_args(url: URL) -> dict[str, Any]:
+    if url.get_backend_name() == "postgresql":
         return {"connect_timeout": _CONNECT_TIMEOUT_SECONDS}
     return {}
 
@@ -305,8 +331,8 @@ def _user_tables(inspector: Inspector) -> list[str]:
     return tables
 
 
-def _safe_url(database_url: str) -> str:
-    return make_url(database_url).render_as_string(hide_password=True)
+def _safe_url(url: URL) -> str:
+    return url.render_as_string(hide_password=True)
 
 
 def _describe_error(exc: SQLAlchemyError) -> str:
@@ -433,9 +459,9 @@ def describe(status: MigrationStatus) -> str:
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m portopt_db.migration_state",
-        description="Exit 0 to migrate on start, 3 when revisions are pending on a "
-        "database that holds data or its tables carry no Alembic stamp, 1 when the "
-        "state cannot be read.",
+        description=f"Exit {EXIT_PROCEED} to migrate on start, {EXIT_REFUSED} when "
+        "revisions are pending on a database that holds data or its tables carry no "
+        f"Alembic stamp, {EXIT_ERROR} when the state cannot be read.",
     )
     parser.add_argument(
         "--alembic-dir",
