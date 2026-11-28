@@ -31,6 +31,7 @@ from portopt_db.migration_state import (
     PendingRevision,
     auto_migrate_enabled,
     classify,
+    describe,
     inspect_migration_state,
     main,
     pending_refusal_message,
@@ -519,3 +520,15 @@ def test_the_module_runs_as_a_script(
         runpy.run_module(migration_state.__name__, run_name="__main__")
 
     assert excinfo.value.code == EXIT_PROCEED
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_an_empty_state_is_described_by_what_the_tree_owns() -> None:
+    """Validates portopt_db.migration_state.describe for EMPTY: a database holding
+    only the fund's ``langgraph`` tables is not empty, it just holds none of the
+    migration tree's tables, and the message must not claim otherwise."""
+    message = describe(_classify(tables=_LANGGRAPH))
+
+    assert "empty" not in message
+    assert "no tables of the migration tree" in message
+    assert "ddd4" in message

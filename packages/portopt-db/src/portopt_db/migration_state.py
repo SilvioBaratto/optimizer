@@ -415,7 +415,8 @@ def describe(status: MigrationStatus) -> str:
     """
     if status.state is MigrationState.EMPTY:
         return (
-            f"The database is empty: migrating it to {status.head} creates its schema."
+            "The database holds no tables of the migration tree: migrating it to "
+            f"{status.head} creates them."
         )
     if status.state is MigrationState.AT_HEAD:
         return (
