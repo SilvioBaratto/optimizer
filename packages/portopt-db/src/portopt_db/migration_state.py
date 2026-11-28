@@ -33,7 +33,12 @@ from alembic.script.revision import RevisionError
 from alembic.util import CommandError
 from sqlalchemy import URL, create_engine, inspect, make_url
 from sqlalchemy.engine import Engine, Inspector
-from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import (
+    ArgumentError,
+    DBAPIError,
+    NoSuchModuleError,
+    SQLAlchemyError,
+)
 from sqlalchemy.pool import NullPool
 
 from portopt_db.config import pin_postgres_driver
@@ -250,20 +255,16 @@ def inspect_migration_state(database_url: str, alembic_dir: Path) -> MigrationSt
         The database's :class:`MigrationStatus`.
 
     Raises:
-        MigrationStateError: The URL cannot be parsed, the tree cannot be loaded,
-            the database cannot be read, or :func:`classify` cannot place it. The
-            message never carries the URL's password, and a URL that cannot be
-            parsed is not echoed at all.
+        MigrationStateError: The URL cannot be parsed, its driver cannot be loaded,
+            the tree cannot be loaded, the database cannot be read, or
+            :func:`classify` cannot place it. The message never carries the URL's
+            password, and a URL that cannot be parsed or whose driver cannot be
+            loaded is not echoed at all.
     """
     script = _load_script_directory(alembic_dir)
     url = _parse_database_url(database_url)
     try:
-        # A one-shot check that fails closed: one connect, and any failure is
-        # EXIT_ERROR, which Docker's restart policy or the operator retries.
-        # DatabaseManager's pool and circuit breaker keep a long-running daemon up
-        # through an outage and would add only state here; NullPool leaves nothing
-        # open after the call.
-        engine = create_engine(url, poolclass=NullPool, connect_args=_connect_args(url))
+        engine = _create_engine(url)
         try:
             return _classify_database(engine, script)
         finally:
@@ -287,6 +288,25 @@ def _parse_database_url(database_url: str) -> URL:
         # SQLAlchemy reads the port with int() while it splits the URL.
         raise MigrationStateError(
             "the database URL names a port that is not a number"
+        ) from exc
+
+
+def _create_engine(url: URL) -> Engine:
+    # A one-shot check that fails closed: one connect, and any failure is
+    # EXIT_ERROR, which Docker's restart policy or the operator retries.
+    # DatabaseManager's pool and circuit breaker keep a long-running daemon up
+    # through an outage and would add only state here; NullPool leaves nothing open
+    # after the call.
+    try:
+        return create_engine(url, poolclass=NullPool, connect_args=_connect_args(url))
+    # create_engine loads the dialect and imports its DBAPI: an unknown driver name
+    # is NoSuchModuleError, and a known one whose module is not installed (psycopg 3
+    # in an image that ships only psycopg2) is a plain ImportError, which no
+    # SQLAlchemyError handler sees.
+    except (NoSuchModuleError, ImportError) as exc:
+        raise MigrationStateError(
+            f"the database driver {url.drivername} cannot be loaded: "
+            f"{_describe_error(exc)}"
         ) from exc
 
 
@@ -335,7 +355,7 @@ def _safe_url(url: URL) -> str:
     return url.render_as_string(hide_password=True)
 
 
-def _describe_error(exc: SQLAlchemyError) -> str:
+def _describe_error(exc: BaseException) -> str:
     # The driver's own message, without SQLAlchemy's statement echo and doc link.
     error: BaseException = exc
     if isinstance(exc, DBAPIError) and exc.orig is not None:

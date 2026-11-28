@@ -14,11 +14,15 @@ import sqlite3
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from alembic.script import ScriptDirectory
 from alembic.script.revision import ResolutionError
+from sqlalchemy.dialects import registry
+from sqlalchemy.engine.default import DefaultDialect
 
 from portopt_db import migration_state
 from portopt_db.migration_state import (
@@ -541,6 +545,93 @@ def test_main_reports_a_malformed_database_url_on_one_line(
     assert reason in err
     assert "Traceback" not in err
     assert "s3cret-pw" not in out + err
+
+
+_MISSING_MODULE = "missing_driver_module"
+_NO_DRIVER_DIALECT = "nodriver"
+
+
+class _DialectWithoutItsDriver(DefaultDialect):
+    """A dialect whose DBAPI is not installed, like psycopg 3 in an image that ships
+    only psycopg2."""
+
+    name = _NO_DRIVER_DIALECT
+
+    @classmethod
+    def import_dbapi(cls) -> ModuleType:
+        """Fail the way ``import`` fails for a module that is not installed."""
+        raise ModuleNotFoundError(
+            f"No module named '{_MISSING_MODULE}'", name=_MISSING_MODULE
+        )
+
+
+@pytest.fixture
+def _driverless_dialect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register ``nodriver://`` for the test, so a missing DBAPI is reproducible."""
+    monkeypatch.setitem(
+        registry.impls, _NO_DRIVER_DIALECT, lambda: _DialectWithoutItsDriver
+    )
+
+
+# Every URL names a host that is never reached: the driver fails to load first.
+_UNLOADABLE_DRIVERS = [
+    pytest.param(
+        "postgresql+nonexistentdriver://postgres:s3cret-pw@db/optimizer_db",
+        "postgresql.nonexistentdriver",
+        id="unknown-driver",
+    ),
+    pytest.param(
+        f"{_NO_DRIVER_DIALECT}://postgres:s3cret-pw@db/optimizer_db",
+        _MISSING_MODULE,
+        id="driver-not-installed",
+    ),
+    pytest.param(
+        "postgresql+pg8000://postgres:s3cret-pw@db/optimizer_db",
+        "pg8000",
+        id="pg8000-not-installed",
+        marks=pytest.mark.skipif(
+            find_spec("pg8000") is not None,
+            reason="pg8000 is installed, so the URL would try to connect",
+        ),
+    ),
+]
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.usefixtures("_driverless_dialect")
+@pytest.mark.parametrize(("url", "module"), _UNLOADABLE_DRIVERS)
+def test_inspect_turns_a_driver_it_cannot_load_into_the_documented_error(
+    url: str, module: str
+) -> None:
+    """Validates portopt_db.migration_state.inspect_migration_state when the URL
+    names a driver SQLAlchemy cannot load: an unknown one (``NoSuchModuleError``) or
+    one whose module is not installed (``ImportError``), each as the one error type,
+    naming the driver and not echoing the URL."""
+    with pytest.raises(MigrationStateError, match="cannot be loaded") as excinfo:
+        inspect_migration_state(url, _ALEMBIC_DIR)
+
+    assert module in str(excinfo.value)
+    assert "s3cret-pw" not in str(excinfo.value)
+    assert "@db" not in str(excinfo.value)
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.usefixtures("_driverless_dialect")
+@pytest.mark.parametrize(("url", "module"), _UNLOADABLE_DRIVERS)
+def test_main_reports_a_driver_it_cannot_load_on_one_line(
+    capsys: pytest.CaptureFixture[str], url: str, module: str
+) -> None:
+    """Validates portopt_db.migration_state.main when DATABASE_URL names a driver
+    that cannot be loaded: exit 1 with one line on stderr naming it, no traceback,
+    and the URL not echoed."""
+    code, out, err = _run_main(env={"DATABASE_URL": url}, capsys=capsys)
+
+    assert code == EXIT_ERROR
+    assert len(err.strip().splitlines()) == 1
+    assert module in err
+    assert "Traceback" not in err
+    assert "s3cret-pw" not in out + err
+    assert "@db" not in err
 
 
 @pytest.mark.criterion("REQ-DB-012")
