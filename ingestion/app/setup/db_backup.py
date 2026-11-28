@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.setup import config_file, docker_bootstrap
 
@@ -39,6 +40,7 @@ VERSION_TABLE = "public.alembic_version"
 # taken to be hung rather than slow.
 _DUMP_TIMEOUT_SECONDS = 6 * 60 * 60
 _STDERR_TAIL_LINES = 5
+_SHARED_ACCESS_BITS = stat.S_IRGRP | stat.S_IWGRP | stat.S_IROTH | stat.S_IWOTH
 _SIZE_STEP = 1024
 _SIZE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
 # `pg_restore --list` prints one `<id>; <oid> <oid> TABLE DATA <schema> <name> <owner>`
@@ -109,6 +111,26 @@ def prepare_backup_dir(directory: Path) -> Path:
     return directory
 
 
+def shared_access_warning(directory: Path) -> str | None:
+    """Return a warning when users other than the owner can read or change ``directory``.
+
+    Args:
+        directory: An existing backup directory.
+
+    Returns:
+        The warning, naming the folder and its mode, or ``None`` when only its owner
+        has access.
+    """
+    mode = stat.S_IMODE(directory.stat().st_mode)
+    if not mode & _SHARED_ACCESS_BITS:
+        return None
+    return (
+        f"warning: {directory} can be read or changed by other users (mode {mode:o}); "
+        f"each dump is {DUMP_FILE_MODE:o}, but `chmod {BACKUP_DIR_MODE:o} {directory}` "
+        "keeps the folder private too."
+    )
+
+
 def dump_path(directory: Path, database: str, now: datetime) -> Path:
     """Return the dump file name for ``database`` taken at ``now``.
 
@@ -144,8 +166,10 @@ def take_verified_backup(
 ) -> Backup:
     """Dump the database, verify the dump, and keep it under its final name.
 
-    The dump is written to a ``.partial`` file and renamed only after it verified,
-    so an interrupted run never leaves a file named like a backup.
+    The dump is written to a ``.partial`` file this call creates exclusively, and it
+    takes its final name only after it verified and only if that name is still
+    free. Any way out before that, an interruption included, removes the partial
+    file, so a run never leaves a file named like a backup or a stray partial dump.
 
     Args:
         repo: The checkout whose compose project runs the db service.
@@ -161,29 +185,67 @@ def take_verified_backup(
         The verified backup.
 
     Raises:
-        BackupError: A dump of that name already exists, or the dump or one of
-            the verification steps failed; nothing new is left on disk.
+        BackupError: A file of either name already exists (or appears under the
+            final name meanwhile), or the dump or one of the verification steps
+            failed; nothing this call wrote is left on disk. Any other exception,
+            such as ``KeyboardInterrupt``, propagates unchanged after the same
+            cleanup.
     """
     target = dump_path(directory, database, now)
     partial = target.with_name(target.name + PARTIAL_SUFFIX)
-    for existing in (target, partial):
-        if existing.exists():
-            raise BackupError(f"{existing} already exists; a dump is never overwritten")
+    if target.exists():
+        raise BackupError(_never_overwritten(target))
+    archive = _create_partial(partial)
+    # From here on the partial file is this run's own, so every way out removes it.
     try:
-        _dump(repo, partial, database=database, user=user)
+        _dump(repo, archive, partial, database=database, user=user)
         _verify(repo, partial, expected=(*expected_tables, VERSION_TABLE))
-    except (BackupError, docker_bootstrap.DockerError, OSError) as exc:
+        _publish(partial, target)
+    except (docker_bootstrap.DockerError, OSError) as exc:
         partial.unlink(missing_ok=True)
-        if isinstance(exc, BackupError):
-            raise
         raise BackupError(f"the dump could not be completed: {exc}") from exc
-    partial.rename(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     return Backup(target, target.stat().st_size)
 
 
-def _dump(repo: Path, partial: Path, *, database: str, user: str) -> None:
-    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, DUMP_FILE_MODE)
-    with os.fdopen(descriptor, "wb") as archive:
+def _never_overwritten(path: Path) -> str:
+    return f"{path} already exists; a backup is never overwritten"
+
+
+def _create_partial(partial: Path) -> BinaryIO:
+    try:
+        descriptor = os.open(
+            partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, DUMP_FILE_MODE
+        )
+    except FileExistsError as exc:
+        raise BackupError(_never_overwritten(partial)) from exc
+    except OSError as exc:
+        raise BackupError(f"cannot create {partial}: {exc}") from exc
+    return os.fdopen(descriptor, "wb")
+
+
+def _publish(partial: Path, target: Path) -> None:
+    """Give the verified dump its final name, never replacing a file already there."""
+    try:
+        os.link(partial, target)
+    except FileExistsError as exc:
+        raise BackupError(_never_overwritten(target)) from exc
+    except OSError:
+        # No hard links on this filesystem (exFAT, some network shares): rename after
+        # checking the name, which leaves a same-second race only there.
+        if target.exists():
+            raise BackupError(_never_overwritten(target)) from None
+        partial.rename(target)
+        return
+    partial.unlink()
+
+
+def _dump(
+    repo: Path, archive: BinaryIO, partial: Path, *, database: str, user: str
+) -> None:
+    with archive:
         result = docker_bootstrap.exec_in_service(
             DB_SERVICE,
             ["pg_dump", "--format=custom", "--username", user, "--dbname", database],
@@ -205,7 +267,9 @@ def _verify(repo: Path, partial: Path, *, expected: Sequence[str]) -> None:
         raise BackupError(
             f"pg_restore could not list the dump: {_tail(listing.stderr)}"
         )
-    missing = sorted(set(expected) - parse_listed_tables(listing.stdout.decode()))
+    # Names in the listing come from the database and its owner, in any encoding.
+    listed = parse_listed_tables(listing.stdout.decode(errors="replace"))
+    missing = sorted(set(expected) - listed)
     if missing:
         raise BackupError(f"the dump holds no data for {', '.join(missing)}")
     # The listing reads only the table of contents; a dump cut short after it still

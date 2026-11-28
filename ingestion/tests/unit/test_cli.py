@@ -407,7 +407,7 @@ class TestDotenvDiscovery:
 class TestMigrateCommand:
     """`portopt migrate` wires its flags to ``migration.run_migrate``: 0 or 1."""
 
-    @pytest.mark.criterion("REQ-ING-030")
+    @pytest.mark.criterion("REQ-ING-033")
     def test_defaults_ask_before_migrating_with_a_backup(self) -> None:
         """Validates app.cli.migrate with no flags."""
         from app.setup.migration import MigrateOptions
@@ -420,7 +420,7 @@ class TestMigrateCommand:
         assert options == MigrateOptions(backup_dir=None, no_backup=False)
         assert callable(mock_run.call_args.kwargs["confirm"])
 
-    @pytest.mark.criterion("REQ-ING-030")
+    @pytest.mark.criterion("REQ-ING-033")
     def test_flags_reach_the_options(self, tmp_path: Path) -> None:
         """Validates app.cli.migrate with --backup-dir, --no-backup and --yes."""
         from app.setup.migration import MigrateOptions
@@ -436,7 +436,7 @@ class TestMigrateCommand:
             backup_dir=tmp_path, no_backup=True, assume_yes=True
         )
 
-    @pytest.mark.criterion("REQ-ING-030")
+    @pytest.mark.criterion("REQ-ING-033")
     def test_a_refusal_or_failure_exits_one(self) -> None:
         """Validates app.cli.migrate's exit code on a ``MigrateError``."""
         from app.setup.migration import MigrateError
@@ -450,7 +450,7 @@ class TestMigrateCommand:
         assert result.exit_code == 1
         assert "Migrate failed: The backup failed" in result.output
 
-    @pytest.mark.criterion("REQ-ING-030")
+    @pytest.mark.criterion("REQ-ING-033")
     def test_the_prompt_defaults_to_no(self) -> None:
         """Validates app.cli.migrate's confirmation: Enter alone does not migrate."""
         seen: dict[str, object] = {}

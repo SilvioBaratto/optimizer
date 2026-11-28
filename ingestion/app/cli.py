@@ -781,7 +781,8 @@ def migrate(
         file_okay=False,
         help=(
             "Where the dump goes (default: the backup_dir key of config.toml, else "
-            "~/.portopt/backups). Never inside the checkout."
+            "~/.portopt/backups, which is outside the checkout). Avoid a folder the "
+            "checkout's sync copies: a dump holds the whole database."
         ),
     ),
     no_backup: bool = typer.Option(

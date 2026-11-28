@@ -53,7 +53,11 @@ class _Stack:
     states: list[MigrationStatus | Exception] = field(default_factory=list)
     running: set[str] = field(default_factory=lambda: {"scheduler", "fund"})
     drivers: list[str] = field(default_factory=list)
-    backup_error: Exception | None = None
+    drivers_after_prompt: list[str] = field(default_factory=list)
+    driver_checks: int = 0
+    stop_fails_on: str | None = None
+    backup_error: BaseException | None = None
+    upgrade_error: BaseException | None = None
     upgrade_exit: int = 0
     prompts: list[str] = field(default_factory=list)
     answer: bool = True
@@ -89,19 +93,28 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Stack:
 
     def _upgrade(db_dir: Path) -> subprocess.CompletedProcess[str]:
         seen.events.append("upgrade")
+        if seen.upgrade_error is not None:
+            raise seen.upgrade_error
         return subprocess.CompletedProcess([], seen.upgrade_exit, "", "boom")
+
+    def _fund_drivers(**kw: Any) -> list[str]:
+        seen.driver_checks += 1
+        return list(
+            seen.drivers if seen.driver_checks == 1 else seen.drivers_after_prompt
+        )
+
+    def _stop(names: list[str], **kw: Any) -> None:
+        if seen.stop_fails_on in names:
+            raise docker_bootstrap.DockerError(f"`docker compose stop` failed: {names}")
+        seen.events.append(f"stop:{','.join(names)}")
 
     monkeypatch.setattr(
         bootstrap, "ensure_docker", lambda: seen.events.append("docker")
     )
     monkeypatch.setattr(bootstrap, "bring_up_db", lambda **kw: seen.events.append("db"))
     monkeypatch.setattr(bootstrap, "running_services", lambda **kw: set(seen.running))
-    monkeypatch.setattr(bootstrap, "fund_drivers", lambda **kw: list(seen.drivers))
-    monkeypatch.setattr(
-        bootstrap,
-        "stop_services",
-        lambda names, **kw: seen.events.append(f"stop:{','.join(names)}"),
-    )
+    monkeypatch.setattr(bootstrap, "fund_drivers", _fund_drivers)
+    monkeypatch.setattr(bootstrap, "stop_services", _stop)
     monkeypatch.setattr(
         bootstrap,
         "restart_services",
@@ -123,7 +136,7 @@ def _run(stack: _Stack, **options: Any) -> migration.MigrateResult:
     )
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_no_backup_without_yes_is_refused_before_docker_is_touched(
     stack: _Stack,
 ) -> None:
@@ -134,7 +147,7 @@ def test_no_backup_without_yes_is_refused_before_docker_is_touched(
     assert stack.events == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize("state", [MigrationState.AT_HEAD, MigrationState.EMPTY])
 def test_a_database_with_nothing_to_migrate_is_left_alone(
     stack: _Stack, state: MigrationState, capsys: pytest.CaptureFixture[str]
@@ -151,7 +164,7 @@ def test_a_database_with_nothing_to_migrate_is_left_alone(
     assert _HEAD in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_pending_database_is_backed_up_then_migrated_with_the_daemons_stopped(
     stack: _Stack, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -163,7 +176,8 @@ def test_a_pending_database_is_backed_up_then_migrated_with_the_daemons_stopped(
         "docker",
         "db",
         "read",
-        "stop:fund,scheduler",
+        "stop:fund",
+        "stop:scheduler",
         "backup",
         "upgrade",
         "read",
@@ -182,7 +196,7 @@ def test_a_pending_database_is_backed_up_then_migrated_with_the_daemons_stopped(
     assert "portopt start" in out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_default_backup_dir_is_created_private_outside_the_checkout(
     stack: _Stack, tmp_path: Path
 ) -> None:
@@ -198,7 +212,7 @@ def test_the_default_backup_dir_is_created_private_outside_the_checkout(
     assert repo not in directory.parents
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_config_key_chooses_the_backup_dir_when_no_flag_does(
     stack: _Stack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -215,7 +229,7 @@ def test_the_config_key_chooses_the_backup_dir_when_no_flag_does(
     assert result.backup.path.parent == tmp_path / "from-config"
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_declined_prompt_changes_nothing(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate when the operator answers no."""
     stack.answer = False
@@ -226,7 +240,7 @@ def test_a_declined_prompt_changes_nothing(stack: _Stack) -> None:
     assert stack.events == ["docker", "db", "read"]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_yes_skips_the_prompt(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate with --yes."""
     _run(stack, assume_yes=True)
@@ -235,22 +249,23 @@ def test_yes_skips_the_prompt(stack: _Stack) -> None:
     assert "upgrade" in stack.events
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_failed_backup_never_migrates_and_restarts_what_it_stopped(
     stack: _Stack,
 ) -> None:
     """Validates app.setup.migration.run_migrate when the dump or its verification
     fails: the database stays untouched and the old daemons come back."""
     stack.backup_error = db_backup.BackupError("pg_dump failed (exit 1)")
+    stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
 
     with pytest.raises(migration.MigrateError, match="not migrated"):
         _run(stack, assume_yes=True)
 
     assert "upgrade" not in stack.events
-    assert stack.events[-1] == "restart:fund,scheduler"
+    assert stack.events[-2:] == ["read", "restart:fund,scheduler"]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_no_backup_with_yes_warns_and_migrates(
     stack: _Stack, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -263,7 +278,7 @@ def test_no_backup_with_yes_warns_and_migrates(
     assert "without a backup" in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_running_fund_round_stops_the_migrate_before_the_prompt(
     stack: _Stack,
 ) -> None:
@@ -278,21 +293,142 @@ def test_a_running_fund_round_stops_the_migrate_before_the_prompt(
     assert stack.events == ["docker", "db", "read"]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_failed_upgrade_names_the_backup_and_restarts_the_daemons(
     stack: _Stack,
 ) -> None:
     """Validates app.setup.migration.run_migrate when Alembic fails: it runs in one
     transaction, so the database is at the old revision and the old daemons fit it."""
     stack.upgrade_exit = 1
+    stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
 
     with pytest.raises(migration.MigrateError, match="optimizer_db.dump"):
         _run(stack, assume_yes=True)
 
+    assert stack.events[-2:] == ["read", "restart:fund,scheduler"]
+
+
+_STILL_BEHIND = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_ctrl_c_during_the_dump_restarts_the_daemons_and_propagates(
+    stack: _Stack,
+) -> None:
+    """Validates app.setup.migration.run_migrate on KeyboardInterrupt mid-dump: the
+    database is untouched, so the daemons it stopped come back, and the interruption
+    reaches the caller as itself."""
+    stack.backup_error = KeyboardInterrupt()
+    stack.states = list(_STILL_BEHIND)
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
+    assert "upgrade" not in stack.events
+    assert stack.events[-2:] == ["read", "restart:fund,scheduler"]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_ctrl_c_during_the_upgrade_restarts_the_daemons_if_still_at_the_old_revision(
+    stack: _Stack,
+) -> None:
+    """Validates app.setup.migration.run_migrate on KeyboardInterrupt mid-upgrade:
+    Alembic rolled back, the state reads as before, so the old daemons fit it."""
+    stack.upgrade_error = KeyboardInterrupt()
+    stack.states = list(_STILL_BEHIND)
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
+    assert stack.events[-3:] == ["upgrade", "read", "restart:fund,scheduler"]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_interruption_after_the_database_moved_leaves_the_daemons_stopped(
+    stack: _Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates app.setup.migration.run_migrate when the state changed before the
+    interruption: the old daemons would meet a schema they do not know, so they stay
+    stopped and the operator is sent to `portopt start`."""
+    stack.upgrade_error = KeyboardInterrupt()
+    stack.states = [_status(MigrationState.PENDING), _status(MigrationState.AT_HEAD)]
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
+    assert not [event for event in stack.events if event.startswith("restart")]
+    assert "portopt start" in capsys.readouterr().out
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_unreadable_state_after_a_failure_still_restarts_and_says_so(
+    stack: _Stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates app.setup.migration.run_migrate when the state cannot be read back
+    after a failure: the daemons it stopped are restarted anyway (one that does not
+    fit the database exits at start), and the warning says the state is unknown."""
+    stack.upgrade_error = KeyboardInterrupt()
+    stack.states = [
+        _status(MigrationState.PENDING),
+        MigrationStateError("connection refused"),
+    ]
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(stack, assume_yes=True)
+
     assert stack.events[-1] == "restart:fund,scheduler"
+    assert "could not read the migration state" in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_stop_that_fails_halfway_restarts_only_what_it_stopped(
+    stack: _Stack,
+) -> None:
+    """Validates app.setup.migration.run_migrate when stopping the second daemon
+    fails: the first one comes back, nothing is dumped or migrated, and the Docker
+    error reaches the caller."""
+    stack.stop_fails_on = "scheduler"
+    stack.states = list(_STILL_BEHIND)
+
+    with pytest.raises(docker_bootstrap.DockerError):
+        _run(stack, assume_yes=True)
+
+    assert "backup" not in stack.events
+    assert stack.events[-3:] == ["stop:fund", "read", "restart:fund"]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_fund_round_started_during_the_prompt_stops_the_migrate(
+    stack: _Stack,
+) -> None:
+    """Validates app.setup.migration.run_migrate: the prompt can wait for minutes, so
+    the fund command check runs again after the answer, before anything stops."""
+    stack.drivers_after_prompt = ["/venv/bin/python /venv/bin/fund approve 7f1c"]
+
+    with pytest.raises(migration.MigrateError, match="fund approve 7f1c"):
+        _run(stack)
+
+    assert stack.prompts == ["Proceed?"]
+    assert stack.events == ["docker", "db", "read"]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_existing_backup_dir_others_can_read_is_warned_about(
+    stack: _Stack, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates app.setup.migration.run_migrate with a shared --backup-dir: it keeps
+    the folder's mode but says others can read it, and still backs up."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o755)
+
+    _run(stack, backup_dir=shared, assume_yes=True)
+
+    assert "backup" in stack.events
+    assert "can be read or changed by other users" in capsys.readouterr().out
+
+
+@pytest.mark.criterion("REQ-ING-033")
 def test_an_upgrade_that_does_not_reach_head_is_reported(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate's re-read after the upgrade."""
     stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
@@ -301,7 +437,7 @@ def test_an_upgrade_that_does_not_reach_head_is_reported(stack: _Stack) -> None:
         _run(stack, assume_yes=True)
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_an_unreadable_state_is_a_failure(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate: it never migrates what it cannot
     read."""
@@ -341,7 +477,7 @@ def test_tables_without_a_stamp_are_refused_before_anything_stops(
     assert stack.prompts == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_only_the_running_daemons_are_stopped(stack: _Stack) -> None:
     """Validates app.setup.migration.run_migrate with only the scheduler up."""
     stack.running = {"scheduler", "db", "adminer"}
@@ -376,6 +512,8 @@ class _FakeSubprocess:
         self.envs.append(kwargs.get("env"))
         if "pg_dump" in argv:
             kwargs["stdout"].write(_DUMP)
+            if self.fail == "interrupt-dump":
+                raise KeyboardInterrupt
             return self._done(argv, "dump", b"")
         if "pg_restore" in argv:
             kwargs["stdin"].read()
@@ -404,7 +542,13 @@ def subprocess_only(
 
     def _install(fail: str) -> _FakeSubprocess:
         fake = _FakeSubprocess(fail=fail)
-        states = [_status(MigrationState.PENDING), _status(MigrationState.AT_HEAD)]
+
+        def _state(*args: object) -> MigrationStatus:
+            migrated = any("alembic" in argv for argv in fake.argvs)
+            return _status(
+                MigrationState.AT_HEAD if migrated else MigrationState.PENDING
+            )
+
         monkeypatch.setattr(subprocess, "run", fake)
         monkeypatch.setattr(docker_bootstrap, "ensure_docker", lambda: None)
         monkeypatch.setattr(
@@ -412,9 +556,7 @@ def subprocess_only(
             "HOST_DB_URL",
             f"postgresql://postgres:{_URL_CREDENTIAL}@localhost:54320/optimizer_db",
         )
-        monkeypatch.setattr(
-            host_database, "inspect_migration_state", lambda *a: states.pop(0)
-        )
+        monkeypatch.setattr(host_database, "inspect_migration_state", _state)
         monkeypatch.setattr(
             migration.config_file, "DEFAULT_CONFIG_PATH", tmp_path / "config.toml"
         )
@@ -432,7 +574,7 @@ def _migrate_quietly() -> None:
     )
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_no_command_line_carries_the_database_password(
     subprocess_only: Callable[[str], _FakeSubprocess],
 ) -> None:
@@ -454,7 +596,7 @@ def test_no_command_line_carries_the_database_password(
     assert _URL_CREDENTIAL in env["DATABASE_URL"]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize("fail", ["dump", "list", "read"])
 def test_a_failed_dump_or_verification_never_reaches_alembic(
     subprocess_only: Callable[[str], _FakeSubprocess], fail: str
@@ -467,3 +609,23 @@ def test_a_failed_dump_or_verification_never_reaches_alembic(
         _migrate_quietly()
 
     assert not [argv for argv in fake.argvs if "alembic" in argv]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_ctrl_c_mid_dump_leaves_no_partial_and_restarts_the_stopped_daemon(
+    subprocess_only: Callable[[str], _FakeSubprocess], tmp_path: Path
+) -> None:
+    """Validates app.setup.migration.run_migrate and db_backup.take_verified_backup
+    together at the subprocess boundary: an interrupted dump removes its partial
+    file, the scheduler it stopped is restarted, and Alembic is never called."""
+    fake = subprocess_only("interrupt-dump")
+
+    with pytest.raises(KeyboardInterrupt):
+        _migrate_quietly()
+
+    backups = tmp_path / "backups"
+    assert backups.is_dir()
+    assert list(backups.iterdir()) == []
+    assert not [argv for argv in fake.argvs if "alembic" in argv]
+    restarts = [argv for argv in fake.argvs if "restart" in argv]
+    assert restarts and restarts[-1][-1] == "scheduler"

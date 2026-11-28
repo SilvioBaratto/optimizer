@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import stat
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +45,8 @@ class _FakeDbContainer:
     list_exit: int = 0
     full_read_exit: int = 0
     listed: tuple[str, ...] = (*_TABLES, "public.alembic_version")
+    listing_noise: bytes = b""
+    during_dump: Callable[[], None] | None = None
     calls: list[list[str]] = field(default_factory=list)
 
     def __call__(
@@ -62,11 +64,14 @@ class _FakeDbContainer:
         if argv[0] == "pg_dump":
             assert stdout is not None
             stdout.write(_DUMP_BYTES)
+            if self.during_dump is not None:
+                self.during_dump()
             return self._done(argv, self.dump_exit, b"")
         assert stdin is not None
         assert stdin.read() == _DUMP_BYTES
         if "--list" in argv:
-            return self._done(argv, self.list_exit, _listing(*self.listed))
+            listing = self.listing_noise + _listing(*self.listed)
+            return self._done(argv, self.list_exit, listing)
         return self._done(argv, self.full_read_exit, b"")
 
     @staticmethod
@@ -100,7 +105,7 @@ def _files(directory: Path) -> list[str]:
     return sorted(path.name for path in directory.iterdir())
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_default_backup_dir_is_portopts_own_dir_outside_the_checkout() -> None:
     """Validates app.setup.db_backup.default_backup_dir: a multi-GB dump never lands
     in a checkout that Syncthing copies to other machines."""
@@ -110,7 +115,7 @@ def test_the_default_backup_dir_is_portopts_own_dir_outside_the_checkout() -> No
     assert _REPO_ROOT not in default.parents
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_flag_wins_over_the_config_key_which_wins_over_the_default(
     tmp_path: Path,
 ) -> None:
@@ -125,7 +130,7 @@ def test_the_flag_wins_over_the_config_key_which_wins_over_the_default(
     )
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_new_backup_dir_is_private_to_the_user(tmp_path: Path) -> None:
     """Validates app.setup.db_backup.prepare_backup_dir: the dump holds the whole
     database, so the directory it creates is 0700."""
@@ -135,7 +140,7 @@ def test_a_new_backup_dir_is_private_to_the_user(tmp_path: Path) -> None:
     assert stat.S_IMODE(directory.stat().st_mode) == db_backup.BACKUP_DIR_MODE == 0o700
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_an_existing_backup_dir_is_left_as_the_user_set_it(tmp_path: Path) -> None:
     """Validates app.setup.db_backup.prepare_backup_dir on a directory the user chose."""
     chosen = tmp_path / "shared"
@@ -147,7 +152,7 @@ def test_an_existing_backup_dir_is_left_as_the_user_set_it(tmp_path: Path) -> No
     assert stat.S_IMODE(chosen.stat().st_mode) == 0o750
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_dump_is_named_after_the_database_and_the_time(tmp_path: Path) -> None:
     """Validates app.setup.db_backup.dump_path."""
     path = db_backup.dump_path(tmp_path, "optimizer_db", _NOW)
@@ -155,13 +160,13 @@ def test_the_dump_is_named_after_the_database_and_the_time(tmp_path: Path) -> No
     assert path == tmp_path / "optimizer_db-20261128-130501-pre-migrate.dump"
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_listing_parser_reads_only_table_data_entries() -> None:
     """Validates app.setup.db_backup.parse_listed_tables."""
     assert db_backup.parse_listed_tables(_listing(*_TABLES).decode()) == set(_TABLES)
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_verified_backup_is_kept_private_under_its_final_name(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -181,7 +186,7 @@ def test_a_verified_backup_is_kept_private_under_its_final_name(
     ]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_the_dump_command_carries_no_password(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -204,7 +209,7 @@ def test_the_dump_command_carries_no_password(
     assert "--password" not in flat
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize(
     ("fault", "reason"),
     [
@@ -225,7 +230,7 @@ def test_a_failed_dump_or_verification_leaves_nothing_that_looks_like_a_backup(
     assert _files(tmp_path) == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_dump_missing_a_table_fails_verification(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -239,7 +244,7 @@ def test_a_dump_missing_a_table_fails_verification(
     assert _files(tmp_path) == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_dump_without_the_alembic_stamp_fails_verification(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -251,7 +256,7 @@ def test_a_dump_without_the_alembic_stamp_fails_verification(
         _backup(tmp_path, tmp_path / "repo")
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_an_existing_backup_is_never_overwritten(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -267,7 +272,7 @@ def test_an_existing_backup_is_never_overwritten(
     assert container.calls == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 def test_a_partial_dump_of_the_same_name_is_left_to_its_owner(
     container: _FakeDbContainer, tmp_path: Path
 ) -> None:
@@ -284,7 +289,109 @@ def test_a_partial_dump_of_the_same_name_is_left_to_its_owner(
     assert container.calls == []
 
 
-@pytest.mark.criterion("REQ-ING-030")
+def _interrupt() -> None:
+    raise KeyboardInterrupt
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_interrupted_dump_removes_its_partial_file_and_propagates(
+    container: _FakeDbContainer, tmp_path: Path
+) -> None:
+    """Validates app.setup.db_backup.take_verified_backup on Ctrl-C mid-dump: a
+    multi-GB partial must not outlive the run, and the interruption is not turned
+    into a backup failure."""
+    container.during_dump = _interrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        _backup(tmp_path, tmp_path / "repo")
+
+    assert _files(tmp_path) == []
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_listing_that_is_not_utf8_is_still_checked(
+    container: _FakeDbContainer, tmp_path: Path
+) -> None:
+    """Validates app.setup.db_backup.take_verified_backup: a comment line in another
+    encoding (a database or owner name) must not crash the check."""
+    container.listing_noise = b"; dbname: caf\xe9\xff\n"
+
+    backup = _backup(tmp_path, tmp_path / "repo")
+
+    assert backup.path.exists()
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_an_undecodable_listing_without_the_tables_fails_verification(
+    container: _FakeDbContainer, tmp_path: Path
+) -> None:
+    """Validates app.setup.db_backup.take_verified_backup: garbage in place of the
+    table of contents is a failed check, not a crash, and leaves nothing behind."""
+    container.listed = ()
+    container.listing_noise = b"\xff\xfe\xfd garbage"
+
+    with pytest.raises(db_backup.BackupError, match="holds no data"):
+        _backup(tmp_path, tmp_path / "repo")
+
+    assert _files(tmp_path) == []
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_backup_that_appears_under_the_final_name_meanwhile_is_kept(
+    container: _FakeDbContainer, tmp_path: Path
+) -> None:
+    """Validates app.setup.db_backup.take_verified_backup: the verified dump takes its
+    name only if the name is still free, so a file another run put there is kept."""
+    target = db_backup.dump_path(tmp_path, "optimizer_db", _NOW)
+    container.during_dump = lambda: target.write_bytes(b"the other run's backup")
+
+    with pytest.raises(db_backup.BackupError, match="never overwritten"):
+        _backup(tmp_path, tmp_path / "repo")
+
+    assert target.read_bytes() == b"the other run's backup"
+    assert _files(tmp_path) == [target.name]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_a_filesystem_without_hard_links_still_gets_the_backup(
+    container: _FakeDbContainer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates app.setup.db_backup.take_verified_backup on a backup folder whose
+    filesystem has no hard links (exFAT, some network shares)."""
+
+    def _no_links(source: Path, target: Path) -> None:
+        raise PermissionError("Operation not permitted")
+
+    monkeypatch.setattr(db_backup.os, "link", _no_links)
+
+    backup = _backup(tmp_path, tmp_path / "repo")
+
+    assert backup.path.read_bytes() == _DUMP_BYTES
+    assert _files(tmp_path) == [backup.path.name]
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize(
+    ("mode", "warned"), [(0o755, True), (0o770, True), (0o700, False)]
+)
+def test_a_backup_dir_other_users_can_read_is_named_in_a_warning(
+    tmp_path: Path, mode: int, warned: bool
+) -> None:
+    """Validates app.setup.db_backup.shared_access_warning: an existing folder keeps
+    the mode its owner gave it, but the operator is told when others can read it."""
+    directory = tmp_path / "dumps"
+    directory.mkdir()
+    directory.chmod(mode)
+
+    warning = db_backup.shared_access_warning(directory)
+
+    assert (warning is not None) is warned
+    if warned:
+        assert str(directory) in (warning or "")
+        assert oct(mode)[2:] in (warning or "")
+
+
+@pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize(
     ("size", "text"),
     [(512, "512 B"), (2048, "2.0 KiB"), (5 * 1024**3 + 1024**3 // 2, "5.5 GiB")],

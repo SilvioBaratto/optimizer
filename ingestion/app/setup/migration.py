@@ -6,8 +6,11 @@ they send the operator to. It shows the revisions that will run and asks, stops 
 scheduler and fund daemons so nothing writes during the dump or holds a lock the
 DDL needs, takes and verifies a ``pg_dump`` (:mod:`app.setup.db_backup`), runs the
 Alembic upgrade to head on the host, and reads the state back. A failed backup
-means no migration; a failed backup or upgrade restarts the daemons it stopped, on
-their previous code, which still fits the unchanged database.
+means no migration. When anything between stopping the daemons and the end of the
+upgrade fails or is interrupted (Ctrl-C included), it reads the state again and
+restarts the daemons it stopped if the database is still at its earlier revision,
+which their previous code fits, or if the state cannot be read; a database that
+moved is left to ``portopt start``.
 """
 
 from __future__ import annotations
@@ -106,16 +109,31 @@ def run_migrate(
     print(_plan(status, directory))
     if not options.assume_yes and not confirm(PROCEED_PROMPT):
         raise MigrateError("Not confirmed; nothing was changed.")
-    stopped = _stop_app_services(repo)
-    try:
-        backup = _back_up(repo, status, directory, now())
-        _upgrade(repo, backup)
-    except MigrateError:
-        _restart(repo, stopped)
-        raise
+    # The prompt can wait for minutes, long enough for someone to start a round.
+    _refuse_while_a_fund_round_runs(repo)
+    backup = _stop_back_up_and_upgrade(repo, status, directory, now())
     _confirm_at_head(repo)
     _report(status.head, backup)
     return MigrateResult(migrated=True, head=status.head, backup=backup)
+
+
+def _stop_back_up_and_upgrade(
+    repo: Path, before: MigrationStatus, directory: Path | None, started: datetime
+) -> db_backup.Backup | None:
+    """Stop the daemons, back up, then upgrade; on any way out, put back what fits.
+
+    Every exception, ``KeyboardInterrupt`` and a stop that failed halfway included,
+    goes through :func:`_recover` before it propagates unchanged.
+    """
+    stopped: list[str] = []
+    try:
+        _stop_app_services(repo, stopped)
+        backup = _back_up(repo, before, directory, started)
+        _upgrade(repo, backup)
+    except BaseException:
+        _recover(repo, stopped, before)
+        raise
+    return backup
 
 
 def _read_migratable_state(repo: Path) -> MigrationStatus:
@@ -172,12 +190,17 @@ def _plan(status: MigrationStatus, directory: Path | None) -> str:
     )
 
 
-def _stop_app_services(repo: Path) -> list[str]:
+def _stop_app_services(repo: Path, stopped: list[str]) -> None:
+    """Stop the running daemons one at a time, recording each one stopped.
+
+    One at a time, so a failure halfway leaves ``stopped`` naming exactly the ones
+    to bring back.
+    """
     running = sorted(docker_bootstrap.running_services(repo=repo) & APP_SERVICES)
-    if running:
-        print(f"Stopping {', '.join(running)}...")
-        docker_bootstrap.stop_services(running, repo=repo)
-    return running
+    for name in running:
+        print(f"Stopping {name}...")
+        docker_bootstrap.stop_services([name], repo=repo)
+        stopped.append(name)
 
 
 def _back_up(
@@ -191,9 +214,13 @@ def _back_up(
         raise MigrateError("the host database URL names no database or user")
     print(f"Backing up {target.database} to {directory} (this can take a while)...")
     try:
+        prepared = db_backup.prepare_backup_dir(directory)
+        warning = db_backup.shared_access_warning(prepared)
+        if warning is not None:
+            print(warning)
         return db_backup.take_verified_backup(
             repo=repo,
-            directory=db_backup.prepare_backup_dir(directory),
+            directory=prepared,
             database=target.database,
             user=target.username,
             expected_tables=status.tables,
@@ -228,9 +255,39 @@ def _upgrade_failed(detail: str, backup: db_backup.Backup | None) -> str:
     )
 
 
-def _restart(repo: Path, stopped: list[str]) -> None:
+def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
+    """Restart the stopped daemons if the database is still where they left it.
+
+    Runs while another exception propagates, so it never raises one of its own. A
+    database still at its earlier revision fits the daemons' previous code. One
+    that moved does not, so they stay stopped for ``portopt start`` to rebuild. When
+    the state cannot be read they are restarted anyway: a daemon whose code does not
+    fit the database exits at start instead of running against it.
+    """
     if not stopped:
         return
+    names = ", ".join(stopped)
+    try:
+        after = host_database.read_state(host_database.db_package_dir(repo))
+    # Broad on purpose: an error here would replace the one already propagating.
+    except Exception as exc:
+        print(
+            f"warning: could not read the migration state after the failure ({exc}); "
+            f"restarting {names} anyway."
+        )
+        _restart(repo, stopped)
+        return
+    if after.current == before.current:
+        _restart(repo, stopped)
+        return
+    print(
+        f"The database is now at {after.current_label}, no longer at "
+        f"{before.current_label}, so {names} stay stopped. Run `portopt start` to "
+        "rebuild and start them on the new code."
+    )
+
+
+def _restart(repo: Path, stopped: list[str]) -> None:
     print(f"Restarting {', '.join(stopped)} on their previous code.")
     try:
         docker_bootstrap.restart_services(stopped, repo=repo)

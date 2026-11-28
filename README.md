@@ -254,13 +254,18 @@ database has not run yet and the database already holds data, the start stops an
 says which revision the database is at and how far behind it is, because some
 migrations delete data (see "Destructive migrations" in
 [`packages/portopt-db/README.md`](packages/portopt-db/README.md)). Run
-`portopt migrate`. It lists the revisions and asks, stops the scheduler and fund,
-writes a `pg_dump` of the whole database to
+`portopt migrate`. It lists the revisions and asks, refuses while a `fund` command
+started with `docker compose exec` (a round, an approval, the cockpit) runs in the fund
+container, stops the scheduler and fund, writes a `pg_dump` of the whole database to
 `~/.portopt/backups/optimizer_db-<YYYYmmdd>-<HHMMSS>-pre-migrate.dump`, checks that the
 dump lists every table and reads back in full, and only then applies the
-migrations. The backup folder is private (mode `0700`) and outside the checkout;
-`--backup-dir` or a `backup_dir` key in `~/.portopt/config.toml` picks another, and
-old dumps are never deleted. Then run `portopt start` again. `portopt setup` does not
+migrations. A folder portopt creates for the dumps is private (mode `0700`), and the
+default one is outside the checkout; `--backup-dir` or a `backup_dir` key in
+`~/.portopt/config.toml` picks another, which keeps its own mode (with a warning when
+other users can read it), and old dumps are never deleted. If the dump, its check or
+the upgrade fails or is interrupted, the partial dump is removed and the scheduler and
+fund come back on their previous code while the database is still at its earlier
+revision. Then run `portopt start` again. `portopt setup` does not
 migrate such a database either. The scheduler and fund containers refuse it on their
 own as well (exit status 3), so a plain `docker compose up` stops there too (`--wait`
 fails at once, and `docker compose logs scheduler` shows the reason): Docker retries
