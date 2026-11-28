@@ -99,6 +99,15 @@ _ADVISER = re.compile(r"\badvisers?\b", re.IGNORECASE)
 _ADVISER_PROSE = re.compile(
     r"(?<![A-Za-z0-9_])advis(?:er|ers|or|ors)(?![A-Za-z0-9_])", re.IGNORECASE
 )
+# A floor, not a count: when it was set fund/src/fund held 107 modules and portopt_db
+# 62, so deleting a module never trips the guard while a scan that lost most of the
+# source does. The tree
+# prefixes catch what the floor cannot, a scan that lost one tree and kept the other
+# (fund alone has more modules than the floor).
+_MIN_SCANNED_SOURCES = 100
+_SCANNED_TREES = tuple(
+    f"{tree.relative_to(_REPO)}/" for tree in (_FUND_SRC, _PORTOPT_DB_SRC)
+)
 # A wheel summary is the first line a stranger reads about a package.
 _PACKAGE_FRAMING = re.compile(
     r"LLM\s+chooses|investment[\s-]+funds?|\badvis\w*|suitability|fund\s+manag\w*",
@@ -135,15 +144,24 @@ def _is_tool(node: ast.AST) -> bool:
     )
 
 
-def _docstring_nodes(tree: ast.AST) -> set[int]:
+def _docstring_constant(node: ast.AST) -> ast.Constant | None:
+    """Return the string a module, class or function opens with, else ``None``."""
     owners = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    if not isinstance(node, owners) or not node.body:
+        return None
+    first = node.body[0]
+    value = first.value if isinstance(first, ast.Expr) else None
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value
+    return None
+
+
+def _docstring_nodes(tree: ast.AST) -> set[int]:
     found: set[int] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, owners) or not node.body or _is_tool(node):
-            continue
-        first = node.body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-            found.add(id(first.value))
+        docstring = _docstring_constant(node)
+        if docstring is not None and not _is_tool(node):
+            found.add(id(docstring))
     return found
 
 
@@ -208,14 +226,10 @@ def _developer_prose(source: str) -> list[tuple[str, int, str]]:
         for token in tokenize.generate_tokens(io.StringIO(source).readline)
         if token.type == tokenize.COMMENT
     ]
-    owners = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, owners) or not node.body:
-            continue
-        first = node.body[0]
-        text = first.value if isinstance(first, ast.Expr) else None
-        if isinstance(text, ast.Constant) and isinstance(text.value, str):
-            prose.append(("docstring", text.lineno, text.value))
+        docstring = _docstring_constant(node)
+        if docstring is not None:
+            prose.append(("docstring", docstring.lineno, docstring.value))
     return prose
 
 
@@ -444,8 +458,11 @@ def test_developer_prose_never_calls_the_user_an_adviser() -> None:
     possessive. Identifiers that keep the old name are not prose and are not read."""
     index = _developer_prose_index()
     kinds = {kind for prose in index.values() for kind, *_ in prose}
-    # A scan that read nothing, or only one kind of prose, would pass for nothing.
-    assert len(index) >= 100
+    # A scan that read nothing, or only part of the source, would pass for nothing.
+    assert len(index) >= _MIN_SCANNED_SOURCES
+    assert [
+        t for t in _SCANNED_TREES if not any(key.startswith(t) for key in index)
+    ] == []
     assert kinds == {"comment", "docstring"}
 
     hits = {
@@ -459,10 +476,10 @@ def test_developer_prose_never_calls_the_user_an_adviser() -> None:
 
 @pytest.mark.criterion("REQ-FUND-052")
 def test_the_developer_prose_scan_reads_comments_and_docstrings_only() -> None:
-    """Validates ``_adviser_prose_hits`` behind
+    """Validates ``_developer_prose`` and ``_adviser_prose_hits`` behind
     test_developer_prose_never_calls_the_user_an_adviser: a comment and a docstring
-    that say adviser are found at the line that says it, and identifiers that keep
-    the old name are not."""
+    that say adviser are found at the line that says it, while identifiers that keep
+    the old name and a string literal in code are not."""
     source = (
         '"""Module for adviser_edit."""\n'
         "\n"
@@ -478,6 +495,9 @@ def test_the_developer_prose_scan_reads_comments_and_docstrings_only() -> None:
         "\n"
         "    The adviser's choice stays in force.\n"
         '    """\n'
+        "\n"
+        "\n"
+        'GREETING = "the adviser"\n'
     )
 
     hits = _adviser_prose_hits(_developer_prose(source), "synthetic")
