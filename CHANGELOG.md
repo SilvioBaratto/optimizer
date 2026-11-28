@@ -103,19 +103,28 @@ The entries under Security affect privacy or configuration and come first.
   `~/.portopt/backups/optimizer_db-YYYYmmdd-HHMMSS-pre-migrate.dump`. A folder portopt
   creates is `0700`, and the default one is outside the checkout; `--backup-dir` or a
   `backup_dir` key in `~/.portopt/config.toml` picks another, which keeps its own mode,
-  with a warning when other users can read or change it. The dump file is `0600`, and an
-  existing dump is never overwritten or deleted. The dump counts only after
-  `pg_restore --list` shows data for every table and the Alembic stamp and a full
-  `pg_restore` read succeeds. A failed or interrupted dump or check (Ctrl-C included)
-  deletes the partial file it created and leaves the database unmigrated. When anything
-  between the first stop and the end of the upgrade fails or is interrupted, it reads the
-  state again and restarts the daemons it had stopped if the database is still at its
-  earlier revision or the state cannot be read; if the database moved, they stay stopped
-  for `portopt start`. Then it runs the Alembic upgrade on the host, reads the state back,
-  and prints the dump's path and size. `--no-backup` needs `--yes`. No password appears
-  on a command line: the dump uses the container's local socket and Alembic gets the URL
+  with a warning when other users can read or change it. The dump file is `0600`. An
+  existing dump is never deleted. It is never overwritten either, with one exception: on a
+  filesystem without hard links (exFAT, some network shares) the final name is given by a
+  rename after a check, so two runs started in the same second could collide there. The
+  dump counts only after `pg_restore --list` shows data for every table and the Alembic
+  stamp and a full `pg_restore` read succeeds. A failed or interrupted dump or check
+  deletes the partial file it created and leaves the database unmigrated. "Interrupted"
+  means Ctrl-C, SIGTERM or SIGHUP (a closed terminal or a dropped SSH session), which
+  `portopt migrate` catches while it runs. When anything between the first stop and the
+  end of the upgrade fails or is interrupted that way, it reads the state again and
+  restarts the daemons it had stopped if the database is still at its earlier revision or
+  the state cannot be read; if the database moved, they stay stopped for `portopt start`.
+  A second signal during that restart is noted and does not cut it short. A second Ctrl-C
+  does, and the warning names the daemons that may still be stopped. SIGKILL (`kill -9`)
+  and a power loss cannot be handled: they leave the `.partial` file and the stopped
+  daemons behind. Delete the partial file and rerun `portopt migrate`; until then
+  `portopt start` and the new containers refuse the database, since it still has pending
+  migrations. Then it runs the Alembic upgrade on the host, reads the state back, and
+  prints the dump's path and size. `--no-backup` needs `--yes`. No password appears on a
+  command line: the dump uses the container's local socket and Alembic gets the URL
   through its environment. Exit status 0 on success or nothing to do, 1 on a refusal or
-  failure.
+  failure, 128 + the signal on SIGTERM or SIGHUP.
 - **portopt-db**: `portopt_db.migration_state`. `inspect_migration_state(url, alembic_dir)`
   reads a database's tables and Alembic stamp over a read-only connection and returns
   `EMPTY` (no table in `public`, the schema the tree owns; the fund's `langgraph` tables do

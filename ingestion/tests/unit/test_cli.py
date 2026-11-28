@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import signal
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -449,6 +450,23 @@ class TestMigrateCommand:
 
         assert result.exit_code == 1
         assert "Migrate failed: The backup failed" in result.output
+
+    @pytest.mark.criterion("REQ-ING-033")
+    @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+    def test_a_terminating_signal_exits_with_its_conventional_status(
+        self, signum: int
+    ) -> None:
+        """Validates app.cli.migrate when run_migrate ends on SIGTERM or SIGHUP: after
+        its cleanup, the command exits 128 + the signal and says what happened."""
+        from app.setup.migration import TerminationSignal
+
+        with patch(
+            "app.setup.migration.run_migrate", side_effect=TerminationSignal(signum)
+        ):
+            result = runner.invoke(app, ["migrate", "--yes"])
+
+        assert result.exit_code == 128 + signum
+        assert signal.Signals(signum).name in result.output
 
     @pytest.mark.criterion("REQ-ING-033")
     def test_the_prompt_defaults_to_no(self) -> None:

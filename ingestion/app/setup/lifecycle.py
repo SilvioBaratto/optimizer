@@ -126,18 +126,20 @@ def _refuse_pending_migrations(repo: Path) -> None:
     """Stop a start whose containers would meet pending revisions over data.
 
     The containers refuse such a database too (exit 3), but under
-    ``restart: unless-stopped`` they would then retry once a minute and ``up
-    --wait`` would fail with Docker's text, so the start asks first. The db service
-    comes up for the check, as ``up`` would bring it anyway. A state the host cannot
-    read is only a warning: the containers' own check still guards the data.
+    ``restart: unless-stopped`` Docker would then retry them with a growing delay
+    (measured at 3, 7, 13, 25 and 52 s, then about once a minute) and ``up --wait``
+    would fail with Docker's text, so the start asks first. The db service comes up
+    for the check, as ``up`` would bring it anyway. A state the host cannot read is
+    only a warning: the containers' own check still guards the data.
 
     Args:
         repo: The checkout whose tree the next build ships.
 
     Raises:
         LifecycleError: Revisions are pending on a database that holds data and
-            ``PORTOPT_AUTO_MIGRATE`` is not on; the message names ``portopt
-            migrate``.
+            ``PORTOPT_AUTO_MIGRATE`` is not on (the message names ``portopt
+            migrate``), or the database has tables but no Alembic stamp, which is
+            refused even with ``PORTOPT_AUTO_MIGRATE`` on.
     """
     docker_bootstrap.bring_up_db(repo=repo)
     try:

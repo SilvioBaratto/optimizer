@@ -7,18 +7,26 @@ scheduler and fund daemons so nothing writes during the dump or holds a lock the
 DDL needs, takes and verifies a ``pg_dump`` (:mod:`app.setup.db_backup`), runs the
 Alembic upgrade to head on the host, and reads the state back. A failed backup
 means no migration. When anything between stopping the daemons and the end of the
-upgrade fails or is interrupted (Ctrl-C included), it reads the state again and
+upgrade fails or is interrupted (Ctrl-C, or SIGTERM and SIGHUP, which raise
+:class:`TerminationSignal` while the command runs), it reads the state again and
 restarts the daemons it stopped if the database is still at its earlier revision,
 which their previous code fits, or if the state cannot be read; a database that
-moved is left to ``portopt start``.
+moved is left to ``portopt start``. SIGKILL and a power loss cannot be handled:
+they leave the ``.partial`` dump and the stopped daemons behind, and the start
+refuses the database until ``portopt migrate`` runs again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import signal
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
+from typing import Any
 
 from portopt_db.migration_state import (
     MigrationState,
@@ -82,6 +90,12 @@ def run_migrate(
 ) -> MigrateResult:
     """Back up and migrate the compose database when revisions are pending.
 
+    For the duration of the call, in the main thread, SIGTERM and SIGHUP raise
+    :class:`TerminationSignal`, so a closed terminal or a dropped SSH session goes
+    through the same cleanup and recovery as Ctrl-C; the previous handlers are put
+    back afterwards. SIGKILL and a power loss cannot be caught: they leave the
+    ``.partial`` dump and the stopped daemons behind.
+
     Args:
         options: The command-line choices.
         confirm: Asks the operator a yes/no question; not called with ``assume_yes``.
@@ -92,10 +106,23 @@ def run_migrate(
 
     Raises:
         MigrateError: ``no_backup`` without ``assume_yes``, the state cannot be read,
-            a fund round is running, the operator declined, or the backup, the
-            upgrade or the final check failed.
+            the database has tables but no Alembic stamp (whatever the flags), a fund
+            command is running, the operator declined, or the backup, the upgrade or
+            the final check failed.
         DockerError: Docker or the db service is unavailable.
+        TerminationSignal: SIGTERM or SIGHUP arrived; raised after the cleanup.
+        KeyboardInterrupt: Ctrl-C; raised after the cleanup.
     """
+    with _terminating_signals(_raise_termination):
+        return _run_migrate(options, confirm=confirm, now=now)
+
+
+def _run_migrate(
+    options: MigrateOptions,
+    *,
+    confirm: Callable[[str], bool],
+    now: Callable[[], datetime],
+) -> MigrateResult:
     if options.no_backup and not options.assume_yes:
         raise MigrateError(NO_BACKUP_NEEDS_YES)
     docker_bootstrap.ensure_docker()
@@ -105,6 +132,7 @@ def run_migrate(
         print(describe(status))
         return MigrateResult(migrated=False, head=status.head, backup=None)
     directory = _backup_dir(options)
+    _warn_if_shared(directory)
     _refuse_while_a_fund_round_runs(repo)
     print(_plan(status, directory))
     if not options.assume_yes and not confirm(PROCEED_PROMPT):
@@ -134,6 +162,64 @@ def _stop_back_up_and_upgrade(
         _recover(repo, stopped, before)
         raise
     return backup
+
+
+class TerminationSignal(BaseException):
+    """Raised in the main thread when SIGTERM or SIGHUP arrives during ``portopt migrate``.
+
+    A ``BaseException``, like ``KeyboardInterrupt``, so only the cleanup meant to see
+    every way out catches it.
+
+    Attributes:
+        signum: The signal that arrived.
+    """
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(f"interrupted by {signal.Signals(signum).name}")
+        self.signum = signum
+
+
+_TERMINATING_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+)
+_SignalHandler = Callable[[int, FrameType | None], Any]
+
+
+def _raise_termination(signum: int, frame: FrameType | None) -> None:
+    raise TerminationSignal(signum)
+
+
+def _note_late_signal(signum: int, frame: FrameType | None) -> None:
+    _say(
+        f"warning: {signal.Signals(signum).name} received while the daemons are put "
+        "back; finishing that first."
+    )
+
+
+@contextmanager
+def _terminating_signals(handler: _SignalHandler) -> Iterator[None]:
+    """Route SIGTERM and SIGHUP to ``handler`` for the block, then restore the old ones.
+
+    Off the main thread nothing is installed: ``signal.signal`` works only there.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {
+        signum: signal.signal(signum, handler) for signum in _TERMINATING_SIGNALS
+    }
+    try:
+        yield
+    finally:
+        for signum, old in previous.items():
+            # None: a handler set outside Python, which only the default can stand for.
+            signal.signal(signum, old if old is not None else signal.SIG_DFL)
+
+
+def _say(message: str) -> None:
+    """Print, unless the terminal is gone (SIGHUP), which must not stop the recovery."""
+    with suppress(OSError):
+        print(message, flush=True)
 
 
 def _read_migratable_state(repo: Path) -> MigrationStatus:
@@ -214,13 +300,9 @@ def _back_up(
         raise MigrateError("the host database URL names no database or user")
     print(f"Backing up {target.database} to {directory} (this can take a while)...")
     try:
-        prepared = db_backup.prepare_backup_dir(directory)
-        warning = db_backup.shared_access_warning(prepared)
-        if warning is not None:
-            print(warning)
         return db_backup.take_verified_backup(
             repo=repo,
-            directory=prepared,
+            directory=db_backup.prepare_backup_dir(directory),
             database=target.database,
             user=target.username,
             expected_tables=status.tables,
@@ -258,20 +340,41 @@ def _upgrade_failed(detail: str, backup: db_backup.Backup | None) -> str:
 def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
     """Restart the stopped daemons if the database is still where they left it.
 
-    Runs while another exception propagates, so it never raises one of its own. A
-    database still at its earlier revision fits the daemons' previous code. One
+    Runs while another exception propagates and never raises one of its own, so that
+    exception is the one the caller sees. While it runs, SIGTERM and SIGHUP only
+    print a note, so a second signal cannot cut the restart short; a second Ctrl-C or
+    an error inside it is reported and the recovery stops there, leaving the daemons
+    it had not restarted yet stopped (as they were before it started).
+    """
+    if not stopped:
+        return
+    with _terminating_signals(_note_late_signal):
+        try:
+            _restore(repo, stopped, before)
+        # Broad on purpose: whatever happens here must not replace the propagating
+        # error, which the operator needs to see.
+        except (Exception, KeyboardInterrupt, TerminationSignal) as exc:
+            _say(
+                f"warning: putting the daemons back was cut short ({exc!r}); "
+                f"{', '.join(stopped)} may still be stopped. Run `portopt migrate` "
+                "again, or `portopt start` once the database is at head."
+            )
+
+
+def _restore(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
+    """Restart the daemons the database still fits; say why not when it moved.
+
+    A database still at its earlier revision fits the daemons' previous code. One
     that moved does not, so they stay stopped for ``portopt start`` to rebuild. When
     the state cannot be read they are restarted anyway: a daemon whose code does not
     fit the database exits at start instead of running against it.
     """
-    if not stopped:
-        return
     names = ", ".join(stopped)
     try:
         after = host_database.read_state(host_database.db_package_dir(repo))
-    # Broad on purpose: an error here would replace the one already propagating.
+    # Broad on purpose: any failure to read means "unknown", handled the same way.
     except Exception as exc:
-        print(
+        _say(
             f"warning: could not read the migration state after the failure ({exc}); "
             f"restarting {names} anyway."
         )
@@ -280,7 +383,7 @@ def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
     if after.current == before.current:
         _restart(repo, stopped)
         return
-    print(
+    _say(
         f"The database is now at {after.current_label}, no longer at "
         f"{before.current_label}, so {names} stay stopped. Run `portopt start` to "
         "rebuild and start them on the new code."
@@ -288,11 +391,20 @@ def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
 
 
 def _restart(repo: Path, stopped: list[str]) -> None:
-    print(f"Restarting {', '.join(stopped)} on their previous code.")
+    _say(f"Restarting {', '.join(stopped)} on their previous code.")
     try:
         docker_bootstrap.restart_services(stopped, repo=repo)
-    except docker_bootstrap.DockerError as exc:
-        print(f"warning: could not restart {', '.join(stopped)}: {exc}")
+    except (docker_bootstrap.DockerError, OSError) as exc:
+        _say(f"warning: could not restart {', '.join(stopped)}: {exc}")
+
+
+def _warn_if_shared(directory: Path | None) -> None:
+    """Warn, before anything stops, when others can read an existing backup folder."""
+    if directory is None or not directory.is_dir():
+        return
+    warning = db_backup.shared_access_warning(directory)
+    if warning is not None:
+        print(warning)
 
 
 def _confirm_at_head(repo: Path) -> None:

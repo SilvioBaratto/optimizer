@@ -378,7 +378,8 @@ def run_alembic_upgrade(db_dir: Path) -> subprocess.CompletedProcess[str]:
 
 _CONTAINERS_MIGRATE_ON_START = (
     "the containers migrate the database on start only when it is new or already up "
-    "to date, unless PORTOPT_AUTO_MIGRATE is true"
+    "to date, unless PORTOPT_AUTO_MIGRATE is true (never one whose tables carry no "
+    "Alembic stamp)"
 )
 
 

@@ -9,8 +9,10 @@ reaches Alembic and that no command line carries the database password.
 
 from __future__ import annotations
 
+import signal
 import stat
 import subprocess
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -425,7 +427,98 @@ def test_an_existing_backup_dir_others_can_read_is_warned_about(
     _run(stack, backup_dir=shared, assume_yes=True)
 
     assert "backup" in stack.events
-    assert "can be read or changed by other users" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "can be read or changed by other users" in out
+    assert out.index("can be read or changed") < out.index("Stopping")
+
+
+def _handlers() -> tuple[object, object]:
+    return signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+def test_the_signal_handlers_are_put_back_after_the_run(
+    stack: _Stack, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Validates app.setup.migration.run_migrate: SIGTERM and SIGHUP raise only for the
+    duration of the run, and whatever handled them before does again afterwards."""
+    before = _handlers()
+    during: list[tuple[object, object]] = []
+    real_backup = migration.db_backup.take_verified_backup
+
+    def _backup(**kwargs: Any) -> db_backup.Backup:
+        during.append(_handlers())
+        return real_backup(**kwargs)
+
+    monkeypatch.setattr(migration.db_backup, "take_verified_backup", _backup)
+    if fails:
+        stack.backup_error = db_backup.BackupError("pg_dump failed")
+        stack.states = [
+            _status(MigrationState.PENDING),
+            _status(MigrationState.PENDING),
+        ]
+        with pytest.raises(migration.MigrateError):
+            _run(stack, assume_yes=True)
+    else:
+        _run(stack, assume_yes=True)
+
+    assert _handlers() == before
+    assert during and during[0] != before
+    assert all(callable(handler) for handler in during[0])
+
+
+@pytest.mark.criterion("REQ-ING-033")
+def test_off_the_main_thread_no_handler_is_installed(stack: _Stack) -> None:
+    """Validates app.setup.migration.run_migrate in a worker thread, where
+    ``signal.signal`` would raise: it runs, and leaves the handlers alone."""
+    before = _handlers()
+    outcome: list[object] = []
+
+    def _work() -> None:
+        try:
+            outcome.append(_run(stack, assume_yes=True))
+        except BaseException as exc:
+            outcome.append(exc)
+
+    worker = threading.Thread(target=_work)
+    worker.start()
+    worker.join(timeout=30)
+
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], migration.MigrateResult), outcome
+    assert _handlers() == before
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize(
+    "restart_error",
+    [KeyboardInterrupt(), OSError("docker: Bad file descriptor")],
+    ids=["second-ctrl-c", "oserror"],
+)
+def test_a_restart_cut_short_never_replaces_the_original_error(
+    stack: _Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    restart_error: BaseException,
+) -> None:
+    """Validates app.setup.migration.run_migrate's recovery: a second Ctrl-C or an OS
+    error while the daemons are restarted is reported, and the error that started
+    the recovery is the one that propagates."""
+    stack.backup_error = db_backup.BackupError("pg_dump failed")
+    stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
+
+    def _restart(names: list[str], **kw: Any) -> None:
+        raise restart_error
+
+    monkeypatch.setattr(migration.docker_bootstrap, "restart_services", _restart)
+
+    with pytest.raises(migration.MigrateError, match="pg_dump failed"):
+        _run(stack, assume_yes=True)
+
+    out = capsys.readouterr().out
+    assert "fund, scheduler" in out
+    assert "may still be stopped" in out or "could not restart" in out
 
 
 @pytest.mark.criterion("REQ-ING-033")

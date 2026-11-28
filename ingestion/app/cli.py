@@ -232,6 +232,8 @@ def options() -> None:
 
 
 _BACKFILL_SESSION_CAP = 1000
+# The shell convention for a process ended by a signal: 128 + the signal number.
+_SIGNAL_EXIT_BASE = 128
 
 
 @app.command(name="daily-events")
@@ -797,8 +799,10 @@ def migrate(
 ) -> None:
     """Back up the database (verified pg_dump), then apply pending migrations.
 
-    An empty or current database is left alone. Exits 1 when it refuses or fails;
-    the database is then unchanged.
+    An empty or current database is left alone. Exits 1 when it refuses or fails:
+    the database is unchanged, except when the check that runs after a finished
+    upgrade fails (the message says so). Exits 128 + the signal on SIGTERM or SIGHUP,
+    after the same cleanup as Ctrl-C.
     """
     logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
     install_secret_redaction()
@@ -817,6 +821,9 @@ def migrate(
     except (migration.MigrateError, DockerError, PromptError) as exc:
         typer.echo(f"Migrate failed: {exc}", err=True)
         raise typer.Exit(code=1) from exc
+    except migration.TerminationSignal as exc:
+        typer.echo(f"Migrate stopped: {exc}.", err=True)
+        raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
 @app.command()
