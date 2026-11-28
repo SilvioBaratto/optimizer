@@ -563,6 +563,7 @@ Version moves, from 0.2.0 to now:
 | dev | hypothesis | 6.168.5 | 6.170.17 |
 | dev | pyyaml | 6.0.3 | 6.0.4 |
 | CI | astral-sh/setup-uv | v10.3.3 | v10.4.0 |
+| all four members (build-system) | setuptools | 84.0.0 | 84.2.1 |
 
 The lock also moves, without a declaration of its own: langchain 1.4.9 -> 1.5.2, langchain-core
 1.7.7 -> 1.8.5, langchain-protocol 0.0.20 -> 0.0.22, langsmith 0.14.17 -> 0.16.2,
