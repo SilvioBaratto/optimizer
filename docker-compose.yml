@@ -105,9 +105,11 @@ services:
       YAHOO_TERMS_ACKNOWLEDGED: "${YAHOO_TERMS_ACKNOWLEDGED:-false}"
       # The entrypoint refuses (exit 3) to apply pending migrations to a database
       # that holds data; `portopt migrate` backs it up and migrates. `true` restores
-      # migrate-on-every-start, without a backup, for unattended setups. Under
-      # `restart: unless-stopped` a refusing container is retried at most once a
-      # minute and starts by itself once the database reaches head.
+      # migrate-on-every-start, without a backup, for unattended setups (never for
+      # tables without an Alembic stamp). Under `restart: unless-stopped` Docker
+      # retries a refusing container with a growing delay, measured at 3, 7, 13, 25
+      # and 52 s and then about once a minute, and it starts by itself once the
+      # database reaches head.
       PORTOPT_AUTO_MIGRATE: "${PORTOPT_AUTO_MIGRATE:-false}"
     # Secrets are mounted read-only at /run/secrets/<name>; app.config reads them
     # (see PORTOPT_SECRETS_DIR). `portopt start` renders ./secrets/<name> from the

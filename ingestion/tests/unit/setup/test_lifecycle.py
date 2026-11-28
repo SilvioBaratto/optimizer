@@ -246,7 +246,7 @@ def test_run_start_accepts_an_exported_acknowledgement(
 _REFUSAL = "Database migrations are pending: run `portopt migrate`."
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_run_start_refuses_pending_migrations_before_touching_the_app_containers(
     patched: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,7 +274,7 @@ def test_run_start_refuses_pending_migrations_before_touching_the_app_containers
     assert patched["rendered"] is None
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_run_start_proceeds_when_no_migration_is_pending(patched: dict) -> None:
     """Validates ``lifecycle.run_start`` via ``lifecycle._refuse_pending_migrations``
     on an empty or current database: the stack comes up exactly as before."""
@@ -284,7 +284,7 @@ def test_run_start_proceeds_when_no_migration_is_pending(patched: dict) -> None:
     assert patched["compose"] == ["up"]
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 def test_run_start_warns_and_proceeds_when_the_state_cannot_be_read(
     patched: dict, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -298,7 +298,7 @@ def test_run_start_warns_and_proceeds_when_the_state_cannot_be_read(
     assert "could not check the database" in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 @pytest.mark.parametrize(("auto", "refused"), [("true", False), ("", True)])
 def test_run_start_on_a_pending_database_honours_auto_migrate(
     patched: dict, monkeypatch: pytest.MonkeyPatch, auto: str, refused: bool

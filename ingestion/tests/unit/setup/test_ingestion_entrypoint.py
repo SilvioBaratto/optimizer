@@ -173,7 +173,7 @@ def _ready_and_recording(stubs: Path) -> None:
     _executable(stubs / "bin" / "alembic", f'touch "{stubs}/alembic.ran"')
 
 
-@pytest.mark.criterion("REQ-ING-027")
+@pytest.mark.criterion("REQ-OPS-006")
 def test_the_pending_check_runs_in_the_migrations_dir_before_alembic(
     stubs: Path,
 ) -> None:
@@ -191,7 +191,7 @@ def test_the_pending_check_runs_in_the_migrations_dir_before_alembic(
     assert output.rstrip().endswith("daemon-started")
 
 
-@pytest.mark.criterion("REQ-ING-027")
+@pytest.mark.criterion("REQ-OPS-006")
 def test_pending_migrations_stop_the_start_with_exit_three(stubs: Path) -> None:
     """Validates ingestion/entrypoint.sh: a database with data and pending revisions
     is left as it is and the daemon never starts."""
@@ -205,7 +205,7 @@ def test_pending_migrations_stop_the_start_with_exit_three(stubs: Path) -> None:
     assert "daemon-started" not in output
 
 
-@pytest.mark.criterion("REQ-ING-027")
+@pytest.mark.criterion("REQ-OPS-006")
 def test_a_failed_check_stops_the_start_without_migrating(stubs: Path) -> None:
     """Validates ingestion/entrypoint.sh when the state cannot be read: fail closed."""
     _ready_and_recording(stubs)
@@ -218,7 +218,7 @@ def test_a_failed_check_stops_the_start_without_migrating(stubs: Path) -> None:
     assert "daemon-started" not in output
 
 
-@pytest.mark.criterion("REQ-ING-027")
+@pytest.mark.criterion("REQ-OPS-006")
 def test_sigterm_during_the_pending_check_exits_promptly(stubs: Path) -> None:
     """Validates ingestion/entrypoint.sh: the check runs under the signal trap too."""
     _executable(stubs / "bin" / "pg_isready", "exit 0")

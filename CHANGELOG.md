@@ -209,8 +209,9 @@ Behaviour changes to know about:
   database. A database with tables but no Alembic stamp is refused (exit 3) even then, and
   by `portopt migrate` with any flags, because an upgrade would replay every revision from
   the start over its data; the refusal says how to stamp it by hand. Under
-  `restart: unless-stopped` a refusing container is retried by Docker about once a minute
-  and starts by itself once the database reaches head.
+  `restart: unless-stopped` Docker retries a refusing container with a growing delay
+  (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
+  once the database reaches head.
 
 - **fund (BREAKING)**: a rebalance round no longer produces one proposal for you
   to approve. The allocator runs `compute_candidates`, which returns four

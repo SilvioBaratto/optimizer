@@ -1,8 +1,9 @@
 """Docker + database bootstrap for the portopt install wizard (SPEC D4/D11/D12).
 
 Cross-platform Docker verification (works under Docker Desktop and Linux
-Engine), then bring up Postgres and run ``alembic upgrade head`` (migrate-only —
-no data seeding). All commands are static argv lists run without a shell.
+Engine), then bring up Postgres and run the Alembic upgrade when the database is new
+or already up to date (migrate-only, no data seeding; pending revisions over data are
+left to ``portopt migrate``). All commands are static argv lists run without a shell.
 """
 
 from __future__ import annotations
@@ -375,6 +376,12 @@ def run_alembic_upgrade(db_dir: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+_CONTAINERS_MIGRATE_ON_START = (
+    "the containers migrate the database on start only when it is new or already up "
+    "to date, unless PORTOPT_AUTO_MIGRATE is true"
+)
+
+
 def migrate() -> None:
     """Run the Alembic upgrade from packages/portopt-db for setup (migrate-only).
 
@@ -388,7 +395,7 @@ def migrate() -> None:
     if db_dir is None:
         print(
             "warning: packages/portopt-db/alembic.ini not found; skipping host-side "
-            "migration — the fund container migrates on start."
+            f"migration — {_CONTAINERS_MIGRATE_ON_START}."
         )
         return
     if _left_for_portopt_migrate(db_dir):
@@ -397,15 +404,15 @@ def migrate() -> None:
         result = run_alembic_upgrade(db_dir)
     except (OSError, DockerError) as exc:
         print(
-            f"warning: could not run host-side migration ({exc}) — the fund "
-            "container migrates on start."
+            f"warning: could not run host-side migration ({exc}) — "
+            f"{_CONTAINERS_MIGRATE_ON_START}."
         )
         return
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         print(
-            "warning: host-side `alembic upgrade head` did not complete — the fund "
-            f"container will migrate on start. Detail: {detail}"
+            "warning: host-side `alembic upgrade head` did not complete — "
+            f"{_CONTAINERS_MIGRATE_ON_START}. Detail: {detail}"
         )
 
 

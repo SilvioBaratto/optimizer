@@ -264,7 +264,8 @@ old dumps are never deleted. Then run `portopt start` again. `portopt setup` doe
 migrate such a database either. The scheduler and fund containers refuse it on their
 own as well (exit status 3), so a plain `docker compose up` stops there too (`--wait`
 fails at once, and `docker compose logs scheduler` shows the reason): Docker retries
-them about once a minute, and they start once the database is at head. A
+them with a growing delay (measured at 3, 7, 13, 25 and 52 seconds, then about once a
+minute), and they start once the database is at head. A
 fresh install is still migrated on its first start. For an unattended setup,
 `PORTOPT_AUTO_MIGRATE=true` (in the shell or the root `.env`) restores migrating on
 every start, without a backup. A database whose tables carry no Alembic stamp is never

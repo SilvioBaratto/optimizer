@@ -128,7 +128,7 @@ def test_migrate_targets_the_compose_db_despite_an_ambient_database_url(
     assert not any("postgres:postgres" in arg for arg in argv)
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 @patch("app.setup.docker_bootstrap._find_db_package")
 @patch("app.setup.docker_bootstrap.subprocess.run")
 def test_migrate_leaves_pending_revisions_over_data_to_portopt_migrate(
@@ -155,7 +155,7 @@ def test_migrate_leaves_pending_revisions_over_data_to_portopt_migrate(
     assert "portopt migrate" in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
 @patch("app.setup.docker_bootstrap._find_db_package")
 @patch("app.setup.docker_bootstrap.subprocess.run")
 def test_migrate_skips_a_database_whose_state_cannot_be_read(
@@ -180,7 +180,41 @@ def test_migrate_skips_a_database_whose_state_cannot_be_read(
     assert "could not check" in capsys.readouterr().out
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-032")
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"find": None},
+        {"run": FileNotFoundError("alembic missing")},
+        {"run": _cp(1, "bad migration")},
+    ],
+    ids=["no-db-package", "alembic-not-launched", "upgrade-failed"],
+)
+def test_setup_warnings_do_not_promise_that_the_containers_migrate_anything(
+    failure: dict, tmp_path, capsys
+) -> None:
+    """Validates ``docker_bootstrap.migrate``'s fallback warnings: the containers now
+    migrate only a new or up-to-date database unless the opt-out is on."""
+    run = failure.get("run", _cp(0))
+    with (
+        patch(
+            "app.setup.docker_bootstrap._find_db_package",
+            return_value=failure.get("find", tmp_path),
+        ),
+        patch(
+            "app.setup.docker_bootstrap.subprocess.run",
+            side_effect=run if isinstance(run, Exception) else None,
+            return_value=run,
+        ),
+    ):
+        db.migrate()
+
+    out = capsys.readouterr().out
+    assert "new or already up to date, unless PORTOPT_AUTO_MIGRATE is true" in out
+    assert "container migrates on start" not in out
+
+
+@pytest.mark.criterion("REQ-ING-032")
 @patch("app.setup.docker_bootstrap.subprocess.run")
 def test_bring_up_db_pins_the_checkout_it_is_given(
     mock_run: MagicMock, tmp_path
@@ -196,7 +230,7 @@ def test_bring_up_db_pins_the_checkout_it_is_given(
     assert argv[-1] == "db"
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 @patch("app.setup.docker_bootstrap.subprocess.run")
 def test_exec_in_service_streams_binary_io_without_a_tty(
     mock_run: MagicMock, tmp_path
@@ -232,7 +266,7 @@ def test_exec_in_service_streams_binary_io_without_a_tty(
     assert "text" not in mock_run.call_args.kwargs
 
 
-@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.criterion("REQ-ING-033")
 @patch(
     "app.setup.docker_bootstrap.subprocess.run",
     side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=5),
