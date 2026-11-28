@@ -118,8 +118,9 @@ The entries under Security affect privacy or configuration and come first.
   failure.
 - **portopt-db**: `portopt_db.migration_state`. `inspect_migration_state(url, alembic_dir)`
   reads a database's tables and Alembic stamp over a read-only connection and returns
-  `EMPTY` (no user table), `AT_HEAD`, `PENDING` with the revisions an upgrade would run,
-  oldest first, or `UNSTAMPED` (tables but no stamp: nothing can tell which revisions ran);
+  `EMPTY` (no table in `public`, the schema the tree owns; the fund's `langgraph` tables do
+  not count), `AT_HEAD`, `PENDING` with the revisions an upgrade would run, oldest first,
+  or `UNSTAMPED` (tables in `public` but no stamp: nothing can tell which revisions ran);
   a stamp the tree does not hold (a newer version migrated it) is an error.
   `start_refusal(status, auto_migrate=...)` is the one policy the entrypoints and
   `portopt` apply: `PENDING` is refused unless `PORTOPT_AUTO_MIGRATE` is on, and

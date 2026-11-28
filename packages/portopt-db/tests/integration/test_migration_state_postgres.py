@@ -167,3 +167,50 @@ def test_a_database_at_head_proceeds(scratch_url: str) -> None:
     assert status.state is MigrationState.AT_HEAD
     assert status.current == (status.head,)
     assert _run_cli(scratch_url).returncode == EXIT_PROCEED
+
+
+def _execute(url: str, *statements: str) -> None:
+    engine = create_engine(pin_postgres_driver(url))
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+    engine.dispose()
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_only_the_fund_s_langgraph_tables_leave_the_database_empty(
+    scratch_url: str,
+) -> None:
+    """Validates portopt_db.migration_state.inspect_migration_state and main on a
+    database whose ``public`` schema is empty but which holds the fund's
+    ``langgraph`` tables: the tree owns ``public`` only, so the start migrates."""
+    _execute(
+        scratch_url,
+        "CREATE SCHEMA langgraph",
+        "CREATE TABLE langgraph.checkpoints (thread_id text PRIMARY KEY)",
+    )
+
+    status = inspect_migration_state(scratch_url, _ALEMBIC_DIR)
+
+    assert status.state is MigrationState.EMPTY
+    assert status.tables == ("langgraph.checkpoints",)
+    assert _run_cli(scratch_url).returncode == EXIT_PROCEED
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_a_public_table_without_a_stamp_is_unstamped_next_to_langgraph(
+    scratch_url: str,
+) -> None:
+    """Validates portopt_db.migration_state.inspect_migration_state: a table in the
+    owned schema without an Alembic stamp is UNSTAMPED, whatever else exists."""
+    _execute(
+        scratch_url,
+        "CREATE SCHEMA langgraph",
+        "CREATE TABLE langgraph.checkpoints (thread_id text PRIMARY KEY)",
+        "CREATE TABLE public.instruments (id integer PRIMARY KEY)",
+    )
+
+    status = inspect_migration_state(scratch_url, _ALEMBIC_DIR)
+
+    assert status.state is MigrationState.UNSTAMPED
+    assert _run_cli(scratch_url).returncode == EXIT_REFUSED

@@ -145,6 +145,47 @@ def test_user_tables_without_a_stamp_are_unstamped() -> None:
     assert status.current_label == "base"
 
 
+_LANGGRAPH = ("langgraph.checkpoint_blobs", "langgraph.checkpoints")
+
+
+@pytest.mark.criterion("REQ-DB-012")
+@pytest.mark.parametrize("current", [(), ("bbb2",)])
+def test_tables_outside_the_schema_the_tree_owns_do_not_count(
+    current: tuple[str, ...],
+) -> None:
+    """Validates portopt_db.migration_state.classify: the fund's ``langgraph`` tables
+    live outside ``public``, which the migration tree owns, so with an empty
+    ``public`` the database is EMPTY rather than an unstamped dead end."""
+    status = _classify(*current, tables=_LANGGRAPH)
+
+    assert status.state is MigrationState.EMPTY
+    assert status.tables == _LANGGRAPH
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_a_table_in_the_owned_schema_still_makes_an_unstamped_database() -> None:
+    """Validates portopt_db.migration_state.classify: one ``public`` table without a
+    stamp is still UNSTAMPED, and every schema stays listed for the backup check."""
+    status = _classify(tables=(*_LANGGRAPH, "public.instruments"))
+
+    assert status.state is MigrationState.UNSTAMPED
+    assert status.tables == (*_LANGGRAPH, "public.instruments")
+
+
+@pytest.mark.criterion("REQ-DB-012")
+def test_the_owned_schema_is_the_one_given() -> None:
+    """Validates portopt_db.migration_state.classify with another default schema
+    (SQLite's ``main``)."""
+    status = classify(
+        user_tables=("main.instruments",),
+        context=_FakeContext(()),
+        script=_FakeTree(*_CHAIN),
+        owned_schema="main",
+    )
+
+    assert status.state is MigrationState.UNSTAMPED
+
+
 _STAMPED_BEHIND = ("bbb2",)
 
 

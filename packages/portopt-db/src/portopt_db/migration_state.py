@@ -32,7 +32,7 @@ from alembic.script import ScriptDirectory
 from alembic.script.revision import RevisionError
 from alembic.util import CommandError
 from sqlalchemy import create_engine, inspect, make_url
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Inspector
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
@@ -48,6 +48,9 @@ DEFAULT_ALEMBIC_DIR = "alembic"
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _VERSION_TABLE = "alembic_version"
+# The schema the migration tree creates its tables and alembic_version in (the
+# connection's default schema); the fund's langgraph schema is not the tree's.
+OWNED_SCHEMA = "public"
 _SYSTEM_SCHEMA = "information_schema"
 _SYSTEM_SCHEMA_PREFIX = "pg_"
 _BASE_LABEL = "base"
@@ -158,21 +161,28 @@ def classify(
     user_tables: Sequence[str],
     context: CurrentHeadsSource,
     script: RevisionSource,
+    owned_schema: str = OWNED_SCHEMA,
 ) -> MigrationStatus:
     """Decide the migration state from the database's tables and stamp.
 
-    A database with no user table is ``EMPTY`` whatever it is stamped with: it
-    holds nothing a migration could destroy. One with user tables but no stamp is
-    ``UNSTAMPED``, with every revision of the tree as pending, so no start, opt-out
-    or ``portopt migrate`` replays the tree over existing data.
+    Only tables in ``owned_schema``, the schema the migration tree creates, decide.
+    With none there, the database is ``EMPTY`` whatever it is stamped with and
+    whatever other schemas hold (the fund's ``langgraph`` tables): the tree has
+    nothing there to destroy. With some there but no stamp it is ``UNSTAMPED``,
+    with every revision of the tree as pending, so no start, opt-out or
+    ``portopt migrate`` replays the tree over existing data.
 
     Args:
-        user_tables: The schema-qualified user tables, ``alembic_version`` excluded.
+        user_tables: The schema-qualified user tables of every schema,
+            ``alembic_version`` excluded.
         context: Reads the revisions stamped in the database.
         script: The migration tree of the code that is about to run.
+        owned_schema: The schema the tree's tables and ``alembic_version`` live in
+            (the connection's default schema).
 
     Returns:
-        The verdict with the head, the stamp and the pending revisions.
+        The verdict with the head, the stamp and the pending revisions; ``tables``
+        lists every schema's tables, which the backup is checked against.
 
     Raises:
         MigrationStateError: The tree does not have exactly one head, or the
@@ -182,10 +192,11 @@ def classify(
     head = _single_head(script)
     current = tuple(context.get_current_heads())
     tables = tuple(sorted(user_tables))
+    owned = [table for table in tables if table.startswith(f"{owned_schema}.")]
     # The tables decide before the stamp does: without one there is nothing to lose
     # whatever the stamp says, and with tables but no stamp the stamp cannot say
     # which revisions already ran.
-    if not tables:
+    if not owned:
         return MigrationStatus(MigrationState.EMPTY, head, current, (), tables)
     pending = _pending_revisions(script, head, current)
     if not current:
@@ -249,10 +260,12 @@ def inspect_migration_state(database_url: str, alembic_dir: Path) -> MigrationSt
     try:
         with engine.connect() as connection:
             connection.execution_options(postgresql_readonly=True)
+            inspector = inspect(connection)
             return classify(
-                user_tables=_user_tables(connection),
+                user_tables=_user_tables(inspector),
                 context=MigrationContext.configure(connection),
                 script=script,
+                owned_schema=inspector.default_schema_name or OWNED_SCHEMA,
             )
     except SQLAlchemyError as exc:
         raise MigrationStateError(
@@ -278,8 +291,7 @@ def _connect_args(database_url: str) -> dict[str, Any]:
     return {}
 
 
-def _user_tables(connection: Connection) -> list[str]:
-    inspector = inspect(connection)
+def _user_tables(inspector: Inspector) -> list[str]:
     default_schema = inspector.default_schema_name
     tables: list[str] = []
     for schema in inspector.get_schema_names():
