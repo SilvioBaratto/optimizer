@@ -562,17 +562,49 @@ def test_off_the_main_thread_no_handler_is_installed(stack: _Stack) -> None:
     assert _handlers() == before
 
 
+def _migration_records(
+    caplog: pytest.LogCaptureFixture,
+) -> tuple[list[logging.LogRecord], list[logging.LogRecord]]:
+    """Split the migration logger's records into WARNING-and-above and DEBUG ones."""
+    own = [record for record in caplog.records if record.name == migration.__name__]
+    return (
+        [record for record in own if record.levelno >= logging.WARNING],
+        [record for record in own if record.levelno == logging.DEBUG],
+    )
+
+
+def _assert_logged_once_without_a_console_traceback(
+    caplog: pytest.LogCaptureFixture, described: str
+) -> None:
+    """One WARNING line naming the error, its traceback only in one DEBUG record.
+
+    ``portopt migrate`` prints every WARNING record on the operator's terminal, so no
+    record may carry ``exc_info``: the console would print the stack trace, and the
+    redaction filter never sees traceback text.
+    """
+    warnings, debug = _migration_records(caplog)
+    assert len(warnings) == 1
+    assert described in warnings[0].getMessage()
+    assert "Traceback" not in warnings[0].getMessage()
+    assert len(debug) == 1
+    assert "Traceback (most recent call last)" in debug[0].getMessage()
+    assert described in debug[0].getMessage()
+    assert all(record.exc_info is None for record in warnings + debug)
+
+
 @pytest.mark.criterion("REQ-ING-033")
 @pytest.mark.parametrize(
-    ("restart_error", "reported"),
+    ("restart_error", "reported", "described"),
     [
         (
             KeyboardInterrupt(),
             "was cut short (KeyboardInterrupt); fund, scheduler may still be stopped",
+            "KeyboardInterrupt",
         ),
         (
             OSError("docker: Bad file descriptor"),
             "could not restart fund, scheduler: docker: Bad file descriptor",
+            "OSError: docker: Bad file descriptor",
         ),
     ],
     ids=["second-ctrl-c", "oserror"],
@@ -584,11 +616,12 @@ def test_a_restart_cut_short_never_replaces_the_original_error(
     caplog: pytest.LogCaptureFixture,
     restart_error: BaseException,
     reported: str,
+    described: str,
 ) -> None:
     """Validates app.setup.migration.run_migrate's recovery: a second Ctrl-C or an OS
     error while the daemons are restarted is told to the operator in plain words,
-    logged with its traceback, and the error that started the recovery is the one
-    that propagates."""
+    logged as one WARNING line with its traceback only at DEBUG, and the error that
+    started the recovery is the one that propagates."""
     stack.backup_error = db_backup.BackupError("pg_dump failed")
     stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
 
@@ -598,7 +631,7 @@ def test_a_restart_cut_short_never_replaces_the_original_error(
     monkeypatch.setattr(migration.docker_bootstrap, "restart_services", _restart)
 
     with (
-        caplog.at_level(logging.WARNING, logger=migration.__name__),
+        caplog.at_level(logging.DEBUG, logger=migration.__name__),
         pytest.raises(migration.MigrateError, match="pg_dump failed"),
     ):
         _run(stack, assume_yes=True)
@@ -606,10 +639,7 @@ def test_a_restart_cut_short_never_replaces_the_original_error(
     out = capsys.readouterr().out
     assert reported in out
     assert repr(restart_error) not in out
-    logged = [record for record in caplog.records if record.name == migration.__name__]
-    assert [record.exc_info[1] for record in logged if record.exc_info] == [
-        restart_error
-    ]
+    _assert_logged_once_without_a_console_traceback(caplog, described)
 
 
 @pytest.mark.criterion("REQ-ING-033")
@@ -618,20 +648,68 @@ def test_the_state_read_that_recovery_swallows_is_logged(
 ) -> None:
     """Validates app.setup.migration.run_migrate's recovery when the state cannot be
     read after a failure: the daemons are restarted anyway, and the read error is
-    logged with its traceback instead of disappearing."""
+    logged as one WARNING line, with its traceback only at DEBUG, instead of
+    disappearing."""
     unreadable = MigrationStateError("connection refused")
     stack.backup_error = db_backup.BackupError("pg_dump failed")
     stack.states = [_status(MigrationState.PENDING), unreadable]
 
     with (
-        caplog.at_level(logging.WARNING, logger=migration.__name__),
+        caplog.at_level(logging.DEBUG, logger=migration.__name__),
         pytest.raises(migration.MigrateError, match="pg_dump failed"),
     ):
         _run(stack, assume_yes=True)
 
     assert stack.events[-1] == "restart:fund,scheduler"
-    logged = [record for record in caplog.records if record.name == migration.__name__]
-    assert [record.exc_info[1] for record in logged if record.exc_info] == [unreadable]
+    _assert_logged_once_without_a_console_traceback(
+        caplog, "MigrationStateError: connection refused"
+    )
+
+
+_CREDENTIAL_MARKER = "s3cret-pw"
+_URL_WITH_CREDENTIALS = (
+    f"postgresql://postgres:{_CREDENTIAL_MARKER}@db.internal:5432/optimizer_db"
+)
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize("where", ["state-read", "restart", "recovery"])
+def test_a_swallowed_error_never_shows_a_database_password(
+    stack: _Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    where: str,
+) -> None:
+    """Validates app.setup.migration.run_migrate's recovery: an error the recovery
+    swallows whose text carries a database URL with its password (a driver or
+    compose message) is logged, at every level and in the DEBUG traceback, and
+    shown to the operator with the password masked."""
+    stack.backup_error = db_backup.BackupError("pg_dump failed")
+    stack.states = [_status(MigrationState.PENDING), _status(MigrationState.PENDING)]
+    leak = f"could not reach {_URL_WITH_CREDENTIALS}"
+    if where == "state-read":
+        stack.states[1] = MigrationStateError(leak)
+    else:
+        # DockerError is handled by the restart itself; anything else reaches the
+        # recovery's own last-resort handler.
+        error = docker_bootstrap.DockerError if where == "restart" else RuntimeError
+
+        def _restart(names: list[str], **kw: Any) -> None:
+            raise error(leak)
+
+        monkeypatch.setattr(migration.docker_bootstrap, "restart_services", _restart)
+
+    with (
+        caplog.at_level(logging.DEBUG, logger=migration.__name__),
+        pytest.raises(migration.MigrateError, match="pg_dump failed"),
+    ):
+        _run(stack, assume_yes=True)
+
+    out = capsys.readouterr().out
+    assert _CREDENTIAL_MARKER not in caplog.text
+    assert _CREDENTIAL_MARKER not in out
+    assert "postgresql://postgres:***@db.internal" in caplog.text
 
 
 _LATE_NOTE = "warning: SIGTERM received while cleaning up; finishing that first.\n"

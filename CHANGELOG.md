@@ -15,6 +15,10 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Security
 
+- **ingestion**: the log redaction (`redact_secrets` and the `SecretRedactingFilter` on
+  every ingestion log handler) now also masks the password of a `scheme://user:password@`
+  URL, which a driver or compose error can quote whole. Query-string keys were already
+  masked.
 - **fund**: the daemon log no longer shows the `HTTP Request: <method> <url>` lines of
   the SDKs that use the `httpx2` stack (`openai`, which also serves OpenRouter and Azure
   OpenAI, `anthropic`, `langsmith` and, from 2.0, `huggingface-hub`). The line carries the
@@ -116,6 +120,8 @@ The entries under Security affect privacy or configuration and come first.
     be asked. `--no-backup` needs `--yes`.
   - No password appears on a command line: the dump uses the container's local socket
     and Alembic gets the URL through its environment.
+  - An error the recovery has to swallow is shown and logged as one line with any URL
+    password masked; its traceback is logged only at DEBUG.
   - A failed or interrupted dump or check deletes the partial file it created and leaves
     the database unmigrated. "Interrupted" means Ctrl-C, SIGTERM or SIGHUP (a closed
     terminal or a dropped SSH session), which `portopt migrate` catches while it runs.

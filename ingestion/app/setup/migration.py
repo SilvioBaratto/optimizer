@@ -24,6 +24,7 @@ import logging
 import os
 import signal
 import threading
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from portopt_db.migration_state import (
 from sqlalchemy import make_url
 
 from app.setup import config_file, db_backup, docker_bootstrap, host_database
+from app.utils.log_redaction import redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -403,7 +405,7 @@ def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
         # Broad on purpose: whatever happens here must not replace the propagating
         # error, which the operator needs to see.
         except (Exception, KeyboardInterrupt, TerminationSignal) as exc:
-            logger.warning("Restoring the daemons was cut short", exc_info=True)
+            _log_swallowed("Restoring the daemons was cut short", exc)
             _say(
                 f"warning: putting the daemons back was cut short ({_reason(exc)}); "
                 f"{', '.join(stopped)} may still be stopped. Run `portopt migrate` "
@@ -412,8 +414,27 @@ def _recover(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
 
 
 def _reason(exc: BaseException) -> str:
-    """Return the exception's message, or its type when it has none (Ctrl-C)."""
-    return str(exc) or type(exc).__name__
+    """Return the exception's message, or its type when it has none (Ctrl-C).
+
+    A driver or compose error can quote a database URL, so its password is masked.
+    """
+    return redact_secrets(str(exc) or type(exc).__name__)
+
+
+def _log_swallowed(message: str, exc: BaseException) -> None:
+    """Log an error the recovery swallows: one WARNING line, the traceback at DEBUG.
+
+    ``portopt migrate`` prints every WARNING on the operator's terminal, so the
+    WARNING record carries no ``exc_info``, which would print the stack trace there.
+    The traceback goes into the DEBUG message already redacted, because the
+    redaction filter rewrites a record's message and never its ``exc_info``.
+    """
+    text = str(exc)
+    described = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    logger.warning("%s: %s", message, redact_secrets(described))
+    if logger.isEnabledFor(logging.DEBUG):
+        trace = "".join(traceback.format_exception(exc)).rstrip()
+        logger.debug("%s:\n%s", message, redact_secrets(trace))
 
 
 def _restore(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
@@ -429,9 +450,10 @@ def _restore(repo: Path, stopped: list[str], before: MigrationStatus) -> None:
         after = host_database.read_state(host_database.db_package_dir(repo))
     # Broad on purpose: any failure to read means "unknown", handled the same way.
     except Exception as exc:
-        logger.warning("Could not read the migration state to recover", exc_info=True)
+        _log_swallowed("Could not read the migration state to recover", exc)
         _say(
-            f"warning: could not read the migration state after the failure ({exc}); "
+            "warning: could not read the migration state after the failure "
+            f"({_reason(exc)}); "
             f"restarting {names} anyway."
         )
         _restart(repo, stopped)
@@ -451,8 +473,8 @@ def _restart(repo: Path, stopped: list[str]) -> None:
     try:
         docker_bootstrap.restart_services(stopped, repo=repo)
     except (docker_bootstrap.DockerError, OSError) as exc:
-        logger.warning("Could not restart %s", ", ".join(stopped), exc_info=True)
-        _say(f"warning: could not restart {', '.join(stopped)}: {exc}")
+        _log_swallowed(f"Could not restart {', '.join(stopped)}", exc)
+        _say(f"warning: could not restart {', '.join(stopped)}: {_reason(exc)}")
 
 
 def _warn_if_shared(directory: Path | None) -> None:
