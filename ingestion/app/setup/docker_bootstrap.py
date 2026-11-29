@@ -70,6 +70,8 @@ _TICK_SECONDS = 2.0
 # Seconds one status poll may take, so a slow daemon freezes the status line briefly
 # rather than for a whole quick-call timeout.
 _STATUS_POLL_TIMEOUT = 10.0
+# The status a shell reports for a process ended by SIGINT (128 + 2).
+_SIGINT_STATUS = 130
 
 
 def _hung_message(cmd: Sequence[str], timeout: float | None) -> str:
@@ -508,6 +510,40 @@ def exec_in_service(
         raise DockerError(
             f"`{shlex.join(cmd)}` did not finish within {timeout:.0f}s."
         ) from exc
+
+
+def run_interactive(*args: str, repo: Path | None = None) -> int:
+    """Run ``docker compose <args>`` with this terminal handed to the child.
+
+    The child reads this process's stdin and writes its stdout and stderr, so a
+    cockpit or a prompt inside a container behaves as it would in a shell. Under
+    Git Bash on Windows the command is fronted by ``winpty`` when it is installed.
+
+    Args:
+        *args: Arguments for ``docker compose`` (for example ``exec fund fund-tui``).
+        repo: A checkout the caller already resolved. It is also passed as
+            ``--project-directory``; without it the checkout is located here.
+
+    Returns:
+        The child's exit status, or 130 when the person interrupts with Ctrl-C.
+
+    Raises:
+        DockerError: ``repo`` is omitted and no checkout can be located.
+    """
+    call = _compose_invocation(args, repo=repo, extra_env=None)
+    argv = call.argv
+    # Git Bash's console is not a real Windows console, so docker cannot allocate a
+    # tty through it; winpty bridges the two.
+    if os.environ.get("MSYSTEM") and shutil.which("winpty"):
+        argv = ["winpty", *argv]
+    # No timeout and no capture: a session lasts as long as the person stays in it,
+    # and capturing would take the terminal away from the child.
+    try:
+        return subprocess.run(  # noqa: S603 - static, trusted argv; never shell=True
+            argv, cwd=call.cwd, env=call.env, check=False
+        ).returncode
+    except KeyboardInterrupt:
+        return _SIGINT_STATUS
 
 
 def check_docker() -> None:
