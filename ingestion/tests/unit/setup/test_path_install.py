@@ -294,6 +294,20 @@ def test_persist_repo_path_records_the_checkout(
 
 
 @pytest.mark.criterion("REQ-ING-038")
+def test_persist_repo_path_records_an_absolute_path(
+    tmp_path: Path, stub_userpath: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``path_install.persist_repo_path``: a relative checkout (setup run with
+    ``OPTIMIZER_REPO=.``) is recorded as the absolute path, because the ``optimizer``
+    command reads it back from another working directory."""
+    monkeypatch.chdir(tmp_path)
+
+    path_install.persist_repo_path(Path("."))
+
+    assert stub_userpath["repo_saved"] == {"repo_path": str(Path.cwd())}
+
+
+@pytest.mark.criterion("REQ-ING-038")
 @pytest.mark.parametrize("error", [OSError("read-only home"), ValueError("bad key")])
 def test_persist_repo_path_failure_is_a_logged_warning(
     tmp_path: Path,

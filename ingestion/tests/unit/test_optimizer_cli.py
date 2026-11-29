@@ -155,6 +155,35 @@ class TestOpeningTheCockpit:
         assert fakes.cwd_during_start is not None
         assert fakes.cwd_during_start.resolve() == fakes.repo.resolve()
 
+    def test_a_relative_checkout_is_made_absolute_before_the_directory_changes(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: a relative checkout (a relative
+        `OPTIMIZER_REPO` typed from the home directory) is made absolute before the
+        working directory moves into it, so the compose calls that follow do not look
+        for it relative to itself."""
+        relative = Path("checkout")
+        absolute = Path.cwd() / relative
+        absolute.mkdir()
+        fakes.located = relative
+
+        assert optimizer_cli.main([]) == 0
+
+        assert fakes.repo_env_during_start == str(absolute)
+        assert fakes.running_calls == [absolute]
+        assert fakes.attach_calls == [(_ATTACH_ARGS, absolute)]
+
+    def test_a_start_that_exits_with_zero_still_opens_the_cockpit(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli._start_stack: a `typer.Exit(0)` from `portopt start`
+        is a start that ended early, not a failure, so the cockpit is still attached."""
+        fakes.start_error = typer.Exit(0)
+
+        assert optimizer_cli.main([]) == 0
+
+        assert fakes.events == ["locate", "start", "running", "attach"]
+
 
 @pytest.mark.criterion("REQ-ING-035")
 class TestRefusals:

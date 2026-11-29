@@ -105,7 +105,9 @@ def persist_repo_path(repo: Path) -> None:
         repo: The checkout to remember; a path that holds ``docker-compose.yml``.
     """
     try:
-        config_file.update_config({"repo_path": str(repo)})
+        # Absolute: the `optimizer` command reads it back from whatever directory it
+        # is typed in, where a relative path (`OPTIMIZER_REPO=.`) names nothing.
+        config_file.update_config({"repo_path": str(repo.absolute())})
     except (OSError, ValueError) as exc:
         _logger.warning("Could not persist repo_path to config: %s", exc)
 

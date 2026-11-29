@@ -5,7 +5,8 @@ Textual cockpit (``fund-tui``) running in the fund container, fund-wide or focus
 one portfolio. Everything else about the stack is a ``portopt`` command.
 
 Exit codes: 0 or the cockpit's own status after a session, 1 when the stack could
-not be started or the cockpit cannot be reached, 2 for a usage error.
+not be started or the cockpit cannot be reached, 2 for a usage error, 130 when the
+person interrupts the start with Ctrl-C.
 """
 
 from __future__ import annotations
@@ -115,7 +116,9 @@ def _start_stack() -> int | None:
     try:
         cli.start(rebuild=False)
     except typer.Exit as exc:
-        return exc.exit_code
+        # `typer.Exit(0)` is a start that ended early, not a failure: the stack is up,
+        # so the cockpit still opens.
+        return exc.exit_code or None
     return None
 
 
@@ -150,6 +153,11 @@ def _run_session(repo: Path, portfolio_id: str | None) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the stack and open the fund cockpit, fund-wide or on one portfolio.
 
+    Side effects on the calling process: sets ``os.environ["OPTIMIZER_REPO"]`` to the
+    absolute checkout and changes the working directory into it, and leaves both
+    changed when it returns. A caller that runs it in-process and needs either one
+    back must save and restore them.
+
     Args:
         argv: The arguments after the program name; ``sys.argv[1:]`` when omitted.
 
@@ -171,6 +179,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if repo is None:
         _report(f"optimizer: {_NO_CHECKOUT_MESSAGE}")
         return _EXIT_FAILURE
+    # A relative `OPTIMIZER_REPO` is read against the directory the command was typed
+    # in; once the working directory moves into the checkout it would point at nothing.
+    repo = repo.absolute()
     os.environ[_REPO_ENV] = str(repo)
     # `app.cli` loads the `.env` found from the working directory when it is imported,
     # and that file holds the passphrase, auto-migrate, Yahoo terms and log settings
