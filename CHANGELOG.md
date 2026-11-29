@@ -305,6 +305,18 @@ Behaviour changes to know about:
   `restart: unless-stopped` Docker retries a refusing container with a growing delay
   (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
   once the database reaches head.
+- **ingestion**: `portopt setup` no longer installs a launcher script (REQ-ING-038).
+  `optimizer` is a command shipped with the tool, so the step that used to link
+  `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now only
+  records the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin`
+  on PATH. It removes `~/.local/bin/optimizer` only when it is a symlink that points at a
+  `scripts/optimizer` (a dangling one too), and `~/.local/bin/optimizer.cmd` only when it
+  runs `scripts\optimizer`; a link that points anywhere else, such as the tool's own, is
+  never touched. A failure in any of these steps is a warning and does not fail the setup.
+  Re-run the installer to pick up the change: `setup.sh`, `setup.ps1` or `setup.cmd` in
+  the checkout, or `install.sh` / `install.ps1`. The three setup scripts now pass
+  `--force` to `uv tool install`, as the install scripts already did, because uv refuses to
+  create `~/.local/bin/optimizer` over the link an older setup made.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It
@@ -676,6 +688,10 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 
 ### Removed
 
+- **The bash launcher `scripts/optimizer` and its Windows twin `scripts/optimizer.cmd`**
+  (REQ-ING-038), with `path_install.install_launcher` that put them on PATH. `optimizer`
+  now starts from the Python console script that `portopt` installs next to itself. The
+  launcher's `.gitattributes` line and its `shellcheck` step in CI went with it.
 - **The `docs/` folder is no longer published.** The architecture and decision records
   (`ARCHITECTURE.md`, `DECISIONS.md`, `SPEC-RECONCILIATION.md`, `VALIDATION.md`,
   `WRITE-PATH-AUDIT.md`), the ADRs, `integrations.md`, `nfr.md`, `test-plan.md` and the
