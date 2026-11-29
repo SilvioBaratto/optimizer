@@ -95,6 +95,27 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: `portopt start` shows its progress while it builds the images and waits
+  for the services, where it used to print "Rebuilding images..." and then nothing for
+  minutes (REQ-ING-034).
+  - On a terminal the build is one line that redraws: a bar, the BuildKit step count
+    (`6/14 steps`), the elapsed time and the step running now, cut to the terminal's
+    width. The wait for health is a spinner with the elapsed time and the services'
+    states, read every 2 seconds from `docker compose ps`
+    (`db healthy, scheduler starting, fund starting`).
+  - In a pipe, a CI log, `TERM=dumb` or with `NO_COLOR` set, it prints one plain line
+    per build step as it starts (`[scheduler builder 3/9] RUN uv sync ...`) and one per
+    change of the services' states, without escape codes. `FORCE_COLOR` or
+    `TTY_COMPATIBLE` do not turn a pipe into a live bar.
+  - Each phase ends with a line saying how long it took (`Build finished in 4m12s`,
+    `Services up in 41s`); a successful build fills the bar first. The same display
+    appears when `portopt setup` starts the stack.
+  - The commands, their environment and their exit codes do not change. A failed build
+    or start stops with the same message as before, followed by the last 40 lines of
+    its output (stdout and stderr together) instead of all of stderr. A status poll
+    that fails shows nothing and never fails the start, a closed stdout (output piped
+    into `head` that exits early) never fails the start, and a Ctrl-C while the bar
+    starts still stops the docker command and shows the cursor again.
 - **ingestion**: `portopt migrate`, the way through a start that stopped on pending
   migrations.
   - It brings the db service up and does nothing for an empty or current database.
@@ -530,6 +551,13 @@ Behaviour changes to know about:
   reached through `langchain-aws` (the `aws` and `all-llm` extras), caps it below 3.0 and the
   4.x major cannot resolve. Drop the rule when that cap lifts. Minor and patch updates still
   arrive.
+- **ingestion**: `portopt start`, `setup`, `stop` and `status` no longer print Alembic's
+  INFO lines (`INFO:alembic.runtime.plugins:setup plugin ...`,
+  `INFO:alembic.runtime.migration:Context impl PostgresqlImpl.`, `Will assume
+  transactional DDL.`), which the migration-state check printed around the passphrase
+  prompt. The `alembic` and `sqlalchemy.engine` loggers stay at WARNING in these
+  commands, so their warnings and errors still show; with `LOG_LEVEL=DEBUG` they print
+  everything as before. `portopt migrate` and the daemons log as before (REQ-ING-034).
 
 Wording only, no behaviour change:
 
