@@ -90,14 +90,6 @@ services:
       # store (~/.portopt rendered to /run/secrets), so it has no root .env.
       - path: .env
         required: false
-      # Carries TRADING_212_MODE from ~/.portopt/config.toml (rendered by
-      # `portopt start`). Listed last so the mode the wizard validated the keys
-      # against overrides .env; without it a demo key would hit the live host.
-      # A file of its own, not the fund's .env.fund, because `portopt stop`
-      # deletes that one while this service keeps running; a later plain
-      # `docker compose up` would then recreate it against the live host.
-      - path: .env.scheduler
-        required: false
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/optimizer_db
       DB_HOST: db
@@ -107,12 +99,22 @@ services:
       # METRICS_PORT set only in the shell (not in the root .env that env_file
       # loads) still moves the listener together with its mapping.
       METRICS_PORT: "${METRICS_PORT:-9000}"
+      # The daemon refuses to start until Yahoo's terms are acknowledged. `portopt
+      # start` passes the acknowledgement `portopt setup` stored; for a plain
+      # `docker compose up`, set it in the shell or the root .env.
+      YAHOO_TERMS_ACKNOWLEDGED: "${YAHOO_TERMS_ACKNOWLEDGED:-false}"
+      # The entrypoint refuses (exit 3) to apply pending migrations to a database
+      # that holds data; `portopt migrate` backs it up and migrates. `true` restores
+      # migrate-on-every-start, without a backup, for unattended setups (never for
+      # tables without an Alembic stamp). Under `restart: unless-stopped` Docker
+      # retries a refusing container with a growing delay, measured at 3, 7, 13, 25
+      # and 52 s and then about once a minute, and it starts by itself once the
+      # database reaches head.
+      PORTOPT_AUTO_MIGRATE: "${PORTOPT_AUTO_MIGRATE:-false}"
     # Secrets are mounted read-only at /run/secrets/<name>; app.config reads them
     # (see PORTOPT_SECRETS_DIR). `portopt start` renders ./secrets/<name> from the
     # encrypted store before `docker compose up`; the files are git-ignored.
     secrets:
-      - trading_212_api_key
-      - trading_212_secret_key
       - fred_api_key
     ports:
       # Prometheus metrics only — no API is served
@@ -206,6 +208,8 @@ services:
       # to the ./exports bind mount below, so they survive a container recreate and
       # show up on the host instead of vanishing in the writable layer.
       FUND_EXPORT_DIR: /app/exports
+      # Same pending-migration guard and opt-out as the scheduler's.
+      PORTOPT_AUTO_MIGRATE: "${PORTOPT_AUTO_MIGRATE:-false}"
     volumes:
       - ./exports:/app/exports
     # Mounted read-only at /run/secrets/<name>; `portopt start` renders
@@ -230,7 +234,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Healthy only once the single portopt-db Alembic tree reaches head. The
-    # entrypoint runs `alembic upgrade head` before the worker starts; `alembic
+    # entrypoint migrates an empty database (or one already at head) before the
+    # worker starts and exits 3 on pending revisions over data; `alembic
     # current` prints the revision annotated `(head)` only after that finished, so
     # `up --wait` gates on migrations, not merely on the process being alive. The
     # probe runs in the migration owner's dir (alembic.ini lives there), matching
@@ -258,11 +263,7 @@ networks:
 # must match compose_secrets.SECRET_NAMES (parity-tested), so `render()` always
 # writes every file (empty when unset) and `up` never fails on a missing `file:`.
 secrets:
-  # ingestion daemon secrets
-  trading_212_api_key:
-    file: ./secrets/trading_212_api_key
-  trading_212_secret_key:
-    file: ./secrets/trading_212_secret_key
+  # ingestion daemon secret
   fred_api_key:
     file: ./secrets/fred_api_key
   # fund LLM-provider auth keys (switchable-LLM backends, SPEC D4)

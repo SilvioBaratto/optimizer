@@ -20,6 +20,7 @@ from app.setup import (
     llm_backend,
     path_install,
     secret_store,
+    terms,
     validators,
 )
 from app.setup.prompts import Prompter
@@ -27,11 +28,12 @@ from app.setup.prompts import Prompter
 # Stable prompt messages (also used as keys by NonInteractivePrompter in tests).
 _MSG_PASSPHRASE = "Master passphrase:"  # noqa: S105 - UI label, not a secret
 _MSG_PASSPHRASE_CONFIRM = "Confirm master passphrase:"  # noqa: S105 - UI label
-_MSG_T212_KEY = "Trading212 API key (optional — paste it, or press Enter to skip):"
-_MSG_T212_SECRET = "Trading212 secret key:"  # noqa: S105 - UI label, not a secret
 _MSG_FRED_KEY = "FRED API key (optional — paste it, or press Enter to skip):"
 _MSG_CONFIGURE_LLM = "Configure the fund LLM backend?"
-_MSG_LLM_PROVIDER = "LLM provider:"
+_MSG_LLM_PROVIDER = (
+    "Portfolio data you enter (holdings, constraints, optimisation inputs) is "
+    "sent to the provider you choose.\nLLM provider:"
+)
 _MSG_LLM_MODEL = "LLM model id (type - to clear a stored one):"
 _MSG_LLM_BASE_URL = (
     "LLM base URL (blank for the hosted default, type - to clear a stored one):"
@@ -69,36 +71,6 @@ _CLEAR_SENTINELS = frozenset({"-", "none"})
 
 class SetupError(RuntimeError):
     """Raised when the wizard cannot complete (validation or config error)."""
-
-
-_T212_MODES = ("live", "demo")
-
-
-def _t212_mode() -> str:
-    """Trading212 environment (``live``/``demo``) the credentials belong to.
-
-    Reads the same ``TRADING_212_MODE`` the daemon uses so a demo key is probed
-    against the demo host; Trading212 keys are environment-scoped and 401 on the
-    other one. Unset falls back to ``live``, matching the daemon default.
-
-    Raises:
-        SetupError: The value is neither ``live`` nor ``demo``. The validator and
-            the daemon both fall back to live on an unknown mode, which would
-            probe (and later run) against the wrong host without a word.
-    """
-    mode = (os.getenv("TRADING_212_MODE") or "live").strip().lower()
-    if mode not in _T212_MODES:
-        raise SetupError(
-            f"TRADING_212_MODE must be one of {', '.join(_T212_MODES)}; got {mode!r}."
-        )
-    return mode
-
-
-def _t212_failure_message(mode: str) -> str:
-    return (
-        f"Trading212 credentials failed validation against the {mode} host "
-        "(demo/paper keys need TRADING_212_MODE=demo)."
-    )
 
 
 def _is_first_run() -> bool:
@@ -526,8 +498,6 @@ def _configure_llm_interactive(
 def run_setup_noninteractive(
     *,
     passphrase: str | None,
-    t212_key: str | None = None,
-    t212_secret: str | None = None,
     fred_key: str | None = None,
     llm_provider: str | None = None,
     llm_model: str | None = None,
@@ -536,38 +506,28 @@ def run_setup_noninteractive(
     skip_path_install: bool = False,
     skip_validation: bool = False,
     reconfigure: bool = False,
+    accept_yahoo_terms: bool = False,
 ) -> None:
     """Non-interactive setup from flags/env — fails loud, persists nothing on error.
 
     A re-run merges the given flags over the existing store/config (never wiping an
     untouched secret); ``skip_validation`` bypasses the live credential checks; CI
-    never auto-launches (that is an interactive-only, first-run step).
+    never auto-launches (that is an interactive-only, first-run step). Yahoo's terms
+    must be accepted with ``accept_yahoo_terms`` unless an earlier setup stored the
+    acknowledgement; otherwise ``terms.YahooTermsNotAcceptedError`` is raised before
+    Docker is touched.
     """
     if not passphrase:
-        raise SetupError("A master passphrase is required (set PORTOPT_PASSPHRASE).")
+        raise SetupError(secret_store.MASTER_PHRASE_REQUIRED_MESSAGE)
     if not secret_store.store_exists():
         _require_acceptable_passphrase(passphrase)
+    config = terms.acknowledge(
+        None, config_file.load_config(), accepted_flag=accept_yahoo_terms
+    )
     _preflight()
 
     secrets: dict[str, str] = {}
-    config: dict[str, object] = {}
-    t212_key = _clean_secret(t212_key)
-    t212_secret = _clean_secret(t212_secret)
     fred_key = _clean_secret(fred_key)
-
-    if t212_key or t212_secret:
-        if not (t212_key and t212_secret):
-            raise SetupError("Trading212 needs both an API key and a secret key.")
-        t212_mode = _t212_mode()
-        if not skip_validation and not validators.validate_t212(
-            t212_key, t212_secret, mode=t212_mode
-        ):
-            raise SetupError(_t212_failure_message(t212_mode))
-        secrets["trading_212_api_key"] = t212_key
-        secrets["trading_212_secret_key"] = t212_secret
-        # The scheduler container reads env vars only; persisting the mode with the
-        # keys lets `portopt start` hand the daemon the host these keys belong to.
-        config["trading_212_mode"] = t212_mode
 
     if fred_key:
         if not skip_validation and not validators.validate_fred(fred_key):
@@ -597,43 +557,29 @@ def run_setup_interactive(
     skip_validation: bool = False,
     reconfigure: bool = False,
     no_launch: bool = False,
+    accept_yahoo_terms: bool = False,
 ) -> None:
     """Interactive setup via the prompt seam; each credential validates before persist.
 
     A first run (no store/config) brings the stack up at the end unless ``no_launch``;
     a re-run never auto-launches and merges over the existing store/config, pre-filling
     the LLM prompts from what was persisted. ``skip_validation`` bypasses live checks.
+    Yahoo's terms are asked first, unless ``accept_yahoo_terms`` is set or an earlier
+    setup stored the acknowledgement; declining raises
+    ``terms.YahooTermsNotAcceptedError`` before Docker or any other prompt.
     """
+    existing = config_file.load_config()
+    config = terms.acknowledge(prompter, existing, accepted_flag=accept_yahoo_terms)
     _preflight()
     first_run = _is_first_run()
-    existing = config_file.load_config()
 
     pw = _resolve_interactive_passphrase(prompter, passphrase)
 
     secrets: dict[str, str] = {}
-    config: dict[str, object] = {}
 
     # Optional integrations: ask for the key directly, empty answer = skip. A y/N
     # gate here was paste-hostile — a key pasted at the confirm prompt jams it.
     # Rule 2: auto-detect exported env vars before prompting.
-    t212_key = (
-        os.getenv("TRADING_212_API_KEY") or prompter.password(_MSG_T212_KEY)
-    ).strip()
-    if t212_key:
-        t212_secret = (
-            os.getenv("TRADING_212_SECRET_KEY") or prompter.password(_MSG_T212_SECRET)
-        ).strip()
-        t212_mode = _t212_mode()
-        if not skip_validation and not validators.validate_t212(
-            t212_key, t212_secret, mode=t212_mode
-        ):
-            raise SetupError(_t212_failure_message(t212_mode))
-        secrets["trading_212_api_key"] = t212_key
-        secrets["trading_212_secret_key"] = t212_secret
-        # The scheduler container reads env vars only; persisting the mode with the
-        # keys lets `portopt start` hand the daemon the host these keys belong to.
-        config["trading_212_mode"] = t212_mode
-
     fred_key = (os.getenv("FRED_API_KEY") or prompter.password(_MSG_FRED_KEY)).strip()
     if fred_key:
         if not skip_validation and not validators.validate_fred(fred_key):

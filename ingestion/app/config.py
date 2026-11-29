@@ -18,11 +18,7 @@ logger = logging.getLogger(__name__)
 # Secret fields overridden by mounted Docker-compose secret files at runtime.
 # The container mounts each at ``$PORTOPT_SECRETS_DIR/<field>`` (default
 # ``/run/secrets``); a non-empty file wins over env/.env and is stripped.
-_SECRET_FILE_FIELDS = (
-    "trading_212_api_key",
-    "trading_212_secret_key",
-    "fred_api_key",
-)
+_SECRET_FILE_FIELDS = ("fred_api_key",)
 
 
 class Settings(BaseSettings):
@@ -97,14 +93,6 @@ class Settings(BaseSettings):
     enable_metrics: bool = Field(default=True)
     metrics_port: int = Field(default=9000, alias="METRICS_PORT")
 
-    trading_212_api_key: str = Field(
-        default="", alias="TRADING_212_API_KEY", repr=False
-    )
-    trading_212_secret_key: str = Field(
-        default="", alias="TRADING_212_SECRET_KEY", repr=False
-    )
-    trading_212_mode: str = Field(default="live", alias="TRADING_212_MODE")
-
     fred_api_key: str = Field(default="", alias="FRED_API_KEY", repr=False)
 
     # Scheduler — cron expressions (5-field: min hour dom month dow)
@@ -129,7 +117,7 @@ class Settings(BaseSettings):
         default="0 3 * * sat",
         alias="SCHEDULER_WEEKLY_REFETCH_CRON",
         description=(
-            "Weekly full 5y yfinance + macro rebuild. Saturday 03:00 UTC by "
+            "Weekly full 5y yfinance rebuild. Saturday 03:00 UTC by "
             "default so it runs after Friday's market close (captures the full "
             "week) and off the weekday incremental path. Runs after "
             "SCHEDULER_UNIVERSE_BUILD_CRON, before SCHEDULER_MARKET_WIDE_CRON. "
@@ -276,42 +264,9 @@ class Settings(BaseSettings):
     breaker_fred_max_attempts: int = Field(
         default=8, ge=1, alias="BREAKER_FRED_MAX_ATTEMPTS"
     )
-    breaker_tradingeconomics_max_attempts: int = Field(
-        default=5, ge=1, alias="BREAKER_TRADINGECONOMICS_MAX_ATTEMPTS"
-    )
-    breaker_ilsole_max_attempts: int = Field(
-        default=5, ge=1, alias="BREAKER_ILSOLE_MAX_ATTEMPTS"
-    )
-    breaker_trading_212_max_attempts: int = Field(
-        default=5, ge=1, alias="BREAKER_TRADING_212_MAX_ATTEMPTS"
-    )
     fred_request_attempts: int = Field(default=5, ge=1, alias="FRED_REQUEST_ATTEMPTS")
-    tradingeconomics_request_attempts: int = Field(
-        default=3, ge=1, alias="TRADINGECONOMICS_REQUEST_ATTEMPTS"
-    )
-    ilsole_request_attempts: int = Field(
-        default=3, ge=1, alias="ILSOLE_REQUEST_ATTEMPTS"
-    )
-    trading_212_request_attempts: int = Field(
-        default=5, ge=1, alias="TRADING_212_REQUEST_ATTEMPTS"
-    )
     fred_request_timeout_seconds: float = Field(
         default=30.0, gt=0, allow_inf_nan=False, alias="FRED_REQUEST_TIMEOUT_SECONDS"
-    )
-    tradingeconomics_request_timeout_seconds: float = Field(
-        default=20.0,
-        gt=0,
-        allow_inf_nan=False,
-        alias="TRADINGECONOMICS_REQUEST_TIMEOUT_SECONDS",
-    )
-    ilsole_request_timeout_seconds: float = Field(
-        default=10.0, gt=0, allow_inf_nan=False, alias="ILSOLE_REQUEST_TIMEOUT_SECONDS"
-    )
-    trading_212_request_timeout_seconds: float = Field(
-        default=30.0,
-        gt=0,
-        allow_inf_nan=False,
-        alias="TRADING_212_REQUEST_TIMEOUT_SECONDS",
     )
     fred_retry_base_delay_seconds: float = Field(
         default=1.0,
@@ -347,6 +302,17 @@ class Settings(BaseSettings):
         ),
     )
 
+    yahoo_terms_acknowledged: bool = Field(
+        default=False,
+        alias="YAHOO_TERMS_ACKNOWLEDGED",
+        description=(
+            "Whether the operator acknowledged Yahoo's terms. `portopt setup` asks "
+            "and `portopt start` passes the answer to the scheduler container; the "
+            "daemon refuses to start while it is false (app/setup/terms.py). Manual "
+            "one-shot CLI runs do not check it."
+        ),
+    )
+
     # Webhook URLs (Slack, Discord) carry their token in the path.
     notification_webhook_url: str | None = Field(
         default=None,
@@ -366,10 +332,10 @@ class Settings(BaseSettings):
         compose secret is source of truth), value stripped. Missing or empty files
         leave the env/default value: ``compose_secrets.render`` writes an empty
         placeholder for every secret the store lacks, and that must not shadow a
-        key supplied through ``.env``. An unset secret stays "" (T212-absent skip
-        intact). An unreadable file (compose bind-mounts keep the 0600 host owner,
-        which the container user may not match) also falls back, with a warning,
-        instead of crashing the daemon at import.
+        key supplied through ``.env``. An unset secret stays "". An unreadable
+        file (compose bind-mounts keep the 0600 host owner, which the container
+        user may not match) also falls back, with a warning, instead of crashing
+        the daemon at import.
         """
         secrets_dir = Path(os.getenv("PORTOPT_SECRETS_DIR", "/run/secrets"))
         for field in _SECRET_FILE_FIELDS:

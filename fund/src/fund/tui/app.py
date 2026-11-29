@@ -18,7 +18,7 @@ all side effects:
 * **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual + the
   agent-stack-free read model — no ``deepagents`` / ``langgraph`` / model at
   module scope. The chat model is built lazily via the injected ``model_factory``
-  only when the adviser acts; the persistence handles (checkpointer + store) are
+  only when the user acts; the persistence handles (checkpointer + store) are
   built in ``main``.
 
 Every collaborator is injected (``session_factory`` / ``persistence`` /
@@ -29,9 +29,10 @@ The modal screens live in :mod:`fund.tui.screens` and the shell's sections in
 :mod:`fund.tui._mixins`. This module holds ``ShellApp``'s state, layout and
 navigation, and re-exports the names those modules define so imports from
 ``fund.tui.app`` resolve. Patching ``fund.tui.app.<name>`` reaches only code
-defined here, such as ``_gate_text`` as read by ``ShellApp._ask_approve_gate``; a
-test that patches a name used by a screen or a mixin must patch the module that
-defines that code.
+defined here, such as ``_gate_text`` as read by ``ShellApp._ask_approve_gate`` (the
+text an Ask approve of a gate other than ``place_orders`` confirms); a test that
+patches a name used by a screen or a mixin, such as the pending-gate read behind
+Ask's rebalance refusal, must patch the module that defines that code.
 """
 
 from __future__ import annotations
@@ -173,8 +174,11 @@ class ShellApp(
     .posture-hint { height: 1; color: $accent; }
     .decisions-body { height: 1fr; }
     .decisions-queue { width: 45%; }
-    .decisions-gate { width: 1fr; padding: 0 1; color: $warning; }
-    .decisions-hint { height: 1; color: $accent; }
+    .decisions-detail { width: 1fr; overflow-y: auto; }
+    .decisions-gate { height: auto; padding: 0 1; color: $warning; }
+    .decisions-candidates { height: auto; max-height: 8; }
+    .decisions-pick { height: auto; padding: 0 1; }
+    .decisions-hint { height: auto; color: $accent; }
     .mandate-body { height: 1fr; }
     .mandate-policy { width: 50%; }
     .mandate-guardrails { width: 1fr; padding: 0 1; }
@@ -209,10 +213,10 @@ class ShellApp(
         ("r", "decide_reject", "Reject"),
         ("k", "decide_killswitch", "Killswitch"),
         ("K", "rearm", "Re-arm"),
-        ("ctrl+s", "save_mandate", "Save mandate"),
-        ("o", "override_guardrail", "Override guardrail"),
+        ("ctrl+s", "save_mandate", "Save constraints"),
+        ("o", "override_guardrail", "Override risk limit"),
         ("n", "new_portfolio", "New portfolio"),
-        ("p", "profile_portfolio", "Profile"),
+        ("p", "profile_portfolio", "Inputs"),
         ("u", "run_portfolio", "Run now"),
         ("b", "barge_in", "Barge in"),
         ("t", "audit_cycle_actor", "Audit actor filter"),
@@ -244,7 +248,7 @@ class ShellApp(
                 SQLAlchemy Session for read ticks and the portfolio picker.
             persistence: Langgraph persistence bundle exposing ``.saver`` and
                 ``.store`` (used by the data-bearing views in later phases).
-            model_factory: Called lazily when the adviser acts; unused by the
+            model_factory: Called lazily when the user acts; unused by the
                 Phase-0 placeholder views.
             fallback_factory: Called lazily alongside ``model_factory`` to build
                 the model the subagents retry on; ``None`` runs without one.
@@ -270,7 +274,7 @@ class ShellApp(
         # so a mid-stream refresh does not repaint the DB-derived running glyph.
         self._streaming = False
         # When set, the live stream may advance; when cleared, it is held at a step
-        # boundary while the adviser barges in. The stream worker waits on it between
+        # boundary while the user barges in. The stream worker waits on it between
         # steps; the barge-in overlay clears it on open and re-sets it on resolve, so it
         # is never left cleared (which would hang the worker).
         self._stream_resume = threading.Event()
@@ -372,7 +376,7 @@ class ShellApp(
 
         Textual's auto-focus parks on the first focusable widget, the header portfolio
         picker, so without this the landing view's hinted keys (``d`` brief) and arrow
-        selection stay dead until the adviser tabs in. The header stays reachable with
+        selection stay dead until the user tabs in. The header stays reachable with
         shift+tab.
         """
         self._refresh()
@@ -620,14 +624,15 @@ class ShellApp(
         self._set_status(f"exported brief to {written}")
 
     # Defined here rather than on ``AskMixin``: it reads ``_gate_text`` from this
-    # module, the name the tests replace on ``fund.tui.app``.
+    # module, so replacing that name on ``fund.tui.app`` makes the text unreadable.
     def _ask_approve_gate(self, run_id: uuid.UUID) -> str | None:
         """The gate text an Ask approve shows, or ``None`` when it cannot be read.
 
-        Decisions refuses an approve whose gate has not rendered, so the orders are
-        always on screen before they execute; Ask must hold itself to the same rule
-        instead of confirming a bare gate id. Read on the event loop over a short
-        session, like the target resolution that precedes it.
+        Decisions refuses an approve whose gate has not rendered, so the user has
+        always seen the gate they resolve; Ask holds itself to the same rule instead
+        of confirming a bare gate id. Only gates other than ``place_orders`` get here,
+        since Ask refuses a rebalance approve outright. Read on the event loop over a
+        short session, like the target resolution that precedes it.
         """
         try:
             with self._session_factory() as session:
@@ -645,7 +650,7 @@ def main() -> None:
     The portfolio id is **optional**: no arg opens the fund-wide shell (Posture
     landing); ``fund-tui <uuid>`` focuses that portfolio. Needs ``DATABASE_URL``
     (for the checkpointer/store pool); the chat model stays lazy — only built when
-    the adviser acts — so a bare launch needs no ``OLLAMA_API_KEY``. The pool is
+    the user acts — so a bare launch needs no ``OLLAMA_API_KEY``. The pool is
     always closed on exit. ``typer`` is imported here (not at module top) to keep
     ``import fund.tui.app`` light.
     """

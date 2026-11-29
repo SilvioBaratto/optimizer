@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     # advertising the SPEC §4a signature ``get_mandate -> PortfolioMandate | None``.
     from fund.attribution import AttributionResult
     from fund.performance import HoldingMark, PerformanceSummary
+    from fund.schemas.candidates import CandidateSet
     from fund.schemas.mandate import PortfolioMandate
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,10 @@ _INTERRUPT_CHANNEL = "__interrupt__"
 # leaves the run "responded", still in the Approve queue). Shared by the drift
 # monitor's already-awaiting-a-human guard and the history panel's awaiting flag.
 _LIVE_GATE_STATUSES = ("paused", "responded")
+
+# The allocator step that records a run's candidate set (its ``llm_response`` holds
+# the whole set, which a transcript entry carries for the Deliberation read-out).
+_CANDIDATES_STEP = "compute_candidates"
 
 
 @dataclass(frozen=True)
@@ -203,7 +208,7 @@ class AuditEntry:
         source: Provenance of the row (``"agent_decisions"`` or a human source).
         idempotency_key: The human row's dedup key; ``None`` for agent rows.
         override_flag: ⚑ a guardrail edited past its MiFID band (human only).
-        suitability_flag: ⚠ outside the suitability band (human only).
+        suitability_flag: ⚠ outside the risk-limit band (human only).
         target: The field, gate, or scope the human action touched (e.g. a re-arm's
             ``"fund"`` / ``"portfolio"`` scope); ``None`` for agent rows.
         rationale: The free-text reason recorded with the human action — the only
@@ -475,10 +480,11 @@ def interrupt_for(saver: Any, run: Any) -> dict[str, Any] | None:
 
     The value written to the ``__interrupt__`` channel (the same one
     :func:`pending_hitl` cross-checks) is a ``list[Interrupt]``; its first element's
-    ``.value`` is the dict the gated tool raised — carrying ``action_requests`` (the
-    ``place_orders`` name + proposed weights the adviser reviews) and
-    ``review_configs``. The HITL-queue panel renders that dict when a paused run is
-    selected. Returns ``None`` when the thread carries no live interrupt.
+    ``.value`` is the dict the gated tool raised — carrying ``action_requests`` (each
+    gated call's name and args; for ``place_orders`` the run's candidate set, from
+    which the user chooses the one to place) and ``review_configs``. The
+    HITL-queue panel renders that dict when a paused run is selected. Returns
+    ``None`` when the thread carries no live interrupt.
 
     Agent-stack-free by construction: a bare ``saver.get_tuple`` read of the
     checkpoint's pending writes, mirroring :func:`_has_pending_interrupt` — no
@@ -580,7 +586,7 @@ def mandate_warnings(session: Any, portfolio_id: uuid.UUID) -> list[str]:
 
     A legacy percent-style drift threshold is clamped on load and so leaves the drift
     trigger inert (see ``PortfolioMandate.stored_value_warnings``); the Posture view
-    shows the sentence so an adviser can fix it.
+    shows the sentence so a user can fix it.
 
     Args:
         session: A read-only session.
@@ -982,7 +988,7 @@ def _economist_read_asof(
     eligible = [
         run
         for run in AgentRunRepository(session).list_runs_for_portfolio(portfolio_id)
-        if run.asof <= day and not _is_profiler_run(run)
+        if run.asof <= day and not is_profiler_run(run)
     ]
     if not eligible:
         return None, None, None
@@ -1010,8 +1016,15 @@ def _economist_read_asof(
     return text, chosen.asof, chosen.id
 
 
-def _is_profiler_run(run: Any) -> bool:
-    """Whether ``run`` is a MiFID profiling attempt rather than a rebalance round."""
+def is_profiler_run(run: Any) -> bool:
+    """Whether ``run`` is a MiFID profiling attempt rather than a rebalance round.
+
+    Args:
+        run: An ``agent_runs`` row (or any object with ``optimizer_config``).
+
+    Returns:
+        ``True`` when the run was opened for the profiler's ``save_profile`` gate.
+    """
     return (run.optimizer_config or {}).get("step") == "profiler"
 
 
@@ -1344,6 +1357,10 @@ def _decision_entry(decision: Any) -> TranscriptEntry:
     optimizer_config = _optimizer_config_from_response(decision.llm_response)
     if optimizer_config:
         payload["optimizer_config"] = optimizer_config
+    if decision.step == _CANDIDATES_STEP:
+        candidate_set = _parse_json_object(decision.llm_response)
+        if candidate_set is not None:
+            payload["candidate_set"] = candidate_set
     return TranscriptEntry(
         source="decision",
         agent=decision.agent,
@@ -1392,7 +1409,7 @@ def run_metrics(run: Any) -> dict[str, float]:
     The one reader of a run's persisted metrics: :attr:`PortfolioState.metrics` and
     ``fund report`` both use it, so neither borrows another run's numbers. A run with
     no metrics block yields ``{}`` (metrics are never fabricated). The newest proposal
-    is authoritative even when it carries no metrics (an adviser edit does not), so an
+    is authoritative even when it carries no metrics (a user edit does not), so an
     older proposal's figures never describe the edited weights.
 
     Args:
@@ -1408,6 +1425,58 @@ def run_metrics(run: Any) -> dict[str, float]:
         if decision.agent == "allocator" and decision.step == "optimize_portfolio":
             return _metrics_from_response(decision.llm_response)
     return {}
+
+
+def candidate_set(session: Any, run_id: uuid.UUID) -> CandidateSet | None:
+    """The run's newest candidate set, read back as it was persisted.
+
+    Fails closed: a stored payload the schema refuses (a missing candidate, a field
+    the set does not define) reads as no set rather than as a partial one.
+
+    Args:
+        session: A sync session; read-only here.
+        run_id: The run whose set to read.
+
+    Returns:
+        The set, or ``None`` when the run has none or its row does not validate.
+    """
+    from pydantic import ValidationError
+
+    from fund.audit.repository import AgentRunRepository
+    from fund.schemas.candidates import CandidateSet
+
+    stored = AgentRunRepository(session).latest_candidate_set(run_id)
+    if stored is None:
+        return None
+    decision_index, payload = stored
+    try:
+        return CandidateSet.model_validate(payload)
+    except ValidationError:
+        logger.warning(
+            "run %s: candidate set at decision %d does not validate",
+            run_id,
+            decision_index,
+        )
+        return None
+
+
+def selected_candidate_id(run: Any) -> str | None:
+    """The candidate the user chose for ``run``, while that choice is in force.
+
+    Args:
+        run: An ``AgentRun`` row with its ``decisions`` loaded; read-only.
+
+    Returns:
+        The chosen id, or ``None`` when no choice is in force (none was made, a newer
+        candidate set superseded it, or the user typed the weights instead).
+    """
+    from fund.audit.repository import current_adviser_choice
+
+    choice = current_adviser_choice(list(run.decisions))
+    if choice is None:
+        return None
+    candidate_id = (choice.hitl_decision or {}).get("candidate_id")
+    return str(candidate_id) if candidate_id is not None else None
 
 
 def _weights_from_response(raw: str | None) -> dict[str, Any] | None:
@@ -1459,12 +1528,14 @@ __all__ = [
     "RunSummary",
     "TranscriptEntry",
     "audit_timeline",
+    "candidate_set",
     "daily_brief",
     "default_decision_bar",
     "drift_l1",
     "get_mandate",
     "holdings_summary",
     "interrupt_for",
+    "is_profiler_run",
     "list_portfolio_runs",
     "list_portfolios",
     "live_gate_id",
@@ -1477,4 +1548,5 @@ __all__ = [
     "recent_events",
     "reprofile_status",
     "run_metrics",
+    "selected_candidate_id",
 ]

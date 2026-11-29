@@ -3,13 +3,42 @@
 > Portfolio optimization in one **uv workspace**: a composable skfolio /
 > scikit-learn optimization **library**, a scheduled market-data **ingestion
 > daemon** that keeps PostgreSQL fresh, a shared **database layer**, and an agentic
-> **fund** where an LLM chooses, the optimizer computes, and paper trades wait
-> behind human approval gates — four packages, one shared virtual environment.
+> **bridge** (`fund`) where the optimizer computes candidate portfolios, you choose,
+> and orders are paper tickets only — four packages, one shared virtual environment.
 
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-orange)
 ![Lint: Ruff](https://img.shields.io/badge/lint-ruff-000000)
 ![Types: mypy | pyright](https://img.shields.io/badge/types-mypy%20%7C%20pyright-2a6db2)
+
+---
+
+## Notices
+
+- **Not investment advice.** Optimizer is research and education software. Its output
+  (weights, candidate portfolios, scenarios, simulated orders) is the result of a model
+  run under assumptions you set. It is not a personal recommendation, investment advice,
+  portfolio management, or an offer to buy or sell any instrument, and nothing here is
+  provided by a regulated firm. You alone decide whether to act on any output.
+  Simulations and backtests do not predict future results; you can lose money.
+- **No broker execution.** The software places no orders with any broker. The `fund`
+  component records simulated (paper) orders only.
+- **Your data and LLM providers.** The `fund` component sends the data you give it
+  (holdings, constraints, your optimisation inputs, ESG preferences) to the LLM provider
+  you configure (Ollama Cloud by default). Choose a provider whose terms you accept, or
+  run a local model. Do not enter data you are not willing to share.
+- **Third-party data.** Market data comes from third parties (Yahoo Finance through the
+  unofficial yfinance library, FRED). You, not the project, are the party to their
+  terms; use is limited to personal, non-commercial research. The ingestion's news step
+  also downloads the full text of the articles Yahoo's news feeds link to, from the
+  news publishers' own sites, and each publisher's terms apply to what you fetch.
+  `portopt setup` shows Yahoo's terms and asks you to acknowledge them (`--accept-yahoo-terms` in a
+  non-interactive setup), and the ingestion daemon will not start without that
+  acknowledgement. The project is not affiliated with, endorsed by or sponsored by
+  Yahoo or any data provider. Do not redistribute data this software downloads.
+- **Licence.** Source-available under PolyForm Noncommercial 1.0.0 (not an OSI-approved
+  licence). No warranty and no liability, to the extent the law allows. No hosted
+  service, no fees, no individual support.
 
 ---
 
@@ -24,7 +53,7 @@ boundaries:
 | Build and tune portfolio-optimization pipelines in your own code | the **`optimizer`** library (`portopt-core`) | **No** — pure Python (numpy/pandas/skfolio) |
 | Keep a PostgreSQL store of market / fundamental / macro data fresh on a schedule | the **`portopt`** ingestion daemon | Yes — PostgreSQL (via Docker) |
 | Share models, repositories and migrations across packages | the **`portopt-db`** layer | Yes — it *is* the DB layer |
-| Run an LLM-driven fund manager that decides and lets the optimizer compute | the **`fund`** bridge (`portopt-fund`) | Yes — PostgreSQL + a chat-model endpoint (DeepSeek on Ollama Cloud by default; any of ten providers via `LLM_PROVIDER`) |
+| Have the optimizer compute candidate portfolios that LLM agents prepare and describe, then choose one yourself (paper tickets only) | the **`fund`** bridge (`portopt-fund`) | Yes — PostgreSQL + a chat-model endpoint (DeepSeek on Ollama Cloud by default; any of ten providers via `LLM_PROVIDER`) |
 
 The **library installs and runs with zero Docker/DB dependency**. Docker +
 PostgreSQL are required only for the ingestion daemon and the fund bridge, which
@@ -42,7 +71,7 @@ Four workspace members, one shared venv (`uv sync` resolves them together):
 | `packages/portopt-core/` (declared from the repo-root `pyproject.toml`) | `portopt-core` | `optimizer` | Pure-Python optimization library (DB-agnostic, sklearn/skfolio-based) |
 | `ingestion/` | `portopt` | `app` | Headless ingestion daemon (APScheduler in-process, no HTTP API) + the `portopt` CLI |
 | `packages/portopt-db/` | `portopt-db` | `portopt_db` | Shared SQLAlchemy `Base` + models + repositories + `DatabaseManager` + the single Alembic tree |
-| `fund/` | `portopt-fund` | `fund` | deepagents/langgraph bridge: *the LLM chooses, the optimizer computes* |
+| `fund/` | `portopt-fund` | `fund` | deepagents/langgraph bridge: *the optimizer computes candidate portfolios; you choose; paper tickets only* |
 
 ### Import boundaries (enforced by static import-scan tests)
 
@@ -114,9 +143,8 @@ submodule's source and docstrings under `packages/portopt-core/optimizer/`.
 - **[uv](https://docs.astral.sh/uv/)** — the workspace resolver / runner.
 - **Docker + the `docker compose` v2 plugin** — only for the ingestion daemon
   and the fund bridge (they need PostgreSQL 16). Not needed for the library.
-- Optional API keys (ingestion): `TRADING_212_API_KEY` (+ secret),
-  `FRED_API_KEY`. Absent Trading 212 ⇒ only the `t212_annotate` step skips cleanly;
-  the universe itself is built from the yfinance Screener either way.
+- Optional API key (ingestion): `FRED_API_KEY`. The universe is built from the
+  yfinance Screener and needs no key.
 
 ---
 
@@ -179,11 +207,18 @@ uv tool install "git+https://github.com/SilvioBaratto/optimizer.git@development#
 OPTIMIZER_REPO=/path/to/optimizer portopt setup
 ```
 
-**`portopt setup`** verifies Docker + the compose plugin, validates your
-Trading 212 / FRED keys live, encrypts them (Fernet + scrypt) to
+**`portopt setup`** first shows Yahoo's terms and asks you to acknowledge them
+(declining stops it before any key or setting is stored; a `--non-interactive`
+setup needs `--accept-yahoo-terms` or `PORTOPT_ACCEPT_YAHOO_TERMS=1`, and a re-run
+does not ask again). It then verifies Docker + the compose plugin, validates your
+FRED and LLM provider keys live, encrypts them (Fernet + scrypt) to
 `~/.portopt/secrets.enc` (mode `0600`, passphrase never persisted), brings up
 PostgreSQL (`docker compose up -d --wait db`), and applies the Alembic migrations.
-It seeds no data. Re-run any time with `portopt setup`.
+It seeds no data. Re-run any time with `portopt setup`. The acknowledgement is kept
+in `~/.portopt/config.toml`, and `portopt start` hands it to the scheduler as
+`YAHOO_TERMS_ACKNOWLEDGED`: the ingestion daemon refuses to start (exit status 2)
+without it. The LLM provider prompt says where your portfolio data goes: to the
+provider you choose.
 
 Lifecycle:
 
@@ -192,6 +227,7 @@ portopt start     # decrypt secrets → render as compose secrets → docker com
 portopt stop      # stop the fund engine + delete its plaintext LLM keys (daemon + db keep running)
 portopt stop --all  # stop the whole stack + delete every rendered plaintext secret
 portopt status    # report Docker + service health (non-zero exit if anything is down)
+portopt migrate   # back up the database (verified pg_dump), then apply pending migrations; asks first (--yes, --backup-dir, --no-backup)
 ```
 
 > `portopt start` brings up the fund engine only when an LLM backend is configured
@@ -202,12 +238,52 @@ portopt status    # report Docker + service health (non-zero exit if anything is
 >
 > `portopt start` renders the encrypted secrets into git-ignored
 > `./secrets/<name>` files. `portopt stop` deletes the LLM keys only the fund
-> mounts, but keeps the three the ingestion daemon mounts (Trading 212 key and
-> secret, FRED key): the daemon restarts on its own and needs them. Run
+> mounts, but keeps the FRED key the ingestion daemon mounts: the daemon
+> restarts on its own and needs it. Run
 > `portopt stop --all` to stop the daemon too and leave no plaintext on disk.
+> It removes only the files this version renders: if you upgraded, delete by hand
+> any file an earlier version left in `./secrets/` that this version no longer
+> creates (the keys of an integration it no longer has).
 > Both refuse while a `fund run`, `fund approve` or `fund-tui` is running inside
 > the fund container, because stopping it would kill that round mid-flight; add
 > `--force` to stop anyway.
+
+**Upgrading.** After you pull a new version, `portopt start` checks the database
+before it rebuilds or starts anything. If the new code brings migrations the
+database has not run yet and the database already holds data, the start stops and
+says which revision the database is at and how far behind it is, because some
+migrations delete data (see "Destructive migrations" in
+[`packages/portopt-db/README.md`](packages/portopt-db/README.md)). Run
+`portopt migrate`. It lists the revisions and asks, refuses while a `fund` command
+started with `docker compose exec` (a round, an approval, the cockpit) runs in the fund
+container, stops the scheduler and fund, writes a `pg_dump` of the whole database to
+`~/.portopt/backups/optimizer_db-<YYYYmmdd>-<HHMMSS>-pre-migrate.dump`, checks that the
+dump lists every table and reads back in full, and only then applies the
+migrations. A folder portopt creates for the dumps is private (mode `0700`), and the
+default one is outside the checkout; `--backup-dir` or a `backup_dir` key in
+`~/.portopt/config.toml` picks another, which keeps its own mode (with a warning when
+other users can read it), and old dumps are never deleted. If the dump, its check or
+the upgrade fails or is interrupted by Ctrl-C, SIGTERM or SIGHUP (a closed terminal or a
+dropped SSH session), the partial dump is removed and the scheduler and fund come back
+on their previous code while the database is still at its earlier revision. Under
+`nohup` an ignored SIGHUP stays ignored, so the migrate carries on; on Windows only
+SIGTERM is handled. A `kill -9` or a power loss cannot be caught: it may leave the
+`.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+leaves Alembic running, which can still commit. Delete a leftover `.partial`, rerun
+`portopt migrate` (it says when nothing is left to do), then run `portopt start`
+again. `portopt setup` does not
+migrate such a database either. The scheduler and fund containers refuse it on their
+own as well (exit status 3), so a plain `docker compose up` stops there too (`--wait`
+fails at once, and `docker compose logs scheduler` shows the reason): Docker retries
+them with a growing delay (measured at 3, 7, 13, 25 and 52 seconds, then about once a
+minute), and they start once the database is at head. A
+fresh install is still migrated on its first start. For an unattended setup,
+`PORTOPT_AUTO_MIGRATE=true` (in the shell or the root `.env`) restores migrating on
+every start, without a backup. A database whose tables carry no Alembic stamp is never
+migrated, not even with that variable or `portopt migrate --no-backup`: nothing can tell
+which migrations already ran there. The refusal says how to go on: dump it yourself,
+record the revision its schema matches with Alembic's stamp command, then run
+`portopt migrate`, or restore a dump of a stamped database into a new database.
 
 **First run.** Setup seeds no data, so a fresh database has an empty `instruments`
 table. The first `daily_pipeline` (07:00, or run it straight away with
@@ -225,6 +301,7 @@ because already-fresh data is skipped.
 git clone https://github.com/SilvioBaratto/optimizer
 cd optimizer
 uv sync --all-packages --all-extras     # one venv with every member + every extra
+export YAHOO_TERMS_ACKNOWLEDGED=true    # after reading Yahoo's terms; the scheduler needs it
 docker compose --profile ingestion up -d # PostgreSQL (54320) + Adminer (18081) + scheduler (metrics 9000)
 export DATABASE_URL=postgresql://postgres:postgres@localhost:54320/optimizer_db   # alembic reads only this variable, never .env
 cd packages/portopt-db && alembic upgrade head   # apply migrations (single owner)
@@ -272,8 +349,12 @@ Run the daemon (blocks; SIGTERM to stop) — normally via Docker Compose, but it
 can run in-process:
 
 ```bash
-uv run --package portopt python -m app.worker
+YAHOO_TERMS_ACKNOWLEDGED=true uv run --package portopt python -m app.worker
 ```
+
+It refuses to start (exit status 2) until Yahoo's terms are acknowledged: set the
+variable only once you have read them, or let `portopt setup` record it for
+`portopt start`.
 
 It schedules seven jobs with APScheduler in-process (a `SQLAlchemyJobStore`):
 
@@ -303,18 +384,20 @@ docker compose exec scheduler python -m app.cli yfinance --mode full --period 5y
 ```
 
 Full CLI surface (`portopt <command>` or `python -m app.cli <command>`):
-`daily`, `refetch-all`, `universe`, `yfinance`, `macro`, `fx`, `fred`, `news`,
+`daily`, `refetch-all`, `universe`, `yfinance`, `fx`, `fred`, `news`,
 `market-structure`, `calendars`, `market-summary`, `options`, `add-instrument`
 (validates one Yahoo ticker, stores 5y of prices; `--pin` keeps it through the
 weekly universe build), `daily-events` (`--backfill START:END` rebuilds a date
-range), plus the lifecycle commands `setup`, `start`, `stop`, `status`.
+range), plus the lifecycle commands `setup`, `start`, `stop`, `status`, `migrate`.
 
-### The fund manager (`fund`)
+### The fund component (`fund`)
 
-The `fund` bridge lets an LLM make portfolio decisions and delegate the numeric
-work to `optimizer`, persisting runs to PostgreSQL via `portopt_db`. Orders are
-paper tickets, and by default a round pauses at a human-in-the-loop gate before
-`place_orders` (each portfolio's mandate sets its gates). The chat
+In the `fund` bridge the optimizer computes candidate portfolios, you choose, and
+orders are paper tickets only. LLM agents prepare the inputs and describe the
+results; every weight comes from `optimizer`, no agent chooses a candidate, and
+nothing is sent to a broker. Runs persist to PostgreSQL via `portopt_db`, and by
+default a round pauses at a human-in-the-loop gate before `place_orders` (each
+portfolio's settings set its gates). The chat
 model is chosen by `LLM_PROVIDER` from a ten-provider registry (ollama, openai,
 openrouter, anthropic, google, groq, nvidia, huggingface, aws, microsoft); set
 nothing and it stays on the verified default — DeepSeek on Ollama Cloud. Install
@@ -324,13 +407,13 @@ a provider's SDK with the matching extra (`uv sync --package portopt-fund
 
 | Command | What it does |
 |---|---|
-| `fund profile <portfolio_id>` | Build/refresh an investor profile from a questionnaire |
-| `fund mandate set <portfolio_id>` / `fund mandate show <portfolio_id>` | Write or display a portfolio's mandate (capital, base currency, drift threshold, benchmark, eligible tickers via repeatable `--eligible` / `--clear-eligible`, the Trading 212 scope via `--tradeable-only` / `--no-tradeable-only`) |
-| `fund run <portfolio_id> --asof <date>` | Run a decision round for a rebalance bar |
-| `fund approve <run_id>` / `fund reject <run_id>` | Resolve a paused (human-in-the-loop) run |
+| `fund profile <portfolio_id>` | Record or refresh a portfolio's optimisation inputs (the answers go to the configured LLM provider) |
+| `fund mandate set <portfolio_id>` / `fund mandate show <portfolio_id>` | Write or display a portfolio's settings (capital, base currency, drift threshold, benchmark, eligible tickers via repeatable `--eligible` / `--clear-eligible`) |
+| `fund run <portfolio_id> --asof <date>` | Compute the candidate portfolios for a rebalance bar |
+| `fund approve <run_id> --candidate <id>` / `fund reject <run_id>` | Resolve a paused (human-in-the-loop) run; a rebalance gate is approved by naming one of its candidates, an inputs (profile) gate without `--candidate` |
 | `fund status [portfolio_id]` | Show the paused-run queue |
-| `fund report <run_id>` | Tabular audit of one run |
-| `fund nav-mark [--rebuild]` | Mark every active mandate's NAV now (the daily step, run by hand) |
+| `fund report <run_id>` | Tabular audit of one run, with its candidates and the one you chose |
+| `fund nav-mark [--rebuild]` | Mark every active portfolio's NAV now (the daily step, run by hand) |
 
 Two more entry points ship with it:
 
@@ -340,11 +423,39 @@ Two more entry points ship with it:
   finish (up to `FUND_NAV_MARK_WAIT_SECONDS`, 4 h by default) so it values holdings
   at fresh closes.
 - **`fund-tui`** — a Textual oversight cockpit with eight views (Posture,
-  Deliberation, Decisions, Mandate, Audit, Performance, Ask, Daily brief). Every
-  action it takes (approve, reject, freeze, mandate edits) goes through a confirm
-  and lands in the audit log; **Ask** answers questions about the fund in plain
+  Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief). Every
+  action it takes (approve, reject, freeze, settings edits) lands in the audit log;
+  approving a rebalance gate's candidate, a killswitch, a re-arm and every action
+  typed in Ask ask for a confirm first. **Ask** answers questions about the fund in plain
   language by reading its data, docs and source (read-only), keeps a saved
   conversation per portfolio, and `/clear` deletes it. Press `?` for the key map.
+
+#### Choosing a candidate at the rebalance gate
+
+A rebalance round computes four candidate portfolios over the same eligible universe,
+constraints and ESG exclusions: `hrp` (hierarchical risk parity), `mean_risk` (a
+mean-risk optimisation, labelled by its objective and risk measure), `min_risk` (minimum
+variance) and `risk_parity` (equal risk contribution). They are always listed in that
+id order, each with the same measures: annualised volatility, CVaR 95%, largest
+position, number of positions, turnover from current holdings and the constraint check.
+A candidate that fails or breaches a constraint is shown as infeasible with its
+breaches. The agents present and compare the candidates and never choose one; there is
+no default.
+
+You choose at the `place_orders` gate, and paper orders are placed from the
+chosen candidate's weights only:
+
+```bash
+fund report <run_id>                           # the candidates, by id, with their measures
+fund approve <run_id> --candidate min_risk     # approve that candidate
+fund reject <run_id>                           # or place nothing
+```
+
+An approve without `--candidate`, or with an unknown or infeasible id, is refused and
+the gate stays open. In `fund-tui` the Decisions view lists the candidates in a table:
+select a feasible row (`↵`), press `a`, and accept the confirm that names the candidate,
+its weights and its measures. Ask does not approve a rebalance gate; it points to
+Decisions.
 
 #### Restricting a portfolio to a set of instruments
 
@@ -358,34 +469,25 @@ it, and an empty list (the default) leaves the portfolio unrestricted. To set on
 portopt add-instrument VWCE.DE --asset-class equity --pin
 portopt add-instrument IBGS.L --asset-class fixed_income --fi-subclass government --pin
 
-# 2. allowlist them on the portfolio's mandate (repeatable; replaces the list)
+# 2. allowlist them in the portfolio's settings (repeatable; replaces the list)
 fund mandate set <portfolio_id> --eligible VWCE.DE --eligible IBGS.L
 fund mandate set <portfolio_id> --clear-eligible   # back to unrestricted
 ```
 
-The same field is on the TUI Mandate view ("eligible tickers", comma-separated, saved
-with `ctrl+s`). A ticker with no priced instrument yet is accepted with a warning, so
-the mandate can be written before the instrument exists; until it has prices the
-ticker stays barred. Saving the mandate also pins the tickers (source
+The same field is on the TUI Constraints view ("eligible tickers", comma-separated,
+saved with `ctrl+s`). A ticker with no priced instrument yet is accepted with a
+warning, so the settings can be saved before the instrument exists; until it has prices
+the ticker stays barred. Saving the settings also pins the tickers (source
 `mandate:<portfolio_id>`) so the weekly build cannot delist them.
 
-A run that must be executable at the broker can also be scoped to Trading 212 with
-`fund mandate set <portfolio_id> --tradeable-only` (`--no-tradeable-only` lifts it; the
-Mandate view has a "Tradeable on Trading 212 only" box). It composes with `--eligible`
-(both must hold) and works without an allowlist, then dropping every instrument the
-broker lacks from the whole universe, while research and benchmarking keep the full
-multi-region one. Only an instrument the ingestion annotation step found absent from the
-Trading 212 catalogue is barred (`not_t212_tradeable`); one it never evaluated stays.
-Until the step has evaluated anything the flag restricts nothing, which the save warns
-about and the PM seed repeats rather than silently emptying the universe.
-
-With ESG exclusions in the client's profile, a fund is allowed by look-through: its
-latest sector snapshot must keep the excluded share within the client's tolerance
-(`look_through_tolerance`, strict 0 by default). Commodity funds and government or
-inflation-linked bond funds pass; any other fund whose snapshot is missing, older than
-`FUND_ESG_SECTOR_WEIGHTS_MAX_AGE_DAYS` (180) or incomplete is barred, so most corporate
-and aggregate bond ETFs are out under exclusions. The PM's instruction names every
-barred ticker with its reason.
+Excluding sectors on ESG grounds is optional: leave the list empty and nothing is
+screened on ESG grounds. With ESG exclusions in your inputs, a fund is allowed by
+look-through: its latest sector snapshot must keep the excluded share within your
+stated tolerance (`look_through_tolerance`, strict 0 by default). Commodity funds and
+government or inflation-linked bond funds pass; any other fund whose snapshot is
+missing, older than `FUND_ESG_SECTOR_WEIGHTS_MAX_AGE_DAYS` (180) or incomplete is
+barred, so most corporate and aggregate bond ETFs are out under exclusions. The
+orchestrator's instruction names every barred ticker with its reason.
 
 ---
 
@@ -436,7 +538,7 @@ cd ingestion && uv run pytest tests/
 
 # Shared DB layer (portopt-db)
 cd packages/portopt-db && uv run pytest
-cd packages/portopt-db && DATABASE_URL=postgresql://postgres:postgres@localhost:54320/optimizer_db alembic upgrade head   # head: b8d0f2a4c6e1
+cd packages/portopt-db && DATABASE_URL=postgresql://postgres:postgres@localhost:54320/optimizer_db alembic upgrade head   # head: 8ed6504aee6a
 
 # Fund bridge (portopt-fund)
 cd fund && uv run pytest tests/
@@ -459,7 +561,7 @@ all four members → the complexity ratchet → shellcheck → pip-audit), `type
 (`--cov=optimizer` ≥ 90%), `ingestion-test` (`--cov=app` ≥ 80%),
 `portopt-db-test` (`--cov=portopt_db` ≥ 90%), `fund-test` (`--cov=fund` ≥
 80%), `postgres-integration` (the Alembic upgrade to head on a real PostgreSQL,
-`alembic check`, a downgrade/upgrade of the five most recent revisions, then the
+`alembic check`, a downgrade/upgrade of the seven most recent revisions, then the
 `integration`-marked tests of `portopt-db` and `fund`), `changelog` (advisory, pull
 requests only: shipped code needs a `CHANGELOG.md` entry), `docker-images` (compose config + build of
 both images, then a boot of both stacks), and `windows-install` (`install.ps1` on a
@@ -491,4 +593,7 @@ optimizer/
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/).
+Source-available under
+[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/),
+not an OSI-approved licence. No warranty and no liability, to the extent the law allows
+(see [Notices](#notices)).

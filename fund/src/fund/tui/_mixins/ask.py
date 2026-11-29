@@ -16,12 +16,13 @@ from textual.widgets import ContentSwitcher
 from fund.tui import ask
 from fund.tui._mixins.decisions import _gate_target
 from fund.tui._mixins.host import ShellHost
+from fund.tui._views.candidates import ORDER_GATE
 from fund.tui.ask_history import AskHistory, scope_of
 from fund.tui.barge_in import BargeInResult, BargeInScreen
 from fund.tui.exports import export_path
 from fund.tui.safe_text import describe_error as describe_ask_error
 from fund.tui.screens import ConfirmScreen, RationaleConfirmScreen
-from fund.tui.views import AskView, ShellView, _live_gate_id
+from fund.tui.views import AskView, ShellView, _live_gate_id, _pending_gate_names
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,6 +34,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger("fund.tui.app")
 
 _GATE_UNREADABLE = "cannot approve: gate details unavailable - retry shortly"
+_REBALANCE_APPROVE_REFUSED = (
+    "cannot approve a rebalance gate from Ask: approving it means choosing one of "
+    "its candidates - open Decisions, select a candidate row, then press a (a "
+    "confirm names it)"
+)
 
 
 class AskMixin(ShellHost):
@@ -78,7 +84,7 @@ class AskMixin(ShellHost):
         view = self._active_ask_view()
         if view is None:
             return
-        # The worker answers for the scope on screen *now*: the adviser may switch
+        # The worker answers for the scope on screen *now*: the user may switch
         # portfolio before it finishes, and the answer must stay with its own question.
         focus = self._portfolio_id
         scope = scope_of(focus)
@@ -135,10 +141,12 @@ class AskMixin(ShellHost):
         """Push the confirm matching ``action``; dispatch it only on a deliberate yes.
 
         Every Ask action — even approve/reject — goes behind a confirm (unlike the
-        Decisions view's direct approve), so nothing mutates from a typed sentence
-        without a second, explicit step. A **fund** re-arm takes the rationale-gated
-        ceremony; a steer collects its directive in the barge-in overlay; the rest take
-        a plain spelled-out-consequence confirm.
+        Decisions view's direct reject), so nothing mutates from a typed sentence
+        without a second, explicit step. An approve of a rebalance gate is refused
+        before any confirm, since it means choosing a candidate, which is done in
+        Decisions. A **fund** re-arm takes the rationale-gated ceremony; a steer
+        collects its directive in the barge-in overlay; the rest take a plain
+        spelled-out-consequence confirm.
         """
         if self._ask_refused_by_db_gate(view):
             return
@@ -161,14 +169,36 @@ class AskMixin(ShellHost):
 
         prompt = _ask_confirm_prompt(action)
         if action.verb == "approve" and action.run_id is not None:
-            # The id first, then the text it labels (see DecisionsView._read).
-            shown_gate = self._shown_gate_id(action.run_id)
-            gate = self._ask_approve_gate(action.run_id)
-            if gate is None:
-                self._ask_refuse(view, _GATE_UNREADABLE)
+            approve = self._ask_approve_confirm(view, action.run_id, prompt)
+            if approve is None:
                 return
-            prompt = f"{prompt}\n\n{gate}"
+            prompt, shown_gate = approve
         self.push_screen(ConfirmScreen(prompt), _resolved)
+
+    def _ask_approve_confirm(
+        self, view: AskView, run_id: uuid.UUID, prompt: str
+    ) -> tuple[str, str | None] | None:
+        """The approve confirm's text and the id of the gate it shows.
+
+        The gate id is read first and again last: the pending call and the text are
+        read separately, and a run that moved to another gate in between (a mandate
+        gate giving way to ``place_orders``, say) must not get a confirm built from
+        two gates.
+
+        Returns ``None`` once the approve has been refused on the Ask log (a
+        rebalance gate, a gate that cannot be read, or one that moved while it was
+        read), so no confirm opens.
+        """
+        shown_gate = self._shown_gate_id(run_id)
+        refusal = self._ask_approve_refusal(run_id)
+        if refusal is not None:
+            self._ask_refuse(view, refusal)
+            return None
+        gate = self._ask_approve_gate(run_id)
+        if gate is None or self._shown_gate_id(run_id) != shown_gate:
+            self._ask_refuse(view, _GATE_UNREADABLE)
+            return None
+        return f"{prompt}\n\n{gate}", shown_gate
 
     def _ask_refused_by_db_gate(self, view: AskView) -> bool:
         """Say why on the log and status bar, and return True, while writes are held.
@@ -186,6 +216,25 @@ class AskMixin(ShellHost):
         """Explain on the Ask log and the status bar why nothing was sent."""
         view.append_log("ask", reason)
         self._set_status(reason)
+
+    def _ask_approve_refusal(self, run_id: uuid.UUID) -> str | None:
+        """Why Ask must not approve ``run_id``'s gate, or ``None`` when it may.
+
+        Approving a rebalance gate means choosing one of its candidates, which only
+        the Decisions view offers (a selected row and a confirm naming it), so Ask
+        refuses before any confirm. A gate whose pending call cannot be read is
+        refused too, rather than guessed at.
+        """
+        try:
+            with self._session_factory() as session:
+                names = _pending_gate_names(session, self._persistence.saver, run_id)
+                session.rollback()
+        except Exception:
+            logger.warning("ask approve: pending gate unreadable", exc_info=True)
+            return _GATE_UNREADABLE
+        if not names:
+            return _GATE_UNREADABLE
+        return _REBALANCE_APPROVE_REFUSED if ORDER_GATE in names else None
 
     def _shown_gate_id(self, run_id: uuid.UUID) -> str | None:
         """The id of the gate ``run_id`` is parked at, or ``None`` on any read error."""
@@ -286,7 +335,7 @@ class AskMixin(ShellHost):
         Resolution runs on the event loop inside the ``Input.Submitted`` handler, where
         an escaped exception exits the whole App. A failed gate read therefore comes
         back as an ``unresolved`` resolution (and a status line) instead, so the
-        adviser sees why nothing happened and nothing is confirmed on an unread gate
+        user sees why nothing happened and nothing is confirmed on an unread gate
         list.
         """
         try:
@@ -365,7 +414,7 @@ class AskMixin(ShellHost):
         rows: list[tuple[str, str]] | None,
         error: Exception | None,
     ) -> None:
-        """Show the messages that were read, unless the adviser has moved on since."""
+        """Show the messages that were read, unless the user has moved on since."""
         if view.history is not history:
             return
         if rows is not None:
@@ -416,7 +465,7 @@ class AskMixin(ShellHost):
     def ask_turn_refused(self) -> bool:
         """Whether a typed turn must wait because the history is being deleted.
 
-        Says why on the status line, so the adviser knows to retype it.
+        Says why on the status line, so the user knows to retype it.
         """
         if self._ask_clearing:
             self._set_status("Ask history is being deleted - try again in a moment")
@@ -535,7 +584,7 @@ class AskMixin(ShellHost):
         reply never lands under the newer question. The turns of one scope share one
         agent thread, so they run one at a time under ``_ask_lock``. ``scope`` and
         ``history`` are the conversation the question was asked in, captured when it was
-        dispatched: if the adviser has moved to another portfolio by the time the answer
+        dispatched: if the user has moved to another portfolio by the time the answer
         arrives, it is saved to its own conversation and not shown in the new one. The
         agent stack is imported lazily so ``import fund.tui.app`` stays
         agent-stack-light.

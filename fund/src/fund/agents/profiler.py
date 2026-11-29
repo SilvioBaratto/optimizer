@@ -1,11 +1,11 @@
-"""MiFID II suitability profiler — the deterministic answers → knobs mapping.
+"""Optimisation-inputs profiler — the deterministic answers → knobs mapping.
 
-Runtime *step 0*: turn a validated ``MiFIDAnswers`` (the four ESMA pillars) into a
+Runtime *step 0*: turn a validated ``MiFIDAnswers`` (the four input sections) into a
 ``ConstraintSet`` (the risk profile every later agent reads) plus a structured
-``SuitabilityAssessment`` for MiFID record-keeping. This module owns the **pure,
-total, auditable** core — the deterministic mapping, the ESG hard-gate, the K&E
-universe filters, and the inconsistency / anti-overconfidence check, plus the LLM
-profiler agent and always-on HITL persistence.
+``SuitabilityAssessment`` that keeps the inputs and how they were mapped. This module
+owns the **pure, total, auditable** core — the deterministic mapping, the ESG
+hard-gate, the K&E universe filters, and the inconsistency / anti-overconfidence
+check, plus the LLM profiler agent and always-on HITL persistence.
 
 Building a ``ConstraintSet`` pulls in **no** ``optimizer`` symbols — the mapping is
 plain dict/arithmetic; the optimizer only enters when the caller feeds the result
@@ -18,7 +18,7 @@ Correctness-critical (SPEC §8, deep_agent ``01:142`` / ``30:41``):
   lookup maps it **monotonically decreasing** to ``a_gamma`` (low appetite → high
   aversion). A naive ``a_gamma = min(gamma_tol, gamma_cap)`` would be backwards.
 * **tolerance and capacity are scored from disjoint answer fields** and never fused
-  (regulatory double-binding): attitudinal Likert drives tolerance; financial
+  (the lower of the two binds): attitudinal Likert drives tolerance; financial
   loss-capacity / buffer drive capacity.
 
 All maps are **total** plain-dict lookups (an unmapped enum member is a hard
@@ -90,30 +90,30 @@ _LIVE_GATE_STATUSES = ("paused", "responded")
 # The single HITL-gated persistence tool the profiler agent exposes (SPEC §8.5).
 _SAVE_PROFILE_TOOL = "save_profile"
 
-# Named inconsistency-flag vocabulary the suitability check can emit. These are
+# Named inconsistency-flag vocabulary the input consistency check can emit. These are
 # surfaced (never auto-clamped) at the HITL gate (SPEC §8.3).
 FLAG_OBJECTIVE_CAPACITY_MISMATCH = "objective_capacity_mismatch"
 FLAG_OVERCONFIDENCE = "overconfidence"
 FLAG_REACTION_TOLERANCE_MISMATCH = "reaction_tolerance_mismatch"
 # Prefix of one flag per datum the client text never stated (``<prefix>:<datum>``).
 FLAG_UNANSWERED_INPUT = "unanswered_input"
-# An ESG preference no GICS sector expresses (``no tobacco``): shown to the adviser,
+# An ESG preference no GICS sector expresses (``no tobacco``): shown to the user,
 # never enforced, so the gate must not let it pass as honoured.
 FLAG_UNENFORCED_ESG_PREFERENCE = "unenforced_esg_preference"
 
 
 class SuitabilityBreachError(ValueError):
-    """A HARD MiFID breach that cannot proceed to a portfolio (SPEC §8.3).
+    """A hard limit conflict that cannot proceed to a portfolio (SPEC §8.3).
 
     Distinct from a soft ``inconsistency_flags`` entry (flagged and surfaced at the
-    HITL gate): a breach hard-blocks outright. Raised when the ESG pillar excludes
-    every GICS sector, leaving no investable universe. Subclasses ``ValueError`` so
-    a caller may catch it broadly or specifically.
+    HITL gate): a hard conflict stops the run outright. Raised when the ESG pillar
+    excludes every GICS sector, leaving no investable universe. Subclasses
+    ``ValueError`` so a caller may catch it broadly or specifically.
 
     Attributes:
         run_id: The ``agent_run`` that :func:`run_profiler` finalised ``blocked`` for
-            this breach, so a caller can anchor an audit trail to it; ``None`` for a
-            breach raised outside a profiler run.
+            this conflict, so a caller can anchor an audit trail to it; ``None`` for a
+            conflict raised outside a profiler run.
     """
 
     run_id: uuid.UUID | None = None
@@ -205,7 +205,7 @@ def _with_conservative_placeholders(answers: MiFIDAnswers) -> MiFIDAnswers:
     """Replace every field named in ``answers.unanswered`` with its safe value.
 
     Idempotent, and a no-op when nothing is unanswered. ``unanswered`` itself is kept
-    so the suitability record still shows which answers the client never gave.
+    so the saved record still shows which answers were never given.
     """
     updates: dict[str, dict[str, Any]] = {}
     for path in answers.unanswered:
@@ -363,7 +363,7 @@ def _inconsistency_flags(
 
     Pure over the already-scored appetites plus the raw objective / reaction
     answers. Each rule is independent and additive; the flags are surfaced to the
-    adviser at the HITL gate — the binding ``a_gamma`` is left untouched.
+    user at the HITL gate — the binding ``a_gamma`` is left untouched.
 
     ``answers`` carry conservative placeholders in the fields the client left
     unanswered. Those placeholders drive the band but are not statements, so a rule
@@ -456,7 +456,9 @@ def build_constraint_set(
     answers = _with_conservative_placeholders(answers)
     a_tol = _appetite_from_tolerance(answers.objectives)
     a_cap = _appetite_from_capacity(answers.capacity)
-    appetite = min(a_tol, a_cap)  # regulatory double-binding on appetite
+    # Neither a high stated tolerance nor a large loss buffer may push the risk taken
+    # above what the other score allows.
+    appetite = min(a_tol, a_cap)
 
     reaction = answers.objectives.loss_reaction
     nu1, nu2, nu3 = _nu_tiers(answers.capacity)
@@ -482,14 +484,13 @@ def build_constraint_set(
 def assess_suitability(
     answers: MiFIDAnswers, constraint_set: ConstraintSet
 ) -> SuitabilityAssessment:
-    """Assemble the structured MiFID suitability record for a mapped profile.
+    """Assemble the structured record of the inputs behind a mapped profile.
 
     Pure and LLM-free: recomputes the two disjoint appetite scores, records the
     binding ``a_gamma`` and its named band, mirrors the ESG block, and runs the
     inconsistency check. ``rationale`` is a deterministic, human-readable trail of
-    how the profile was derived (what MiFID record-keeping retains). The record
-    holds the answers as mapped, i.e. with conservative placeholders in the fields
-    the client left unanswered.
+    how the profile was derived, saved with it. The record holds the answers as
+    mapped, i.e. with conservative placeholders in the fields left unanswered.
     """
     answers = _with_conservative_placeholders(answers)
     a_tol = _appetite_from_tolerance(answers.objectives)
@@ -538,7 +539,7 @@ def run_mapping(
 # ``structured_call`` helper) and *decides* to persist; the deterministic mapping
 # above computes every knob. Persistence is a single ``save_profile`` tool gated
 # behind ``interrupt_on`` + a checkpointer, so the profiler *always* pauses for
-# adviser sign-off before writing. Heavy deps (deepagents / langchain / langgraph
+# user sign-off before writing. Heavy deps (deepagents / langchain / langgraph
 # / the audit repos) are imported lazily so the pure mapping above stays cheap to
 # import (test_profiler_mapping imports it without the agent stack).
 # ---------------------------------------------------------------------------
@@ -567,7 +568,7 @@ def _hash(payload: str) -> str:
 # system message — the single reliable lever that made ``deepseek-flash`` emit a
 # valid ``MiFIDAnswers`` from free text.
 _EXTRACTION_SYSTEM_PROMPT = (
-    "You extract a MiFIDAnswers object from the client's free-text answers. Use "
+    "You extract a MiFIDAnswers object from the user's free-text answers. Use "
     "ONLY the schema's fields and exactly these enum values:\n"
     "- knowledge.level: none | basic | informed | advanced "
     "(knowledge/experience, NOT risk tolerance)\n"
@@ -580,26 +581,29 @@ _EXTRACTION_SYSTEM_PROMPT = (
     "- capacity.max_1yr_loss_pct: a fraction in [0, 1] (e.g. 40% -> 0.4)\n"
     "- capacity.buffer_months: months of expenses (>= 0)\n"
     "- esg: always include this object; esg.exclusions is a subset of the 11 GICS "
-    "sectors, or [] when the client names none. Only a sector the client named, "
-    "or one that matches their wording exactly\n"
+    "sectors, or [] when the user names none. Only a sector the user named, "
+    "or one that matches their wording exactly. Excluding sectors is optional: [] "
+    "is a complete answer, so with no sector excluded list neither 'esg.exclusions' "
+    "nor 'esg.look_through_tolerance' in unanswered; list 'esg.exclusions' only when "
+    "it holds a sector you cannot tell the user named\n"
     "- esg.other_preferences: any stated ESG preference that is not a sector "
     "(e.g. 'no tobacco', 'no weapons'), verbatim, or []. Never turn one into a "
     "sector\n"
     "- esg.look_through_tolerance: the largest share of a FUND that may sit in an "
-    "excluded sector, as a fraction in [0, 1] (5% -> 0.05); 0 when the client "
-    "allows none. Set it only if the client states a figure\n"
+    "excluded sector, as a fraction in [0, 1] (5% -> 0.05); 0 when the user "
+    "allows none. Set it only if the user states a figure\n"
     "- base_currency: an ISO-4217 alpha code (e.g. EUR)\n"
-    "- unanswered: the dotted path of every datum the client did NOT state (e.g. "
+    "- unanswered: the dotted path of every datum the user did NOT state (e.g. "
     "'capacity.buffer_months', 'objectives.likert_items'); [] when everything was "
     "stated. A required field must still hold a value, so give each unstated datum "
     "its most conservative value (knowledge.level none, max_1yr_loss_pct 0, "
     "buffer_months 0, likert_items [1], goal protection, horizon short, "
-    "loss_reaction sell_all, esg.exclusions [], esg.look_through_tolerance 0) and "
-    "list its path here. When esg.exclusions is non-empty and the client gave no "
+    "loss_reaction sell_all, esg.look_through_tolerance 0) and "
+    "list its path here. When esg.exclusions is non-empty and the user gave no "
     "figure for esg.look_through_tolerance, set it to 0 and list "
     "'esg.look_through_tolerance' in unanswered; with no exclusions it needs no "
     "entry.\n"
-    "Take every other value from the client's statements and never guess an "
+    "Take every other value from the user's statements and never guess an "
     "unstated one from context; do not invent fields."
 )
 
@@ -643,7 +647,7 @@ def _typed_answers(questionnaire: Any) -> MiFIDAnswers | None:
 
 
 def _answers_summary(answers: MiFIDAnswers) -> str:
-    """One-line rendering of all four pillars for the adviser at the HITL gate."""
+    """One-line rendering of all four pillars for the user at the HITL gate."""
     exclusions = ", ".join(s.value for s in answers.esg.exclusions) or "none"
     if answers.esg.exclusions:
         share = answers.esg.look_through_tolerance * 100
@@ -703,10 +707,10 @@ def _commit_blocked_trail(
     typed: bool,
     reason: str,
 ) -> uuid.UUID:
-    """Persist a suitability breach's audit trail alone, then commit it.
+    """Persist a blocked profile's audit trail alone, then commit it.
 
     Every caller's session scope rolls back on the ``SuitabilityBreachError`` that
-    follows, which would erase the only record of a legally blocked assessment. A
+    follows, which would erase the only record of the blocked profile. A
     commit takes the whole transaction with it though, including whatever the
     caller staged beforehand (the TUI onboarding flushes the portfolio's mandate and
     its audit row first, and a blocked onboarding must leave neither behind). So
@@ -745,11 +749,11 @@ def _commit_blocked_trail(
 def _persist_instruction(portfolio_id: str) -> str:
     """The human turn that drives the agent to call ``save_profile`` once."""
     return (
-        f"The suitability assessment for portfolio {portfolio_id} is complete and "
+        f"The optimisation inputs for portfolio {portfolio_id} are recorded and "
         f"validated. Call the save_profile tool now; it takes no arguments, the "
         f"portfolio is already bound to this run. "
         f"save_profile is gated: calling it writes nothing immediately — it pauses "
-        f"the run for the adviser to approve or reject before any write. Calling it "
+        f"the run for the user to approve or reject before any write. Calling it "
         f"is how you reach that review gate, so you must call it now. Do not reply "
         f"with prose and do not withhold the call pending approval."
     )
@@ -758,7 +762,7 @@ def _persist_instruction(portfolio_id: str) -> str:
 def _currency_summary(base_currency: str, answers: MiFIDAnswers) -> str:
     """The reporting currency the profile will be written with.
 
-    It is the effective ``ConstraintSet`` currency, which an adviser override can
+    It is the effective ``ConstraintSet`` currency, which a user override can
     make differ from the extracted answer; the gate names both so neither is
     approved unseen.
     """
@@ -772,18 +776,18 @@ def _interrupt_description(
 ) -> str:
     """The HITL pause message — the band, the flags and the answers behind them.
 
-    The adviser approves what is written to the regulated suitability record, so
-    the interpreted answers and the currency the set is written in (not just the
+    The user approves what is saved as the portfolio's optimisation inputs, so the
+    interpreted answers and the currency the set is written in (not just the
     derived band) must be on the gate.
     """
     flags = ", ".join(suitability.inconsistency_flags) or "none"
     return (
-        f"Persist MiFID suitability profile for portfolio {portfolio_id}. "
+        f"Save the optimisation inputs for portfolio {portfolio_id}. "
         f"Risk band {suitability.band.value}; a_gamma {suitability.a_gamma:g}; "
         f"inconsistency flags: {flags}. "
         f"{_answers_summary(suitability.answers)} "
         f"{_currency_summary(base_currency, suitability.answers)}. "
-        f"Approve to write the profile, or reject to discard."
+        f"Approve to save these inputs, or reject to discard them."
     )
 
 
@@ -800,11 +804,11 @@ def _extract_interrupt(result: Any) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class ProfilerRun:
-    """Handle for one profiling run paused at the adviser-confirmation gate.
+    """Handle for one profiling run paused at the confirmation gate.
 
     Carries the interpreted ``answers``, the deterministically-mapped
     ``constraint_set`` + ``suitability`` (with any ``inconsistency_flags``), the
-    ``interrupt`` payload the adviser reviews, and enough state to resume:
+    ``interrupt`` payload the user reviews, and enough state to resume:
     ``resume("approve")`` persists, ``resume("reject")`` persists nothing. ``status``
     is ``"paused"`` at the gate, or ``"incomplete"`` when the agent never called
     ``save_profile`` — then there is no gate to resume and the run is already
@@ -822,7 +826,7 @@ class ProfilerRun:
     status: str = "paused"
 
     def resume(self, decision: str) -> dict[str, Any]:
-        """Resume the paused agent with an adviser ``decision`` (approve / reject).
+        """Resume the paused agent with a user ``decision`` (approve / reject).
 
         ``approve`` runs the gated ``save_profile`` tool (the write happens inside
         it). Any other decision writes nothing but records the HITL choice in the
@@ -830,7 +834,7 @@ class ProfilerRun:
         its gate (already decided, frozen, or never gated) raises ``ValueError``.
 
         Args:
-            decision: The adviser's choice; ``"approve"`` persists, anything else
+            decision: The user's choice; ``"approve"`` persists, anything else
                 rejects.
 
         Returns:
@@ -887,7 +891,7 @@ def _persist_profile(
     re-run contract (SPEC D3): a replay of a run that already completed is a true
     no-op — no second version, no double-log. A fresh run for an already-profiled
     portfolio is a re-profile: it appends the next version and re-caches the
-    ``ConstraintSet``, so the amended assessment supersedes the prior one. The Store
+    ``ConstraintSet``, so the amended inputs supersede the prior ones. The Store
     cache is queued behind the session's commit, so a lost transaction never leaves
     a cached profile with no row behind it. Returns the tool-result payload.
     """
@@ -946,7 +950,7 @@ def _profiler_run_config(base_currency: str | None) -> dict[str, Any]:
     ``step`` lets the resume dispatcher tell a profiler run from a fund run. The
     ``base_currency`` override is recorded because the mapping is re-derived at
     approval time in a fresh process, which must reproduce the ConstraintSet the
-    adviser reviewed rather than fall back to the extracted currency.
+    user reviewed rather than fall back to the extracted currency.
     """
     config: dict[str, Any] = {"step": "profiler"}
     if base_currency is not None:
@@ -969,7 +973,7 @@ def _make_save_profile(
 
     The write is driven entirely by the captured, deterministically-mapped values
     (see :func:`_persist_profile`) — the tool takes no argument, so no knob (and no
-    malformed argument that would fail validation after the adviser has approved)
+    malformed argument that would fail validation after the user has approved)
     can enter through a tool call (the load-bearing rule).
     """
     from langchain_core.tools import tool
@@ -978,9 +982,9 @@ def _make_save_profile(
 
     @tool
     def save_profile() -> str:
-        """Submit the validated MiFID profile for adviser sign-off. Takes no
-        arguments; call it once, as soon as the assessment is complete: the call
-        pauses the run and nothing is written until the adviser approves, which
+        """Submit the validated optimisation inputs for the user's review. Takes
+        no arguments; call it once, as soon as the inputs are recorded: the call
+        pauses the run and nothing is written until the user approves, which
         then appends the ``mifid_profiles`` row and caches the active
         ``ConstraintSet`` in the Store."""
         return json.dumps(
@@ -1000,10 +1004,10 @@ def _make_save_profile(
 
 
 def _require_live_gate(run: Any, run_id: uuid.UUID) -> None:
-    """Refuse to resume a profiler run that is not awaiting an adviser decision.
+    """Refuse to resume a profiler run that is not awaiting a user decision.
 
     A freeze rejects live gates at the DB without resolving the checkpoint, so the
-    graph's interrupt still stands for a run the adviser halted; a blind
+    graph's interrupt still stands for a run the user halted; a blind
     ``Command(resume=...)`` would write the profile for it (or, on a finished
     thread, silently do nothing yet report success). Only a run flipped to
     ``paused``/``responded`` at its gate is resumable.
@@ -1020,7 +1024,7 @@ def _require_profile_saved(audit: Any, run_id: uuid.UUID) -> None:
 
     The approve decision resumes the graph, but the tool call it releases can still
     fail before writing (a malformed call is returned to the model as an error
-    message, not raised). Without this check the caller would report the adviser's
+    message, not raised). Without this check the caller would report the user's
     approval as applied while the run sits at ``paused`` with no profile written.
     """
     run = audit.get_run(run_id)
@@ -1039,7 +1043,7 @@ def _resume_at_gate(
     audit: Any,
     run_id: uuid.UUID,
 ) -> dict[str, Any]:
-    """Resume the paused agent with the adviser's ``decision``.
+    """Resume the paused agent with the user's ``decision``.
 
     ``save_profile`` writes inside the graph and the model then takes one more turn
     to close the conversation. If that turn fails, the exception unwinds to a caller
@@ -1092,7 +1096,7 @@ def build_profiler_agent(
     The profiler runs under the theory-staged ``virtual_mode`` backend and loads its
     ``mifid-profiling`` skill through it (Risk R1), so the consultation protocol in
     ``PROFILER_SYSTEM_PROMPT`` can reach ``optimizer-theory/`` — the profiler is
-    step 0 and must ground its suitability reasoning in the staged theory, not
+    step 0 and must ground its mapping of the inputs in the staged theory, not
     parametric memory, like every other role. ``run_id`` scopes the agent's writable
     scratch area to its audit run so one portfolio's offloaded transcripts are never
     visible to another run.
@@ -1131,7 +1135,7 @@ def run_profiler(
     asof: dt.date | None = None,
     thread_id: str | None = None,
 ) -> ProfilerRun:
-    """Run the MiFID profiler to the adviser-confirmation gate (runtime step 0).
+    """Run the MiFID profiler to the confirmation gate (runtime step 0).
 
     Orchestrates: (1) obtain a typed ``MiFIDAnswers`` — a ``questionnaire`` that
     already is one (an instance, or its JSON as the TUI form hands it over) is used
@@ -1151,7 +1155,7 @@ def run_profiler(
     one exception: a ``SuitabilityBreachError`` ends the caller's transaction. The
     session is rolled back, discarding anything the caller had staged, and only the
     ``blocked`` run's trail is committed before the error propagates, so the
-    compliance record outlives the caller's own rollback.
+    audit record of the block outlives the caller's own rollback.
     """
     from fund.audit import AgentRunRepository
     from fund.schemas.structured import structured_call
@@ -1194,7 +1198,7 @@ def run_profiler(
             answers, portfolio_id=pid_str, base_currency=base_currency
         )
     except SuitabilityBreachError as exc:
-        # HARD MiFID breach: a terminal business outcome, not an infra error. The
+        # Hard limit conflict: a terminal business outcome, not an infra error. The
         # blocked run is finalised (no 'pending' orphan, mirroring run_fund's
         # early-exit) and kept past the caller's rollback; the caller still sees
         # the exception.
@@ -1419,7 +1423,7 @@ def resume_profiler(
         if finalised is None or finalised.status != "completed":
             # The checkpoint is already past the tool — an earlier approve whose DB
             # writes were rolled back — so the resume above was a no-op. Re-apply
-            # what the adviser approved instead of reporting a success that wrote
+            # what the user approved instead of reporting a success that wrote
             # nothing. Keyed on the run, not on a missing profile: a re-profile also
             # starts from an existing row, so the row alone cannot say whether this
             # run's approval landed.

@@ -3,8 +3,11 @@
 The suite needs a real server because the code under test is PostgreSQL-specific:
 ``ON CONFLICT ON CONSTRAINT`` (SQLite drops the target) and the append-only
 triggers on ``human_audit_log``. It is keyed on its own ``PORTOPT_TEST_DATABASE_URL``
-and refuses any database whose name does not end in ``_test``, so it can never
-run against the live ``optimizer_db``.
+and refuses a database whose name does not end in ``_test``, the compose stack's
+published port 54320 and the very database ``DATABASE_URL`` names, judged on the
+connection parameters the psycopg2 dialect would pass and ``PGHOST``/``PGHOSTADDR``/
+``PGPORT``/``PGDATABASE`` (``_live_database_guard``), so it can never run against the
+live ``optimizer_db``. Input the guard cannot read is refused too.
 """
 
 from __future__ import annotations
@@ -14,8 +17,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from _live_database_guard import live_database_refusal
 from alembic.config import Config
-from sqlalchemy import create_engine, make_url
+from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
@@ -32,15 +36,11 @@ def pg_url() -> str:
     url = os.environ.get(_URL_VARIABLE, "")
     if not url:
         pytest.skip(f"{_URL_VARIABLE} is not set")
-    database = make_url(url).database or ""
-    if not database.endswith("_test"):
-        pytest.fail(
-            f"{_URL_VARIABLE} must name a scratch database ending in '_test', "
-            f"got {database!r}"
-        )
-    live = os.environ.get("DATABASE_URL")
-    if live and make_url(live) == make_url(url):
-        pytest.fail(f"{_URL_VARIABLE} must differ from DATABASE_URL")
+    refusal = live_database_refusal(
+        url, live_url=os.environ.get("DATABASE_URL"), environ=os.environ
+    )
+    if refusal is not None:
+        pytest.fail(f"{_URL_VARIABLE} {refusal}")
     return url
 
 

@@ -1,7 +1,7 @@
 ---
 name: db-context
 description: >
-  Complete knowledge of the optimizer PostgreSQL database: 57 ingestion tables, schema,
+  Complete knowledge of the optimizer PostgreSQL database: 51 ingestion tables, schema,
   relationships, live row counts, query patterns, and conventions. Load this skill proactively
   whenever working with database models (packages/portopt-db/src/portopt_db/models/), repositories
   (packages/portopt-db/src/portopt_db/repositories/ + ingestion/app/repositories/jobs/), Alembic
@@ -28,8 +28,8 @@ rather than reviving the table.
 and repositories from `portopt_db.repositories`; only the `jobs` repository *behavior* still lives
 in `ingestion/app/repositories/jobs/`.
 
-Live totals: **57 base tables** (55 documented below + `alembic_version` + `apscheduler_jobs`).
-Alembic head `c4d5e6f7a8b9`, 68 migrations. Row counts below are the last verified live snapshot.
+Live totals: **51 base tables** (49 documented below + `alembic_version` + `apscheduler_jobs`).
+Alembic head `8ed6504aee6a`, 95 migrations. Row counts below are the last verified live snapshot.
 
 - Column-by-column schema → `references/full-schema.md`
 - Live volumes, FRED series, indicator lists → `references/data-inventory.md`
@@ -41,21 +41,19 @@ Alembic head `c4d5e6f7a8b9`, 68 migrations. Row counts below are the last verifi
 ### Core (2)
 | Table | Model | Rows | Unique On | Purpose |
 |-------|-------|-----:|-----------|---------|
-| `exchanges` | Exchange | 14 | name | Exchange dimension; parent of instruments. `t212_id` now legacy-NULL |
+| `exchanges` | Exchange | 14 | name | Exchange dimension; parent of instruments |
 | `instruments` | Instrument | 8,898 | (ticker, exchange_id) | Security master; yfinance-sourced. `yfinance_ticker` is the downstream join key |
 
 `instruments` is the head of the pipeline: every other ingestion step iterates it, so a stale
 universe silently caps what yfinance fetches. Rebuilt weekly (`universe_build`, Sat 02:00 —
-deliberately ahead of `weekly_refetch`). Now built from the yfinance source, so `t212_ticker` and
-`exchanges.t212_id` are legacy/NULL unless the T212 overlay ran; `is_t212_tradeable` is tri-state
-(NULL = not evaluated). `delisted_at`/`delisting_return` are currently all-NULL
+deliberately ahead of `weekly_refetch`), from the yfinance source. `delisted_at`/`delisting_return` are currently all-NULL
 (fresh universe); `delisting_return` stays NULL (unknown) when a ticker merely drops out of a
 universe build — only a caller that knows the terminal return passes one (−1.0 = bankruptcy).
 
 ### Universe protection (1, no FK; added by `e3a5c7d9b1f4`)
 | Table | Model | Unique On | Purpose |
 |-------|-------|-----------|---------|
-| `pinned_instruments` | PinnedInstrument | (ticker, source) | Claims that keep a ticker in the universe: `source` is `manual` (`portopt add-instrument --pin`) or `mandate:<portfolio_uuid>` (synced from `eligible_tickers` on every mandate save). Keyed by ticker text, not `instruments.id`, so a pin can precede its row. A pinned instrument is never marked delisted, keeps its classification and `t212_ticker` through the Screener upsert and `t212_annotate`. `asset_class = commodity` is also valid on `instruments` |
+| `pinned_instruments` | PinnedInstrument | (ticker, source) | Claims that keep a ticker in the universe: `source` is `manual` (`portopt add-instrument --pin`) or `mandate:<portfolio_uuid>` (synced from `eligible_tickers` on every mandate save). Keyed by ticker text, not `instruments.id`, so a pin can precede its row. A pinned instrument is never marked delisted, keeps its classification through the Screener upsert. `asset_class = commodity` is also valid on `instruments` |
 
 ### Per-ticker — Prices & Actions (4, FK → `instruments.id` CASCADE)
 | Table | Model | Rows | Unique On | Purpose |
@@ -143,22 +141,14 @@ back as `Decimal`.
 
 Filled by the weekly market-wide sweep; empty until it first runs.
 
-### Macro (9)
+### Macro (3)
 | Table | Model | Rows | Unique On | FK | Purpose |
 |-------|-------|-----:|-----------|----|---------|
-| `economic_indicators` | EconomicIndicator | 4 | country | — | Il Sole 24 Ore consensus FORECAST snapshot (latest per country) |
-| `economic_indicator_observations` | EconomicIndicatorObservation | 4 | (country, date) | — | Il Sole forecast time-series |
-| `trading_economics_indicators` | TradingEconomicsIndicator | 138 | (country, indicator_key) | — | Latest scraped TE indicator (real actuals) |
-| `trading_economics_observations` | TradingEconomicsObservation | 138 | (country, indicator_key, date) | — | TE indicator time-series |
-| `bond_yields` | BondYield | 16 | (country, maturity) | — | Latest yield + day/month/year changes |
-| `bond_yield_observations` | BondYieldObservation | 16 | (country, maturity, date) | — | Yield-curve history |
 | `fred_observations` | FredObservation | 0 | (series_id, date) | — | FRED series (needs `FRED_API_KEY`; empty until fred step runs) |
 | `macro_news` | MacroNews | 36 | news_id | — | Macro articles, optional `full_content` |
 | `macro_news_themes` | MacroNewsTheme | 66 | (news_id, theme) | → macro_news.id | Theme tags (junction, clear-then-re-add) |
 
-Il Sole 24 Ore and Trading Economics are **scraped from HTML and take no API key**. FRED needs
-`FRED_API_KEY`. `economic_indicators` are FORECASTS, `trading_economics_indicators` are realized
-actuals — do not conflate.
+FRED needs `FRED_API_KEY`; macro news comes from yfinance and needs no key.
 
 ### Operations (2)
 | Table | Model | Rows | Unique On | FK | Purpose |
@@ -210,9 +200,7 @@ macro_news      1--* macro_news_themes     (CASCADE, delete-orphan)
 **No FK at all** (standalone, keyed by natural business columns):
 - Calendars: `earnings_calendar`, `economic_event_calendar`, `split_calendar`, `ipo_calendar`
 - Sector & Market: `sector_snapshots`, `sector_industries`, `sector_top_companies`, `market_summaries`
-- Macro: `economic_indicators`, `economic_indicator_observations`, `trading_economics_indicators`,
-  `trading_economics_observations`, `bond_yields`, `bond_yield_observations`, `fred_observations`,
-  `macro_news`
+- Macro: `fred_observations`, `macro_news`
 
 Note: `macro_news_themes.news_id` is the UUID FK to `macro_news.id`, distinct from
 `macro_news.news_id` (the external String article id used for parent dedup).
@@ -318,7 +306,7 @@ cd packages/portopt-db && alembic current           # show version
 cd packages/portopt-db && alembic revision --autogenerate -m "add_foo_table"
 ```
 
-- **62 migrations** in `packages/portopt-db/alembic/versions/`; current head **`b6c7d8e9f0a1`**
+- **95 migrations** in `packages/portopt-db/alembic/versions/`; current head **`8ed6504aee6a`**
 - Alembic `env.py` reads `DATABASE_URL` env (fallback ini) and `from portopt_db.models import Base`
 - **`d1e2f3a4b5c6` is destructive and one-way** — its `downgrade()` raises rather than recreate the
   17 dropped non-ingestion tables. To go back, restore a pre-upgrade dump
@@ -420,7 +408,7 @@ Repositories: packages/portopt-db/src/portopt_db/repositories/{macro,market_data
 Jobs repo:    ingestion/app/repositories/jobs/  (behavior only; model in portopt_db.models.jobs)
 Engine:       packages/portopt-db/src/portopt_db/engine.py (DatabaseManager, DbConfig-injected)
 Config:       packages/portopt-db/src/portopt_db/config.py (DbConfig); ingestion/app/database.py (singleton), ingestion/app/config.py (Settings)
-Migrations:   packages/portopt-db/alembic/versions/ (62 files, head b6c7d8e9f0a1)
+Migrations:   packages/portopt-db/alembic/versions/ (95 files, head 8ed6504aee6a)
 Alembic env:  packages/portopt-db/alembic/env.py
 Writers:      ingestion/app/services/{market_data,macro,universe}/  ← the only code that writes
 Docker:       docker-compose.yml (db on 54320, scheduler on 9000)

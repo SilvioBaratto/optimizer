@@ -8,10 +8,9 @@ bounded input in seconds: ``add-instrument`` (one ticker) and
 ``daily-events --backfill``.
 
     python -m app.cli daily                       # full daily pipeline
-    python -m app.cli refetch-all                 # universe + yfinance + macro + fred
+    python -m app.cli refetch-all                 # universe + yfinance + fred
     python -m app.cli universe                    # instrument universe rebuild (yfinance)
     python -m app.cli yfinance --mode full --period 5y
-    python -m app.cli macro
     python -m app.cli fx                           # daily FX rates into fx_rates
     python -m app.cli fred
     python -m app.cli news
@@ -42,13 +41,16 @@ import importlib
 import logging
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from enum import Enum
+from pathlib import Path
 from typing import NoReturn
 
 import typer
 
 from app.config import settings
 from app.database import init_db
+from app.setup import terms
 from app.utils.log_redaction import install_secret_redaction
 
 logger = logging.getLogger(__name__)
@@ -100,7 +102,7 @@ def _exit(ok: bool) -> NoReturn:
 
 @app.command()
 def daily() -> None:
-    """Run the full daily pipeline: fx, yfinance, macro, fred, news, digest."""
+    """Run the full daily pipeline: fx, yfinance, fred, news, digest."""
     _boot()
     from app.services.jobs.scheduler import run_daily_pipeline
 
@@ -109,7 +111,7 @@ def daily() -> None:
 
 @app.command(name="refetch-all")
 def refetch_all() -> None:
-    """Full rebuild: universe, then yfinance + macro (5y), then FRED."""
+    """Full rebuild: universe, then yfinance (5y), then FRED."""
     _boot()
     from app.services.jobs.scheduler import (
         run_fred_step,
@@ -160,15 +162,6 @@ def yfinance(
 
 
 @app.command()
-def macro() -> None:
-    """Scrape Il Sole 24 Ore + Trading Economics into bond_yields / indicators."""
-    _boot()
-    from app.services.jobs.scheduler import run_macro_step
-
-    _exit(run_macro_step())
-
-
-@app.command()
 def fx() -> None:
     """Fetch daily FX rates for the universe's currencies into fx_rates."""
     _boot()
@@ -187,7 +180,7 @@ def fred(
         ),
     ),
 ) -> None:
-    """Fetch FRED economic series into economic_indicators / fred_observations."""
+    """Fetch FRED economic series into fred_observations."""
     _boot()
     from app.services.jobs.scheduler import run_fred_step
 
@@ -240,6 +233,17 @@ def options() -> None:
 
 
 _BACKFILL_SESSION_CAP = 1000
+# The shell convention for a process ended by a signal: 128 + the signal number.
+_SIGNAL_EXIT_BASE = 128
+_MIGRATE_FAILED_EXIT = 1
+_MIGRATE_HELP = (
+    "Back up the database (verified pg_dump), then apply pending migrations.\n\n"
+    f"An empty or current database is left alone. Exits {_MIGRATE_FAILED_EXIT} when "
+    "it refuses or fails: the database is unchanged, except when the check that runs "
+    "after a finished upgrade fails (the message says so). Exits "
+    f"{_SIGNAL_EXIT_BASE} + the signal number on SIGTERM or SIGHUP, after the same "
+    "cleanup as Ctrl-C."
+)
 
 
 @app.command(name="daily-events")
@@ -394,7 +398,7 @@ def _choice_check(enum_path: str, label: str) -> Callable[[str | None], str | No
     return check
 
 
-_ENUMS = "app.services.universe.trading212.enums"
+_ENUMS = "app.services.universe.builder.enums"
 
 
 @app.command(name="add-instrument")
@@ -421,9 +425,6 @@ def add_instrument_command(
         callback=_choice_check(f"{_ENUMS}:DurationBucket", "duration bucket"),
         help="Duration bucket; only with --asset-class fixed_income.",
     ),
-    t212_ticker: str | None = typer.Option(
-        None, "--t212-ticker", help="Trading 212 ticker to store."
-    ),
     exchange: str | None = typer.Option(
         None,
         "--exchange",
@@ -447,7 +448,6 @@ def add_instrument_command(
             isin=isin,
             fi_subclass=fi_subclass,
             duration_bucket=duration_bucket,
-            t212_ticker=t212_ticker,
             exchange=exchange,
             name=name,
             pin=pin,
@@ -462,7 +462,6 @@ def _run_add_instrument(
     isin: str | None,
     fi_subclass: str | None,
     duration_bucket: str | None,
-    t212_ticker: str | None,
     exchange: str | None,
     name: str | None,
     pin: bool,
@@ -479,7 +478,6 @@ def _run_add_instrument(
         isin: ISIN to store, if known.
         fi_subclass: ``FiSubclass`` value, only with ``fixed_income``.
         duration_bucket: ``DurationBucket`` value, only with ``fixed_income``.
-        t212_ticker: Trading 212 ticker to store.
         exchange: Exchange name overriding the Yahoo-derived one.
         name: Display name overriding Yahoo's.
         pin: Also pin the ticker under source ``manual``.
@@ -513,7 +511,6 @@ def _run_add_instrument(
                 isin=isin,
                 fi_subclass=fi_subclass,
                 duration_bucket=duration_bucket,
-                t212_ticker=t212_ticker,
                 exchange=exchange,
                 name=name,
             )
@@ -572,18 +569,6 @@ def setup(
             "preferably, their env vars. Also requires PORTOPT_PASSPHRASE."
         ),
     ),
-    t212_key: str | None = typer.Option(
-        None,
-        "--t212-key",
-        envvar="TRADING_212_API_KEY",
-        help="Trading212 API key. Prefer the env var: a flag shows up in `ps`.",
-    ),
-    t212_secret: str | None = typer.Option(
-        None,
-        "--t212-secret",
-        envvar="TRADING_212_SECRET_KEY",
-        help="Trading212 secret key. Prefer the env var: a flag shows up in `ps`.",
-    ),
     fred_key: str | None = typer.Option(
         None,
         "--fred-key",
@@ -641,11 +626,20 @@ def setup(
         "--reconfigure",
         help="Re-prompt configured sections on a re-run (existing secrets are kept).",
     ),
+    accept_yahoo_terms: bool = typer.Option(
+        False,
+        terms.ACCEPT_FLAG,
+        envvar=terms.ACCEPT_ENV_VAR,
+        help=(
+            "Accept Yahoo's terms (shown by an interactive setup) without the prompt. "
+            "A first --non-interactive setup needs it."
+        ),
+    ),
 ) -> None:
     """Install wizard: verify Docker, validate keys live, encrypt secrets, migrate the DB."""
     logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
     install_secret_redaction()
-    from app.setup import ca_bundle, docker_bootstrap, wizard
+    from app.setup import docker_bootstrap, wizard
     from app.setup.ca_bundle import CABundleError
     from app.setup.prompts import PromptError, make_prompter
     from app.setup.validators import ValidationNetworkError
@@ -655,19 +649,10 @@ def setup(
     effective_skip_path_install = skip_path_install or non_interactive
     try:
         if corp_ca:
-            # Generate the merged bundle first and point this process's TLS stack at
-            # it, so the live key validation below trusts the corporate proxy's root.
-            bundle = ca_bundle.generate(
-                path=docker_bootstrap.compose_dir() / ca_bundle.DEFAULT_BUNDLE_PATH
-            )
-            os.environ["SSL_CERT_FILE"] = str(bundle)
-            os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
-            typer.echo(f"Corporate CA bundle written to {bundle}.")
+            _trust_corporate_ca()
         if non_interactive:
             wizard.run_setup_noninteractive(
                 passphrase=os.getenv("PORTOPT_PASSPHRASE"),
-                t212_key=t212_key,
-                t212_secret=t212_secret,
                 fred_key=fred_key,
                 llm_provider=llm_provider,
                 llm_model=llm_model,
@@ -676,6 +661,7 @@ def setup(
                 skip_path_install=effective_skip_path_install,
                 skip_validation=skip_validation,
                 reconfigure=reconfigure,
+                accept_yahoo_terms=accept_yahoo_terms,
             )
         else:
             wizard.run_setup_interactive(
@@ -684,9 +670,11 @@ def setup(
                 skip_validation=skip_validation,
                 reconfigure=reconfigure,
                 no_launch=no_launch,
+                accept_yahoo_terms=accept_yahoo_terms,
             )
     except (
         wizard.SetupError,
+        terms.YahooTermsNotAcceptedError,
         docker_bootstrap.DockerError,
         ValidationNetworkError,
         PromptError,
@@ -699,6 +687,25 @@ def setup(
         typer.echo(f"Setup failed: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _print_post_install_note()
+
+
+def _trust_corporate_ca() -> None:
+    """Write the merged CA bundle and point this process's TLS stack at it.
+
+    Runs before the wizard, so its live key validation trusts the root certificate
+    of a TLS-inspecting corporate proxy.
+
+    Raises:
+        CABundleError: The bundle could not be generated.
+    """
+    from app.setup import ca_bundle, docker_bootstrap
+
+    bundle = ca_bundle.generate(
+        path=docker_bootstrap.compose_dir() / ca_bundle.DEFAULT_BUNDLE_PATH
+    )
+    os.environ["SSL_CERT_FILE"] = str(bundle)
+    os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
+    typer.echo(f"Corporate CA bundle written to {bundle}.")
 
 
 def _print_post_install_note() -> None:
@@ -776,6 +783,54 @@ def stop(
         typer.echo("stack stopped; rendered secrets removed.")
     else:
         typer.echo("fund stopped (ingestion daemon still running).")
+
+
+@app.command(help=_MIGRATE_HELP)
+def migrate(
+    backup_dir: Path | None = typer.Option(
+        None,
+        "--backup-dir",
+        file_okay=False,
+        help=(
+            "Where the dump goes (default: the backup_dir key of config.toml, else "
+            "~/.portopt/backups, which is outside the checkout). Avoid a folder the "
+            "checkout's sync copies: a dump holds the whole database."
+        ),
+    ),
+    no_backup: bool = typer.Option(
+        False,
+        "--no-backup",
+        help="Migrate without a backup. Revisions that delete data cannot be undone; "
+        "needs --yes.",
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="Do not ask before stopping the daemons and migrating."
+    ),
+) -> None:
+    """Back up the database, then apply pending migrations (help: ``_MIGRATE_HELP``)."""
+    logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
+    install_secret_redaction()
+    from app.setup import migration
+    from app.setup.docker_bootstrap import DockerError
+    from app.setup.prompts import PromptError, make_prompter
+
+    options = migration.MigrateOptions(
+        backup_dir=backup_dir, no_backup=no_backup, assume_yes=yes
+    )
+    try:
+        migration.run_migrate(
+            options,
+            confirm=lambda message: make_prompter().confirm(message, default=False),
+        )
+    except (migration.MigrateError, DockerError, PromptError) as exc:
+        typer.echo(f"Migrate failed: {exc}", err=True)
+        raise typer.Exit(code=_MIGRATE_FAILED_EXIT) from exc
+    except migration.TerminationSignal as exc:
+        # After SIGHUP the terminal is gone and writing to it raises EIO; the exit
+        # status is what a wrapper script still sees.
+        with suppress(OSError):
+            typer.echo(f"Migrate stopped: {exc}.", err=True)
+        raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
 @app.command()

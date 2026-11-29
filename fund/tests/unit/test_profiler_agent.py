@@ -99,7 +99,7 @@ def test_extraction_prompt_names_the_look_through_tolerance_range_and_default():
 
     assert "esg.look_through_tolerance" in system
     assert "fraction in [0, 1]" in system
-    assert "only if the client states a figure" in system
+    assert "only if the user states a figure" in system
 
 
 def test_extraction_prompt_lists_an_unstated_tolerance_as_unanswered():
@@ -110,6 +110,49 @@ def test_extraction_prompt_lists_an_unstated_tolerance_as_unanswered():
     assert "esg.look_through_tolerance 0" in system
     assert "'esg.look_through_tolerance'" in system
     assert "esg.exclusions is non-empty" in system
+
+
+@pytest.mark.criterion("REQ-FUND-055")
+def test_extraction_prompt_treats_no_esg_exclusions_as_a_complete_answer():
+    """Validates fund.agents.profiler._extraction_messages: an empty sector list is
+    the user's complete ESG answer, never an unstated datum or a conservative value,
+    and a sector list is marked unstated only when the model cannot tell the user
+    named it, as the schema's validator keeps it."""
+    from fund.agents.profiler import _extraction_messages
+
+    system = _extraction_messages("EUR, growth")[0]["content"]
+
+    assert "esg.exclusions []" not in system
+    assert (
+        "with no sector excluded list neither 'esg.exclusions' nor "
+        "'esg.look_through_tolerance' in unanswered" in system
+    )
+    assert (
+        "list 'esg.exclusions' only when it holds a sector you cannot tell the user "
+        "named" in system
+    )
+
+
+@pytest.mark.criterion("REQ-FUND-055")
+def test_no_esg_exclusions_reach_the_gate_as_a_complete_answer(db_session):
+    """Validates fund.agents.profiler.run_profiler: an extraction with no sector
+    excluded pauses at the gate with no ESG exclusion and no unanswered flag, even
+    when the model listed the ESG data as unstated."""
+    pid = uuid.uuid4()
+    extracted = make_answers().model_dump(mode="json")
+    extracted["unanswered"] = ["esg.exclusions", "esg.look_through_tolerance"]
+    model = ScriptedProfilerModel(
+        structured_outcomes=[extracted],
+        chat_responses=[save_tool_call(str(pid)), final_reply()],
+    )
+
+    run = _run(model, db_session, portfolio_id=pid)
+
+    description = run.interrupt["action_requests"][0]["description"]
+    assert "ESG exclusions: none" in description
+    assert "inconsistency flags: none" in description
+    assert run.answers.unanswered == ()
+    assert run.constraint_set.esg.exclusions == ()
 
 
 def test_a_stated_look_through_tolerance_is_carried_to_the_constraint_set(db_session):
@@ -365,7 +408,11 @@ def test_resuming_a_run_that_never_reached_the_gate_is_refused(db_session):
     assert MifidProfileRepository(db_session).get_active(pid) is None
 
 
+@pytest.mark.criterion("REQ-FUND-052")
 def test_save_profile_tool_description_says_the_call_raises_the_gate(db_session):
+    """Validates fund.agents.profiler._make_save_profile: the ``save_profile``
+    description says the call itself pauses for the user's review and never tells
+    the model to wait for an approval first."""
     from fund.agents.profiler import _make_save_profile
 
     answers = make_answers()
@@ -382,8 +429,9 @@ def test_save_profile_tool_description_says_the_call_raises_the_gate(db_session)
     )
 
     # The system prompt tells the agent to call the tool now; a description that
-    # says "call after adviser approval" contradicts it and invites withholding.
-    assert "after adviser approval" not in tool.description
+    # says "call after approval" contradicts it and invites withholding.
+    assert "after user approval" not in tool.description
+    assert "after approval" not in tool.description
     assert "pauses" in tool.description
 
 

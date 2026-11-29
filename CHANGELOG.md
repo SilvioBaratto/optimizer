@@ -15,6 +15,10 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Security
 
+- **ingestion**: the log redaction (`redact_secrets` and the `SecretRedactingFilter` on
+  every ingestion log handler) now also masks the password of a `scheme://user:password@`
+  URL, which a driver or compose error can quote whole. Query-string keys were already
+  masked.
 - **fund**: the daemon log no longer shows the `HTTP Request: <method> <url>` lines of
   the SDKs that use the `httpx2` stack (`openai`, which also serves OpenRouter and Azure
   OpenAI, `anthropic`, `langsmith` and, from 2.0, `huggingface-hub`). The line carries the
@@ -91,6 +95,66 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: `portopt migrate`, the way through a start that stopped on pending
+  migrations.
+  - It brings the db service up and does nothing for an empty or current database.
+    Otherwise it lists the revisions that will run and asks `Proceed?` (`--yes` skips it).
+  - It stops the scheduler and fund one at a time and takes a `pg_dump --format=custom`
+    with the db container's own client tools, streamed to
+    `~/.portopt/backups/optimizer_db-YYYYmmdd-HHMMSS-pre-migrate.dump`. The dump counts
+    only after `pg_restore --list` shows data for every table and the Alembic stamp and
+    a full `pg_restore` read succeeds. Then it runs the Alembic upgrade on the host,
+    reads the state back, and prints the dump's path and size.
+  - A folder portopt creates is `0700`, and the default one is outside the checkout.
+    `--backup-dir` or a `backup_dir` key in `~/.portopt/config.toml` picks another,
+    which keeps its own mode, with a warning when other users can read or change it.
+    The dump file is `0600`.
+  - An existing dump is never deleted. It is never overwritten either, with one
+    exception: on a filesystem without hard links (exFAT, some network shares) the final
+    name is given by a rename after a check, so two runs started in the same second
+    could collide there.
+  - It refuses a database with tables but no Alembic stamp. It also refuses, before the
+    prompt and again after it, while a `fund` or `fund-tui` command started with
+    `docker compose exec` runs in the fund container (a round, an approval, the
+    cockpit); the check cannot see other processes and finds nothing when Docker cannot
+    be asked. `--no-backup` needs `--yes`.
+  - No password appears on a command line: the dump uses the container's local socket
+    and Alembic gets the URL through its environment.
+  - An error the recovery has to swallow is shown and logged as one line with any URL
+    password masked; its traceback is logged only at DEBUG.
+  - A failed or interrupted dump or check deletes the partial file it created and leaves
+    the database unmigrated. "Interrupted" means Ctrl-C, SIGTERM or SIGHUP (a closed
+    terminal or a dropped SSH session), which `portopt migrate` catches while it runs.
+  - When anything between the first stop and the end of the upgrade fails or is
+    interrupted that way, it reads the state again. It restarts every daemon it had
+    begun to stop (an interrupted stop may already have stopped one) if the database is
+    still at its earlier revision or the state cannot be read; if the database moved,
+    they stay stopped for `portopt start`. An interruption after the upgrade finished
+    says so and points to `portopt start`.
+  - Once the first signal arrives, further SIGTERM or SIGHUP are only noted, so they
+    cannot cut the cleanup or the restart short. A second Ctrl-C can, and the warning
+    names the daemons that may still be stopped.
+  - Exit status: 0 on success or nothing to do, 1 on a refusal or failure, 128 + the
+    signal number on SIGTERM or SIGHUP.
+  - A SIGHUP that was ignored when it started stays ignored, so
+    `nohup portopt migrate --yes` survives a dropped session. On Windows only SIGTERM is
+    handled; closing the console window is not.
+  - SIGKILL (`kill -9`) and a power loss cannot be handled. They may leave the
+    `.partial` file and the stopped daemons behind, and a `kill -9` during the upgrade
+    does not stop the Alembic child, which can still commit. Delete a leftover
+    `.partial`, rerun `portopt migrate` (it says when there is nothing left to do), then
+    `portopt start`.
+- **portopt-db**: `portopt_db.migration_state`. `inspect_migration_state(url, alembic_dir)`
+  reads a database's tables and Alembic stamp over a read-only connection and returns
+  `EMPTY` (no table in `public`, the schema the tree owns; the fund's `langgraph` tables do
+  not count), `AT_HEAD`, `PENDING` with the revisions an upgrade would run, oldest first,
+  or `UNSTAMPED` (tables in `public` but no stamp: nothing can tell which revisions ran);
+  a stamp the tree does not hold (a newer version migrated it) is an error.
+  `start_refusal(status, auto_migrate=...)` is the one policy the entrypoints and
+  `portopt` apply: `PENDING` is refused unless `PORTOPT_AUTO_MIGRATE` is on, and
+  `UNSTAMPED` is refused even then. Run as `python -m portopt_db.migration_state`, it
+  reads the state (also with the opt-out on) and exits 0 (proceed), 3 (refused, with the
+  reason on stderr) or 1 (the state could not be read).
 - **portopt-db**: `portopt_db.config.pin_postgres_driver(url)`, public and exported. It
   rewrites a URL that starts with `postgresql://` to `postgresql+psycopg2://` and leaves every
   other URL (an explicit driver, SQLite, an empty string) untouched. The engine, Alembic's
@@ -105,11 +169,270 @@ The entries under Security affect privacy or configuration and come first.
   REQ-FUND-038 (no write to a dot-prefixed path), REQ-FUND-039 (Hugging Face hub telemetry
   off), REQ-FUND-040 (a Groq request has a deadline) and REQ-FUND-041 (`google` ignores the
   Vertex switches) follow, and REQ-FUND-028 now also covers the SDK log variables.
+- **README**: a `## Notices` section right after the badges. It states that the output is
+  research and education material and not investment advice, that the software places no
+  orders with any broker (`fund` records paper orders only), that `fund` sends the data
+  you give it to the LLM provider you configure, that market data comes from third parties
+  under their own terms, and under which licence the code is published.
+  `tests/test_legal_notices.py` guards it.
+- **ingestion**: an acknowledgement of Yahoo's terms. Market data comes through
+  yfinance, an unofficial Yahoo Finance client, and Yahoo's terms restrict automated
+  access and commercial use. `portopt setup` now shows the terms first and asks to
+  accept them (default No; declining stops setup before any key or setting is stored),
+  `--accept-yahoo-terms` (env `PORTOPT_ACCEPT_YAHOO_TERMS`) accepts them without the
+  prompt and is required by a first `--non-interactive` setup, and the answer is kept as
+  `yahoo_terms_acknowledged` in `~/.portopt/config.toml`, so a re-run does not ask
+  again. `portopt start` passes it to the scheduler container as
+  `YAHOO_TERMS_ACKNOWLEDGED` (the new `Settings.yahoo_terms_acknowledged`, default
+  false, documented in `ingestion/.env.example`), which `docker-compose.yml` hands
+  through from the compose environment, and stops with a message naming
+  `portopt setup` when neither the stored config nor its own environment acknowledges
+  the terms. The CI `docker-images` job sets the variable for its `up --wait` boot. The
+  setup wizard's LLM provider prompt now says that the portfolio data you enter
+  (holdings, constraints, optimisation inputs) is sent to the provider you choose,
+  and `fund profile --help` says the answers go to the configured LLM provider
+  (REQ-ING-026, REQ-ING-027, REQ-ING-028, REQ-ING-029, REQ-ING-030).
+- **fund**: the building blocks for presenting four neutral candidate portfolios to
+  you, which a rebalance run now uses (see the BREAKING entry under Changed). The
+  pure tool `fund.tools.candidates.compute_candidates` fits `hrp`, `mean_risk`,
+  `min_risk` and `risk_parity` on one returns panel with the same bounds, position cap,
+  budget and moment estimators, always in that alphabetical id order, and reports per
+  candidate only annualised volatility, CVaR 95%, largest position, number of positions,
+  turnover from current holdings and the constraint check; a method that fails or
+  breaches a constraint comes back `feasible=False` with its breaches beside the others.
+  That tool's `feasible` is the bounds-only verdict; `fund.tools.candidates` also has
+  `constraint_check_from`, `apply_constraint_check` and `recheck_candidates`, which
+  re-judge a set by another check and keep each method's own breaches. The schemas are
+  in `fund.schemas.candidates` (`CandidateSet`, `Candidate`, `CandidateMetrics`,
+  `ConstraintCheck`, `CANDIDATE_IDS`), and none of them has a field that ranks or scores
+  a candidate. `AgentRunRepository` gains `append_candidate_set`,
+  `latest_candidate_set` (it logs a warning and reads as no set when the stored row is
+  corrupt), `append_candidate_selection` and `latest_selected_weights`;
+  `fund.audit.repository` gains `current_adviser_choice` and the decision kinds
+  `SELECT_CANDIDATE_DECISION` and `EDIT_DECISION`, which the weight edit now writes.
+  `fund.observe` gains `candidate_set` and `selected_candidate_id`, and the toolset binds
+  a `compute_candidates` tool that applies the risk gate's own check to each candidate
+  and persists the set as one `allocator` / `compute_candidates` decision.
+  `optimize_portfolio` now shares its returns panel and its mean-risk
+  fit (`ReturnsPanel`, `load_returns_panel`, `fit_mean_risk` in `fund.tools.optimize`)
+  with the new tool; its results and error messages are unchanged, except that its
+  practically unreachable no-weights path now reports
+  `ValueError: optimizer produced no weights` instead of the bare text
+  (REQ-FUND-043, REQ-FUND-044, REQ-FUND-045, REQ-FUND-046).
+- **fund**: a guard that only a human resumes a paused run with approve.
+  `fund/tests/unit/hygiene/test_no_unattended_approval.py` parses `fund/src` and lists
+  every reference on the resume chain whose decision can be an approve, from
+  `Command(resume=...)` through `apply_action`'s dispatch table (`ACTION_HANDLERS`) up
+  to `fund approve`, the Decisions keys, the candidate confirm,
+  the weight editor and a confirmed Ask action, each with its reason; a new reference
+  fails it until a reason is written down. The daemon (`fund.scheduler`, `fund.worker`),
+  the agent graphs with their toolsets and subagents, the Ask agent and `fund.tools`
+  hold none, and the resume code in `fund.agents.graph`, `graph_hitl` and `profiler`
+  only forwards the decision it is handed (REQ-FUND-051).
 
 ### Changed
 
 Behaviour changes to know about:
 
+- **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
+  has pending migrations now stops instead of migrating it. Both container entrypoints
+  ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with
+  code 3, printing the current and head revision, how far behind the database is and what
+  to run, without applying anything. `portopt start` runs the same check on the host
+  before it restarts, builds or starts a container, and `portopt setup` no longer
+  migrates such a database either. Run `portopt migrate` (it takes a verified backup
+  first), then start again. A fresh install is unchanged: an empty database is still
+  migrated on start, and one already at head starts as before.
+  `PORTOPT_AUTO_MIGRATE=true` (compose passes it to both containers) restores the old
+  migrate-on-every-start behaviour, without a backup, for unattended setups, on a stamped
+  database. A database with tables but no Alembic stamp is refused (exit 3) even then, and
+  by `portopt migrate` with any flags, because an upgrade would replay every revision from
+  the start over its data; the refusal says how to stamp it by hand. Under
+  `restart: unless-stopped` Docker retries a refusing container with a growing delay
+  (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
+  once the database reaches head.
+- **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
+  `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
+  compose stack's database) or the same host, port and database as `DATABASE_URL`. It
+  reads the host, port and database the psycopg2 driver would get from the URL and its
+  query string (`host:port` and comma-separated hosts included), and `PGHOST`,
+  `PGHOSTADDR`, `PGPORT` (those three may be comma-separated) and `PGDATABASE` for what
+  those leave out; a `service=` entry is not read. A URL or a needed `PGPORT` it cannot
+  read is refused, with a reason naming it. A `_test` database on `DATABASE_URL`'s server
+  stays allowed, as in CI.
+
+- **fund (BREAKING)**: a rebalance round no longer produces one proposal for you
+  to approve. The allocator runs `compute_candidates`, which returns four
+  candidate portfolios (`hrp`, `mean_risk`, `min_risk`, `risk_parity`), always listed in
+  that id order and never ranked; the agents present and compare them and never choose
+  one (their prompts, role descriptions and skills say so, and no longer use
+  recommendation language). The `place_orders` gate now carries the whole candidate set
+  (its hash, date and universe, every candidate with its label, feasibility, weights,
+  metrics, constraint check and breaches, and the `selectable` ids) instead of one
+  weight vector and its risk verdict, and a round whose PM reaches the gate with no
+  candidate set or no feasible candidate ends `incomplete` (`no_candidate_set` /
+  `no_feasible_candidate`) without opening a gate; so does a re-gate after an
+  approve, and after a respond, that lands on such a gate. Approving the
+  `place_orders` gate now requires naming one candidate: `fund approve <run_id>
+  --candidate <id>`, or the `candidate_id` of `fund.actions.apply_action`,
+  `resume_run`, `resume_fund` and `FundRun.resume`. There is no default: an approve
+  with no id, an unknown id or an infeasible one is refused with a message naming the
+  choices and writes nothing, so the gate stays open. Which rule applies depends on
+  the gate that is pending, not on the stored set: approving a gate a mandate adds
+  ahead of `place_orders` (`compute_candidates`, `risk_check`, `backtest`,
+  `get_portfolio_history`) needs no id, records no choice and commits no weights, and
+  an id named there is refused. A valid id is re-checked under the mandate in force at
+  approve time; that refusal comes after the approve's audit row is appended to the
+  caller's session, so nothing is committed and the caller's rollback drops the row.
+  On success the passing verdict (`source="candidate_selection"`) and the choice (an
+  allocator `optimize_portfolio` row with `hitl_decision.decision="select_candidate"`)
+  are recorded, the approve's audit row carries `candidate_id`, `weights`,
+  `weights_hash` and `candidate_set_hash`, and paper orders derive only from that
+  candidate's weights. `place_orders` places nothing without the user's choice (or a
+  weight edit) newer than the run's latest candidate set, so an agent can never place
+  a candidate; `reject`, `respond` and `edit` work as before, `edit` approves without a
+  candidate id, and an id on any other decision or on a profile gate is refused.
+  `risk_check` and `backtest` now take a `candidate_id` and record no verdict, and the
+  general-purpose subagent gets an explicit empty tool list, so it can no longer reach
+  `place_orders`. `optimize_portfolio` is no longer an agent tool (it leaves
+  `fund.tools.__all__`, which gains `compute_candidates`; the function stays in
+  `fund.tools.optimize` for the readouts), and `build_gate_weights_middleware` is now
+  `build_gate_candidates_middleware`. New public names: the module
+  `fund.agents.graph_candidates`, `AgentRunRepository.adviser_choice_in_force`,
+  `fund.observe.is_profiler_run` and `fund.agents.toolsets.describe_breaches`. The TUI
+  approves a rebalance gate through the Decisions view's candidate table and its
+  confirm, and Ask refuses to (see the next entry). **Upgrading**: runs left paused at
+  their gate from before this change have no candidate set and cannot be approved;
+  reject them and run a fresh round. A mandate whose `hitl_gates` names
+  `optimize_portfolio` loses that gate silently, because no agent binds the tool any
+  more: name `compute_candidates` instead. When an approve's transaction is lost after
+  `place_orders` ran (a consumed gate), the retry must name the candidate again and the
+  replacement ticket is placed from the one it names, which may differ from the first
+  attempt's; the PM's transcript still shows the first attempt (REQ-FUND-047,
+  REQ-FUND-048, REQ-FUND-049, REQ-FUND-050, REQ-FUND-051, REQ-FUND-052).
+- **fund**: you choose a candidate in `fund-tui` and see the candidates in
+  `fund report`. The Decisions view lists a rebalance gate's four candidates in a table
+  (`#decisions-candidates`), in id order and never sorted, each row with the same
+  columns (label, feasible or infeasible with its breaches, volatility, CVaR 95%,
+  largest position, number of positions, turnover, constraint check, every status a
+  dot and a word). Nothing is selected for you and no row is highlighted until
+  the cursor moves into the table. `↵` on a feasible row selects it (an infeasible row
+  cannot be selected), and `a` then opens a confirm naming the candidate's id, label,
+  weights and measures; only Confirm sends the approve, with that id. `a` without a
+  selection is refused with a status line, so is an approve of a gate whose stored
+  candidate set differs from the one the gate was opened with, and the selection is
+  cleared whenever the selected run, the gate id or the candidate set changes. At a
+  gate other than `place_orders` (a profile gate, a gate a mandate adds ahead of it)
+  `a` approves at once without a candidate, as before. `e` opens the weight editor on
+  the selected candidate's weights. Ask now refuses to approve a rebalance gate before
+  any confirm and points to Decisions; its agent is told to describe the candidates
+  neutrally, in id order, and never to recommend or rank one. `fund report` lists every
+  candidate of the run's set in id order with the same columns, then the candidate
+  you chose once a choice is in force. The Deliberation view reads out the
+  `compute_candidates` step (every candidate with its measures and weights) and shows
+  the mean-risk frontier replay only for a `mean_risk` choice, labelled as such; for
+  another candidate or an edit it is hidden, and a replay of a choice uses the
+  constraint set its candidate set recorded (a run from before candidates existed is
+  replayed as before, under the replayed row's own constraint set, none for a
+  weight edit). A gate whose detail or candidate set cannot be read shows a one-line
+  reason and the error goes to the log. The gate text no longer says an approve
+  places the audited proposal (a gate with no candidate set says an approve is
+  refused), and `fund.tui.views` no longer exports `_pm_weights_differ` (REQ-FUND-053,
+  REQ-FUND-054).
+- **fund**: the interface, the agents' prompts and skills and the docs no longer use
+  advisory, suitability or mandate wording, so nothing the fund shows you or tells its
+  agents presents it as investment advice, a suitability assessment or portfolio
+  management: the optimizer computes candidate portfolios, you choose, and orders are paper
+  tickets only. The person running the tool is "you" or "the user", never "the adviser"
+  or "the client". Visible renames: the onboarding form "MiFID suitability
+  questionnaire" is now "Optimisation inputs", and its ESG list is labelled "Sectors to
+  exclude (optional)" (none ticked is valid); the TUI view "Mandate" is now
+  "Constraints" (rail `Co`), with the sections RUN SETTINGS, RISK LIMITS (from your
+  inputs), HITL GATES and SAVED INSTRUCTIONS, the gate box "Save inputs (always on)"
+  and the keys "save constraints", "override risk limit", "remove instruction" and
+  "steer the run"; an out-of-band override reads "⚠ outside the risk-limit band";
+  `fund report` prints `candidates (listed by id; you choose):`, `chosen by you: <id>`
+  (was `chosen by the adviser: <id>`) and `current settings:` (was `current
+  mandate:`); `fund mandate set` prints `settings saved for portfolio <id>`, and
+  `fund mandate show` and `fund run` say `no settings for portfolio <id>`; the profile
+  gate reads "Save the optimisation inputs for portfolio <id> … Approve to save these
+  inputs, or reject to discard them."; `place_orders` without a choice is refused with
+  "no candidate has been chosen for this run; the user chooses one at the place_orders
+  gate". A steer answered at the gate now reaches the orchestrator opening with
+  `USER DIRECTIVE` (was `ADVISER DIRECTIVE`), and the run instruction labels the
+  portfolio line `Settings:` (was `Mandate:`). The orchestrator, economist, allocator,
+  risk and executor prompts describe roles that compute, check and present scenarios
+  (the economist's views are "background context", no longer "advisory"), and the
+  profiler prompt records inputs instead of conducting a MiFID suitability assessment;
+  the numerics, the tools, the procedure and the rule that no agent chooses a candidate
+  are unchanged. Identifiers, stored data, JSON keys, enum values, the skill folder
+  `mifid-profiling` and the CLI commands and flags (`fund mandate set`, `fund profile`,
+  `--candidate`) are unchanged. `fund/tests/unit/test_no_advice_language.py` fails on
+  the old phrases and on "adviser" in any user-visible string (REQ-FUND-052).
+- **fund**: excluding sectors on ESG grounds is optional, and an empty list is a
+  complete answer. Inputs with no sector excluded no longer list `esg.exclusions` or
+  `esg.look_through_tolerance` in `MiFIDAnswers.unanswered` (the schema drops them,
+  whatever the extraction model or a stored record put there), so the profile gate shows
+  no `unanswered_input:esg.exclusions` flag. The extraction prompt and the ESG field
+  descriptions no longer call an empty list a conservative value: with no sector
+  excluded they tell the model to list neither ESG datum as unanswered. A non-empty
+  exclusion list the model marks as unstated is still flagged, and excluding every
+  sector still blocks the profile (REQ-FUND-055).
+- **fund**: the last regulated-service wording is gone. The `portopt-fund` package
+  summary now reads "Bridge between LLM agents and the optimizer: the optimizer computes
+  candidate portfolios, you choose; paper tickets only". The docstrings and comments the
+  Ask agent reads in `fund` and `portopt_db` no longer describe the profiler, the inputs
+  it saves, the risk gate or the audit trail as a regulated, suitability-assessment or
+  record-keeping service (identifiers, the `mifid_profiles` table and stored data are
+  unchanged), the setup wizard says "optimisation inputs" instead of "questionnaire
+  answers", and the README tagline calls `fund` a bridge.
+  `fund/tests/unit/test_no_advice_language.py` now also scans every package
+  description, the `portopt_db` source and this section of the changelog. Two guards
+  are stricter: `fund/tests/unit/hygiene/test_candidate_selection_writers.py` also
+  limits who records a risk verdict, who writes the weight-edit kind and who writes a
+  raw choice or verdict row (REQ-FUND-051), and the new
+  `tests/test_no_ticker_isin_lookup.py` fails on any `.isin` read that is not a method
+  call, any `get_isin()` call and any `getattr(..., "isin")` in `ingestion/app` or
+  `fund/src`, except an `isin` column read on the instruments model or row it lists, so
+  a Ticker from `yf.Ticker(...)` or from the repo's own factories is caught under any
+  other name (REQ-OPS-005). The README Notices now say that the news step downloads
+  articles from the publishers' sites under their terms, and tests pin the
+  LLM-provider, third-party-terms and no-hosted-service statements. The root and
+  `portopt-db` READMEs give the CI downgrade window as seven revisions, the root README
+  tells upgraders to delete files an earlier version left in `./secrets/`, and the
+  project skills warn that `Ticker.isin` is never called and name the current Alembic
+  head.
+- **ingestion (BREAKING)**: the ingestion daemon (`python -m app.worker`, the
+  `scheduler` container) now refuses to start until Yahoo's terms are acknowledged: the
+  worker logs why and exits with status 2 before it serves metrics, opens its database
+  connection or calls Yahoo, and the container restarts into the same refusal. The
+  container's entrypoint still waits for the database and applies the migrations
+  first; only then does the worker refuse. `portopt start` checks the acknowledgement
+  before it touches Docker and stops with a message naming `portopt setup` when it is
+  missing. **Upgrading**: an existing install must re-run `portopt setup` once (it asks
+  for the acknowledgement and keeps everything else) and then `portopt start`, or set
+  `YAHOO_TERMS_ACKNOWLEDGED=1` for the daemon: in the environment of
+  `portopt start`, in the shell or the root `.env` for a plain `docker compose up`, in
+  the shell or `ingestion/.env` for a daemon run on the host. A script that runs
+  `portopt setup --non-interactive` for a first install must add
+  `--accept-yahoo-terms`. Manual one-shot commands (`python -m app.cli daily`,
+  `docker compose exec scheduler python -m app.cli ...`) are unaffected.
+- **ingestion**: the root `.env.example` now lists `YAHOO_TERMS_ACKNOWLEDGED` (commented
+  out, `false`), with the note that a plain `docker compose up` reads it from the root
+  `.env`; before, only `ingestion/.env.example` and `docker-compose.yml` named it
+  (REQ-ING-028).
+- **ingestion**: the universe builder left the `trading212` package it was named after when
+  Trading 212 sourced the universe. `UniverseBuilder`, `UniverseBuilderConfig`,
+  `classify_instrument`, the asset-class enums, the protocols and the ETF filters now import
+  from `app.services.universe.builder`, and `UniverseBuildRequest` from
+  `app.schemas.universe.build_request`. The builder's source protocol `Trading212ApiClient`
+  is now `UniverseSourceClient`. No behaviour change; code importing the old paths must
+  follow.
+- **licence**: the README and the packages now call the licence what it is, source-available
+  under PolyForm Noncommercial 1.0.0 (not an OSI-approved licence). `ingestion`, `fund` and
+  `portopt-db` declare `license` and the `License :: Other/Proprietary License` classifier in
+  their `pyproject.toml`, as the library already did, so a built wheel of any of the four
+  carries the same terms. No version or dependency changes.
 - **pandas 3.0.6 -> 3.1.1** in the library, `portopt-db` and `ingestion` (exact pins). The
   library adds explicit casts where pandas 3.1's inline typing widened a result type. The one
   casualty is the Tel Aviv trading calendar, see "Known / not done".
@@ -193,6 +516,29 @@ Behaviour changes to know about:
   ships an optional compiled extension (`WCWIDTH_PYTHON=1` turns it off) and `virtualenv`
   21.15.9 and later also asks the package indexes in pip's configuration about yanked files
   on its periodic update (`VIRTUALENV_NO_PERIODIC_UPDATE=1` stops all contact).
+- **ci (Dependabot)**: every update block of `.github/dependabot.yml` (github-actions, uv,
+  docker) now sets `target-branch: "development"`, so dependency pull requests go through
+  the usual feature, `development`, `main` flow. Dependabot reads this file from the default
+  branch only, so the target takes effect once this reaches `main` at the next release; until
+  then its pull requests still open against `main`.
+- **ci (Dependabot)**: `setuptools` and `wheel` join the uv `shared-pins` group. They are
+  exact `[build-system]` pins repeated in all four members, and bumping one copy alone leaves
+  members on different build backends, so they ship as one pull request. The guard
+  `tests/test_dependency_automation.py` now counts the `[build-system].requires` pins when it
+  looks for repeated exact pins (REQ-OPS-007).
+- **ci (Dependabot)**: major updates of `python-dateutil` are ignored, because `botocore`,
+  reached through `langchain-aws` (the `aws` and `all-llm` extras), caps it below 3.0 and the
+  4.x major cannot resolve. Drop the rule when that cap lifts. Minor and patch updates still
+  arrive.
+
+Wording only, no behaviour change:
+
+- **fund**: the comments and docstrings of `fund` (the source the Ask agent stages as
+  `/code` and quotes to you) no longer call the person running the tool by the old
+  role title: they say "the user", and the `SuitabilityBreachError` docstring says
+  "hard limit conflict". Prose only, no identifier or behaviour changes; the guard
+  `fund/tests/unit/test_no_advice_language.py` now also scans the comments and
+  docstrings of `fund` and `portopt_db` (REQ-FUND-052).
 
 Version moves, from 0.2.0 to now:
 
@@ -231,6 +577,7 @@ Version moves, from 0.2.0 to now:
 | dev | hypothesis | 6.168.5 | 6.170.17 |
 | dev | pyyaml | 6.0.3 | 6.0.4 |
 | CI | astral-sh/setup-uv | v10.3.3 | v10.4.0 |
+| all four members (build-system) | setuptools | 84.0.0 | 84.2.1 |
 
 The lock also moves, without a declaration of its own: langchain 1.4.9 -> 1.5.2, langchain-core
 1.7.7 -> 1.8.5, langchain-protocol 0.0.20 -> 0.0.22, langsmith 0.14.17 -> 0.16.2,
@@ -285,6 +632,108 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
   `REQ-` id or a requirement with no test. The `criterion` and `defect` markers stay
   registered, because tests use them, but they are now plain labels that nothing verifies.
   CONTRIBUTING.md loses its "Test traceability" section and its two ADR links.
+- **fund**: the Trading 212 broker scope. `PortfolioMandate.tradeable_only`, the
+  `fund mandate set --tradeable-only` / `--no-tradeable-only` options, the "tradeable"
+  line of `fund mandate show`, the Mandate view's "Tradeable on Trading 212 only" box, the
+  `tradeable_only` parameter of `resolve_eligibility` and `list_universe`, the
+  `not_t212_tradeable` bar reason, `Eligibility.has_allowlist`, `Eligibility.untradeable`
+  and `Eligibility.has_broker_bar`, the mandate-save warnings about names the broker lacks,
+  and the broker paragraphs of the PM seed are gone. A mandate stored with a
+  `tradeable_only` key still loads and the key has no effect, so a portfolio that used the
+  broker scope loses that restriction silently and may now propose names the broker does
+  not carry; list the instruments you want in `--eligible` instead. **portopt-db**: the
+  `UniverseReader` port no longer declares `get_t212_untradeable_tickers` and
+  `get_t212_unevaluated_tickers` (the repository methods go with the columns, below).
+- **ingestion**: the Trading 212 integration. The Trading 212 client with its ticker mapper
+  and cache, the `t212_annotate` step that followed `universe_build` (and its job type),
+  `portopt add-instrument --t212-ticker`, the Trading 212 prompts of `portopt setup` with
+  its `--t212-key` / `--t212-secret` options and live key check, the `TRADING_212_API_KEY`,
+  `TRADING_212_SECRET_KEY`, `TRADING_212_MODE`, `BREAKER_TRADING_212_MAX_ATTEMPTS`,
+  `TRADING_212_REQUEST_ATTEMPTS` and `TRADING_212_REQUEST_TIMEOUT_SECONDS` settings, the
+  Trading 212 circuit breaker, the `trading_212_api_key` / `trading_212_secret_key` compose
+  secrets, the scheduler's `.env.scheduler` env file (it only carried `TRADING_212_MODE`)
+  and `ingestion/scripts/debug_universe_scale.py`. The weekly `universe_build` job now runs
+  the universe step alone. Nothing writes `instruments.t212_ticker`,
+  `instruments.is_t212_tradeable` or `exchanges.t212_id` any more; the `portopt-db` entry
+  below drops the columns. The per-ticker ISIN lookup the annotation step made is gone
+  too. **Upgrading**: nothing is needed for the stack to start. A secret store written by
+  an older `portopt setup` may still hold the two Trading 212 keys; setup and
+  `portopt start` ignore them and render neither. The `./secrets/trading_212_api_key`,
+  `./secrets/trading_212_secret_key` and `./.env.scheduler` files an older `portopt start`
+  rendered are no longer used, and `portopt stop --all` no longer deletes them: delete them
+  at will.
+- **portopt-db**: the three Trading 212 columns `exchanges.t212_id`,
+  `instruments.t212_ticker` and `instruments.is_t212_tradeable`. The new Alembic revision
+  `2266e24c509f` (after `b8d0f2a4c6e1`) drops them, and the ORM attributes and the
+  `UniverseRepository` methods `set_t212_ticker`, `set_t212_tradeable`,
+  `get_t212_tradeable_tickers`, `get_t212_untradeable_tickers` and
+  `get_t212_unevaluated_tickers` are gone with them. `save_exchange` ignores any key but
+  `name`. **Upgrading**: the migration deletes the data in the three columns, and the
+  scheduler and fund containers run `alembic upgrade head` when they start, so pulling this
+  version and restarting the stack applies it. Take the database dump **before** you pull
+  the new version and restart. `alembic downgrade -1` re-adds the columns as nullable and
+  empty; the dropped values are not restored. A repository test
+  (`tests/test_removed_integrations.py`) now fails when a tracked file names the removed
+  integration, except this changelog, the Alembic history, the tests of those migrations
+  and the three tests that assert the removal itself (the mandate, the setup wizard and
+  the universe builder import checks).
+- **ingestion**, **portopt-db**: the yfinance ISIN lookup against a third-party site.
+  `yf.Ticker.isin` is experimental: it searches Business Insider by company name, a site
+  whose terms ban scrapers, and the profile step called it once per ticker. Gone are
+  `MetadataClient.fetch_isin` and its protocol entry, the ISIN injection into the profile
+  write and the `isin:` error entry it could add to a sweep, the ISIN backfill that ran
+  after each bulk yfinance sweep, `UniverseRepository.backfill_isin_from_profiles` and
+  `set_isin_if_missing`, and the helpers `is_trusted_isin` and `has_exchange_suffix`.
+  `has_valid_checksum` stays, in `app.services.market_data.yfinance.ticker.isin_checksum`.
+  A new profile carries no ISIN and the screener supplies none, so an ISIN is now stored
+  only when an operator sets it with `portopt add-instrument <TICKER> --isin <ISIN>`; the
+  `instruments.isin` and `ticker_profiles.isin` columns stay and keep the values they
+  hold. **Upgrading**: nothing is needed; an instrument that never had an ISIN stays
+  without one until you set it. `tests/test_removed_integrations.py` now also rejects the
+  site's name in a tracked file.
+- **portopt-db**: the six tables the removed macro scrapers filled, `economic_indicators`,
+  `economic_indicator_observations`, `trading_economics_indicators`,
+  `trading_economics_observations`, `bond_yields` and `bond_yield_observations`. The new
+  Alembic revision `8ed6504aee6a` (the head, after `2266e24c509f`) drops them. The six ORM
+  models, the `MacroRegimeRepository` methods that read or wrote them (the economic
+  indicator, Trading Economics and bond-yield `upsert_*` and `get_*` methods, plus
+  `get_country_summary` and `get_distinct_countries`), their three entries in `APP_TABLES`
+  and the `portopt_db.coerce` module (`parse_reference_date`, which only those methods
+  called) are gone with them. The FRED observations, the macro news tables and their
+  models and methods are unchanged. **Upgrading**: the migration deletes the stored macro
+  and bond-yield history, and the scheduler and fund containers run `alembic upgrade head`
+  when they start, so pulling this version and restarting the stack applies it. Take the
+  database dump **before** you pull the new version and restart. `alembic downgrade -1`
+  recreates the six tables empty, with their columns, constraints and indexes; the deleted
+  rows are not restored. The deliberate data loss is a recorded deviation from the
+  reversible-migration rule, with the reason and the backup step, under "Destructive
+  migrations" in `packages/portopt-db/README.md`.
+- **fund**: `Eligibility.notes`. The field carried the caveat a removed broker overlay
+  raised about a resolution, and nothing sets it any more. The run seed no longer renders
+  a `Note: ...` sentence after the eligible-universe block; no seed changes, because the
+  sentence only appeared when a note was set. `Eligibility(...)` no longer accepts a
+  `notes=` argument (REQ-FUND-005, REQ-FUND-052).
+
+### Removed (BREAKING — ingestion CLI, scheduler and settings)
+
+- **ingestion**: the Il Sole 24 Ore and Trading Economics macro scrapers. Gone are the two
+  scrapers and `ParseStructureError`, the Il Sole and Trading Economics parts of
+  `MacroRegimeService` (`fetch_fred_series` and `fetch_macro_news` stay), the
+  `run_bulk_macro_fetch` function, the `run_macro_step` scheduler step with its `macro_fetch`
+  job type, the `python -m app.cli macro` command, the `MacroFetchRequest`,
+  `EconomicIndicatorResponse`, `TradingEconomicsIndicatorResponse`, `BondYieldResponse`
+  and `CountryMacroSummary` schemas, the two circuit breakers, and the
+  `BREAKER_TRADINGECONOMICS_MAX_ATTEMPTS`, `BREAKER_ILSOLE_MAX_ATTEMPTS`,
+  `TRADINGECONOMICS_REQUEST_ATTEMPTS`, `ILSOLE_REQUEST_ATTEMPTS`,
+  `TRADINGECONOMICS_REQUEST_TIMEOUT_SECONDS` and `ILSOLE_REQUEST_TIMEOUT_SECONDS`
+  settings. `daily_pipeline` and `weekly_refetch` run no macro step any more, so macro
+  series now come from FRED only; the FRED steps and the macro news fetch are unchanged.
+  **Upgrading**: a script or cron entry that runs `python -m app.cli macro` now fails with
+  an unknown-command error and must drop the call. A removed setting left in `.env` is
+  ignored. The tables the scrapers filled are dropped by the **portopt-db** entry under
+  "Removed" above. A `macro_fetch` job row left by a worker that died is no longer
+  re-dispatched by the orphan reaper.
+  `tests/test_removed_integrations.py` now also rejects both names in a tracked file.
 
 ### Known / not done
 

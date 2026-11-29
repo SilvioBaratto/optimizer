@@ -34,10 +34,11 @@ The subagent factory and caps, the run instruction, the HITL settle and resume
 helpers, the failed-round record and the stream-event shaping live in the
 ``graph_*`` modules beside this one, and this module re-exports their names.
 
-The tests replace ten names on ``fund.agents.graph``: ``run_fund``,
+The tests replace eleven names on ``fund.agents.graph``: ``run_fund``,
 ``stream_fund``, ``resume_run``, ``build_fund_agent``, ``build_backend``,
 ``_run_instruction``, ``_require_fill_bars``, ``_prepare_fund_run``,
-``_optimizer_weights`` and ``_frozen_scope``. The run graph's callers of those
+``_optimizer_weights``, ``_frozen_scope`` and ``gate_without_candidates``. The run
+graph's callers of those
 names (``build_fund_agent``, ``FundRun``, the run drivers and their setup and
 resume helpers) are defined here, and ``fund.actions``, ``fund.scheduler`` and
 the shell's drive mixin import the drivers from this module when they run, so
@@ -66,6 +67,7 @@ from fund.agents.graph_assembly import (
 from fund.agents.graph_assembly import (
     _subagent_call_cap_middleware as _subagent_call_cap_middleware,
 )
+from fund.agents.graph_candidates import gate_without_candidates
 from fund.agents.graph_failures import _FAILED_ROUND_ATTR as _FAILED_ROUND_ATTR
 from fund.agents.graph_failures import _RUN_ERROR_MAX_CHARS as _RUN_ERROR_MAX_CHARS
 from fund.agents.graph_failures import (
@@ -119,8 +121,6 @@ from fund.agents.graph_journal import _trades_from_lines as _trades_from_lines
 from fund.agents.graph_journal import (
     _write_portfolio_journal as _write_portfolio_journal,
 )
-from fund.agents.graph_prompts import _BROKER_BAR_EXPLANATION as _BROKER_BAR_EXPLANATION
-from fund.agents.graph_prompts import _BROKER_SCOPE_INTRO as _BROKER_SCOPE_INTRO
 from fund.agents.graph_prompts import _DIRECTIVE_MAX_CHARS as _DIRECTIVE_MAX_CHARS
 from fund.agents.graph_prompts import _DIRECTIVES_BUDGET as _DIRECTIVES_BUDGET
 from fund.agents.graph_prompts import (
@@ -208,20 +208,23 @@ _ECONOMIST_DESCRIPTION = (
     "universe when the instruction lists one. Delegate first."
 )
 _ALLOCATOR_DESCRIPTION = (
-    "Pipeline step 2. Pre-selects the candidate tickers it is handed (all of the "
-    "eligible universe when the instruction lists one), estimates moments, and "
-    "runs the optimizer to produce candidate weights under the resolved "
-    "constraints; the economist's views are advisory context, not an optimizer "
-    "input. Delegate after the economist."
+    "Pipeline step 2. Pre-selects the tickers it is handed (all of the eligible "
+    "universe when the instruction lists one), estimates moments, and runs "
+    "compute_candidates to produce four candidate portfolios, one per method, "
+    "under the resolved constraints; it reports all four and never chooses one. "
+    "The economist's views are background context, not an optimizer input. "
+    "Delegate after the economist."
 )
 _RISK_DESCRIPTION = (
-    "Pipeline step 3 — the blocking gate. Checks the allocator's proposal against "
-    "the MiFID/ESG/validation limits and reports pass or fail; nothing proceeds to "
-    "the executor until it passes."
+    "Pipeline step 3 — the blocking gate. Checks every candidate against the risk "
+    "limits, the ESG exclusions and validation and reports pass or fail per "
+    "candidate; it never chooses one, and nothing proceeds to the executor while no "
+    "candidate passes."
 )
 _EXECUTOR_DESCRIPTION = (
-    "Pipeline step 4. Turns the risk-approved target weights into a paper rebalance "
-    "proposal for the PM to commit. Delegate only once risk has passed."
+    "Pipeline step 4. Describes the paper trades each feasible candidate would need "
+    "from the current holdings, as scenario orders for the user to compare. "
+    "Delegate only once risk has reported."
 )
 
 
@@ -244,7 +247,7 @@ def build_allocator_subagent(
     fallback: Any | None = None,
     summarization: Sequence[Any] = (),
 ) -> dict[str, Any]:
-    """The allocator subagent (step 2) — the optimizer path; critical role."""
+    """The allocator subagent (step 2) — computes the candidates; critical role."""
     return _subagent(
         "allocator",
         description=_ALLOCATOR_DESCRIPTION,
@@ -307,7 +310,7 @@ def build_fund_agent(
 
     The PM runs under ``PM_SYSTEM_PROMPT`` with the orchestrator toolset — the
     single top-level ``place_orders`` tool, gated by ``interrupt_on`` (which
-    requires the ``checkpointer``) so the commit always pauses for the adviser. The
+    requires the ``checkpointer``) so the commit always pauses for the user. The
     gate set is the ``interrupt_on`` override when supplied (the caller folds the
     mandate's ``hitl_gates`` in), else the config default (``place_orders``). It
     delegates through the built-in ``task`` tool to the four subagents in pipeline
@@ -322,7 +325,7 @@ def build_fund_agent(
     """
     from deepagents import create_deep_agent
 
-    from fund.agents.toolsets import bind_toolset, build_gate_weights_middleware
+    from fund.agents.toolsets import bind_toolset, build_gate_candidates_middleware
 
     gates = interrupt_on if interrupt_on is not None else config.interrupt_on_map()
     backend = build_backend(config, run_id=ctx.run_id)
@@ -348,7 +351,7 @@ def build_fund_agent(
         interrupt_on=cast("dict[str, Any]", gates),
         middleware=[
             _pm_round_cap_middleware(config.max_pm_rounds),
-            build_gate_weights_middleware(ctx),
+            build_gate_candidates_middleware(ctx),
             *summarization(),
         ],
         checkpointer=checkpointer,
@@ -384,7 +387,7 @@ def _effective_gates(config: FundConfig, mandate: PortfolioMandate) -> dict[str,
 # ``run_fund`` + ``FundRun``: the one complete paper-run path.
 #
 # Mirrors ``run_profiler`` / ``ProfilerRun``: resolve the run's inputs, build the
-# PM agent, invoke it so the ``place_orders`` gate pauses for the adviser, and hand
+# PM agent, invoke it so the ``place_orders`` gate pauses for the user, and hand
 # back a ``FundRun`` whose ``.resume(decision)`` either commits the paper ticket
 # (approve) or discards it (reject). The agent stack (deepagents / langgraph) is
 # imported lazily so a bare ``import fund.agents.graph`` stays agent-stack-free.
@@ -393,15 +396,17 @@ def _effective_gates(config: FundConfig, mandate: PortfolioMandate) -> dict[str,
 
 @dataclass(frozen=True)
 class FundRun:
-    """Handle for one fund run paused at the ``place_orders`` adviser gate.
+    """Handle for one fund run paused at the ``place_orders`` confirmation gate.
 
     Mirrors :class:`~fund.agents.profiler.ProfilerRun`. Carries the resolved
-    ``constraint_set``, the load-bearing optimizer ``weights`` (captured from the
-    audit trail before the pause), the ``interrupt`` payload the adviser reviews,
-    the run ``status``, and enough state to resume. ``resume("approve")`` commits
-    the paper ticket and finalises the run completed, or incomplete when
-    ``place_orders`` wrote no ticket (see :func:`_settle_hitl`); ``resume("reject")``
-    commits no order, records the HITL choice, and finalises the run rejected.
+    ``constraint_set``, the audited proposal ``weights`` captured before the pause
+    (empty for a round that only computed candidates: nothing is chosen until the
+    user names one), the ``interrupt`` payload the user reviews (the whole
+    candidate set), the run ``status``, and enough state to resume.
+    ``resume("approve", candidate_id=...)`` commits the paper ticket for the named
+    candidate and finalises the run completed, or incomplete when ``place_orders``
+    wrote no ticket (see :func:`_settle_hitl`); ``resume("reject")`` commits no order,
+    records the HITL choice, and finalises the run rejected.
     """
 
     constraint_set: ConstraintSet
@@ -415,15 +420,21 @@ class FundRun:
     ctx: Any = field(repr=False, compare=False)
 
     def resume(
-        self, decision: str, *, pm_directive: str | None = None
+        self,
+        decision: str,
+        *,
+        pm_directive: str | None = None,
+        candidate_id: str | None = None,
     ) -> dict[str, Any]:
-        """Resume the paused agent with an adviser ``decision``.
+        """Resume the paused agent with a user ``decision``.
 
-        ``approve`` runs the gated ``place_orders`` tool (the paper ticket is written
-        and the executor decision logged inside the closure), then finalises the run
-        as completed with the optimizer's weights — unless ``place_orders`` placed no
-        ticket (a missing fill bar, the audited weights breach the current mandate, or
-        the risk gate had not passed them), in which case nothing is booked and the run
+        ``approve`` must name the ``candidate_id`` the user chose (see
+        :func:`_approved_weights`; a user edit in force needs none): the choice is
+        re-checked and recorded, then the gated ``place_orders`` tool runs (the paper
+        ticket is written and the executor decision logged inside the closure) and
+        the run finalises as completed with the chosen weights — unless
+        ``place_orders`` placed no ticket (a missing fill bar, the chosen weights
+        breach the current mandate), in which case nothing is booked and the run
         ends ``incomplete`` (or stays ``responded`` if the PM re-gated). ``reject``
         writes no order, records the HITL choice, and finalises rejected. ``respond``
         threads ``pm_directive`` back to the PM and lets it continue: if it re-gates
@@ -435,13 +446,17 @@ class FundRun:
         cross-process :func:`resume_fund` cannot diverge — both stamp the audit trail
         identically, and both refuse a run that is already finalised. The run's
         ``portfolio_id`` / ``asof`` (which ``FundRun`` does not carry) are read back
-        from its persisted row for the approve/reject path, and so are the audited
-        weights: the vector captured at the pause may have been superseded by the time
-        the adviser decides (a ``respond`` can make the PM re-optimise), and
-        finalisation must record what ``place_orders`` placed. They are read *before*
-        the resume, because the gated ``place_orders`` is the first thing the resume
-        runs and a PM that re-runs the allocator afterwards would move the latest
-        optimizer decision off the weights the ticket was placed with.
+        from its persisted row for the approve/reject path, and the approved weights
+        are resolved from the persisted set: the set at the pause may have been
+        superseded by the time the user decides (a ``respond`` can make the PM
+        recompute it), and finalisation must record what ``place_orders`` placed.
+        They are resolved *before* the resume, because the gated ``place_orders`` is
+        the first thing the resume runs and a PM that re-runs the allocator
+        afterwards would supersede the choice the ticket was placed with.
+
+        Raises:
+            ValueError: The approve names no candidate, an unknown or infeasible one,
+                or one the current mandate refuses; nothing was written.
         """
         from fund.audit import AgentRunRepository
 
@@ -451,7 +466,8 @@ class FundRun:
         _require_resumable(run)
         if run.portfolio_id is None:
             raise ValueError(f"agent_run {self.run_id} has no portfolio_id")
-        approved_weights = _optimizer_weights(self.session, self.run_id)
+        pending = _pending_gate_names(self.agent, self.thread_config)
+        approved_weights = _approved_weights(self.ctx, decision, candidate_id, pending)
         regated_from: str | None = None
         try:
             resumed = _resume_gate(
@@ -465,11 +481,10 @@ class FundRun:
             result = resumed.result
             regated_from = resumed.regated_from
         except Exception as exc:
-            # Same rule as ``resume_fund``: the checkpointer commits on its own
-            # connection, so a failure of the PM's follow-up turn after the gate was
-            # consumed would leave the checkpoint past the tool step while the caller
-            # rolls the ticket back. A gate still pending means nothing moved and the
-            # failure is safely retryable.
+            # Same rule as ``resume_fund``: a failure after the gate was consumed
+            # leaves the checkpoint past the tool step while the caller rolls the
+            # ticket back. A gate still pending means nothing moved and the failure
+            # is safely retryable.
             if _pending_gate_names(self.agent, self.thread_config):
                 raise
             _log.warning(
@@ -499,6 +514,41 @@ class FundRun:
         return result
 
 
+def _approved_weights(
+    ctx: Any, decision: str, candidate_id: str | None, pending: Sequence[str]
+) -> dict[str, float]:
+    """The weights a gate decision settles on, resolved before the graph resumes.
+
+    An approve of the ``place_orders`` gate commits the candidate the user names,
+    re-checked under the current mandate and recorded as the run's choice, or a
+    user edit in force; an approve of any other gate commits nothing (see
+    :func:`fund.agents.graph_candidates.approve_weights`). Any other decision places
+    nothing, so it keeps reading the run's latest proposal.
+
+    Args:
+        ctx: The resumed run's binding context.
+        decision: ``approve``, ``reject`` or ``respond``.
+        candidate_id: The candidate the user named, or ``None``.
+        pending: The gated tools the thread is paused on (empty once consumed).
+
+    Returns:
+        The weights the decision settles on.
+
+    Raises:
+        ValueError: A candidate is named on anything but an approve of the order
+            gate, or the approve is refused; nothing was written.
+    """
+    from fund.agents.graph_candidates import (
+        approve_weights,
+        refuse_candidate_outside_approve,
+    )
+
+    refuse_candidate_outside_approve(decision, candidate_id)
+    if decision != "approve":
+        return _optimizer_weights(ctx.session, ctx.run_id)
+    return approve_weights(ctx, candidate_id, pending=pending)
+
+
 def _resume_gate(
     agent: Any,
     ctx: Any,
@@ -513,7 +563,7 @@ def _resume_gate(
     The run is claimed first (:meth:`AgentRunRepository.claim_for_resume`): the status
     guard that precedes this is a plain read, so a concurrent reject, freeze or second
     approve may have finalised the run since, and driving the graph then would place
-    orders for a run the adviser already settled. An approve whose gate was already
+    orders for a run the user already settled. An approve whose gate was already
     consumed by an earlier attempt that did not survive (:func:`_gate_consumed`) has
     its ticket placed directly, since the resume can no longer reach ``place_orders``;
     every other decision is the plain :func:`_resume_agent`.
@@ -533,7 +583,7 @@ def _resume_gate(
     # freeze committed since (a round that was mid-flight when the killswitch fired
     # commits its gate afterwards) must be seen here too, and the in-process
     # ``FundRun.resume`` route has no earlier check at all. Reject stays open so the
-    # adviser can still close the gate.
+    # user can still close the gate.
     if decision != "reject":
         _raise_if_frozen(ctx.session, ctx.portfolio_id, doing=f"{decision} a run")
     if decision == "approve":
@@ -674,8 +724,8 @@ def _prepare_fund_run(
     )
     if constraint_set is None:
         raise RuntimeError(
-            f"No active ConstraintSet for portfolio {pid_str}; run the profiler "
-            f"first to establish a risk profile."
+            f"No active ConstraintSet for portfolio {pid_str}; enter its "
+            f"optimisation inputs first (fund profile) to set its risk limits."
         )
 
     # 31 bits: ``agent_runs.seed`` is a signed 32-bit INTEGER on PostgreSQL, so a full
@@ -699,7 +749,7 @@ def _prepare_fund_run(
             portfolio_id=pid_uuid,
             asof=asof,
             seed=run_seed,
-            # Candidates are picked at runtime; optimize_portfolio records them.
+            # Tickers are picked at runtime; compute_candidates records them.
             universe=[],
             optimizer_config={
                 "step": "fund",
@@ -816,14 +866,21 @@ def _settle_round(
 
     With no gate, the PM tripped the delegation round cap, its order call was cut off
     or malformed, or a blocking risk verdict left nothing to commit; each is recorded
-    as its own reason, distinct from the recursion-limit ``"round_cap"``. A freeze is
-    looked at only once a gate was reached. No commit.
+    as its own reason, distinct from the recursion-limit ``"round_cap"``. A
+    ``place_orders`` gate with no candidate set, or no feasible candidate, would give
+    the user nothing to choose, so it closes the round the same way
+    (``"no_candidate_set"`` / ``"no_feasible_candidate"``). A freeze is looked at
+    only once a gate was reached. No commit.
     """
     run_id = setup.run.id
+    reason: str | None = None
     if interrupt is None:
         reason = _ungated_end_reason(
             last_message, pm_round_cap_reached=pm_round_cap_reached
         )
+    else:
+        reason = gate_without_candidates(session, run_id, interrupt)
+    if reason is not None:
         _finalize_incomplete(setup.audit, run_id, reason)
         return _RoundEnd("incomplete", reason)
     if _halt_if_frozen(session, setup.audit, run_id, _coerce_uuid(portfolio_id)):
@@ -870,7 +927,7 @@ def run_fund(
     thread_id: str | None = None,
     seed: int | None = None,
 ) -> FundRun:
-    """Run one paper rebalance to the adviser-confirmation gate.
+    """Run one paper rebalance to the confirmation gate.
 
     Orchestrates: (1) resolve the portfolio's active ``ConstraintSet`` from the
     Store via a Phase-4 ``ConstraintSetRef`` — **missing raises ``RuntimeError``**,
@@ -909,7 +966,7 @@ def run_fund(
         seed=seed,
     )
 
-    # The place_orders gate pauses the run for the adviser.
+    # The place_orders gate pauses the run for the user.
     try:
         result = setup.agent.invoke(setup.seed_input, config=setup.thread_config)
     except GraphRecursionError:
@@ -962,7 +1019,7 @@ def stream_fund(
     thread_id: str | None = None,
     seed: int | None = None,
 ) -> Iterator[StreamEvent]:
-    """Stream one paper rebalance to the adviser gate, yielding ordered step events.
+    """Stream one paper rebalance to the confirmation gate, yielding step events.
 
     The live-deliberation counterpart to :func:`run_fund`: it shares
     :func:`_prepare_fund_run`'s setup, then drives the PM agent with
@@ -1049,7 +1106,7 @@ def stream_fund(
                                 agent="orchestrator",
                                 step="place_orders",
                                 status=StepStatus.LIVE,
-                                text="committing the risk-approved trades",
+                                text="presenting the candidates to you",
                             )
                             index += 1
                 elif node == "tools" and getattr(message, "name", None) == "task":
@@ -1105,6 +1162,7 @@ def resume_fund(
     config: FundConfig = settings,
     fallback: Any | None = None,
     pm_directive: str | None = None,
+    candidate_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume a paused fund run from a fresh process — the rebuild-to-resume path.
 
@@ -1127,10 +1185,14 @@ def resume_fund(
     edited since the run opened applies on resume too (a vanished mandate falls back to
     the config default gate), rebuilds the ``RunContext`` + PM agent, resumes, and
     finalises. ``decision`` is ``approve``, ``reject``, or ``respond``.
+    An approve of the order gate names the user's ``candidate_id`` (see
+    :func:`_approved_weights`); a missing, unknown or infeasible id, or one the
+    current mandate refuses, raises ``ValueError`` before anything is resumed or
+    written, as does an id on any other decision.
     Any other value raises ``ValueError``; ``approve`` / ``respond`` raise
     ``RuntimeError`` while the fund or portfolio is FROZEN, or when the portfolio was
     re-profiled after the run opened (``reject`` always passes). A ``respond`` threads
-    ``pm_directive`` (the adviser's free text) back to the PM via
+    ``pm_directive`` (the user's free text) back to the PM via
     :func:`_finalize_respond`, keeping the run
     alive as ``responded`` if it re-gates; the resume ``thread_config`` keeps the full
     ``recursion_limit`` so a re-gate has headroom. Every write goes through the injected
@@ -1157,7 +1219,7 @@ def resume_fund(
 
     # set_holdings replaces the whole snapshot, so approving a round that started before
     # an already-completed one would silently roll the book back to older weights.
-    # Rejecting a stale run stays allowed: that is how an adviser clears it.
+    # Rejecting a stale run stays allowed: that is how a user clears it.
     if decision == "approve":
         newer = audit.newer_completed_rebalance_run(run)
         if newer is not None:
@@ -1190,8 +1252,8 @@ def resume_fund(
         )
     if constraint_set is None:
         raise RuntimeError(
-            f"No active ConstraintSet for portfolio {pid_str}; run the profiler "
-            f"first to establish a risk profile."
+            f"No active ConstraintSet for portfolio {pid_str}; enter its "
+            f"optimisation inputs first (fund profile) to set its risk limits."
         )
 
     # Re-read the mandate so a gate set edited since the run opened takes effect on
@@ -1201,7 +1263,7 @@ def resume_fund(
 
     mandate = observe.get_mandate(session, portfolio_id)
     # The allowlist follows the current mandate, unlike the capital recorded at run
-    # open: an adviser who removed a ticker after the proposal must also stop the order.
+    # open: a user who removed a ticker after the proposal must also stop the order.
     from fund.tools.eligibility import resolve_mandate_eligibility
 
     ctx = RunContext(
@@ -1230,10 +1292,10 @@ def resume_fund(
         "configurable": {"thread_id": resolved_thread_id},
         "recursion_limit": config.recursion_limit,
     }
-    # Read before the resume: the gated ``place_orders`` runs first and places these
-    # weights, while a PM that re-runs the allocator afterwards moves the latest
-    # optimizer decision off the weights the ticket was placed with.
-    approved_weights = _optimizer_weights(session, rid)
+    # Resolved before the resume, which runs the gated ``place_orders`` first; a later
+    # allocator re-run supersedes the choice the ticket was placed with.
+    pending = _pending_gate_names(agent, thread_config)
+    approved_weights = _approved_weights(ctx, decision, candidate_id, pending)
     regated_from: str | None = None
     try:
         resumed = _resume_gate(
@@ -1287,6 +1349,7 @@ def resume_run(
     config: FundConfig = settings,
     fallback: Any | None = None,
     pm_directive: str | None = None,
+    candidate_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume a paused run by its gate — the single entry point observers call.
 
@@ -1298,9 +1361,11 @@ def resume_run(
     and cannot diverge on which path a given run takes. An unknown ``run_id`` raises
     ``LookupError``; ``decision`` validation is delegated to the chosen resumer.
 
-    ``pm_directive`` carries the adviser's free text for a ``respond`` barge-in; it is
+    ``pm_directive`` carries the user's free text for a ``respond`` barge-in; it is
     threaded only to the ``place_orders`` gate. The profiler gate keeps approve/reject
     (``resume_profiler`` rejects ``respond``), so a respond there raises ``ValueError``.
+    ``candidate_id`` names the candidate an approve of the ``place_orders`` gate
+    places; the profiler gate has no candidates and refuses one.
     """
     from fund.audit import AgentRunRepository
 
@@ -1310,11 +1375,10 @@ def resume_run(
         raise LookupError(f"no agent_run {rid}")
 
     if (run.optimizer_config or {}).get("step") == "profiler":
-        from fund.agents.profiler import resume_profiler
-
-        return resume_profiler(
+        return _resume_profiler_gate(
             rid,
             decision,
+            candidate_id=candidate_id,
             session=session,
             checkpointer=checkpointer,
             store=store,
@@ -1331,4 +1395,38 @@ def resume_run(
         config=config,
         fallback=fallback,
         pm_directive=pm_directive,
+        candidate_id=candidate_id,
+    )
+
+
+def _resume_profiler_gate(
+    run_id: uuid.UUID,
+    decision: str,
+    *,
+    candidate_id: str | None,
+    session: Any,
+    checkpointer: Any,
+    store: Any | None,
+    model: Any,
+    config: FundConfig,
+) -> dict[str, Any]:
+    """Resume a run paused at the profiler's ``save_profile`` gate.
+
+    Raises:
+        ValueError: ``candidate_id`` is given (a profile gate has no candidates to
+            choose from), or :func:`~fund.agents.profiler.resume_profiler` refuses
+            the decision.
+    """
+    from fund.agents.graph_candidates import refuse_candidate_at_profiler_gate
+    from fund.agents.profiler import resume_profiler
+
+    refuse_candidate_at_profiler_gate(run_id, candidate_id)
+    return resume_profiler(
+        run_id,
+        decision,
+        session=session,
+        checkpointer=checkpointer,
+        store=store,
+        model=model,
+        config=config,
     )

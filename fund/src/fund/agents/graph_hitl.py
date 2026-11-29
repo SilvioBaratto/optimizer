@@ -196,14 +196,14 @@ def _settle_hitl(
     whatever weights existed before the allocator ran, and strand the real gate behind
     the finalised-run guard. A reject always closes the run, whatever the PM does
     afterwards, so the freeze-a-run killswitch (a reject) cannot be outlived by a
-    re-gating PM. No commit.
+    re-gating PM. Either way a fresh ``place_orders`` gate with nothing to choose is
+    closed instead (see :func:`_settle_regate`). No commit.
     """
     if regated_from is not None and decision == "approve":
-        from fund.audit import AgentRunRepository
-
-        AgentRunRepository(session).append_decision(
+        _settle_regate(
+            session,
             run_id,
-            agent="orchestrator",
+            result,
             step=regated_from,
             hitl_decision={"decision": decision, "regated": True},
         )
@@ -231,19 +231,57 @@ def _settle_hitl(
         )
         return
 
+    if _extract_interrupt(result) is None:
+        from fund.audit import AgentRunRepository
+
+        _finalize_incomplete(AgentRunRepository(session), run_id, "place_orders_failed")
+        return
+    _settle_regate(
+        session,
+        run_id,
+        result,
+        step="place_orders",
+        hitl_decision={"decision": "approve", "reason": "place_orders_failed"},
+        responded=True,
+    )
+
+
+def _settle_regate(
+    session: Any,
+    run_id: uuid.UUID,
+    result: Any,
+    *,
+    step: str,
+    hitl_decision: dict[str, Any],
+    responded: bool = False,
+) -> None:
+    """Record an approve the PM answered by re-gating, keeping the run at that gate.
+
+    A fresh ``place_orders`` gate with no candidate set, or no feasible candidate,
+    gives the user nothing to choose, so the run is finalised ``incomplete`` with
+    that reason, as a round or a respond ending on such a gate is. Otherwise the run
+    stays alive, flipped to ``"responded"`` when ``responded``. No commit.
+
+    Args:
+        session: A sync session; written to, not committed.
+        run_id: The resumed run.
+        result: The resume's graph result, carrying the fresh interrupt.
+        step: The gate the recorded decision names.
+        hitl_decision: The user's decision as recorded.
+        responded: Flip a run kept alive to ``"responded"``.
+    """
+    from fund.agents.graph_candidates import gate_without_candidates
     from fund.audit import AgentRunRepository
 
     audit = AgentRunRepository(session)
-    if _extract_interrupt(result) is None:
-        _finalize_incomplete(audit, run_id, "place_orders_failed")
-        return
     audit.append_decision(
-        run_id,
-        agent="orchestrator",
-        step="place_orders",
-        hitl_decision={"decision": "approve", "reason": "place_orders_failed"},
+        run_id, agent="orchestrator", step=step, hitl_decision=hitl_decision
     )
-    audit.mark_responded(run_id)
+    reason = gate_without_candidates(session, run_id, _extract_interrupt(result))
+    if reason is not None:
+        _finalize_incomplete(audit, run_id, reason)
+    elif responded:
+        audit.mark_responded(run_id)
 
 
 _FINALISED_STATUSES = ("completed", "rejected", "incomplete", "blocked", "failed")
@@ -299,7 +337,7 @@ def _ungated_end_reason(last_message: Any, *, pm_round_cap_reached: bool) -> str
     ``create_agent`` treats any turn without a valid tool call as a final answer, and
     langchain surfaces a truncated or unparsable tool call only as
     ``invalid_tool_calls``. Telling those apart from a blocking risk verdict is the
-    only way the adviser can see why a round ended: ``"pm_round_cap"`` when the
+    only way the user can see why a round ended: ``"pm_round_cap"`` when the
     delegation cap tripped, ``"output_truncated"`` when the provider reported an
     output-cap stop, ``"invalid_tool_call"`` when the call was malformed, and
     ``"no_order"`` otherwise (nothing left to commit).
@@ -338,10 +376,11 @@ def _finalize_incomplete(audit: Any, run_id: uuid.UUID, reason: str) -> None:
 # The PM prompt and the fund-orchestration skill teach the PM to recognise this
 # opening; keep the marker in sync with them.
 _RESPOND_FRAME = (
-    "ADVISER DIRECTIVE — place_orders was NOT executed and no ticket exists. "
-    "Revise the proposal per the directive below, re-run the affected pipeline "
-    "stages (the risk gate included) and call place_orders again. "
-    "Directive: {directive}"
+    "USER DIRECTIVE — place_orders was NOT executed and no ticket exists. "
+    "Follow the directive below: re-run the affected pipeline stages "
+    "(compute_candidates again if the universe changes, the risk gate included) "
+    "and call place_orders again so the user can choose. A directive never "
+    "selects a candidate. Directive: {directive}"
 )
 
 
@@ -351,7 +390,7 @@ def _resume_command(
     """Build the HITL ``Command(resume=…)`` for a gate decision.
 
     ``approve`` / ``reject`` carry only the decision type; ``respond`` carries the
-    adviser's free-text ``pm_directive`` as the gated tool's result, threading it back
+    user's free-text ``pm_directive`` as the gated tool's result, threading it back
     to the PM so the gate continues instead of terminating. The middleware always
     delivers a respond as a *successful* ``place_orders`` ``ToolMessage``, which a bare
     sentence would make read like a placed order, so the directive is framed as a
@@ -473,7 +512,7 @@ class _GateResume:
 
     ``regated_from`` names the gate an approve resolved when that gate was not the
     order commit and the PM, running on, stopped at a fresh one: the run is still
-    awaiting an adviser decision. ``None`` for every other outcome.
+    awaiting a user decision. ``None`` for every other outcome.
     """
 
     result: dict[str, Any]
@@ -485,7 +524,7 @@ def _refuse_stale_approval(ctx: Any) -> None:
 
     The paper ticket fills at the first close after the run's ``asof`` whatever the
     date of the approval, so a gate left open past the approval window would let the
-    adviser pick, with the bars since in view, which fills to keep. And a run for an
+    user pick, with the bars since in view, which fills to keep. And a run for an
     earlier bar than the portfolio's current holdings would replace them with weights
     the later round already superseded. Either run can still be rejected.
 
@@ -567,10 +606,14 @@ def _finalize_respond(
     rebuild-to-resume paths cannot diverge. The respond is always appended to the audit
     trail (carrying the directive). When the resumed PM re-gates — ``result`` carries a
     fresh interrupt — the run is flipped to ``"responded"`` (alive, still awaiting
-    approval) and is **not** finalised; a genuinely terminal result (no re-gate, so no
-    ticket passed the gate) finalises the run ``incomplete`` — the same no-gate end as
-    :func:`run_fund`. No commit (the caller owns the transaction).
+    approval) and is **not** finalised, unless the re-gated ``place_orders`` has no
+    candidate set or no feasible candidate to choose from, which finalises it
+    ``incomplete`` with that reason, as :func:`run_fund` does. A genuinely terminal
+    result (no re-gate, so no ticket passed the gate) finalises the run ``incomplete``
+    — the same no-gate end as :func:`run_fund`. No commit (the caller owns the
+    transaction).
     """
+    from fund.agents.graph_candidates import gate_without_candidates
     from fund.audit import AgentRunRepository
 
     audit = AgentRunRepository(session)
@@ -580,7 +623,12 @@ def _finalize_respond(
         step="place_orders",
         hitl_decision={"decision": "respond", "message": pm_directive},
     )
-    if _extract_interrupt(result) is not None:
+    interrupt = _extract_interrupt(result)
+    if interrupt is not None:
+        nothing_to_choose = gate_without_candidates(session, run_id, interrupt)
+        if nothing_to_choose is not None:
+            _finalize_incomplete(audit, run_id, nothing_to_choose)
+            return
         audit.mark_responded(run_id)
     else:
         reason = _ungated_end_reason(
@@ -622,7 +670,7 @@ def _raise_if_profile_superseded(session: Any, run: Any) -> None:
             ``profile_version`` it was opened under.
 
     Raises:
-        RuntimeError: A newer profile version exists; the message tells the adviser
+        RuntimeError: A newer profile version exists; the message tells the user
             to reject the run and start a new round.
     """
     from fund.audit import MifidProfileRepository
@@ -633,9 +681,9 @@ def _raise_if_profile_superseded(session: Any, run: Any) -> None:
     current = MifidProfileRepository(session).get_active(run.portfolio_id)
     if current is not None and current.version > built_under:
         raise RuntimeError(
-            f"portfolio {run.portfolio_id} was re-profiled (v{built_under} -> "
-            f"v{current.version}) after run {run.id} opened; reject this run and "
-            "start a new round under the current profile"
+            f"portfolio {run.portfolio_id} got new optimisation inputs (v{built_under} "
+            f"-> v{current.version}) after run {run.id} opened; reject this run and "
+            "start a new round under the current inputs"
         )
 
 

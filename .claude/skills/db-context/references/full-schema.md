@@ -1,11 +1,11 @@
 # Full schema reference — optimizer PostgreSQL
 
-Column-by-column reference for all 57 base tables (55 modelled + 2 infra), grouped by
+Column-by-column reference for all 51 base tables (49 modelled + 2 infra), grouped by
 domain. Live row counts are from the last snapshot. Nullable `no` = `NOT NULL`.
 
 Connection: `postgresql://postgres:postgres@localhost:54320/optimizer_db`
 Models: `packages/portopt-db/src/portopt_db/models/{jobs,macro,market_data,universe}/`
-Alembic head: `b6c7d8e9f0a1` (62 migrations, single tree at `packages/portopt-db/alembic/`)
+Alembic head: `8ed6504aee6a` (95 migrations, single tree at `packages/portopt-db/alembic/`)
 
 ---
 
@@ -35,11 +35,6 @@ Alembic head: `b6c7d8e9f0a1` (62 migrations, single tree at `packages/portopt-db
 | asset_class | character varying | no |
 | fi_subclass | character varying | yes |
 | duration_bucket | character varying | yes |
-| t212_ticker | character varying | yes |
-| is_t212_tradeable | boolean | yes |
-
-`is_t212_tradeable` is tri-state: NULL = not evaluated (Trading 212 unconfigured or no ISIN),
-true = the broker catalogue carries the instrument, false = matched and absent.
 
 ---
 
@@ -53,7 +48,6 @@ true = the broker catalogue carries the instrument, false = matched and absent.
 | Column | Type | Nullable |
 |--------|------|----------|
 | name | character varying | no |
-| t212_id | integer | yes |
 | id | uuid | no |
 | created_at | timestamp with time zone | no |
 | updated_at | timestamp with time zone | no |
@@ -68,9 +62,8 @@ true = the broker catalogue carries the instrument, false = matched and absent.
 - Purpose: an owner's claim that a ticker must stay in the investable universe. `source` is
   `manual` (`portopt add-instrument --pin`) or `mandate:<portfolio_uuid>` (synced from the
   mandate's `eligible_tickers`). A pinned ticker is never marked delisted by the universe
-  build, its classification is not overwritten by the Screener upsert, and its `t212_ticker`
-  is not cleared or overwritten by `t212_annotate`. A ticker stays protected until the last
-  source releases it.
+  build and its classification is not overwritten by the Screener upsert. A ticker stays
+  protected until the last source releases it.
 
 | Column | Type | Nullable |
 |--------|------|----------|
@@ -923,115 +916,6 @@ true = the broker catalogue carries the instrument, false = matched and absent.
 
 ## Macro
 
-### trading_economics_indicators — 138 rows
-- PK: `id`
-- Unique: `uq_te_indicator_country_key` (country, indicator_key)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| id | uuid | no |
-| country | character varying | no |
-| indicator_key | character varying | no |
-| value | double precision | yes |
-| previous | double precision | yes |
-| unit | character varying | yes |
-| reference | character varying | yes |
-| raw_name | character varying | yes |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
-### trading_economics_observations — 138 rows
-- PK: `id`
-- Unique: `uq_te_obs_country_key_date` (country, indicator_key, date)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| id | uuid | no |
-| country | character varying | no |
-| indicator_key | character varying | no |
-| date | date | no |
-| value | double precision | yes |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
-### bond_yields — 16 rows
-- PK: `id`
-- Unique: `uq_bond_yield_country_maturity` (country, maturity)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| country | character varying | no |
-| maturity | character varying | no |
-| yield_value | double precision | yes |
-| day_change | double precision | yes |
-| month_change | double precision | yes |
-| year_change | double precision | yes |
-| reference_date | date | yes |
-| id | uuid | no |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
-### bond_yield_observations — 16 rows
-- PK: `id`
-- Unique: `uq_bond_obs_country_mat_date` (country, maturity, date)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| id | uuid | no |
-| country | character varying | no |
-| maturity | character varying | no |
-| date | date | no |
-| yield_value | double precision | yes |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
-### economic_indicators — 4 rows
-- PK: `id`
-- Unique: `uq_economic_indicator_country` (country)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| id | uuid | no |
-| country | character varying | no |
-| last_inflation | double precision | yes |
-| inflation_6m | double precision | yes |
-| inflation_10y_avg | double precision | yes |
-| gdp_growth_6m | double precision | yes |
-| earnings_12m | double precision | yes |
-| eps_expected_12m | double precision | yes |
-| peg_ratio | double precision | yes |
-| lt_rate_forecast | double precision | yes |
-| reference_date | date | yes |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
-### economic_indicator_observations — 4 rows
-- PK: `id`
-- Unique: `uq_econ_obs_country_date` (country, date)
-- FK: none
-
-| Column | Type | Nullable |
-|--------|------|----------|
-| id | uuid | no |
-| country | character varying | no |
-| date | date | no |
-| last_inflation | double precision | yes |
-| inflation_6m | double precision | yes |
-| inflation_10y_avg | double precision | yes |
-| gdp_growth_6m | double precision | yes |
-| earnings_12m | double precision | yes |
-| eps_expected_12m | double precision | yes |
-| peg_ratio | double precision | yes |
-| lt_rate_forecast | double precision | yes |
-| reference_date | date | yes |
-| created_at | timestamp with time zone | no |
-| updated_at | timestamp with time zone | no |
-
 ### fred_observations — 0 rows
 - PK: `id`
 - Unique: `uq_fred_observation_series_date` (series_id, date)
@@ -1110,7 +994,7 @@ they are managed by external tooling.
 
 ### alembic_version
 Single-row table owned by Alembic; holds the current migration revision. Current head:
-`b6c7d8e9f0a1`. Column: `version_num` (character varying, PK).
+`8ed6504aee6a`. Column: `version_num` (character varying, PK).
 
 ### apscheduler_jobs
 Owned by APScheduler's `SQLAlchemyJobStore` (in-process scheduler in `app/worker.py`);

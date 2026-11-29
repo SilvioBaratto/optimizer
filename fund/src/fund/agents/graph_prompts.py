@@ -1,6 +1,6 @@
 """The run instruction a PM round starts from, each block fitted to a budget.
 
-The history digest, the adviser's directives, the eligible universe and the
+The history digest, the user's directives, the eligible universe and the
 constraint digest are trimmed to fixed character budgets before they are joined
 into the instruction :func:`fund.agents.graph.run_fund` sends.
 """
@@ -144,7 +144,7 @@ _DIRECTIVE_MAX_CHARS = 300
 def _directives_block(
     mandate: PortfolioMandate, *, budget: int = _DIRECTIVES_BUDGET
 ) -> str:
-    """Render the adviser's remembered directives, or ``""`` when there are none.
+    """Render the user's remembered directives, or ``""`` when there are none.
 
     Each directive is collapsed onto a single bullet line so free text cannot pose
     as a separate instruction to the PM, capped to ``_DIRECTIVE_MAX_CHARS``, and the
@@ -167,26 +167,16 @@ def _directives_block(
         return ""
     bullets = "\n".join(f"- {text}" for text in reversed(kept))
     return (
-        "Adviser standing directives (authored by the human adviser and remembered "
-        "across rounds; soft guardrails). Pass them on in every delegation brief and "
-        "have risk flag any proposal that breaches one. They never relax the "
-        f"ConstraintSet limits, the risk gate or the adviser approval:\n{bullets}\n\n"
+        "The user's standing directives (saved instructions the user wrote, kept "
+        "across rounds; soft limits). Pass them on in every delegation brief and "
+        "have risk flag any candidate that breaches one. They never relax the "
+        "ConstraintSet limits, the risk gate or the user's approval, and never "
+        f"select a candidate:\n{bullets}\n\n"
     )
 
 
 _ELIGIBLE_ALLOWED_BUDGET = 1400
 _ELIGIBLE_BARRED_BUDGET = 700
-
-
-_BROKER_SCOPE_INTRO = (
-    "Broker scope (resolved by the system from the client's mandate and enforced by "
-    "the tools): the portfolio may hold only instruments Trading 212 can trade. "
-    "list_universe already leaves the others out and the allocator tools refuse any "
-    "of them as not_t212_tradeable, so take candidates from list_universe."
-)
-_BROKER_BAR_EXPLANATION = (
-    "not_t212_tradeable means the Trading 212 catalogue does not carry the instrument."
-)
 
 
 def _eligible_block(eligible: Eligibility | None) -> str:
@@ -196,17 +186,10 @@ def _eligible_block(eligible: Eligibility | None) -> str:
     allowlist, so this is guidance that saves the allocator calls it would be refused
     for, not a control. Both lists are fitted to a budget with whole entries and a
     stated "+N more", and because a truncated allowlist would otherwise read as the
-    whole of it, the text says ``list_universe`` returns the full set. A broker scope
-    with no allowlist has no names to list, so it is stated in words, and a scope the
-    resolver could not apply is reported as a note rather than left silent.
+    whole of it, the text says ``list_universe`` returns the full set.
     """
     if eligible is None:
         return ""
-    notes = " ".join(f"Note: {note}." for note in eligible.notes)
-    if not eligible.has_allowlist:
-        scope = _BROKER_SCOPE_INTRO if eligible.untradeable else ""
-        text = " ".join(part for part in (scope, notes) if part)
-        return f"{text}\n\n" if text else ""
     barred = _fit_entries(
         "Barred and unavailable: ",
         [f"{ticker} ({reason})" for ticker, reason in eligible.barred],
@@ -214,26 +197,24 @@ def _eligible_block(eligible: Eligibility | None) -> str:
     )
     if eligible.allowed:
         intro = (
-            "Eligible universe (resolved by the system from the client's mandate and "
-            "enforced by the tools): the portfolio may hold only the tickers below. "
-            "list_universe returns the full set, in this order, and the allocator "
-            "tools refuse any other ticker, so pass this to the allocator and have it "
-            "take its candidates from list_universe."
+            "Eligible universe (resolved by the system from the portfolio's settings "
+            "and enforced by the tools): the portfolio may hold only the tickers "
+            "below. list_universe returns the full set, in this order, and the "
+            "allocator tools refuse any other ticker, so pass this to the allocator "
+            "and have it take its candidates from list_universe."
         )
         allowed = _fit_entries(
             "Allowed: ", list(eligible.allowed), _ELIGIBLE_ALLOWED_BUDGET
         )
     else:
         intro = (
-            "Eligible universe: the client's mandate lists tickers, but no eligible "
-            "ticker can be held on this date, so list_universe will report an error "
-            "and there is nothing to allocate. Tell the adviser instead of proposing "
-            "names outside the list."
+            "Eligible universe: the portfolio's settings list tickers, but no "
+            "eligible ticker can be held on this date, so list_universe will report "
+            "an error and there is nothing to allocate. Tell the user instead of "
+            "proposing names outside the list."
         )
         allowed = ""
-    broker = _BROKER_BAR_EXPLANATION if eligible.has_broker_bar else ""
-    parts = (intro, allowed, barred, broker, notes)
-    return " ".join(part for part in parts if part) + "\n\n"
+    return " ".join(part for part in (intro, allowed, barred) if part) + "\n\n"
 
 
 def _constraint_digest(constraint_set: ConstraintSet) -> str:
@@ -278,7 +259,7 @@ def _run_instruction(
     When ``history_summary`` is non-empty it is prepended as a context block so
     the PM sees the portfolio's recent allocation/trades and the latest market
     digest before deciding; an empty summary (first run) yields the bare seed.
-    The mandate's ``remembered_directives`` follow as one bullet each: the adviser
+    The mandate's ``remembered_directives`` follow as one bullet each: the user
     saved them to steer every later round, including unattended scheduled ones. The
     mandate line carries the drift band and HITL gates, and a given ``constraint_set``
     adds its limits digest, so the PM can pass real numbers to the subagents rather
@@ -291,10 +272,10 @@ def _run_instruction(
     limits = f" {_constraint_digest(constraint_set)}" if constraint_set else ""
     return (
         f"{history}{_directives_block(mandate)}{_eligible_block(eligible)}"
-        f"Produce an allocation for portfolio "
-        f"{portfolio_id} as of {asof.isoformat()}. Mandate: capital {mandate.capital} "
+        f"Compute and present the candidate portfolios for portfolio "
+        f"{portfolio_id} as of {asof.isoformat()}. Settings: capital {mandate.capital} "
         f"{mandate.base_currency}{benchmark}, no-trade band (drift band (L1)) "
         f"{mandate.drift_l1_threshold}, HITL gates {gates}.{limits} Delegate in "
-        f"order economist -> allocator -> risk -> executor, then commit the "
-        f"risk-approved trades through place_orders."
+        f"order economist -> allocator -> risk -> executor, then call place_orders "
+        f"once so the user can choose a candidate; never choose one yourself."
     )

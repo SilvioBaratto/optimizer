@@ -1,7 +1,9 @@
-"""In-TUI MiFID questionnaire — collects a typed ``MiFIDAnswers`` for onboarding.
+"""In-TUI optimisation-inputs form — collects a typed ``MiFIDAnswers`` for onboarding.
 
 A modal the shell pushes from Posture's ``n`` (new portfolio) / ``p`` (profile)
-bindings. It renders the ESMA pillars as a small form and, on submit, builds a
+bindings, titled "Optimisation inputs": the inputs only set the limits the optimizer
+works within, so the form never presents itself as a suitability assessment. It
+renders the four input sections as a small form and, on submit, builds a
 validated :class:`~fund.schemas.questionnaire.MiFIDAnswers` plus the initial capital
 for a new portfolio's mandate (:class:`OnboardingSubmission`).
 
@@ -44,7 +46,7 @@ class OnboardingSubmission:
 
 
 class QuestionnaireScreen(ModalScreen["OnboardingSubmission | None"]):
-    """The onboarding form: render the ESMA pillars, build a typed ``MiFIDAnswers``.
+    """The onboarding form: render the input sections, build a typed ``MiFIDAnswers``.
 
     Dismisses an :class:`OnboardingSubmission` on a valid submit, or ``None`` on
     Cancel / ``escape``. A validation error (an out-of-range Likert, a missing choice,
@@ -85,9 +87,8 @@ class QuestionnaireScreen(ModalScreen["OnboardingSubmission | None"]):
         )
 
         with Vertical(classes="q-dialog"):
-            yield Label("MiFID suitability questionnaire", classes="q-title")
-            # Only the fields scroll; the error line and buttons sit outside the
-            # scroll area so a short terminal can never push them out of reach.
+            yield Label("Optimisation inputs", classes="q-title")
+            # Only fields scroll, so the error line and buttons stay on a short screen.
             with VerticalScroll(classes="q-form"):
                 if self._ask_capital:
                     yield Input(placeholder="capital (e.g. 100000)", id="q-capital")
@@ -119,6 +120,7 @@ class QuestionnaireScreen(ModalScreen["OnboardingSubmission | None"]):
                     id="q-loss-reaction",
                     prompt="reaction to a severe loss",
                 )
+                yield Label("Sectors to exclude (optional)", id="q-esg-label")
                 yield SelectionList[str](
                     *((sector.value, sector.value) for sector in GicsSector), id="q-esg"
                 )
@@ -212,7 +214,7 @@ class QuestionnaireScreen(ModalScreen["OnboardingSubmission | None"]):
 
         A blank tolerance leaves ``look_through_tolerance`` out of the constructor
         instead of passing 0.0: only an omitted figure is flagged as assumed at the
-        adviser gate, while an explicit ``0`` is the client saying "none at all".
+        confirmation gate, while an explicit ``0`` is the user saying "none at all".
         """
         from fund.schemas.questionnaire import EsgAnswers
 
@@ -276,7 +278,7 @@ def describe_error(exc: Exception) -> str:
     """One-line, per-field summary of a form error.
 
     A pydantic ``ValidationError`` stringifies to a multi-line dump with the offending
-    ``input_value`` and a docs URL; the field path plus the rule is what the adviser
+    ``input_value`` and a docs URL; the field path plus the rule is what the user
     needs to fix the entry.
 
     Args:

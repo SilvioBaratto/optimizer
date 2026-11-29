@@ -14,7 +14,21 @@ run from there.
 
 ## Run
 
+The daemon fetches its data from Yahoo Finance through yfinance, an unofficial client,
+and Yahoo's terms (https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) restrict
+automated access and commercial use. `portopt setup` shows them and records your
+acknowledgement in `~/.portopt/config.toml` (non-interactively: `--accept-yahoo-terms`
+or `PORTOPT_ACCEPT_YAHOO_TERMS=1`), and `portopt start` passes it to the scheduler
+container as `YAHOO_TERMS_ACKNOWLEDGED` (it stops, naming `portopt setup`, when there is
+none). Without it the worker logs why and exits with status 2 before it serves metrics
+or starts the scheduler; in the container, the entrypoint has already waited for the
+database and applied the migrations by then. Run it any other way and you
+set `YAHOO_TERMS_ACKNOWLEDGED=true` yourself, once you have read the terms: in the shell
+or the root `.env` for `docker compose`, in the shell or `ingestion/.env` for a daemon
+run on the host. Manual `python -m app.cli` commands do not check it.
+
 ```bash
+export YAHOO_TERMS_ACKNOWLEDGED=true       # after reading Yahoo's terms
 docker compose --profile ingestion up -d   # db + adminer + scheduler
 docker compose logs -f scheduler
 ```
@@ -25,17 +39,17 @@ Locally (from the workspace root):
 uv sync --all-packages --all-extras
 export DATABASE_URL=postgresql://postgres:postgres@localhost:54320/optimizer_db   # alembic reads only this variable, never .env
 (cd packages/portopt-db && alembic upgrade head)   # migration owner
-uv run --package portopt python -m app.worker      # blocks until SIGTERM/SIGINT
+YAHOO_TERMS_ACKNOWLEDGED=true uv run --package portopt python -m app.worker   # blocks until SIGTERM/SIGINT
 ```
 
 ## Scheduled jobs
 
 | Job | Default | What it does |
 |-----|---------|--------------|
-| `daily_pipeline` | `0 7 * * *` | fx → yfinance → macro → daily FRED series → news → digest |
+| `daily_pipeline` | `0 7 * * *` | fx → yfinance → daily FRED series → news → digest |
 | `midday_news` | `0 14 * * *` | news (afternoon refresh) |
-| `universe_build` | `0 2 * * sat` | instrument universe from the yfinance Screener, then Trading 212 tickers and the `is_t212_tradeable` flag via `t212_annotate` when keyed (Saturday) |
-| `weekly_refetch` | `0 3 * * sat` | full yfinance + macro rebuild (5y), Saturday after Friday close |
+| `universe_build` | `0 2 * * sat` | instrument universe from the yfinance Screener (Saturday) |
+| `weekly_refetch` | `0 3 * * sat` | full yfinance rebuild (5y), Saturday after Friday close |
 | `weekly_market_wide` | `0 4 * * sat` | sector/industry structure, calendars, market summaries, full option chains |
 | `fred_monthly` | `0 8 1 * *` | every FRED series (daily-frequency ones also run in `daily_pipeline`) |
 | `orphan_reaper` | every 300s | fails (or reclaims) jobs whose heartbeat lease expired |
@@ -57,7 +71,6 @@ docker compose exec scheduler python -m app.cli daily
 docker compose exec scheduler python -m app.cli refetch-all
 docker compose exec scheduler python -m app.cli yfinance --mode full --period 5y
 docker compose exec scheduler python -m app.cli universe
-docker compose exec scheduler python -m app.cli macro
 docker compose exec scheduler python -m app.cli fx
 docker compose exec scheduler python -m app.cli fred
 docker compose exec scheduler python -m app.cli news
@@ -74,8 +87,8 @@ docker compose exec scheduler python -m app.cli daily-events --backfill 2026-01-
 (the build labels ETFs from their names), into the universe. It
 checks the ticker on Yahoo (type, venue, price history), stores the instrument row, fetches 5y
 of prices and the ETF fund data, and with `--pin` records the ticker in `pinned_instruments`
-under source `manual` so the weekly universe build keeps it, leaves its classification and
-`t212_ticker` alone, and never marks it delisted. An ETF needs an explicit `--asset-class`.
+under source `manual` so the weekly universe build keeps it, leaves its classification alone,
+and never marks it delisted. An ETF needs an explicit `--asset-class`.
 Unlike the step commands it claims no job slot, like `daily-events --backfill`. The host
 `portopt` shim runs a non-editable snapshot of `app/`, so the command appears there only after
 `uv tool install --reinstall --from ./ingestion portopt`; in the container it needs an image
@@ -123,14 +136,6 @@ Set `NOTIFICATION_WEBHOOK_URL` for a Discord/Slack POST on job failure.
   container `stop_grace_period` / `terminationGracePeriodSeconds` above that (compose ships
   `60s`; the compose default is only 10s) so the drain is not SIGKILLed mid-write. Raise both
   together to drain long fetches cleanly.
-- **`TRADING_212_API_KEY` or `TRADING_212_SECRET_KEY` absent** ⇒ the `t212_annotate` step
-  (the follow-on to `universe_build`) skips without claiming a job slot; Basic auth needs
-  both. That is a configuration state, not a failure: `universe_build` itself needs neither
-  and keeps refreshing `instruments` from the yfinance Screener, only the T212 ticker
-  mapping goes stale. Trading 212 narrows nothing: `t212_annotate` only records in
-  `instruments.is_t212_tradeable` whether the broker carries each instrument (NULL until
-  evaluated), and `UniverseRepository.get_t212_tradeable_tickers()` hands that allowlist to a
-  run that must be executable at the broker, or `None` when the overlay never ran.
 - **Migration `d1e2f3a4b5c6` is one-way.** It drops the 17 non-ingestion tables and its
   `downgrade()` raises. Restore from a dump taken before the upgrade.
 
@@ -157,14 +162,14 @@ project's cutoff — **do not plan a scale-out on 4.x without re-validating this
 
 ```
 app/
-  worker.py        daemon entrypoint (metrics → init_db → reap orphans → bootstrap → scheduler)
+  worker.py        daemon entrypoint (terms check → metrics → init_db → reap orphans → bootstrap → scheduler)
   cli.py           manual runs (Typer)
   database.py      thin factory: builds DbConfig from settings → portopt_db.DatabaseManager
   services/
     jobs/          APScheduler wiring + BackgroundJobService
     market_data/   yfinance client + bulk fetch, FX, calendars, market structure/summary, options
-    macro/         FRED / Il Sole / Trading Economics scrapers, macro news scraping
-    universe/      yfinance-Screener universe build + Trading 212 ticker annotation
+    macro/         FRED series fetch, macro news scraping
+    universe/      yfinance-Screener universe build
     infrastructure/ circuit breaker, rate limiter, retry, TTL cache
   repositories/
     jobs/          BackgroundJobRepository (behavior stays here); domain repos re-exported
@@ -172,7 +177,7 @@ app/
   schemas/         typed step arguments + progress payloads
 
 # Models, domain repositories, engine, and Alembic live in the shared package:
-../packages/portopt-db/src/portopt_db/   base, models/, repositories/, engine, config, coerce
+../packages/portopt-db/src/portopt_db/   base, models/, repositories/, engine, config
 ../packages/portopt-db/alembic/          the single migration tree
 ```
 

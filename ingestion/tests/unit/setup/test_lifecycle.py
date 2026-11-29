@@ -8,11 +8,27 @@ up (fund + ingestion); `run_stop` stops only the fund, leaving the scheduler up;
 from pathlib import Path
 
 import pytest
+from portopt_db.migration_state import (
+    MigrationState,
+    MigrationStateError,
+    MigrationStatus,
+    PendingRevision,
+)
 
-from app.setup import lifecycle, path_install
+from app.setup import host_database, lifecycle, path_install
+from app.setup.terms import ACKNOWLEDGEMENT_CONFIG_KEY, ACKNOWLEDGEMENT_ENV_VAR
 
 # unit -> setup -> tests -> ingestion -> repo root (docker-compose.yml owner).
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+# Kept before the fixture replaces it, for the tests that run the real guard.
+_REAL_REFUSAL = host_database.pending_refusal
+_PENDING = MigrationStatus(
+    MigrationState.PENDING,
+    "8ed6504aee6a",
+    ("2266e24c509f",),
+    (PendingRevision("8ed6504aee6a", "drop the scraper tables"),),
+    ("public.instruments",),
+)
 
 
 @pytest.fixture
@@ -27,14 +43,12 @@ def patched(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict:
     monkeypatch.chdir(elsewhere)
     monkeypatch.setenv("OPTIMIZER_REPO", str(repo))
     env_fund = repo / ".env.fund"
-    env_scheduler = repo / ".env.scheduler"
     calls: dict = {
         "rendered": None,
         "secrets_dir": None,
         "compose": [],
         "repo": repo,
         "env_fund_path": env_fund,
-        "env_scheduler_path": env_scheduler,
         "build_profiles": None,
         "force_build": None,
         "build_repo": None,
@@ -66,6 +80,7 @@ def patched(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict:
         calls["build_profiles"] = kw.get("profiles")
         calls["force_build"] = kw.get("force_build")
         calls["build_repo"] = kw.get("repo")
+        calls["build_env"] = kw.get("extra_env")
         calls["compose"].append("up")
         return []
 
@@ -93,6 +108,25 @@ def patched(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict:
         lifecycle.docker_bootstrap,
         "restart_services",
         lambda services, **kw: calls["compose"].append(f"restart:{','.join(services)}"),
+    )
+    # The migration guard answers "nothing pending" unless a test sets
+    # `migration_refusal` to a message (refused) or an exception (unreadable).
+    calls["migration_refusal"] = None
+    monkeypatch.setattr(
+        lifecycle.docker_bootstrap,
+        "bring_up_db",
+        lambda **kw: calls.update(db_up_repo=kw.get("repo")),
+    )
+
+    def _fake_pending_refusal(db_dir: Path, **kw: object) -> str | None:
+        calls["migration_checked"] = db_dir
+        answer = calls["migration_refusal"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(
+        lifecycle.host_database, "pending_refusal", _fake_pending_refusal
     )
     return calls
 
@@ -142,6 +176,151 @@ def test_run_start_renders_secrets_then_brings_up(patched: dict) -> None:
     assert patched["compose"] == ["up"]
 
 
+@pytest.mark.criterion("REQ-ING-028")
+def test_run_start_passes_the_stored_acknowledgement_to_the_scheduler(
+    patched: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``lifecycle.run_start``: config.toml's answer reaches ``up``.
+
+    The acknowledgement travels in the compose environment the scheduler service
+    interpolates; the shell has none here, so the stored one alone must do.
+    """
+    monkeypatch.delenv(ACKNOWLEDGEMENT_ENV_VAR, raising=False)
+    monkeypatch.setattr(
+        lifecycle.config_file,
+        "load_config",
+        lambda **kw: {ACKNOWLEDGEMENT_CONFIG_KEY: True},
+    )
+
+    lifecycle.run_start("pw")
+
+    assert patched["build_env"] == {ACKNOWLEDGEMENT_ENV_VAR: "true"}
+
+
+@pytest.mark.criterion("REQ-ING-030")
+def test_run_start_refuses_before_up_when_nothing_acknowledges_the_terms(
+    patched: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``lifecycle.run_start`` via ``lifecycle._load_config_requiring_terms``.
+
+    An upgraded install with no stored acknowledgement and none in the environment
+    would start a scheduler that exits at boot, and ``up --wait`` would fail with
+    Docker's text; the start stops first, touching neither Docker nor the secrets,
+    and names both ways out.
+    """
+    monkeypatch.delenv(ACKNOWLEDGEMENT_ENV_VAR, raising=False)
+    docker_calls: list[str] = []
+    monkeypatch.setattr(
+        lifecycle.docker_bootstrap,
+        "ensure_docker",
+        lambda: docker_calls.append("ensure_docker"),
+    )
+
+    with pytest.raises(lifecycle.LifecycleError) as refused:
+        lifecycle.run_start("pw")
+
+    assert "portopt setup" in str(refused.value)
+    assert f"{ACKNOWLEDGEMENT_ENV_VAR}=1" in str(refused.value)
+    assert docker_calls == []
+    assert patched["compose"] == []
+    assert patched["rendered"] is None
+
+
+@pytest.mark.criterion("REQ-ING-030")
+@pytest.mark.parametrize("exported", ["1", "true"])
+def test_run_start_accepts_an_exported_acknowledgement(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, exported: str
+) -> None:
+    """Validates ``lifecycle.run_start`` via ``lifecycle._load_config_requiring_terms``.
+
+    Compose reads the exported value by itself, so nothing is added to ``up``.
+    """
+    monkeypatch.setenv(ACKNOWLEDGEMENT_ENV_VAR, exported)
+
+    lifecycle.run_start("pw")
+
+    assert patched["compose"] == ["up"]
+    assert patched["build_env"] == {}
+
+
+_REFUSAL = "Database migrations are pending: run `portopt migrate`."
+
+
+@pytest.mark.criterion("REQ-ING-032")
+def test_run_start_refuses_pending_migrations_before_touching_the_app_containers(
+    patched: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``lifecycle.run_start`` via ``lifecycle._refuse_pending_migrations``.
+
+    The check runs against the checkout's own tree with the db brought up first, and
+    a refusal stops the start before a rotated-secret restart, the build or ``up``
+    could start a container on the new code, and before any plaintext is rendered.
+    """
+    patched["migration_refusal"] = _REFUSAL
+    _rotate(
+        patched,
+        monkeypatch,
+        on_disk={"fred_api_key": "old"},
+        new={"fred_api_key": "new"},
+        running={"scheduler"},
+    )
+
+    with pytest.raises(lifecycle.LifecycleError, match="portopt migrate"):
+        lifecycle.run_start("pw")
+
+    assert patched["db_up_repo"] == patched["repo"]
+    assert patched["migration_checked"] == patched["repo"] / "packages/portopt-db"
+    assert patched["compose"] == []
+    assert patched["rendered"] is None
+
+
+@pytest.mark.criterion("REQ-ING-032")
+def test_run_start_proceeds_when_no_migration_is_pending(patched: dict) -> None:
+    """Validates ``lifecycle.run_start`` via ``lifecycle._refuse_pending_migrations``
+    on an empty or current database: the stack comes up exactly as before."""
+    lifecycle.run_start("pw")
+
+    assert patched["db_up_repo"] == patched["repo"]
+    assert patched["compose"] == ["up"]
+
+
+@pytest.mark.criterion("REQ-ING-032")
+def test_run_start_warns_and_proceeds_when_the_state_cannot_be_read(
+    patched: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Validates ``lifecycle._refuse_pending_migrations`` when the host cannot read
+    the state: the containers run the same check, so the start goes on and says so."""
+    patched["migration_refusal"] = MigrationStateError("connection refused")
+
+    lifecycle.run_start("pw")
+
+    assert patched["compose"] == ["up"]
+    assert "could not check the database" in capsys.readouterr().out
+
+
+@pytest.mark.criterion("REQ-ING-032")
+@pytest.mark.parametrize(("auto", "refused"), [("true", False), ("", True)])
+def test_run_start_on_a_pending_database_honours_auto_migrate(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, auto: str, refused: bool
+) -> None:
+    """Validates ``lifecycle.run_start`` with the real
+    ``host_database.pending_refusal``: PORTOPT_AUTO_MIGRATE=true lets the containers
+    migrate as before, unset refuses."""
+    monkeypatch.setattr(lifecycle.host_database, "pending_refusal", _REAL_REFUSAL)
+    monkeypatch.setattr(
+        lifecycle.host_database, "inspect_migration_state", lambda *a: _PENDING
+    )
+    monkeypatch.setenv("PORTOPT_AUTO_MIGRATE", auto)
+
+    if refused:
+        with pytest.raises(lifecycle.LifecycleError, match="8ed6504aee6a"):
+            lifecycle.run_start("pw")
+        assert patched["compose"] == []
+    else:
+        lifecycle.run_start("pw")
+        assert patched["compose"] == ["up"]
+
+
 def _rotate(
     patched: dict,
     monkeypatch: pytest.MonkeyPatch,
@@ -187,15 +366,18 @@ def test_run_start_restarts_a_running_fund_whose_provider_key_was_rotated(
     assert patched["compose"] == ["restart:fund", "up"]
 
 
+@pytest.mark.criterion("REQ-ING-016")
 def test_run_start_restarts_the_scheduler_when_its_key_was_rotated(
     patched: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Validates ``app.setup.lifecycle.run_start`` restarts a running scheduler whose
+    mounted key changed since the last render."""
     _rotate(
         patched,
         monkeypatch,
-        on_disk={"trading_212_api_key": "old", "ollama_api_key": "same"},
-        new={"trading_212_api_key": "new", "ollama_api_key": "same"},
-        running={"db", "fund", "scheduler"},
+        on_disk={"fred_api_key": "old", "ollama_api_key": "same"},
+        new={"fred_api_key": "new", "ollama_api_key": "same"},
+        running={"db", "scheduler"},
     )
     lifecycle.run_start("pw")
     assert patched["compose"] == ["restart:scheduler", "up"]
@@ -441,23 +623,13 @@ def test_run_start_renders_nothing_when_docker_cannot_be_booted(
 
 
 def test_run_stop_stops_fund_and_keeps_scheduler(patched: dict) -> None:
-    """Stopping the fund halts only that service; the scheduler's secrets and
-    .env.scheduler stay, and only the fund's own .env.fund and fund-only LLM keys
-    are removed."""
+    """Stopping the fund halts only that service; the scheduler's secrets stay, and
+    only the fund's own .env.fund and fund-only LLM keys are removed."""
     patched["env_fund_path"].write_text("LLM_PROVIDER=openai\n", encoding="utf-8")
-    patched["env_scheduler_path"].write_text(
-        "TRADING_212_MODE=demo\n", encoding="utf-8"
-    )
     lifecycle.run_stop()
     assert patched["compose"] == ["stop:fund"]
     assert patched["cleaned_names"] == lifecycle.compose_secrets.FUND_ONLY_SECRET_NAMES
     assert not patched["env_fund_path"].exists()  # fund's own env file wiped
-    # Wiping it would let a later `docker compose up` recreate the scheduler
-    # without the mode, so a demo key would 401 against the live host.
-    assert (
-        patched["env_scheduler_path"].read_text(encoding="utf-8")
-        == "TRADING_212_MODE=demo\n"
-    )
 
 
 def test_run_start_writes_env_fund_from_config(
@@ -480,8 +652,8 @@ def test_run_start_writes_env_fund_from_config(
 def test_run_start_renders_secrets_and_env_before_bringing_up(
     patched: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Secrets and both env files are rendered before `compose up` — a reordering
-    that started the stack before rendering would be a regression."""
+    """Secrets and the fund's env file are rendered before `compose up` — a
+    reordering that started the stack before rendering would be a regression."""
     order: list[str] = []
     monkeypatch.setattr(
         lifecycle.compose_secrets,
@@ -491,11 +663,6 @@ def test_run_start_renders_secrets_and_env_before_bringing_up(
     monkeypatch.setattr(
         lifecycle.compose_env, "render", lambda config, **kw: order.append("env")
     )
-    monkeypatch.setattr(
-        lifecycle.compose_env,
-        "render_scheduler",
-        lambda config, **kw: order.append("scheduler-env"),
-    )
 
     def _fake_build_and_up(**kw: object) -> list[str]:
         order.append("up")
@@ -503,34 +670,7 @@ def test_run_start_renders_secrets_and_env_before_bringing_up(
 
     monkeypatch.setattr(lifecycle.docker_bootstrap, "build_and_up", _fake_build_and_up)
     lifecycle.run_start("pw")
-    assert order == ["secrets", "env", "scheduler-env", "up"]
-
-
-def test_run_start_hands_the_trading_212_mode_to_the_scheduler(
-    patched: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The mode the wizard validated the keys against lands in .env.scheduler, not
-    in the fund's file that `portopt stop` deletes."""
-    monkeypatch.setattr(
-        lifecycle.config_file,
-        "load_config",
-        lambda **kw: {"trading_212_mode": "demo", "llm_provider": "openai"},
-    )
-    lifecycle.run_start("pw")
-    scheduler_text = patched["env_scheduler_path"].read_text(encoding="utf-8")
-    assert scheduler_text == "TRADING_212_MODE=demo\n"
-    assert "TRADING_212_MODE" not in patched["env_fund_path"].read_text(
-        encoding="utf-8"
-    )
-
-
-def test_run_start_writes_empty_scheduler_env_when_unconfigured(
-    patched: dict,
-) -> None:
-    """With no persisted mode the file is still written (empty) so the scheduler's
-    env_file entry resolves and the daemon's own default applies."""
-    lifecycle.run_start("pw")
-    assert patched["env_scheduler_path"].read_text(encoding="utf-8") == ""
+    assert order == ["secrets", "env", "up"]
 
 
 def _configure_llm(
@@ -922,6 +1062,10 @@ def real_render(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict:
     monkeypatch.setattr(
         lifecycle.docker_bootstrap, "stop_services", lambda s, **kw: None
     )
+    monkeypatch.setattr(lifecycle.docker_bootstrap, "bring_up_db", lambda **kw: None)
+    monkeypatch.setattr(
+        lifecycle.host_database, "pending_refusal", lambda *a, **kw: None
+    )
     return {"repo": repo, "elsewhere": elsewhere}
 
 
@@ -990,7 +1134,7 @@ def test_cleanup_rendered_is_a_noop_without_a_checkout(
     assert list(elsewhere.iterdir()) == []
 
 
-_DAEMON_FILES = ("trading_212_api_key", "trading_212_secret_key", "fred_api_key")
+_DAEMON_FILES = ("fred_api_key",)
 _FUND_ONLY_FILES = (
     "ollama_api_key",
     "openai_api_key",
@@ -1011,8 +1155,8 @@ def _render_with_every_key(real_render: dict, monkeypatch: pytest.MonkeyPatch) -
 def test_run_stop_wipes_the_fund_only_keys_but_keeps_the_schedulers(
     real_render: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The scheduler keeps running (and restarts on boot), so its three mounted files
-    must survive a stop; the LLM keys only the stopped fund mounts must not."""
+    """The scheduler keeps running (and restarts on boot), so its mounted key must
+    survive a stop; the LLM keys only the stopped fund mounts must not."""
     _render_with_every_key(real_render, monkeypatch)
     secrets = real_render["repo"] / "secrets"
     lifecycle.run_stop()

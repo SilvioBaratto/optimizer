@@ -76,16 +76,15 @@ class PortfolioMandate(BaseModel):
     lies in the open interval ``(0, MAX_DRIFT_L1)`` so the drift trigger can fire;
     ``base_currency`` is an ISO-4217 alpha code. ``hitl_gates`` lists the tool names
     gated behind a human approval and defaults to the single ``place_orders`` gate.
-    ``remembered_directives`` carries free-text co-pilot steers the adviser chose to
+    ``remembered_directives`` carries free-text co-pilot steers the user chose to
     persist across rounds; every run renders them into the PM's instruction, and the
     mandate JSON is their source of truth (no scalar mirror, no migration).
     ``eligible_tickers`` is the hard allowlist of instruments the portfolio may hold:
     normalised to upper-case, de-duplicated in order, and empty meaning unrestricted.
     ``model_copy(update=...)`` skips validators, so consumers normalise again.
-    ``tradeable_only`` additionally scopes the portfolio to instruments the Trading 212
-    catalogue carries, for runs that must be executable at the broker. It composes with
-    ``eligible_tickers`` (both must hold) and, being JSON-only like the allowlist, needs
-    no migration: a mandate saved before the field existed reads as ``False``.
+    A stored payload that still carries the key of the removed broker scope loads
+    with that key ignored, so a mandate saved before the scope was dropped stays
+    readable.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -111,7 +110,6 @@ class PortfolioMandate(BaseModel):
     benchmark: str | None = Field(default=None, max_length=32)
     remembered_directives: tuple[str, ...] = ()
     eligible_tickers: _EligibleTickers = ()
-    tradeable_only: bool = False
 
     @property
     def drift_threshold_clamped(self) -> bool:
@@ -128,7 +126,7 @@ class PortfolioMandate(BaseModel):
         """Describe stored values that silently disable part of the mandate.
 
         The clamp is not re-read as a percentage: a stored ``5`` may never have been
-        meant as 5%, and turning on a trigger that has been inert is the adviser's
+        meant as 5%, and turning on a trigger that has been inert is the user's
         decision, not the loader's.
 
         Returns:

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import json
 import logging
 import os
 import subprocess
@@ -32,10 +31,12 @@ from typing import Any
 import pytest
 from _fund_fakes import (
     ASOF,
+    MEAN_RISK,
     PORTFOLIO_ID,
     UNIVERSE,
     NoToolsChatModel,
     ScriptedFundModel,
+    audit_candidate_set,
     expected_weights,
     make_constraint_set,
     make_mandate,
@@ -74,6 +75,7 @@ from fund.audit import (
     put_constraint_set,
 )
 from fund.config import settings
+from fund.schemas.candidates import CANDIDATE_IDS
 from fund.tui import app as tui_app
 from fund.tui import views as tui_views
 from fund.tui.app import (
@@ -86,7 +88,7 @@ from fund.tui.app import (
 )
 from fund.tui.ask import ResolvedAction
 from fund.tui.barge_in import BargeInResult, BargeInScreen
-from fund.tui.questionnaire import QuestionnaireScreen
+from fund.tui.questionnaire import OnboardingSubmission, QuestionnaireScreen
 from fund.tui.stream import StepStatus, StreamEvent
 from fund.tui.views import (
     AskView,
@@ -579,8 +581,10 @@ def test_help_text_says_how_to_return_focus_to_the_sidebar() -> None:
     assert "shift+tab" in tui_app._HELP_TEXT
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_edit_key_works_right_after_a_sidebar_pick(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
@@ -589,6 +593,7 @@ async def test_decisions_edit_key_works_right_after_a_sidebar_pick(tui_env) -> N
         await pilot.press("enter")  # the queue row the pick left highlighted
         await pilot.pause()
         assert view.selected_run_id == tui_env.run_id
+        view.select_candidate(MEAN_RISK)
         await pilot.press("e")
         await pilot.pause()
         assert isinstance(app.screen, OrderEditScreen)
@@ -1119,15 +1124,16 @@ async def test_decisions_row_selection_via_datatable_shows_gate(tui_env) -> None
         assert "place_orders" in view.gate_text
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_approve_resumes_on_worker_and_refreshes(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_decide_approve."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, view)
         worker = app.last_worker
         assert worker is not None
         assert worker.group == "action"
@@ -1146,9 +1152,12 @@ async def test_decisions_approve_resumes_on_worker_and_refreshes(tui_env) -> Non
         assert rows[0].portfolio_id == PORTFOLIO_ID
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_approve_survives_pm_failure_after_the_ticket(tui_env) -> None:
-    """A PM follow-up LLM turn that fails after ``place_orders`` ran does not undo the
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_decide_approve.
+
+    A PM follow-up LLM turn that fails after ``place_orders`` ran does not undo the
     approval: the ticket is kept, the run ends completed, and the status line reports
     the PM failure instead of an action failure."""
     from _fund_fakes import PmFailsAfterOrderModel
@@ -1161,13 +1170,12 @@ async def test_decisions_approve_survives_pm_failure_after_the_ticket(tui_env) -
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, view)
         await app.last_worker.wait()
         await pilot.pause()
         assert "action failed" not in app.last_status
         assert "approved" in app.last_status
-        assert "PM follow-up failed" in app.last_status
+        assert "orchestrator follow-up failed" in app.last_status
     with tui_env.get_session() as session:
         run = AgentRunRepository(session).get_run(tui_env.run_id)
         assert run.status == "completed"
@@ -1237,10 +1245,14 @@ async def test_decisions_actions_inert_when_view_not_active(tui_env) -> None:
         assert "select a paused" in app.last_status
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_model_unavailable_surfaces_and_run_stays_paused(
     tui_env,
 ) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._action_worker: a
+    confirmed approve whose model cannot be built reports why and commits nothing."""
+
     def _no_model():
         raise RuntimeError("OLLAMA_API_KEY missing")
 
@@ -1249,8 +1261,7 @@ async def test_decisions_model_unavailable_surfaces_and_run_stays_paused(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, view)
         worker = app.last_worker
         assert worker is not None
         await worker.wait()
@@ -1286,10 +1297,13 @@ async def test_decisions_reject_needs_no_model(tui_env) -> None:
         assert AgentRunRepository(session).get_run(tui_env.run_id).status == "rejected"
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_action_failure_surfaces_and_run_stays_paused(
     tui_env, monkeypatch
 ) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._action_worker: a
+    confirmed approve that fails reports it and leaves the gate paused."""
     import fund.actions as actions_mod
 
     def _boom(*args, **kwargs):
@@ -1304,8 +1318,7 @@ async def test_decisions_action_failure_surfaces_and_run_stays_paused(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, view)
         worker = app.last_worker
         assert worker is not None
         await worker.wait()
@@ -1453,15 +1466,26 @@ _GATE_ACTIONS = {
     "rearm": lambda app, env: app._rearm_worker("portfolio", PORTFOLIO_ID, None),
 }
 
+# Only a guard against a hang: each test releases its held action itself, so the
+# action stays in flight until then however slow the machine is.
+_HANG_GUARD_SECONDS = 30.0
 
+
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("second", sorted(_GATE_ACTIONS))
 async def test_gate_action_is_refused_while_an_approve_is_in_flight(
     tui_env, monkeypatch, second
 ) -> None:
-    # Resuming a gate takes seconds (graph resume + an LLM turn). A repeat or
-    # conflicting keypress in that window used to start a second thread on the same
-    # run, because Textual's ``exclusive`` only flags the older Worker cancelled.
+    """Validates fund.tui._mixins.flight._single_flight: while a confirmed approve is
+    in flight, every other gate action is refused with a status line.
+
+    Resuming a gate takes seconds (graph resume + an LLM turn). A repeat or
+    conflicting keypress in that window used to start a second thread on the same
+    run, because Textual's ``exclusive`` only flags the older Worker cancelled. The
+    refused worker is awaited rather than given a fixed time, and the approve is held
+    until the test releases it, so the order of events does not depend on timing.
+    """
     import fund.actions as actions_mod
 
     entered, release = threading.Event(), threading.Event()
@@ -1470,7 +1494,7 @@ async def test_gate_action_is_refused_while_an_approve_is_in_flight(
     def _slow_apply(decision, **_kwargs):
         calls.append(decision)
         entered.set()
-        release.wait(timeout=1.5)  # bounded so a regression fails instead of hanging
+        release.wait(timeout=_HANG_GUARD_SECONDS)
         return SimpleNamespace(message=f"{decision} done")
 
     monkeypatch.setattr(actions_mod, "apply_action", _slow_apply)
@@ -1480,12 +1504,13 @@ async def test_gate_action_is_refused_while_an_approve_is_in_flight(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         first = app.last_worker
         await _wait_until(pilot, entered.is_set)
 
-        _GATE_ACTIONS[second](app, tui_env)
-        await pilot.pause(0.5)  # long enough for a second thread to start if allowed
+        refused = _GATE_ACTIONS[second](app, tui_env)
+        await refused.wait()
+        await pilot.pause()
 
         assert calls == ["approve"]
         assert "in progress" in app.last_status
@@ -1496,13 +1521,18 @@ async def test_gate_action_is_refused_while_an_approve_is_in_flight(
         assert app.last_status == "approve done"
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["portfolio", "fund"])
 async def test_freeze_is_not_refused_while_a_gate_action_is_stuck_in_flight(
     tui_env, monkeypatch, scope
 ) -> None:
-    # The freeze is the adviser's emergency stop. A hung graph resume (an LLM turn that
-    # never returns) must not leave every freeze refused until the TUI restarts.
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._freeze_worker: a freeze
+    lands while a confirmed approve is stuck in flight.
+
+    The freeze is the adviser's emergency stop. A hung graph resume (an LLM turn that
+    never returns) must not leave every freeze refused until the TUI restarts.
+    """
     import fund.actions as actions_mod
 
     entered, release = threading.Event(), threading.Event()
@@ -1522,7 +1552,7 @@ async def test_freeze_is_not_refused_while_a_gate_action_is_stuck_in_flight(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         stuck = app.last_worker
         await _wait_until(pilot, entered.is_set)
 
@@ -1539,12 +1569,17 @@ async def test_freeze_is_not_refused_while_a_gate_action_is_stuck_in_flight(
         await pilot.pause()
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_a_stuck_freeze_does_not_strand_later_gate_actions(
     tui_env, monkeypatch
 ) -> None:
-    # The exemption is one-way: a freeze never takes the single-flight lock, so a
-    # freeze stuck on a slow DB cannot refuse the approve/reject gate either.
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._freeze_worker: a freeze
+    stuck in flight does not refuse a confirmed approve.
+
+    The exemption is one-way: a freeze never takes the single-flight lock, so a
+    freeze stuck on a slow DB cannot refuse the approve/reject gate either.
+    """
     import fund.actions as actions_mod
 
     entered, release = threading.Event(), threading.Event()
@@ -1567,7 +1602,7 @@ async def test_a_stuck_freeze_does_not_strand_later_gate_actions(
         stuck = app._freeze_worker("fund", None)
         await _wait_until(pilot, entered.is_set)
 
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         approve = app.last_worker
         await approve.wait()
         await pilot.pause()
@@ -1580,17 +1615,20 @@ async def test_a_stuck_freeze_does_not_strand_later_gate_actions(
         await pilot.pause()
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_gate_action_shows_a_working_status_while_it_runs(
     tui_env, monkeypatch
 ) -> None:
+    """Validates fund.tui._mixins.flight._single_flight: a confirmed approve shows a
+    working status while it runs."""
     import fund.actions as actions_mod
 
     entered, release = threading.Event(), threading.Event()
 
     def _slow_apply(decision, **_kwargs):
         entered.set()
-        release.wait(timeout=1.5)
+        release.wait(timeout=_HANG_GUARD_SECONDS)
         return SimpleNamespace(message=f"{decision} done")
 
     monkeypatch.setattr(actions_mod, "apply_action", _slow_apply)
@@ -1600,7 +1638,7 @@ async def test_gate_action_shows_a_working_status_while_it_runs(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         first = app.last_worker
         await _wait_until(pilot, entered.is_set)
 
@@ -1611,10 +1649,13 @@ async def test_gate_action_shows_a_working_status_while_it_runs(
         await pilot.pause()
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_gate_action_runs_once_the_previous_one_has_finished(
     tui_env, monkeypatch
 ) -> None:
+    """Validates fund.tui._mixins.flight._single_flight: a failed confirmed approve
+    frees the latch for the next gate action."""
     import fund.actions as actions_mod
 
     calls: list[str] = []
@@ -1632,7 +1673,7 @@ async def test_gate_action_runs_once_the_previous_one_has_finished(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         await app.last_worker.wait()
         await pilot.pause()
         assert "action failed" in app.last_status
@@ -1645,6 +1686,7 @@ async def test_gate_action_runs_once_the_previous_one_has_finished(
         assert app.last_status == "reject done"
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_reject_pressed_mid_approve_does_not_resume_the_run_twice(
     tui_env, monkeypatch
@@ -1652,6 +1694,7 @@ async def test_reject_pressed_mid_approve_does_not_resume_the_run_twice(
     # End to end through the real action path: approve then reject on one gate must
     # leave a completed run and a single audit row, never a filled ticket on a run
     # recorded as rejected.
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_decide_approve."""
     import fund.agents.graph as graph_mod
 
     real_resume = graph_mod.resume_run
@@ -1671,7 +1714,7 @@ async def test_reject_pressed_mid_approve_does_not_resume_the_run_twice(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         await _wait_until(pilot, entered.is_set)
 
         app.action_decide_reject()
@@ -1686,7 +1729,10 @@ async def test_reject_pressed_mid_approve_does_not_resume_the_run_twice(
         assert log.list_recent(action="reject") == []
 
 
+@pytest.mark.criterion("REQ-FUND-047")
 def test_format_decision_gate_renders_why_from_description_else_fallback() -> None:
+    """Validates fund.tui._views.decisions._format_decision_gate: the "why" line is
+    the gate's description, or a fallback when it has none."""
     from fund.tui.views import _format_decision_gate
 
     run = SimpleNamespace(id=_PID_A, portfolio_id=_PID_B)
@@ -1701,26 +1747,27 @@ def test_format_decision_gate_renders_why_from_description_else_fallback() -> No
             ]
         },
         run,
-        {"AAA": 0.5},
     )
     assert "place_orders" in with_desc
     assert "why: trimmed energy on macro risk-off" in with_desc
-    assert "AAA: 0.5000" in with_desc
 
     no_desc = _format_decision_gate(
-        {"action_requests": [{"name": "place_orders", "args": {}}]}, run, {}
+        {"action_requests": [{"name": "place_orders", "args": {}}]}, run
     )
     assert "why: review before it executes" in no_desc
 
 
+@pytest.mark.criterion("REQ-FUND-047")
 def test_format_decision_gate_shows_the_risk_verdict() -> None:
+    """Validates fund.tui._views.decisions._format_risk_gate: a gate opened before
+    candidates existed still spells out the risk verdict it was pinned with."""
     from fund.tui.views import _format_decision_gate
 
     run = SimpleNamespace(id=_PID_A, portfolio_id=_PID_B)
 
     def gate(risk_gate: dict) -> str:
         request = {"name": "place_orders", "args": {"risk_gate": risk_gate}}
-        return _format_decision_gate({"action_requests": [request]}, run, {})
+        return _format_decision_gate({"action_requests": [request]}, run)
 
     assert "risk gate: passed" in gate({"status": "passed", "violations": []})
     failed = gate(
@@ -1738,67 +1785,75 @@ def test_format_decision_gate_shows_the_risk_verdict() -> None:
     assert "risk gate: STALE" in stale
     assert "max_weight" not in stale  # the breach belongs to a superseded vector
     no_gate = _format_decision_gate(
-        {"action_requests": [{"name": "place_orders", "args": {}}]}, run, {}
+        {"action_requests": [{"name": "place_orders", "args": {}}]}, run
     )
     assert "risk gate" not in no_gate
 
 
-def test_format_decision_gate_renders_audited_weights_and_flags_pm_mismatch() -> None:
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.parametrize(
+    "args",
+    [{"weights": {"SPY": 1.0}}, {"candidates": [], "selectable": []}],
+    ids=["gated_before_candidates", "no_candidate_set"],
+)
+def test_format_decision_gate_says_a_gate_without_candidates_cannot_be_approved(
+    args,
+) -> None:
+    """Validates fund.tui._views.decisions._format_decision_gate: an order gate
+    with no candidate set says an approve is refused and shows no weights the PM
+    typed as orders."""
     from fund.tui.views import _format_decision_gate
 
     run = SimpleNamespace(id=_PID_A, portfolio_id=_PID_B)
-    interrupt = {
-        "action_requests": [
-            {"name": "place_orders", "args": {"weights": {"SPY": 1.0}}},
-        ]
-    }
-    audited = {"AAA": 0.6, "BBB": 0.4}
-
-    text = _format_decision_gate(interrupt, run, audited)
-
-    # The gate shows what executes (the audited optimizer vector), never the PM's
-    # unverified args, and says so when the two disagree.
-    assert "AAA: 0.6000" in text
-    assert "BBB: 0.4000" in text
-    assert "SPY" not in text
-    assert "differ" in text
-
-    agreeing = _format_decision_gate(
-        {"action_requests": [{"name": "place_orders", "args": {"weights": audited}}]},
-        run,
-        audited,
+    text = _format_decision_gate(
+        {"action_requests": [{"name": "place_orders", "args": args}]}, run
     )
-    assert "differ" not in agreeing
 
-    no_audit = _format_decision_gate(interrupt, run, {})
-    assert "SPY" not in no_audit
-    assert "no audited" in no_audit
+    assert "an approve is refused" in text
+    assert "reject the run" in text
+    assert "SPY" not in text
+    assert "on approval" not in text
 
 
-def test_format_decision_gate_tolerates_non_numeric_pm_weights() -> None:
+@pytest.mark.criterion("REQ-FUND-054")
+def test_format_decision_gate_does_not_repeat_the_candidates_in_the_why() -> None:
+    """Validates fund.tui._views.decisions._format_decision_gate: on a candidate
+    gate the default description's raw args dump is left out of the "why", since the
+    candidates are rendered below it."""
     from fund.tui.views import _format_decision_gate
 
     run = SimpleNamespace(id=_PID_A, portfolio_id=_PID_B)
-    interrupt = {
-        "action_requests": [
-            {"name": "place_orders", "args": {"weights": {"AAA": "0.5", "BBB": None}}}
-        ]
+    args = {
+        "candidate_set": {"hash": "abc"},
+        "candidates": [{"candidate_id": "hrp", "label": "HRP", "feasible": True}],
+        "selectable": ["hrp"],
     }
+    description = (
+        f"Tool execution requires approval\n\nTool: place_orders\nArgs: {args}"
+    )
+    text = _format_decision_gate(
+        {
+            "action_requests": [
+                {"name": "place_orders", "description": description, "args": args}
+            ]
+        },
+        run,
+    )
 
-    text = _format_decision_gate(interrupt, run, {"AAA": 0.5, "BBB": 0.5})
+    assert "why: Tool execution requires approval" in text
+    assert "Args:" not in text
+    assert "  hrp · HRP · feasible" in text
 
-    assert "AAA: 0.5000" in text
-    assert "differ" in text
 
-
+@pytest.mark.criterion("REQ-FUND-047")
 @pytest.mark.asyncio
-async def test_decisions_gate_shows_audited_weights_when_pm_args_diverge(
+async def test_decisions_gate_shows_the_candidates_not_the_pm_args(
     tui_env,
 ) -> None:
-    # The PM proposes {CCC: 1.0}; the allocator's audited vector (what place_orders
-    # actually executes) is tui_env.expected. The adviser must approve the latter. The
-    # gate middleware already pins the interrupt's args to it, so no mismatch remains
-    # to flag (the flag itself is covered on the formatter).
+    """Validates fund.tui._views.decisions._format_decision_gate: a PM that types
+    {CCC: 1.0} into place_orders changes nothing on screen; the gate shows the
+    candidates the allocator computed (the gate middleware pins the call's args to
+    them), here the mean_risk one with tui_env.expected's weights."""
     run_id = _seed_gate(tui_env, _PID_B, {"CCC": 1.0})
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
@@ -1839,6 +1894,53 @@ async def test_decisions_read_error_keeps_last_queue_and_selection(
         assert "read failed" in count
 
 
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_a_failing_queue_read_is_logged_once_per_reason(
+    tui_env, monkeypatch, caplog
+) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView._read: a queue read that
+    keeps failing across poll ticks is logged once with its traceback while the
+    label says the queue is the last one known; a successful read resets it, so the
+    next failure is logged again."""
+    original = observe.pending_hitl
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError(_SQL_ERROR_TEXT)
+
+    def _queue_failures() -> list[logging.LogRecord]:
+        return [r for r in caplog.records if "queue read failed" in r.getMessage()]
+
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="fund.tui.views"):
+            monkeypatch.setattr(observe, "pending_hitl", _boom)
+            for _tick in range(3):
+                view.refresh_view()
+            await pilot.pause()
+            failed = list(_queue_failures())
+            label = str(view.query_one("#decisions-count", Label).render())
+
+            monkeypatch.setattr(observe, "pending_hitl", original)
+            view.refresh_view()
+            await pilot.pause()
+            recovered = str(view.query_one("#decisions-count", Label).render())
+
+            monkeypatch.setattr(observe, "pending_hitl", _boom)
+            view.refresh_view()
+            await pilot.pause()
+            again = _queue_failures()
+        running = app.is_running
+    assert len(failed) == 1
+    assert failed[0].exc_info is not None
+    assert "read failed" in label
+    assert recovered == "1 awaiting"
+    assert len(again) == 2
+    assert running
+
+
 @pytest.mark.asyncio
 async def test_decisions_gate_render_error_does_not_empty_the_queue(
     tui_env, monkeypatch
@@ -1863,6 +1965,51 @@ async def test_decisions_gate_render_error_does_not_empty_the_queue(
         assert "unavailable" in view.gate_text
 
 
+# A driver error's text: the statement and bound parameters on lines of their own.
+_SQL_ERROR_TEXT = (
+    "(psycopg2.OperationalError) server closed the connection unexpectedly\n"
+    "[SQL: SELECT agent_decisions.llm_response FROM agent_decisions]\n"
+    "[parameters: {'run_id_1': 'f47ac10b'}]"
+)
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_a_failing_candidate_set_read_shows_one_line_and_logs_once(
+    tui_env, monkeypatch, caplog
+) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView._read: a gate whose
+    candidate set cannot be read shows a one-line notice without the statement or
+    its parameters, and the failure is logged once however often the poll repeats."""
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError(_SQL_ERROR_TEXT)
+
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        monkeypatch.setattr(observe, "candidate_set", _boom)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="fund.tui.views"):
+            view.refresh_view()
+            view.refresh_view()
+            await pilot.pause()
+        shown = view.gate_text
+        unavailable = view.gate_unavailable
+    records = [r for r in caplog.records if "gate read failed" in r.getMessage()]
+    assert unavailable
+    assert shown == (
+        "(gate unavailable: RuntimeError: (psycopg2.OperationalError) server closed "
+        "the connection unexpectedly)"
+    )
+    assert "[SQL:" not in shown
+    assert "parameters" not in shown
+    assert len(records) == 1
+    assert records[0].exc_info is not None
+
+
 async def _assert_gate_actions_refused_while_unavailable(app, pilot) -> None:
     for action in (app.action_decide_approve, app.action_decide_reject):
         app.last_worker = None
@@ -1872,16 +2019,22 @@ async def _assert_gate_actions_refused_while_unavailable(app, pilot) -> None:
         assert "unavailable" in app.last_status.lower(), action.__name__
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_gate_that_stops_rendering_cannot_be_approved_blind(
     tui_env, monkeypatch
 ) -> None:
-    # a/r resolve at once with no confirm, so a gate whose orders are no longer on
-    # screen (render error on a poll tick) must not be approvable or rejectable.
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_decide_approve.
+
+    A gate whose detail is no longer on screen (render error on a poll tick) must
+    not be approvable or rejectable. The selected candidate survives the failed
+    read, since the gate and its set did not change, and the approve works again,
+    behind its confirm, once the gate renders."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         assert "orders" in view.gate_text
         original = observe.interrupt_for
@@ -1898,8 +2051,8 @@ async def test_decisions_gate_that_stops_rendering_cannot_be_approved_blind(
         monkeypatch.setattr(observe, "interrupt_for", original)
         view.refresh_view()
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        assert view.selected_candidate_id == MEAN_RISK
+        await _approve_candidate(app, pilot, view)
         assert app.last_worker is not None
         await app.last_worker.wait()
     with tui_env.get_session() as session:
@@ -1997,10 +2150,12 @@ async def test_decisions_select_run_moves_the_highlight_to_the_selection(
         assert table.cursor_row == 2
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_decisions_enter_then_approve_acts_on_the_highlighted_gate(
     tui_env,
 ) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_decide_approve."""
     other_b = _seed_gate(tui_env, _PID_B, tui_env.expected)
     _seed_gate(tui_env, _PID_A, tui_env.expected)
     app = _make_shell(tui_env)
@@ -2017,8 +2172,7 @@ async def test_decisions_enter_then_approve_acts_on_the_highlighted_gate(
         assert view.selected_run_id == other_b
         assert _cursor_key(table) == highlighted  # Enter must not reset the cursor
 
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, view)
         assert app.last_worker is not None
         await app.last_worker.wait()
         await pilot.pause()
@@ -2082,13 +2236,16 @@ async def test_posture_repaint_keeps_the_highlighted_portfolio(tui_env) -> None:
         assert _cursor_key(table) == highlighted
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_edit_modal_is_seeded_from_audited_weights(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     run_id = _seed_gate(tui_env, _PID_B, {"CCC": 1.0})
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -2099,23 +2256,420 @@ async def test_decisions_edit_modal_is_seeded_from_audited_weights(tui_env) -> N
     assert float(entries["CCC"]) == pytest.approx(tui_env.expected["CCC"], abs=1e-6)
 
 
-def test_gate_text_reads_the_run_optimizer_weights_not_the_pm_args(tui_env) -> None:
+@pytest.mark.criterion("REQ-FUND-047")
+def test_gate_text_lists_every_candidate_in_id_order_not_the_pm_args(tui_env) -> None:
+    """Validates fund.tui._views.decisions._format_decision_gate: a rebalance gate's
+    text lists every candidate the gate carries, in id order with its weights, and
+    no single vector the PM typed."""
     from fund.tui.views import _gate_text
 
     with tui_env.get_session() as session:
-        AgentRunRepository(session).append_decision(
-            tui_env.run_id,
-            agent="allocator",
-            step="optimize_portfolio",
-            llm_response=json.dumps(
-                {"weights": {"AAA": 0.25, "BBB": 0.25, "CCC": 0.5}}
-            ),
-        )
         text = _gate_text(session, tui_env.saver, tui_env.run_id)
+        candidate_set = observe.candidate_set(session, tui_env.run_id)
 
     assert text is not None
-    assert "CCC: 0.5000" in text
-    assert "differ" in text
+    assert "candidates (listed by id; you pick one to approve):" in text
+    positions = [text.index(f"  {cid} · ") for cid in CANDIDATE_IDS]
+    assert positions == sorted(positions)
+    mean_risk = candidate_set.candidate(MEAN_RISK)
+    for ticker, weight in mean_risk.weights.items():
+        assert f"{ticker}: {weight:.4f}" in text
+    assert "differ" not in text
+
+
+# --- Decisions: the candidate table and the select-then-confirm approve -------
+
+_CANDIDATE_COLUMN_COUNT = 9
+
+
+async def _select_candidate_row(view, pilot, candidate_id: str) -> None:
+    """Move onto ``candidate_id``'s row of the candidate table and press Enter."""
+    table = view.query_one("#decisions-candidates", DataTable)
+    table.focus()
+    await pilot.pause()
+    table.move_cursor(row=table.get_row_index(candidate_id))
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+async def _approve_candidate(app, pilot, view, candidate_id: str = MEAN_RISK) -> None:
+    """Select ``candidate_id`` on the shown gate, press approve, accept the confirm."""
+    assert view.select_candidate(candidate_id)
+    app.action_decide_approve()
+    await pilot.pause()
+    assert isinstance(app.screen, ConfirmScreen)
+    # The confirm lists every weight, which can push the button below the test
+    # terminal; pressing it is what a click does.
+    app.screen.query_one("#confirm-yes", Button).press()
+    await pilot.pause()
+
+
+def _approve_audit_rows(env) -> list[HumanAuditLog]:
+    with env.get_session() as session:
+        return HumanAuditLogRepository(session).list_recent(action="approve")
+
+
+def _seed_mandate_gate(env, portfolio_id: uuid.UUID, gate: str) -> uuid.UUID:
+    """Pause a round for ``portfolio_id`` at ``gate``, which its mandate adds ahead of
+    ``place_orders``; return the run id.
+
+    The first round of a portfolio gates on the forced set, so it is spent first and
+    the mandate's own gates apply.
+    """
+    from fund.audit.autonomy_repository import AutonomyRepository
+
+    put_constraint_set(
+        env.store,
+        make_constraint_set(portfolio_id),
+        store_key=settings.constraint_set_store_key,
+    )
+    mandate = make_mandate(portfolio_id).model_copy(
+        update={"hitl_gates": (gate, "place_orders")}
+    )
+    with env.get_session() as session:
+        AutonomyRepository(session).consume_first_round(portfolio_id)
+        MandateRepository(session).upsert(mandate)
+        run = run_fund(
+            ScriptedFundModel(universe=UNIVERSE, weights=env.expected),
+            mandate,
+            portfolio_id=portfolio_id,
+            asof=ASOF,
+            session=session,
+            checkpointer=env.saver,
+            store=env.store,
+        )
+        session.commit()
+    assert {request["name"] for request in run.interrupt["action_requests"]} == {gate}
+    return run.run_id
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_decisions_shows_four_candidate_rows_in_id_order(tui_env) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView: a rebalance gate lists all
+    four candidates in id order with the same columns, with nothing selected and no
+    row highlighted until the adviser moves into the table."""
+    with tui_env.get_session() as session:
+        candidate_set = observe.candidate_set(session, tui_env.run_id)
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        table = view.query_one("#decisions-candidates", DataTable)
+        keys = [_row_key_at(table, row) for row in range(table.row_count)]
+        rows = [table.get_row_at(row) for row in range(table.row_count)]
+        cursor_shown = table.show_cursor
+        pick = _rendered(view.query_one("#decisions-pick", Static))
+        selected = view.selected_candidate_id
+    assert keys == list(CANDIDATE_IDS)
+    assert not cursor_shown
+    assert selected is None
+    assert "selected: none" in pick
+    for row, candidate in zip(rows, candidate_set.candidates, strict=True):
+        metrics = candidate.metrics
+        assert len(row) == _CANDIDATE_COLUMN_COUNT
+        assert row[:3] == [candidate.candidate_id, candidate.label, "● feasible"]
+        assert row[3] == f"{metrics.annualized_volatility:.2%}"
+        assert row[4] == f"{metrics.cvar_95:.2%}"
+        assert row[5] == f"{metrics.largest_position:.2%}"
+        assert row[6] == str(metrics.n_positions)
+        assert row[7] == f"{metrics.turnover:.2%}"
+        assert row[8] == "● passed"
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_approve_key_without_a_selected_candidate_is_refused(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._approve_candidate: ``a``
+    on a rebalance gate with no candidate selected opens no confirm, sends nothing
+    and says how to choose."""
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        view.query_one("#decisions-table", DataTable).focus()
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "select a feasible candidate" in app.last_status
+    with tui_env.get_session() as session:
+        assert AgentRunRepository(session).get_run(tui_env.run_id).status == "paused"
+    assert _approve_audit_rows(tui_env) == []
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_approve_key_opens_a_confirm_naming_the_candidate(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._approve_candidate: after
+    a row is selected, ``a`` opens a confirm naming the candidate's id, label, weights
+    and measures, and accepting it places exactly that candidate."""
+    chosen = "min_risk"
+    with tui_env.get_session() as session:
+        candidate = observe.candidate_set(session, tui_env.run_id).candidate(chosen)
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        await _select_candidate_row(view, pilot, chosen)
+        assert view.selected_candidate_id == chosen
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        prompt = app.screen._prompt
+        app.screen.query_one("#confirm-yes", Button).press()
+        await pilot.pause()
+        await app.last_worker.wait()
+        await pilot.pause()
+    assert prompt.startswith(f"Approve gate #{str(tui_env.run_id)[:8]}")
+    assert f"{chosen} · {candidate.label}" in prompt
+    for ticker, weight in candidate.weights.items():
+        assert f"{ticker}: {weight:.4f}" in prompt
+    assert f"volatility {candidate.metrics.annualized_volatility:.2%}" in prompt
+    assert f"turnover {candidate.metrics.turnover:.2%}" in prompt
+    assert MEAN_RISK not in prompt
+    with tui_env.get_session() as session:
+        run = AgentRunRepository(session).get_run(tui_env.run_id)
+        assert run.status == "completed"
+        assert run.weights == candidate.weights
+    (row,) = _approve_audit_rows(tui_env)
+    assert row.new_value["candidate_id"] == chosen
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_cancelled_confirm_resolves_nothing(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._approve_candidate:
+    cancelling the approve confirm sends nothing and leaves the gate open."""
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        assert view.select_candidate(MEAN_RISK)
+        app.action_decide_approve()
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.last_worker is None
+        assert "cancelled" in app.last_status
+    with tui_env.get_session() as session:
+        assert AgentRunRepository(session).get_run(tui_env.run_id).status == "paused"
+        assert session.query(PaperOrder).count() == 0
+    assert _approve_audit_rows(tui_env) == []
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_infeasible_candidate_row_cannot_be_approved(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView.select_candidate: an
+    infeasible row shows its breach, cannot be selected, and ``a`` stays refused."""
+    from _fund_fakes import mark_candidates_infeasible
+
+    mark_candidates_infeasible(monkeypatch, "hrp")
+    run_id = _seed_gate(tui_env, _PID_B, tui_env.expected)
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(run_id)
+        await pilot.pause()
+        table = view.query_one("#decisions-candidates", DataTable)
+        status = table.get_row_at(table.get_row_index("hrp"))[2]
+        await _select_candidate_row(view, pilot, "hrp")
+        assert view.selected_candidate_id is None
+        pick = _rendered(view.query_one("#decisions-pick", Static))
+        assert view.select_candidate("hrp") is False
+        await pilot.press("a")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "select a feasible candidate" in app.last_status
+    assert status == "○ infeasible · test_breach"
+    assert "cannot select hrp" in pick
+    with tui_env.get_session() as session:
+        assert AgentRunRepository(session).get_run(run_id).status == "paused"
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("move", ["gate", "candidate_set", "run"])
+async def test_candidate_selection_clears_when_the_gate_moves(
+    tui_env, monkeypatch, move
+) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView: a repaint of the same gate
+    keeps the selection, and a new gate id, a new candidate set or another selected
+    run clears it, so a selection never carries over to candidates the adviser did
+    not see."""
+    other_run = _seed_gate(tui_env, _PID_B, tui_env.expected) if move == "run" else None
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        assert view.select_candidate(MEAN_RISK)
+        view.refresh_view()
+        await pilot.pause()
+        assert view.selected_candidate_id == MEAN_RISK
+
+        if move == "gate":
+            monkeypatch.setattr(observe, "live_gate_id", lambda *_a, **_k: "later")
+        elif move == "candidate_set":
+            with tui_env.get_session() as session:
+                audit_candidate_set(session, tui_env.run_id, {"AAA": 0.5, "CCC": 0.5})
+                session.commit()
+        else:
+            assert other_run is not None
+            view.select_run(other_run)
+            await pilot.pause()
+            view.select_run(tui_env.run_id)
+        view.refresh_view()
+        await pilot.pause()
+
+        assert view.selected_candidate_id is None
+        app.action_decide_approve()
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_a_gate_payload_unlike_the_stored_set_blocks_the_approve(
+    tui_env,
+) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView.approve_refusal: when the
+    run's stored set is not the one the gate was opened with, approve fails closed
+    with a reason on screen, whatever is selected."""
+    with tui_env.get_session() as session:
+        audit_candidate_set(session, tui_env.run_id, {"AAA": 0.5, "CCC": 0.5})
+        session.commit()
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        assert view.select_candidate(MEAN_RISK)
+        app.action_decide_approve()
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "another candidate set" in app.last_status
+        pick = _rendered(view.query_one("#decisions-pick", Static))
+    assert "another candidate set" in pick
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_edit_seeds_from_the_selected_candidate(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision:
+    ``e`` opens the editor on the weights of the row the adviser selected."""
+    from fund.tui.app import _parse_weights
+
+    chosen = "risk_parity"
+    with tui_env.get_session() as session:
+        weights = observe.candidate_set(session, tui_env.run_id).candidate(chosen)
+        expected = dict(weights.weights)
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        await _select_candidate_row(view, pilot, chosen)
+        await pilot.press("e")
+        await pilot.pause()
+        assert isinstance(app.screen, OrderEditScreen)
+        seeded = _parse_weights(app.screen.query_one("#edit-weights", Input).value)
+    assert seeded.keys() == expected.keys()
+    assert all(abs(seeded[k] - expected[k]) <= 1e-9 for k in expected)
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_edit_without_a_selected_candidate_is_refused(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision: on
+    a rebalance gate with no candidate selected ``e`` opens no editor and says to
+    select a row first; nothing is seeded for the adviser."""
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        app.action_edit_decision()
+        await pilot.pause()
+        assert not isinstance(app.screen, OrderEditScreen)
+        assert app.last_worker is None
+        assert "select a candidate row first" in app.last_status
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_an_approve_is_not_sent_when_the_gate_moves_while_the_confirm_is_open(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._approve_candidate: a
+    confirm accepted after the gate on screen moved sends nothing, since the adviser
+    confirmed a gate that is no longer the one shown."""
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        assert view.select_candidate(MEAN_RISK)
+        app.action_decide_approve()
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+
+        monkeypatch.setattr(observe, "live_gate_id", lambda *_a, **_k: "later")
+        view.refresh_view()  # what a poll tick does behind the open confirm
+        app.screen.query_one("#confirm-yes", Button).press()
+        await pilot.pause()
+
+        assert app.last_worker is None
+        assert "the gate changed while the confirm was open" in app.last_status
+    with tui_env.get_session() as session:
+        assert AgentRunRepository(session).get_run(tui_env.run_id).status == "paused"
+    assert _approve_audit_rows(tui_env) == []
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_approve_at_a_gate_ahead_of_the_order_gate_takes_no_candidate(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._decide: a gate the
+    mandate adds ahead of place_orders shows no candidates, and ``a`` approves it at
+    once without a candidate id."""
+    import fund.actions as actions_mod
+
+    seen: list[tuple[str, str | None]] = []
+
+    def _apply(decision, **kwargs):
+        seen.append((decision, kwargs.get("candidate_id")))
+        return SimpleNamespace(message=f"{decision} done")
+
+    run_id = _seed_mandate_gate(tui_env, _PID_A, "risk_check")
+    monkeypatch.setattr(actions_mod, "apply_action", _apply)
+    app = _make_shell(tui_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_decisions(app, pilot)
+        view.select_run(run_id)
+        await pilot.pause()
+        rows = view.query_one("#decisions-candidates", DataTable).row_count
+        assert view.select_candidate(MEAN_RISK) is False
+        app.action_decide_approve()
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        await app.last_worker.wait()
+        await pilot.pause()
+    assert "risk_check" in view.gate_text
+    assert rows == 0
+    assert seen == [("approve", None)]
 
 
 # --- Mandate view: run-policy editor + guardrail override (T5) ----------------
@@ -2158,6 +2712,31 @@ async def test_mandate_renders_run_policy_and_guardrails(shell_env) -> None:
         assert "ESG exclude" in caps
 
 
+@pytest.mark.criterion("REQ-FUND-052")
+@pytest.mark.asyncio
+async def test_constraints_view_labels_settings_limits_and_saved_instructions(
+    shell_env,
+) -> None:
+    """Validates fund.tui._views.mandate.MandateView: the view keyed ``mandate`` is
+    titled "Constraints", its sections read as settings, risk limits and saved
+    instructions, and the band line names a risk-limit band, not a suitability one."""
+    _seed_mandate_and_profile(shell_env)
+    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_mandate(app, pilot)
+        sections = [_rendered(label) for label in view.query(".mandate-section")]
+        band = _rendered(view.query_one("#mandate-suitability", Static))
+
+    assert view.view_title == "Constraints"
+    assert sections == [
+        "RUN SETTINGS",
+        "RISK LIMITS (from your inputs)",
+        "HITL GATES",
+        "SAVED INSTRUCTIONS",
+    ]
+    assert band == "risk-limit band balanced (ceiling)"
+
+
 def test_format_caps_labels_each_drawdown_tier_and_keeps_precision() -> None:
     from fund.tui.views import _format_caps
 
@@ -2194,7 +2773,7 @@ async def test_mandate_save_run_policy_persists_and_logs(shell_env) -> None:
         assert worker is not None
         await worker.wait()
         await pilot.pause()
-        assert "mandate updated" in app.last_status
+        assert "settings updated" in app.last_status
     with shell_env.get_session() as session:
         reloaded = observe.get_mandate(session, PORTFOLIO_ID)
         assert reloaded.drift_l1_threshold == 0.25  # upsert persisted the edit
@@ -2214,7 +2793,7 @@ async def test_mandate_save_rejects_an_unbreachable_drift_threshold(shell_env) -
         view.query_one("#mandate-drift", Input).value = "5"
         app.action_save_mandate()
         await pilot.pause()
-        assert "invalid mandate" in app.last_status
+        assert "invalid settings" in app.last_status
     with shell_env.get_session() as session:
         assert observe.get_mandate(session, PORTFOLIO_ID).drift_l1_threshold == 0.1
         assert HumanAuditLogRepository(session).list_recent(action="mandate_edit") == []
@@ -2233,7 +2812,7 @@ async def test_mandate_invalid_capital_reports_on_status_line_without_crashing(
         view.query_one("#mandate-capital", Input).value = "-5"
         app.action_save_mandate()
         await pilot.pause()
-        assert app.last_status.startswith("invalid mandate")
+        assert app.last_status.startswith("invalid settings")
         shown = str(app.query_one("#status-bar", Static).render())
         assert shown == app.last_status  # the status line renders as plain text
         assert "capital" in shown  # the shared per-field summary names the field
@@ -2308,7 +2887,7 @@ async def test_mandate_actions_inert_without_a_mandate(shell_env) -> None:
         app.action_override_guardrail()
         await pilot.pause()
         assert app.last_worker is None
-        assert "suitability band" in app.last_status
+        assert "risk-limit band" in app.last_status
 
 
 # --- Mandate gate checkboxes + remembered-directives list (T10) --------------
@@ -2333,7 +2912,7 @@ async def test_mandate_gate_checkbox_toggles_hitl_gates(shell_env) -> None:
         assert worker is not None
         await worker.wait()
         await pilot.pause()
-        assert "mandate updated" in app.last_status
+        assert "settings updated" in app.last_status
     with shell_env.get_session() as session:
         reloaded = observe.get_mandate(session, PORTFOLIO_ID)
         assert reloaded.hitl_gates == ()  # the toggle persisted into the mandate
@@ -2744,7 +3323,7 @@ async def test_mandate_eligible_entry_over_the_width_limit_saves_nothing(
         app.action_save_mandate()
         await pilot.pause()
 
-        assert app.last_status.startswith("invalid mandate")
+        assert app.last_status.startswith("invalid settings")
         assert "eligible_tickers" in app.last_status
 
     assert _stored_allowlist(shell_env) == ("AAA",)
@@ -2844,124 +3423,6 @@ async def test_mandate_unsaved_eligible_edit_does_not_leak_to_another_portfolio(
         await pilot.pause()
 
         assert view.query_one("#mandate-eligible", Input).value == ""
-
-
-# --- Mandate view: the Trading 212 tradeable-only toggle ----------------------
-
-
-def _seed_mandate_with_scope(env, *, tradeable_only: bool) -> None:
-    with env.get_session() as session:
-        MandateRepository(session).upsert(
-            make_mandate().model_copy(update={"tradeable_only": tradeable_only})
-        )
-        session.commit()
-
-
-def _stored_scope(env) -> bool:
-    with env.get_session() as session:
-        mandate = observe.get_mandate(session, PORTFOLIO_ID)
-        assert mandate is not None
-        return mandate.tradeable_only
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("stored", [True, False])
-async def test_mandate_tradeable_toggle_shows_the_persisted_scope(
-    shell_env, stored: bool
-) -> None:
-    _seed_mandate_with_scope(shell_env, tradeable_only=stored)
-    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-
-        box = view.query_one("#mandate-tradeable", Checkbox)
-
-        assert box.value is stored
-        assert "Trading 212" in str(box.label)
-
-
-@pytest.mark.asyncio
-async def test_mandate_tradeable_toggle_saves_through_the_audited_path(
-    shell_env,
-) -> None:
-    _seed_mandate_and_profile(shell_env)
-    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-        view.query_one("#mandate-tradeable", Checkbox).value = True
-
-        await _save_mandate(app, pilot)
-
-    assert _stored_scope(shell_env) is True
-    with shell_env.get_session() as session:
-        (row,) = HumanAuditLogRepository(session).list_recent(action="mandate_edit")
-        assert row.new_value["tradeable_only"] is True
-
-
-@pytest.mark.asyncio
-async def test_mandate_save_that_leaves_the_toggle_alone_keeps_the_stored_scope(
-    shell_env,
-) -> None:
-    _seed_mandate_with_scope(shell_env, tradeable_only=True)
-    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-        view.query_one("#mandate-drift", Input).value = "0.25"
-
-        await _save_mandate(app, pilot)
-
-    assert _stored_scope(shell_env) is True
-
-
-@pytest.mark.asyncio
-async def test_mandate_poll_keeps_an_unsaved_tradeable_toggle(shell_env) -> None:
-    _seed_mandate_with_scope(shell_env, tradeable_only=False)
-    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID, poll_interval=_FAST_POLL)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-        box = view.query_one("#mandate-tradeable", Checkbox)
-        box.value = True
-
-        await pilot.pause(_SETTLE)
-        app._poll()
-        await pilot.pause()
-
-        assert box.value is True
-        assert view.proposed_mandate().tradeable_only is True
-
-
-@pytest.mark.asyncio
-async def test_mandate_save_ack_releases_the_tradeable_toggle_it_persisted(
-    shell_env,
-) -> None:
-    _seed_mandate_with_scope(shell_env, tradeable_only=False)
-    app = _make_shell(shell_env, portfolio_id=PORTFOLIO_ID)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-        view.query_one("#mandate-tradeable", Checkbox).value = True
-        assert "tradeable" in view._painted
-
-        view.mark_saved(view.proposed_mandate())
-
-        assert "tradeable" not in view._painted
-
-
-@pytest.mark.asyncio
-async def test_mandate_unsaved_tradeable_toggle_does_not_leak_to_another_portfolio(
-    shell_env,
-) -> None:
-    with shell_env.get_session() as session:
-        MandateRepository(session).upsert(make_mandate(_PID_A))
-        MandateRepository(session).upsert(make_mandate(_PID_B))
-        session.commit()
-    app = _make_shell(shell_env, portfolio_id=_PID_A)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await _open_mandate(app, pilot)
-        view.query_one("#mandate-tradeable", Checkbox).value = True
-        app.focus_portfolio(_PID_B)
-        await pilot.pause()
-
-        assert view.query_one("#mandate-tradeable", Checkbox).value is False
 
 
 # --- Posture view: fund roster + fund strip + focused detail (T6) -------------
@@ -3104,7 +3565,7 @@ async def test_posture_empty_portfolio_shows_profile_hint(shell_env) -> None:
         view = await _open_posture(app, pilot)
         assert view.query_one("#posture-roster", DataTable).row_count == 1
         assert "no runs yet" in view.detail_text
-        assert "p profile to start" in view.detail_text
+        assert "p inputs to start" in view.detail_text
 
 
 @pytest.mark.asyncio
@@ -3327,6 +3788,72 @@ async def _exclude(screen, pilot, *sectors: str) -> None:
     await pilot.pause()
 
 
+async def _focus_and_settle(pilot, widget) -> None:
+    """Focus a widget and wait until the scroll that brings it into view has landed.
+
+    Textual scrolls a newly focused widget in only after the next refresh and animates
+    the move, so ``pilot.pause()`` alone can return before the scroll starts or while
+    it is mid-flight. Waiting for the animator, then for the queue to drain again,
+    makes the offset a test reads the settled one, on a slow runner as well.
+    """
+    widget.focus()
+    await pilot.pause()
+    await pilot.wait_for_scheduled_animations()
+    await pilot.pause()
+
+
+@pytest.mark.criterion("REQ-FUND-052")
+@pytest.mark.asyncio
+async def test_questionnaire_is_titled_optimisation_inputs_with_optional_sectors(
+    shell_env,
+) -> None:
+    """Validates fund.tui.questionnaire.QuestionnaireScreen.compose: the form is
+    titled "Optimisation inputs", the ESG list carries an explicit optional label,
+    and a form with no sector ticked still validates with nothing excluded."""
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        screen = await _open_filled_questionnaire(app, pilot)
+        title = _rendered(screen.query_one(".q-title", Label))
+        esg_label = _rendered(screen.query_one("#q-esg-label", Label))
+        answers = screen.build_submission().answers
+
+    assert title == "Optimisation inputs"
+    assert esg_label == "Sectors to exclude (optional)"
+    assert answers.esg.exclusions == ()
+
+
+@pytest.mark.criterion("REQ-FUND-055")
+@pytest.mark.asyncio
+async def test_questionnaire_submits_with_no_sector_excluded(shell_env) -> None:
+    """Validates fund.tui.questionnaire.QuestionnaireScreen._submit: Submit with no
+    sector ticked dismisses the form with complete answers that map to no ESG block
+    and no flag."""
+    from _profiler_fakes import make_answers
+
+    from fund.agents.profiler import run_mapping
+
+    submitted: list[object] = []
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        screen = QuestionnaireScreen(ask_capital=True)
+        app.push_screen(screen, submitted.append)
+        await pilot.pause()
+        _fill_questionnaire(screen, make_answers(), capital="100000")
+        await pilot.click("#q-submit")
+        await pilot.pause()
+        still_open = isinstance(app.screen, QuestionnaireScreen)
+
+    assert not still_open
+    [submission] = submitted
+    assert isinstance(submission, OnboardingSubmission)
+    assert submission.answers.esg.exclusions == ()
+    assert submission.answers.unanswered == ()
+    constraint_set, suitability = run_mapping(submission.answers, portfolio_id="pf-1")
+    assert constraint_set.esg.exclusions == ()
+    assert suitability.inconsistency_flags == ()
+
+
 @pytest.mark.asyncio
 async def test_questionnaire_tolerance_field_follows_the_sector_selection(
     shell_env,
@@ -3477,12 +4004,15 @@ async def test_questionnaire_enter_in_the_tolerance_field_submits(shell_env) -> 
         assert not isinstance(app.screen, QuestionnaireScreen)
 
 
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
     shell_env, size
 ) -> None:
-    """The form scrolls, so Submit, Cancel and the inline error stay on screen."""
+    """Validates fund.tui.questionnaire.QuestionnaireScreen.compose: the form body
+    scrolls, so Submit, Cancel and the inline error stay on screen and the sector
+    list is scrolled into view when focused."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
@@ -3493,10 +4023,14 @@ async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
             assert app.screen.region.contains_region(
                 screen.query_one(selector).region
             ), selector
+        form = screen.query_one(".q-form")
         esg = screen.query_one("#q-esg")
-        esg.focus()
-        await pilot.pause()
-        assert screen.query_one(".q-form").scroll_y > 0  # focus scrolls the field in
+        # Both sizes overflow, so the focus scroll is required at each, not optional.
+        assert form.max_scroll_y > 0
+        assert not screen.can_view_entire(esg)
+        await _focus_and_settle(pilot, esg)
+        assert form.scroll_y > 0
+        assert screen.can_view_entire(esg)
         # An empty form fails on the first required choice; the message must be seen.
         await pilot.click("#q-submit")
         await pilot.pause()
@@ -3504,11 +4038,15 @@ async def test_questionnaire_submit_and_error_stay_reachable_on_short_terminals(
         assert "required" in str(screen.query_one("#q-error", Static).render())
 
 
+@pytest.mark.criterion("REQ-FUND-056")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_questionnaire_actions_stay_reachable_with_the_tolerance_field_shown(
     shell_env, size
 ) -> None:
+    """Validates fund.tui.questionnaire.QuestionnaireScreen.compose: the tolerance
+    field revealed by an excluded sector is scrolled into view when focused, with
+    Submit, Cancel and the inline error still on screen."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
@@ -3520,11 +4058,15 @@ async def test_questionnaire_actions_stay_reachable_with_the_tolerance_field_sho
             assert app.screen.region.contains_region(
                 screen.query_one(selector).region
             ), selector
+        form = screen.query_one(".q-form")
         field = screen.query_one(_TOLERANCE_FIELD, Input)
-        field.focus()
-        await pilot.pause()
         assert field.display is True
-        assert screen.query_one(".q-form").scroll_y > 0  # focus scrolls it into view
+        # The field sits below the sector list, so both sizes need the focus scroll.
+        assert form.max_scroll_y > 0
+        assert not screen.can_view_entire(field)
+        await _focus_and_settle(pilot, field)
+        assert form.scroll_y > 0
+        assert screen.can_view_entire(field)
 
 
 @pytest.mark.asyncio
@@ -3594,12 +4136,14 @@ async def test_onboarding_cancel_is_a_noop(onboard_env) -> None:
         assert observe.list_portfolios(session) == []
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_onboarding_full_cycle_profile_run_approve(
     onboard_env, monkeypatch
 ) -> None:
     # The phase-gate path: a new portfolio is created, profiled, approved, run, and
     # the rebalance approved — entirely from the TUI, no CLI / docker exec.
+    """Validates fund.tui.app.ShellApp."""
     from _profiler_fakes import (
         ScriptedProfilerModel,
         final_reply,
@@ -3674,8 +4218,7 @@ async def test_onboarding_full_cycle_profile_run_approve(
         decisions = await _open_decisions(app, pilot)
         decisions.select_run(fund_run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, decisions)
         await app.last_worker.wait()
         await pilot.pause()
         assert "approved" in app.last_status
@@ -3693,7 +4236,7 @@ async def test_onboarding_full_cycle_profile_run_approve(
         allocation = next(
             d
             for d in run.decisions
-            if d.agent == "allocator" and d.step == "optimize_portfolio"
+            if d.agent == "allocator" and d.step == "compute_candidates"
         )
         profile = ConstraintSet.model_validate(allocation.constraint_set)
         optimized = optimize_portfolio(
@@ -4269,6 +4812,79 @@ async def test_deliberation_renders_run_steps_in_order_and_detail(shell_env) -> 
         view.select_step(2)
         await pilot.pause()
         assert "executor" in view.detail_text  # last step
+
+
+@pytest.mark.criterion("REQ-FUND-045")
+@pytest.mark.asyncio
+async def test_deliberation_shows_the_candidates_of_the_compute_candidates_step(
+    tui_env,
+) -> None:
+    """Validates fund.tui._views.deliberation.DeliberationView: the replayed
+    compute_candidates step reads out the run's four candidates in id order with
+    their measures, read back from the recorded set."""
+    with tui_env.get_session() as session:
+        candidate_set = observe.candidate_set(session, tui_env.run_id)
+    app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_deliberation(app, pilot)
+        view.select_run(tui_env.run_id)
+        await pilot.pause()
+        position = next(
+            index
+            for index, entry in enumerate(view._entries)
+            if entry.step == "compute_candidates"
+        )
+        view.select_step(position)
+        await pilot.pause()
+        detail = view.detail_text
+    assert "candidates (listed by id; you choose)" in detail
+    positions = [detail.index(f"  {cid} · ") for cid in CANDIDATE_IDS]
+    assert positions == sorted(positions)
+    for candidate in candidate_set.candidates:
+        volatility = candidate.metrics.annualized_volatility
+        assert f"{candidate.candidate_id} · {candidate.label} · ● feasible" in detail
+        assert f"volatility {volatility:.2%}" in detail
+    assert "frontier point" not in detail
+
+
+@pytest.mark.criterion("REQ-FUND-046")
+def test_a_replayed_choice_reads_the_constraint_set_of_its_candidate_set() -> None:
+    """Validates fund.tui._mixins.drive._recorded_constraint_set: the adviser's
+    choice records no constraint set, so its replay uses the one the candidate set it
+    was chosen from recorded, and never one recorded after it. A run from before
+    candidates existed keeps the replayed row's own constraint set, none for an
+    adviser edit, as it read before candidates."""
+    from fund.tui._mixins.drive import _recorded_constraint_set
+
+    def decision(index: int, step: str, constraint_set=None) -> SimpleNamespace:
+        return SimpleNamespace(
+            decision_index=index,
+            agent="allocator",
+            step=step,
+            constraint_set=constraint_set,
+        )
+
+    first, second = {"objective": "first"}, {"objective": "second"}
+    decisions = [
+        decision(0, "compute_candidates", first),
+        decision(1, "optimize_portfolio"),
+        decision(2, "compute_candidates", second),
+        decision(3, "optimize_portfolio"),
+    ]
+
+    assert _recorded_constraint_set(decisions, 1) == first
+    assert _recorded_constraint_set(decisions, 3) == second
+    assert _recorded_constraint_set(decisions) == second
+    assert _recorded_constraint_set(decisions[1:2], 1) is None
+
+    # A proposal, then an adviser edit of it, which records no constraint set.
+    pre_candidate = [
+        decision(0, "optimize_portfolio", first),
+        decision(1, "optimize_portfolio"),
+    ]
+    assert _recorded_constraint_set(pre_candidate, 0) == first
+    assert _recorded_constraint_set(pre_candidate, 1) is None
+    assert _recorded_constraint_set(pre_candidate) is None
 
 
 @pytest.mark.asyncio
@@ -5845,8 +6461,10 @@ async def test_deliberation_u_streams_live_round_to_gate(tui_env) -> None:
         assert run.status == "paused"  # the run reached its HITL pause
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_deliberation_leaves_live_mode_once_the_gate_is_resolved(tui_env) -> None:
+    """Validates fund.tui._views.deliberation.DeliberationView._leave_live."""
     with tui_env.get_session() as session:
         MandateRepository(session).upsert(make_mandate())
         session.commit()
@@ -5863,8 +6481,7 @@ async def test_deliberation_leaves_live_mode_once_the_gate_is_resolved(tui_env) 
         decisions = await _open_decisions(app, pilot)
         decisions.select_run(streamed)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, decisions)
         await app.last_worker.wait()
         await pilot.pause()
 
@@ -6336,9 +6953,12 @@ async def test_quit_with_barge_in_open_releases_the_stream_thread(
         app._stream_resume.set()  # never leave the blocked thread to hang pytest
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_deliberation_leaves_live_mode_once_the_gate_is_decided(tui_env) -> None:
-    """A streamed round's timeline stands at its gate, then yields to replay.
+    """Validates fund.tui._views.deliberation.DeliberationView._leave_live.
+
+    A streamed round's timeline stands at its gate, then yields to replay.
 
     While the run still awaits approval the tail stays up (barge-in needs it); once the
     adviser approves, the view must not keep claiming LIVE for a finalised run.
@@ -6361,8 +6981,7 @@ async def test_deliberation_leaves_live_mode_once_the_gate_is_decided(tui_env) -
         decisions = await _open_decisions(app, pilot)
         decisions.select_run(run_id)
         await pilot.pause()
-        app.action_decide_approve()
-        await pilot.pause()
+        await _approve_candidate(app, pilot, decisions)
         await app.last_worker.wait()
         await pilot.pause()
         assert "approved" in app.last_status
@@ -6727,12 +7346,15 @@ async def test_second_barge_in_mid_stream_says_it_replaces_the_queued_one(
 # --- Decisions e/edit + s/steer (view-scoped bindings) (T9) -------------------
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_edit_commits_edited_weights(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -6758,12 +7380,15 @@ async def test_decisions_edit_commits_edited_weights(tui_env) -> None:
         assert rows[0].override_flag is True
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_e_binding_is_edit_not_export(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         table = view.query_one("#decisions-table", DataTable)
         table.focus()
@@ -6816,14 +7441,17 @@ async def test_decisions_edit_steer_inert_without_selection(tui_env) -> None:
         assert not isinstance(app.screen, BargeInScreen)
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_edit_error_shows_typed_brackets_verbatim(tui_env) -> None:
     # _parse_weights echoes the adviser's text via !r; a markup-parsing error line
     # rejects "[/x]" (MarkupError) and drops "[AAPL]", killing the weight editor.
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -6884,25 +7512,23 @@ async def test_order_edit_prefill_committed_unchanged_stays_within_budget(
     assert abs(sum(committed[0].values()) - 1.0) <= 1e-6
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
-async def test_decisions_edit_prefills_the_audited_optimizer_weights(tui_env) -> None:
-    # The gate shows the model's own place_orders args, which may be rounded; the
-    # ticket is placed from the audited optimizer output, so that is what to edit.
+async def test_decisions_edit_prefills_the_picked_candidates_weights(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._proposed_weights: the
+    editor starts from the picked candidate's audited weights at full precision,
+    never from rounded figures the model typed, so an unchanged edit places exactly
+    what was computed."""
     from fund.tui.app import _parse_weights
 
-    audited = {"AAA": 1 / 3, "BBB": 1 / 3, "CCC": 1 / 3}
     with tui_env.get_session() as session:
-        AgentRunRepository(session).append_decision(
-            tui_env.run_id,
-            agent="allocator",
-            step="optimize_portfolio",
-            llm_response=json.dumps({"weights": audited}),
-        )
-        session.commit()
+        candidate_set = observe.candidate_set(session, tui_env.run_id)
+        audited = dict(candidate_set.candidate(MEAN_RISK).weights)
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -6913,12 +7539,15 @@ async def test_decisions_edit_prefills_the_audited_optimizer_weights(tui_env) ->
     assert all(abs(seeded[k] - audited[k]) <= 1e-9 for k in audited)
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_decisions_edit_with_unknown_ticker_keeps_editor_open(tui_env) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -9339,36 +9968,118 @@ async def test_ask_query_without_model_degrades_to_status(shell_env) -> None:
 # --- Ask action router (Phase 08 T6) ----------------------------------------
 
 
+@pytest.mark.criterion("REQ-FUND-054")
 @pytest.mark.asyncio
-async def test_ask_action_unambiguous_confirms_then_approves(tui_env) -> None:
-    """'approve the gate' with one gate pushes a confirm; yes runs apply_action."""
+async def test_ask_action_unambiguous_approve_of_a_rebalance_gate_is_refused(
+    tui_env,
+) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._confirm_ask_action: 'approve the
+    gate' with one rebalance gate opens no confirm and points to Decisions, where the
+    adviser chooses a candidate; nothing is written."""
     app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_ask(app, pilot)
         view.submit_turn("approve the gate")
         await pilot.pause()
-        assert isinstance(app.screen, ConfirmScreen)  # no mutation without a confirm
-        await pilot.click("#confirm-yes")
-        await pilot.pause()
-        worker = app.last_worker
-        assert worker is not None
-        await worker.wait()
-        await pilot.pause()
-        assert "approved" in app.last_status
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "Decisions" in app.last_status
+        assert "Decisions" in _rendered(view.query_one("#ask-log", Static))
     with tui_env.get_session() as session:
         run = AgentRunRepository(session).get_run(tui_env.run_id)
-        assert run.status == "completed"
+        assert run.status == "paused"
         rows = HumanAuditLogRepository(session).list_recent(action="approve")
-        assert len(rows) == 1
+        assert rows == []
 
 
+@pytest.mark.criterion("REQ-FUND-054")
 @pytest.mark.asyncio
-async def test_ask_action_cancel_is_a_noop(tui_env) -> None:
-    """Cancelling the confirm fires no worker and leaves the gate paused."""
-    app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
+async def test_ask_approve_of_a_gate_ahead_of_the_order_gate_still_confirms(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._confirm_ask_action: Ask refuses only
+    the rebalance gate; a gate the mandate adds ahead of it still goes behind its
+    confirm and is approved without a candidate id."""
+    import fund.actions as actions_mod
+
+    seen: list[tuple[str, str | None]] = []
+
+    def _apply(decision, **kwargs):
+        seen.append((decision, kwargs.get("candidate_id")))
+        return SimpleNamespace(message=f"{decision} done")
+
+    run_id = _seed_mandate_gate(tui_env, _PID_A, "risk_check")
+    monkeypatch.setattr(actions_mod, "apply_action", _apply)
+    app = _make_shell(tui_env, portfolio_id=_PID_A)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_ask(app, pilot)
         view.submit_turn("approve the gate")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        prompt = app.screen._prompt
+        app.screen.query_one("#confirm-yes", Button).press()
+        await pilot.pause()
+        await app.last_worker.wait()
+    assert f"gate #{str(run_id)[:8]}" in prompt
+    assert "risk_check" in prompt
+    assert seen == [("approve", None)]
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_an_ask_approve_of_a_mandate_gate_whose_text_cannot_be_read_is_refused(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._ask_approve_confirm: a gate other
+    than place_orders whose pending call reads fine but whose text cannot be read
+    gets no confirm, like Decisions refuses a gate it could not render."""
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError("checkpointer pool timeout")
+
+    _seed_mandate_gate(tui_env, _PID_A, "risk_check")
+    monkeypatch.setattr(tui_app, "_gate_text", unreadable)
+    app = _make_shell(tui_env, portfolio_id=_PID_A)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_ask(app, pilot)
+        view.submit_turn("approve the gate")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "cannot approve: gate details unavailable" in app.last_status
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_an_ask_approve_of_a_gate_that_moves_while_it_is_read_is_refused(
+    tui_env, monkeypatch
+) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._ask_approve_confirm: when the run's
+    gate id differs between the first and the last read, no confirm is built from
+    two gates."""
+    _seed_mandate_gate(tui_env, _PID_A, "risk_check")
+    app = _make_shell(tui_env, portfolio_id=_PID_A)
+    gate_ids = iter(["the mandate gate", "the order gate"])
+    monkeypatch.setattr(app, "_shown_gate_id", lambda _run_id: next(gate_ids))
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_ask(app, pilot)
+        view.submit_turn("approve the gate")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "cannot approve" in app.last_status
+
+
+@pytest.mark.criterion("REQ-FUND-054")
+@pytest.mark.asyncio
+async def test_ask_action_cancel_is_a_noop(tui_env) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._confirm_ask_action: cancelling the
+    confirm (of a reject, since a rebalance approve opens none) fires no worker and
+    leaves the gate paused."""
+    app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_ask(app, pilot)
+        view.submit_turn("reject the gate")
         await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
         await pilot.press("escape")
@@ -9553,14 +10264,16 @@ async def test_ask_killswitch_the_fund_confirms_then_freezes_the_fund(
         assert AutonomyRepository(session).fund_posture() == AutonomyState.FROZEN.value
 
 
+@pytest.mark.criterion("REQ-FUND-054")
 @pytest.mark.asyncio
 async def test_ask_gate_confirm_names_the_gates_portfolio(tui_env) -> None:
-    """An approve confirm names the gate's portfolio, so a fund-wide 'approve' never
-    offers orders of an unnamed portfolio."""
+    """Validates fund.tui._mixins.ask._ask_confirm_prompt: a gate confirm (a reject,
+    since a rebalance approve opens none) names the gate's portfolio, so a fund-wide
+    turn never acts on a gate of an unnamed portfolio."""
     app = _make_shell(tui_env)  # fund-wide, nothing focused
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_ask(app, pilot)
-        view.submit_turn("approve the gate")
+        view.submit_turn("reject the gate")
         await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
         prompt = str(app.screen.query_one(".confirm-prompt", Static).render())
@@ -9678,9 +10391,14 @@ async def test_ask_action_unrelated_turn_clears_pending(shell_env) -> None:
         assert "model" in app.last_status.lower()
 
 
+@pytest.mark.criterion("REQ-FUND-054")
 @pytest.mark.asyncio
-async def test_ask_action_two_gates_disambiguate_to_named(tui_env) -> None:
-    """Two pending gates ask which; naming one reaches the confirm, then approves."""
+async def test_ask_action_two_gates_disambiguate_then_refuse_a_rebalance_approve(
+    tui_env,
+) -> None:
+    """Validates fund.tui._mixins.ask.AskMixin._confirm_ask_action: two pending gates
+    ask which; naming the rebalance gate opens no confirm and points to Decisions,
+    leaving the gate open."""
     _seed_fake_gate(tui_env, PORTFOLIO_ID, thread_id="thread-gate2", seed=2)
     short = str(tui_env.run_id).split("-", 1)[0]
 
@@ -9696,14 +10414,11 @@ async def test_ask_action_two_gates_disambiguate_to_named(tui_env) -> None:
         view.submit_turn(f"#{short}")  # name the real gate
         await pilot.pause()
         assert view.pending_action is None
-        assert isinstance(app.screen, ConfirmScreen)
-        await pilot.click("#confirm-yes")
-        await pilot.pause()
-        await app.last_worker.wait()
-        await pilot.pause()
-        assert "approved" in app.last_status
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.last_worker is None
+        assert "Decisions" in app.last_status
     with tui_env.get_session() as session:
-        assert AgentRunRepository(session).get_run(tui_env.run_id).status == "completed"
+        assert AgentRunRepository(session).get_run(tui_env.run_id).status == "paused"
 
 
 @pytest.mark.asyncio
@@ -9906,7 +10621,7 @@ async def test_audit_detail_renders_bracketed_text_literally(shell_env) -> None:
 async def test_status_bar_renders_bracketed_error_text_literally(shell_env) -> None:
     """Exception text (pydantic's ``[type=..., input_value=...]``) is not markup."""
     app = _make_shell(shell_env)
-    message = "invalid mandate: [type=greater_than, input_value=-1, input_type=int]"
+    message = "invalid settings: [type=greater_than, input_value=-1, input_type=int]"
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         app._set_status(message)
@@ -9914,13 +10629,17 @@ async def test_status_bar_renders_bracketed_error_text_literally(shell_env) -> N
         assert message in _rendered(app.query_one("#status-bar", Static))
 
 
+@pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
 async def test_weights_editor_error_renders_typed_brackets_literally(tui_env) -> None:
-    """A typo echoed back inline (``[/]``) must not be parsed as a closing tag."""
+    """Validates fund.tui.screens.OrderEditScreen.
+
+    A typo echoed back inline (``[/]``) must not be parsed as a closing tag."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
+        view.select_candidate(MEAN_RISK)
         await pilot.pause()
         app.action_edit_decision()
         await pilot.pause()
@@ -10284,8 +11003,11 @@ async def test_audit_table_cells_render_bracketed_text_literally(shell_env) -> N
         assert getattr(cell, "plain", cell) == "note [/policy] [urgent]"
 
 
+@pytest.mark.criterion("REQ-FUND-047")
 @pytest.mark.asyncio
 async def test_decisions_gate_shows_bracketed_description_verbatim(shell_env) -> None:
+    """Validates fund.tui._views.decisions.DecisionsView._paint_gate: a bracketed
+    description is shown as typed, never parsed as markup."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_decisions(app, pilot)
@@ -10297,7 +11019,6 @@ async def test_decisions_gate_shows_bracketed_description_verbatim(shell_env) ->
                 ]
             },
             run,
-            {},
         )
         view._paint_gate(gate)
         await pilot.pause()
@@ -10390,7 +11111,7 @@ async def test_status_bar_shows_a_validation_error_verbatim(shell_env) -> None:
         view.query_one("#mandate-capital", Input).value = "-5"
         app.action_save_mandate()
         await pilot.pause()
-        assert app.last_status.startswith("invalid mandate:")
+        assert app.last_status.startswith("invalid settings:")
         assert "capital" in app.last_status
         shown = app.query_one("#status-bar", Static).visual.plain
         assert shown == app.last_status
@@ -10760,7 +11481,7 @@ async def test_mandate_rejects_a_drift_threshold_above_the_l1_bound(
         app.action_save_mandate()
         await pilot.pause()
         assert app.last_worker is None
-        assert "invalid mandate" in app.last_status
+        assert "invalid settings" in app.last_status
     with shell_env.get_session() as session:
         assert observe.get_mandate(session, PORTFOLIO_ID).drift_l1_threshold == 0.1
 
@@ -11361,7 +12082,7 @@ async def test_mandate_save_with_invalid_edit_reports_status_without_crashing(
         await pilot.pause()
         assert app.is_running
         assert app.last_worker is None
-        assert app.last_status.startswith("invalid mandate")
+        assert app.last_status.startswith("invalid settings")
         assert "base_currency" in str(app.query_one("#status-bar", Static).render())
 
 
@@ -11511,10 +12232,13 @@ def test_readout_risk_skips_pending_markers_where_recompute_is_unavailable() -> 
 _FALLBACK_MODEL = object()
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 @pytest.mark.asyncio
 async def test_approve_hands_the_fallback_model_to_apply_action(
     tui_env, monkeypatch
 ) -> None:
+    """Validates fund.tui._mixins.decisions.DecisionsMixin._action_worker: a
+    confirmed approve hands the fallback model to apply_action."""
     import fund.actions as actions_mod
 
     seen: dict[str, object] = {}
@@ -11530,7 +12254,7 @@ async def test_approve_hands_the_fallback_model_to_apply_action(
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.action_decide_approve()
+        await _approve_candidate(app, pilot, view)
         await app.last_worker.wait()
 
     assert seen["fallback"] is _FALLBACK_MODEL

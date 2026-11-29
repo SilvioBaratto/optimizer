@@ -10,17 +10,24 @@ daemon always, plus the fund engine when an LLM backend is configured.
 
 from __future__ import annotations
 
+import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+
+from portopt_db.migration_state import MigrationStateError
 
 from app.setup import (
     compose_env,
     compose_secrets,
     config_file,
     docker_bootstrap,
+    host_database,
     llm_backend,
     path_install,
     secret_store,
+    terms,
 )
 
 FUND_SKIPPED_NOTICE = (
@@ -69,29 +76,31 @@ def run_start(passphrase: str, *, rebuild: bool = False) -> None:
         rebuild: Force an image rebuild before starting, so a start after a base
             image refresh does not reuse a stale layer. Images whose sources changed
             are rebuilt without it.
+
+    Raises:
+        LifecycleError: No passphrase was given, or neither config.toml nor the
+            environment acknowledges Yahoo's terms (checked before Docker is
+            touched or a secret decrypted), or migrations are pending on a database
+            that holds data (checked before any app container is touched).
     """
     if not passphrase:
-        raise LifecycleError(
-            "A master passphrase is required (set PORTOPT_PASSPHRASE)."
-        )
+        raise LifecycleError(secret_store.MASTER_PHRASE_REQUIRED_MESSAGE)
+    config = _load_config_requiring_terms()
     docker_bootstrap.ensure_docker()
     # Resolved before anything is decrypted: compose mounts <checkout>/secrets/*, so
     # plaintext rendered into the cwd would both miss the mounts and litter a random
     # directory with live keys.
     repo = docker_bootstrap.compose_dir()
     secrets = secret_store.load_secrets(passphrase)
+    _refuse_pending_migrations(repo)
     secrets_dir = repo / compose_secrets.DEFAULT_SECRETS_DIR
     rotated = compose_secrets.changed_names(secrets, secrets_dir=secrets_dir)
     compose_secrets.render(secrets, secrets_dir=secrets_dir)
     # Containers never read config.toml — the fund's non-secret LLM selection
     # reaches it only through the generated .env.fund env_file (the compose
     # `environment:` block omits these vars so nothing shadows the file), and the
-    # scheduler's Trading212 mode through .env.scheduler.
-    config = config_file.load_config()
+    # scheduler's terms acknowledgement through the environment of `up` below.
     compose_env.render(config, path=repo / compose_env.DEFAULT_ENV_FUND_PATH)
-    compose_env.render_scheduler(
-        config, path=repo / compose_env.DEFAULT_ENV_SCHEDULER_PATH
-    )
     _ensure_exports_dir(repo)
     # Every service is profile-gated (a bare `up` starts nothing). The ingestion
     # profile (db + the scheduler daemon) always comes up: the scheduler must stay up
@@ -101,27 +110,93 @@ def run_start(passphrase: str, *, rebuild: bool = False) -> None:
     # never passes its healthcheck and `up --wait` would block on it. Images build on
     # first run; `up --wait` blocks on each service's healthcheck.
     fund_enabled = llm_backend.is_configured(config, secrets)
-    # `up` recreates a service only when its compose config changes, and a
-    # rewritten secret file is not one. Daemons read their keys once at startup,
-    # so a rotated key would reach only new processes (the TUI, `fund run`) while
-    # the scheduled jobs kept failing on the old one. A `restart` keeps the
-    # container's old env_file values, so a fund about to be left off is not
-    # restarted.
-    if rotated:
-        stale = compose_secrets.services_mounting(rotated)
-        stale &= docker_bootstrap.running_services(repo=repo)
-        if not fund_enabled:
-            stale.discard("fund")
-        if stale:
-            docker_bootstrap.restart_services(sorted(stale), repo=repo)
+    _restart_rotated(rotated, repo=repo, fund_enabled=fund_enabled)
     docker_bootstrap.build_and_up(
         profiles=("fund", "ingestion") if fund_enabled else ("ingestion",),
         force_build=rebuild,
         repo=repo,
+        extra_env=compose_env.config_to_scheduler_env(config),
     )
     if not fund_enabled:
         print(FUND_SKIPPED_NOTICE)
         _stop_leftover_fund(repo)
+
+
+def _refuse_pending_migrations(repo: Path) -> None:
+    """Stop a start whose containers would meet pending revisions over data.
+
+    The containers refuse such a database too (exit 3), but under
+    ``restart: unless-stopped`` Docker would then retry them with a growing delay
+    (measured at 3, 7, 13, 25 and 52 s, then about once a minute) and ``up --wait``
+    would fail with Docker's text, so the start asks first. The db service comes up
+    for the check, as ``up`` would bring it anyway. A state the host cannot read is
+    only a warning: the containers' own check still guards the data.
+
+    Args:
+        repo: The checkout whose tree the next build ships.
+
+    Raises:
+        LifecycleError: Revisions are pending on a database that holds data and
+            ``PORTOPT_AUTO_MIGRATE`` is not on (the message names ``portopt
+            migrate``), or the database has tables but no Alembic stamp, which is
+            refused even with ``PORTOPT_AUTO_MIGRATE`` on.
+    """
+    docker_bootstrap.bring_up_db(repo=repo)
+    try:
+        refusal = host_database.pending_refusal(
+            host_database.db_package_dir(repo), environ=os.environ
+        )
+    except MigrationStateError as exc:
+        print(
+            f"warning: could not check the database for pending migrations ({exc}); "
+            "the scheduler and fund containers check it again when they start."
+        )
+        return
+    if refusal:
+        raise LifecycleError(refusal)
+
+
+def _restart_rotated(rotated: Sequence[str], *, repo: Path, fund_enabled: bool) -> None:
+    """Restart the running services that mount a secret rotated since the last render.
+
+    ``up`` recreates a service only when its compose config changes, and a
+    rewritten secret file is not one. Daemons read their keys once at startup, so a
+    rotated key would reach only new processes (the TUI, ``fund run``) while the
+    scheduled jobs kept failing on the old one. A ``restart`` keeps the container's
+    old env_file values, so a fund about to be left off is not restarted.
+
+    Args:
+        rotated: Names of the secrets whose value changed.
+        repo: The checkout whose compose project to act on.
+        fund_enabled: Whether this start brings the fund engine up.
+    """
+    if not rotated:
+        return
+    stale = compose_secrets.services_mounting(rotated)
+    stale &= docker_bootstrap.running_services(repo=repo)
+    if not fund_enabled:
+        stale.discard("fund")
+    if stale:
+        docker_bootstrap.restart_services(sorted(stale), repo=repo)
+
+
+def _load_config_requiring_terms() -> dict[str, Any]:
+    """Load config.toml, refusing a start whose scheduler would exit at boot.
+
+    Returns:
+        The persisted config. The acknowledgement of Yahoo's terms is in it, or in
+        this process's environment, which compose reads by itself.
+
+    Raises:
+        LifecycleError: Neither the config nor the environment acknowledges the
+            terms. ``up --wait`` would otherwise fail with Docker's text, so the
+            start stops before anything is built, started or rendered and says what
+            to run.
+    """
+    config = config_file.load_config()
+    if terms.is_acknowledged(config) or terms.environment_acknowledges(os.environ):
+        return config
+    raise LifecycleError(terms.START_REFUSAL_MESSAGE)
 
 
 def _ensure_exports_dir(repo: Path) -> None:
@@ -179,11 +254,10 @@ def run_stop(*, all_services: bool = False, force: bool = False) -> None:
 
     The scheduler is a persistent data daemon (daily pipeline, macro/news) that must
     stay up, so stopping the fund no longer tears down the whole stack. The fund's
-    own ``.env.fund`` and the LLM keys only it mounts are wiped; the three scheduler
-    secrets and the scheduler's ``.env.scheduler`` stay in place because the daemon
-    restarts on its own and needs them (``portopt start`` re-renders everything
-    anyway), so a later plain ``docker compose up`` recreates it with the same
-    credentials and mode.
+    own ``.env.fund`` and the LLM keys only it mounts are wiped; the scheduler's
+    secrets stay in place because the daemon restarts on its own and needs them
+    (``portopt start`` re-renders everything anyway), so a later plain
+    ``docker compose up`` recreates it with the same credentials.
 
     Args:
         all_services: Also stop the scheduler, adminer and db, then wipe every rendered

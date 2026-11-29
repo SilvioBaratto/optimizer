@@ -6,6 +6,7 @@ All external collaborators are patched with MagicMock.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from contextlib import ExitStack, contextmanager
@@ -103,7 +104,7 @@ class TestRunStep:
     def test_when_fn_reports_failed_status_then_returns_false_and_row_stays_failed(
         self,
     ):
-        # run_bulk_macro_fetch reports a partial failure via
+        # run_bulk_fred_fetch reports a partial failure via
         # on_progress(status="failed") and then returns normally; the step
         # runner must treat that as final instead of defensively completing it.
         job_svc = _make_job_svc(get_job_return={"status": "failed"})
@@ -289,9 +290,13 @@ class TestRunStep:
 
 
 class TestStepFailureIsolation:
+    @pytest.mark.criterion("REQ-ING-023")
     def test_when_yfinance_claim_errors_then_daily_pipeline_runs_independent_steps(
         self,
     ):
+        """Validates ``run_daily_pipeline``: a yfinance step that cannot claim its
+        slot skips only news; the fx, FRED and digest steps still run, and no
+        macro-scraper step exists to run."""
         from app.services.jobs import scheduler
 
         broken = _make_job_svc()
@@ -304,7 +309,6 @@ class TestStepFailureIsolation:
                 return_value=MagicMock(),
             ),
             patch.object(scheduler, "run_fx_step") as fx,
-            patch.object(scheduler, "run_macro_step") as macro,
             patch.object(scheduler, "run_news_step") as news,
             patch.object(scheduler, "run_daily_events_step") as events,
             patch.object(scheduler, "run_fred_step") as fred,
@@ -312,7 +316,6 @@ class TestStepFailureIsolation:
             scheduler.run_daily_pipeline()
 
         fx.assert_called_once()
-        macro.assert_called_once()
         events.assert_called_once()
         fred.assert_called_once()
         news.assert_not_called()
@@ -526,21 +529,24 @@ def _make_step_side_effect(returns: dict[str, bool]):
     [
         (
             True,
-            {"yfinance", "macro", "news", "daily_events"},
+            {"yfinance", "news", "daily_events"},
             set(),
         ),
         (
             False,
-            {"yfinance", "macro", "daily_events"},
+            {"yfinance", "daily_events"},
             {"news"},
         ),
     ],
 )
 class TestRunDailyPipeline:
+    @pytest.mark.criterion("REQ-ING-023")
     def test_step_gating(self, yf_ok, expected, absent):
+        """Validates ``run_daily_pipeline``: news runs only after a successful
+        yfinance step, the digest always runs, and no macro-scraper step is part
+        of the pipeline."""
         returns = {
             "yfinance": yf_ok,
-            "macro": True,
             "news": True,
             "daily_events": True,
         }
@@ -554,12 +560,6 @@ class TestRunDailyPipeline:
                 )
             )
             # Patch schema imports so they don't fail
-            stack.enter_context(
-                patch(
-                    "app.schemas.macro.macro_regime.MacroFetchRequest",
-                    return_value=MagicMock(),
-                )
-            )
             stack.enter_context(
                 patch(
                     "app.schemas.macro.macro_regime.MacroNewsFetchRequest",
@@ -733,17 +733,24 @@ class TestDailyPipelineRefreshesFred:
 
         assert labels.index("fred") < labels.index("daily_events")
 
-    def test_macro_fetch_request_declares_no_unused_fred_flag(self):
-        from app.schemas.macro.macro_regime import MacroFetchRequest
+    @pytest.mark.criterion("REQ-ING-023")
+    def test_daily_pipeline_has_no_macro_step_and_still_runs_fred(self):
+        """Validates ``run_daily_pipeline``: it runs no macro-scraper step and
+        still runs the FRED step."""
+        labels = [label for label, _ in self._run_pipeline(yf_ok=True)]
 
-        assert "include_fred" not in MacroFetchRequest.model_fields
+        assert "fred" in labels
+        assert "macro" not in labels
 
+    @pytest.mark.criterion("REQ-ING-023")
     def test_when_no_fred_key_then_pipeline_skips_fred_and_runs_the_rest(self):
+        """Validates ``run_daily_pipeline``: without a FRED key the FRED step is
+        skipped and the yfinance, news and digest steps still run."""
         calls = self._run_pipeline(yf_ok=True, fred_key="")
 
         labels = [label for label, _ in calls]
         assert "fred" not in labels
-        assert {"yfinance", "macro", "news", "daily_events"} <= set(labels)
+        assert {"yfinance", "news", "daily_events"} <= set(labels)
 
 
 class TestRunFredStep:
@@ -813,18 +820,15 @@ class TestRunMiddayNewsRefresh:
 
 
 class TestRunWeeklyRefetch:
-    def test_when_called_then_yfinance_and_macro_run(self):
+    @pytest.mark.criterion("REQ-ING-023")
+    def test_when_called_then_yfinance_runs_and_no_macro_step_does(self):
+        """Validates ``run_weekly_refetch``: it runs the yfinance rebuild and no
+        macro-scraper step."""
         with ExitStack() as stack:
             mock_step = stack.enter_context(patch(f"{M}._run_step"))
             stack.enter_context(
                 patch(
                     "app.services.market_data.yfinance.get_yfinance_client",
-                    return_value=MagicMock(),
-                )
-            )
-            stack.enter_context(
-                patch(
-                    "app.schemas.macro.macro_regime.MacroFetchRequest",
                     return_value=MagicMock(),
                 )
             )
@@ -842,7 +846,7 @@ class TestRunWeeklyRefetch:
 
         labels = {c.args[0] for c in mock_step.call_args_list}
         assert "yfinance" in labels
-        assert "macro" in labels
+        assert "macro" not in labels
 
 
 class TestRunWeeklyMarketWide:
@@ -1068,8 +1072,10 @@ class TestRunOrphanReaper:
 class TestRunUniverseStep:
     """The universe build heads the pipeline — every later step iterates `instruments`."""
 
-    def test_runs_regardless_of_trading212(self):
-        """yfinance now sources the universe — the step runs with no T212 key, no skip."""
+    @pytest.mark.criterion("REQ-ING-011")
+    def test_runs_without_any_broker_key(self):
+        """Validates ``app.services.jobs.scheduler.run_universe_step`` runs the build
+        with no broker key configured and never skips it."""
         with ExitStack() as stack:
             run_step = stack.enter_context(patch(f"{M}._run_step", return_value=True))
 
@@ -1079,8 +1085,11 @@ class TestRunUniverseStep:
 
         run_step.assert_called_once()
 
-    def test_delegates_to_build_without_a_trading212_client(self):
-        from app.schemas.universe.trading212 import UniverseBuildRequest
+    @pytest.mark.criterion("REQ-ING-011")
+    def test_delegates_to_the_build_with_only_a_request(self):
+        """Validates ``app.services.jobs.scheduler.run_universe_step`` hands
+        ``run_universe_build`` a ``UniverseBuildRequest`` and no broker client."""
+        from app.schemas.universe.build_request import UniverseBuildRequest
         from app.services.universe.universe_build_service import run_universe_build
 
         with ExitStack() as stack:
@@ -1095,60 +1104,27 @@ class TestRunUniverseStep:
         assert args[2] is run_universe_build  # the build fn
         assert isinstance(args[-1], UniverseBuildRequest)  # only the request; no client
 
-    def test_run_universe_build_job_runs_build_then_annotate(self):
+    @pytest.mark.criterion("REQ-ING-011")
+    def test_universe_build_runs_only_the_universe_step(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates ``app.services.jobs.scheduler.run_universe_build`` runs the
+        universe step and no follow-on step."""
         with (
             patch(f"{M}.run_universe_step", return_value=True) as step,
-            patch(f"{M}.run_t212_annotate_step", return_value=False) as annotate,
+            patch(f"{M}._run_step") as run_step,
+            caplog.at_level(logging.INFO, logger=M),
         ):
             from app.services.jobs.scheduler import run_universe_build
 
             run_universe_build()
 
-        step.assert_called_once()
-        annotate.assert_called_once()
-
-
-class TestT212AnnotateStep:
-    """T212 mapping is a follow-on — it skips without a slot when unconfigured."""
-
-    _SVC = "app.services.universe.universe_build_service"
-
-    def test_skips_without_claiming_when_not_configured(self):
-        from app.services.universe.universe_build_service import (
-            Trading212NotConfiguredError,
-        )
-
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch(
-                    f"{self._SVC}.build_trading212_client",
-                    side_effect=Trading212NotConfiguredError("no key"),
-                )
-            )
-            run_step = stack.enter_context(patch(f"{M}._run_step"))
-
-            from app.services.jobs.scheduler import run_t212_annotate_step
-
-            assert run_t212_annotate_step() is False
-
+        step.assert_called_once_with()
         run_step.assert_not_called()
-
-    def test_runs_the_annotate_step_when_configured(self):
-        from app.services.universe import t212_annotate
-
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch(f"{self._SVC}.build_trading212_client", return_value=MagicMock())
-            )
-            run_step = stack.enter_context(patch(f"{M}._run_step", return_value=True))
-
-            from app.services.jobs.scheduler import run_t212_annotate_step
-
-            assert run_t212_annotate_step() is True
-
-        args = run_step.call_args.args
-        assert args[0] == "t212_annotate"
-        assert args[2] is t212_annotate.run_t212_annotate
+        assert [r.getMessage() for r in caplog.records if r.name == M] == [
+            "universe_build: starting",
+            "universe_build: finished",
+        ]
 
 
 class TestHeartbeatCompanion:

@@ -15,10 +15,12 @@ database. What is asserted is the contract the shell drivers depend on:
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
 import re
+import signal
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -27,12 +29,13 @@ import pytest
 import typer.main
 from typer.testing import CliRunner
 
-from app.cli import app
+from app.cli import _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
+from app.setup import terms
 
 runner = CliRunner()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status"})
+_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status", "migrate"})
 
 SCHED = "app.services.jobs.scheduler"
 
@@ -54,18 +57,12 @@ class TestSetupCommand:
                 [
                     "setup",
                     "--non-interactive",
-                    "--t212-key",
-                    "tk",
-                    "--t212-secret",
-                    "ts",
                     "--fred-key",
                     "fk",
                 ],
             )
         assert result.exit_code == 0
         kwargs = mock_run.call_args.kwargs
-        assert kwargs["t212_key"] == "tk"
-        assert kwargs["t212_secret"] == "ts"  # noqa: S105 - test value, not a secret
         assert kwargs["fred_key"] == "fk"
 
     def test_non_interactive_reads_credentials_from_env(self) -> None:
@@ -75,17 +72,11 @@ class TestSetupCommand:
         so the same names the interactive wizard auto-detects must also feed the
         non-interactive path.
         """
-        env = {
-            "TRADING_212_API_KEY": "env-tk",
-            "TRADING_212_SECRET_KEY": "env-ts",
-            "FRED_API_KEY": "env-fk",
-        }
+        env = {"FRED_API_KEY": "env-fk"}
         with patch("app.setup.wizard.run_setup_noninteractive") as mock_run:
             result = runner.invoke(app, ["setup", "--non-interactive"], env=env)
         assert result.exit_code == 0
         kwargs = mock_run.call_args.kwargs
-        assert kwargs["t212_key"] == "env-tk"
-        assert kwargs["t212_secret"] == "env-ts"  # noqa: S105 - test value, not a secret
         assert kwargs["fred_key"] == "env-fk"
 
     def test_non_interactive_flag_takes_precedence_over_env(self) -> None:
@@ -277,6 +268,62 @@ class TestSetupCommand:
         assert result.exit_code == 0
         mock_run.assert_called_once()
 
+    @pytest.mark.criterion("REQ-ING-026")
+    @pytest.mark.parametrize(
+        ("wizard_entry", "mode_flags"),
+        [
+            ("app.setup.wizard.run_setup_noninteractive", ["--non-interactive"]),
+            ("app.setup.wizard.run_setup_interactive", []),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("accept_args", "accept_env", "accepted"),
+        [
+            ([], {}, False),
+            ([terms.ACCEPT_FLAG], {}, True),
+            ([], {terms.ACCEPT_ENV_VAR: "1"}, True),
+        ],
+    )
+    def test_accept_yahoo_terms_reaches_the_wizard(
+        self,
+        wizard_entry: str,
+        mode_flags: list[str],
+        accept_args: list[str],
+        accept_env: dict[str, str],
+        accepted: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Validates ``app.cli.setup``: the flag or its env var accepts the terms.
+
+        Neither given means the wizard still has to ask (or, non-interactively,
+        refuse).
+        """
+        monkeypatch.delenv(terms.ACCEPT_ENV_VAR, raising=False)
+        with (
+            patch(wizard_entry) as mock_run,
+            patch("app.setup.prompts.make_prompter"),
+        ):
+            result = runner.invoke(
+                app, ["setup", *mode_flags, *accept_args], env=accept_env
+            )
+        assert result.exit_code == 0
+        assert mock_run.call_args.kwargs["accept_yahoo_terms"] is accepted
+
+    @pytest.mark.criterion("REQ-ING-026")
+    def test_declined_yahoo_terms_exit_nonzero_with_the_reason(self) -> None:
+        """Validates ``app.cli.setup``: a refusal of the terms fails the command."""
+        with (
+            patch(
+                "app.setup.wizard.run_setup_interactive",
+                side_effect=terms.YahooTermsNotAcceptedError(terms.DECLINED_MESSAGE),
+            ),
+            patch("app.setup.prompts.make_prompter"),
+        ):
+            result = runner.invoke(app, ["setup"])
+        assert result.exit_code != 0
+        assert terms.DECLINED_MESSAGE in result.output
+        assert "Setup complete." not in result.output
+
     def test_docker_down_exits_nonzero(self) -> None:
         from app.setup.docker_bootstrap import DockerError
 
@@ -357,6 +404,112 @@ class TestDotenvDiscovery:
         )
 
         assert result.stdout.strip() == "root", result.stderr
+
+
+class TestMigrateCommand:
+    """`portopt migrate` wires its flags to ``migration.run_migrate``: 0 or 1."""
+
+    @pytest.mark.criterion("REQ-ING-033")
+    def test_defaults_ask_before_migrating_with_a_backup(self) -> None:
+        """Validates app.cli.migrate with no flags."""
+        from app.setup.migration import MigrateOptions
+
+        with patch("app.setup.migration.run_migrate") as mock_run:
+            result = runner.invoke(app, ["migrate"])
+
+        assert result.exit_code == 0, result.output
+        options = mock_run.call_args[0][0]
+        assert options == MigrateOptions(backup_dir=None, no_backup=False)
+        assert callable(mock_run.call_args.kwargs["confirm"])
+
+    @pytest.mark.criterion("REQ-ING-033")
+    def test_flags_reach_the_options(self, tmp_path: Path) -> None:
+        """Validates app.cli.migrate with --backup-dir, --no-backup and --yes."""
+        from app.setup.migration import MigrateOptions
+
+        with patch("app.setup.migration.run_migrate") as mock_run:
+            result = runner.invoke(
+                app,
+                ["migrate", "--backup-dir", str(tmp_path), "--no-backup", "--yes"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock_run.call_args[0][0] == MigrateOptions(
+            backup_dir=tmp_path, no_backup=True, assume_yes=True
+        )
+
+    @pytest.mark.criterion("REQ-ING-033")
+    def test_a_refusal_or_failure_exits_one(self) -> None:
+        """Validates app.cli.migrate's exit code on a ``MigrateError``."""
+        from app.setup.migration import MigrateError
+
+        with patch(
+            "app.setup.migration.run_migrate",
+            side_effect=MigrateError("The backup failed, so nothing was migrated."),
+        ):
+            result = runner.invoke(app, ["migrate", "--yes"])
+
+        assert result.exit_code == _MIGRATE_FAILED_EXIT
+        assert "Migrate failed: The backup failed" in result.output
+
+    @pytest.mark.criterion("REQ-ING-033")
+    @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+    def test_a_terminating_signal_exits_with_its_conventional_status(
+        self, signum: int
+    ) -> None:
+        """Validates app.cli.migrate when run_migrate ends on SIGTERM or SIGHUP: after
+        its cleanup, the command exits with the shell's code for that signal and
+        says what happened."""
+        from app.setup.migration import TerminationSignal
+
+        with patch(
+            "app.setup.migration.run_migrate", side_effect=TerminationSignal(signum)
+        ):
+            result = runner.invoke(app, ["migrate", "--yes"])
+
+        assert result.exit_code == _SIGNAL_EXIT_BASE + signum
+        assert signal.Signals(signum).name in result.output
+
+    @pytest.mark.criterion("REQ-ING-033")
+    def test_a_hung_up_terminal_does_not_change_the_signal_exit_status(self) -> None:
+        """Validates app.cli.migrate after SIGHUP: writing the note to a terminal that
+        is gone raises EIO, which must not turn the signal's exit status into a
+        crash."""
+        from app.setup.migration import TerminationSignal
+
+        with (
+            patch(
+                "app.setup.migration.run_migrate",
+                side_effect=TerminationSignal(signal.SIGHUP),
+            ),
+            patch("typer.echo", side_effect=OSError(errno.EIO, os.strerror(errno.EIO))),
+        ):
+            result = runner.invoke(app, ["migrate", "--yes"])
+
+        assert result.exit_code == _SIGNAL_EXIT_BASE + signal.SIGHUP
+
+    @pytest.mark.criterion("REQ-ING-033")
+    def test_the_prompt_defaults_to_no(self) -> None:
+        """Validates app.cli.migrate's confirmation: Enter alone does not migrate."""
+        seen: dict[str, object] = {}
+
+        class _Prompter:
+            def confirm(self, message: str, *, default: bool = False) -> bool:
+                """Record the question and its default, then answer no."""
+                seen.update(message=message, default=default)
+                return False
+
+        def _run(options: object, *, confirm) -> None:
+            assert confirm("Proceed?") is False
+
+        with (
+            patch("app.setup.prompts.make_prompter", return_value=_Prompter()),
+            patch("app.setup.migration.run_migrate", side_effect=_run),
+        ):
+            result = runner.invoke(app, ["migrate"])
+
+        assert result.exit_code == 0, result.output
+        assert seen == {"message": "Proceed?", "default": False}
 
 
 class TestLifecycleCommands:
@@ -483,7 +636,6 @@ class TestSingleStepCommands:
     @pytest.mark.parametrize(
         ("command", "step"),
         [
-            ("macro", "run_macro_step"),
             ("news", "run_news_step"),
             ("universe", "run_universe_step"),
             ("market-structure", "run_market_structure_step"),
@@ -505,7 +657,6 @@ class TestSingleStepCommands:
     @pytest.mark.parametrize(
         ("command", "step"),
         [
-            ("macro", "run_macro_step"),
             ("news", "run_news_step"),
             ("universe", "run_universe_step"),
             ("yfinance", "run_yfinance_step"),
@@ -642,7 +793,6 @@ class TestCompositeCommands:
         with (
             patch(f"{SCHED}.run_yfinance_step", return_value=False),
             patch(f"{SCHED}.run_fx_step", return_value=False),
-            patch(f"{SCHED}.run_macro_step", return_value=False),
             patch(f"{SCHED}.run_news_step", return_value=False) as news,
             patch(f"{SCHED}.run_daily_events_step", return_value=False),
         ):
@@ -654,9 +804,7 @@ class TestCompositeCommands:
     def test_refetch_all_exits_zero_when_every_step_fails(self) -> None:
         with (
             patch(f"{SCHED}.run_universe_step", return_value=False),
-            patch(f"{SCHED}.run_t212_annotate_step", return_value=False),
             patch(f"{SCHED}.run_yfinance_step", return_value=False),
-            patch(f"{SCHED}.run_macro_step", return_value=False),
             patch(f"{SCHED}.run_fred_step", return_value=False),
         ):
             result = runner.invoke(app, ["refetch-all"])
@@ -951,8 +1099,6 @@ class TestAddInstrument:
                     "government",
                     "--duration-bucket",
                     "long",
-                    "--t212-ticker",
-                    "IEGAd_EQ",
                     "--exchange",
                     "Deutsche Börse Xetra",
                     "--name",
@@ -968,7 +1114,6 @@ class TestAddInstrument:
             "isin": "IE00B3F81K65",
             "fi_subclass": "government",
             "duration_bucket": "long",
-            "t212_ticker": "IEGAd_EQ",
             "exchange": "Deutsche Börse Xetra",
             "name": "iShares Euro Govt",
         }

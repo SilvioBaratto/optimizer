@@ -7,11 +7,11 @@ with the TUI: it drives ``run_fund`` / ``run_profiler`` / ``resume_run`` and app
 the ``human_audit_log`` row), and the ``fund.audit`` repositories. The seven commands
 span one cycle::
 
-    mandate set|show   persist / display the per-portfolio mandate (no model)
-    profile            drive the MiFID profiler to its approval gate
+    mandate set|show   save / display a portfolio's settings (no model)
+    profile            record your optimisation inputs up to their approval gate
     run                drive a paper rebalance to the place_orders gate, detach
     approve | reject   resume a paused run — profiler save_profile or rebalance
-                       place_orders gate (persist the profile / ticket, or discard)
+                       place_orders gate (save the inputs / ticket, or discard)
     status             runs + statuses + awaiting-HITL flag (no model)
     report             tabular audit of one run (no model)
 
@@ -63,6 +63,7 @@ from fund.audit import (
 from fund.audit.orders_repository import weights_hash
 from fund.config import settings, silence_http_request_logs
 from fund.database import get_session
+from fund.schemas.candidates import CANDIDATE_IDS, Candidate, ConstraintCheck
 from fund.schemas.mandate import PortfolioMandate, RunTriggers
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,8 @@ app = typer.Typer(
     help="Manual fund operating cycle (headless human driver).",
 )
 mandate_app = typer.Typer(
-    add_completion=False, help="Per-portfolio mandate management."
+    add_completion=False,
+    help="Per-portfolio settings: capital, currency, drift band, gates, eligibility.",
 )
 app.add_typer(mandate_app, name="mandate")
 
@@ -194,7 +196,6 @@ def _build_mandate(
     interrupt_on: list[str] | None,
     eligible: list[str] | None = None,
     clear_eligible: bool = False,
-    tradeable_only: bool | None = None,
 ) -> PortfolioMandate:
     """Merge CLI flags over any ``existing`` mandate into a new ``PortfolioMandate``."""
     if capital is not None:
@@ -202,7 +203,7 @@ def _build_mandate(
     elif existing is not None:
         capital_val = existing.capital
     else:
-        _fail("--capital is required (no mandate persisted for this portfolio)")
+        _fail("--capital is required (no settings saved for this portfolio)")
     currency = base_currency or (existing.base_currency if existing else "EUR")
     drift_val = (
         drift
@@ -220,7 +221,7 @@ def _build_mandate(
         else (existing.hitl_gates if existing else ("place_orders",))
     )
     triggers = existing.triggers if existing else RunTriggers(cron=True, drift=True)
-    # The adviser saves these from the TUI and no CLI flag can express them, so a
+    # The user saves these from the TUI and no CLI flag can express them, so a
     # rebuild that omitted them would silently erase the persisted source of truth.
     directives = existing.remembered_directives if existing else ()
     if clear_eligible:
@@ -229,10 +230,6 @@ def _build_mandate(
         eligible_val = tuple(eligible)
     else:
         eligible_val = existing.eligible_tickers if existing else ()
-    if tradeable_only is not None:
-        tradeable_val = tradeable_only
-    else:
-        tradeable_val = existing.tradeable_only if existing else False
     return PortfolioMandate(
         portfolio_id=str(portfolio_id),
         capital=capital_val,
@@ -243,7 +240,6 @@ def _build_mandate(
         benchmark=benchmark_val,
         remembered_directives=directives,
         eligible_tickers=eligible_val,
-        tradeable_only=tradeable_val,
     )
 
 
@@ -278,15 +274,15 @@ def _save_mandate(
 def mandate_set(
     portfolio_id: str = typer.Argument(..., help="Portfolio UUID."),
     capital: float | None = typer.Option(
-        None, "--capital", help="Positive notional; required for a new mandate."
+        None, "--capital", help="Positive notional; required for a new portfolio."
     ),
     base_currency: str | None = typer.Option(
-        None, "--base-currency", help="ISO-4217 code; default EUR for a new mandate."
+        None, "--base-currency", help="ISO-4217 code; default EUR for a new portfolio."
     ),
     drift: float | None = typer.Option(
         None,
         "--drift",
-        help="L1 drift threshold in (0, 2), 0.05 = 5%; default 0.1 for a new mandate.",
+        help="L1 drift threshold in (0, 2), 0.05 = 5%; default 0.1 when new.",
     ),
     benchmark: str | None = typer.Option(
         None, "--benchmark", help="Tracking benchmark."
@@ -296,23 +292,13 @@ def mandate_set(
     clear_eligible: bool = typer.Option(
         False, "--clear-eligible", help="Remove the allowlist (unrestricted)."
     ),
-    tradeable_only: bool | None = typer.Option(
-        None,
-        "--tradeable-only/--no-tradeable-only",
-        help=(
-            "Restrict the portfolio to instruments Trading 212 can trade "
-            "(on top of --eligible); default off for a new mandate."
-        ),
-    ),
 ) -> None:
-    """Upsert the per-portfolio mandate (one row per portfolio).
+    """Save a portfolio's settings (one row per portfolio).
 
-    Only the flags given are changed on an existing mandate; everything else
-    (triggers, gates, benchmark, remembered directives, eligible tickers, the
-    Trading 212 scope) is carried over. ``--eligible`` (repeatable) replaces the
-    allowlist of instruments the portfolio may hold; ``--clear-eligible`` empties it,
-    meaning unrestricted. ``--tradeable-only`` additionally drops every instrument the
-    Trading 212 catalogue lacks, for runs that must be executable at the broker.
+    Only the flags given are changed on existing settings; everything else
+    (triggers, gates, benchmark, saved instructions, eligible tickers) is carried
+    over. ``--eligible`` (repeatable) replaces the allowlist of instruments the
+    portfolio may hold; ``--clear-eligible`` empties it, meaning unrestricted.
     """
     _boot()
     pid = _uuid(portfolio_id, label="portfolio id")
@@ -332,13 +318,12 @@ def mandate_set(
                 interrupt_on=interrupt_on,
                 eligible=eligible,
                 clear_eligible=clear_eligible,
-                tradeable_only=tradeable_only,
             )
             saved = _save_mandate(session, pid, existing, mandate)
             session.commit()
     except ValueError as exc:  # e.g. the base currency is locked by ledger history
         _fail(str(exc))
-    typer.echo(f"mandate saved for portfolio {pid}")
+    typer.echo(f"settings saved for portfolio {pid}")
     _echo_warnings(saved)
     _exit(True)
 
@@ -347,14 +332,14 @@ def mandate_set(
 def mandate_show(
     portfolio_id: str = typer.Argument(..., help="Portfolio UUID."),
 ) -> None:
-    """Display the stored mandate for a portfolio."""
+    """Display a portfolio's saved settings."""
     _boot()
     pid = _uuid(portfolio_id, label="portfolio id")
     with get_session() as session:
         mandate = observe.get_mandate(session, pid)
         session.rollback()
     if mandate is None:
-        _fail(f"no mandate for portfolio {pid}")
+        _fail(f"no settings for portfolio {pid}")
     typer.echo(
         "\n".join(
             [
@@ -364,7 +349,6 @@ def mandate_show(
                 f"benchmark:  {mandate.benchmark or '-'}",
                 f"hitl_gates: {', '.join(mandate.hitl_gates)}",
                 f"eligible:   {', '.join(mandate.eligible_tickers) or '-'}",
-                f"tradeable:  {'Trading 212 only' if mandate.tradeable_only else '-'}",
             ]
         )
     )
@@ -409,7 +393,7 @@ def profile(
         None,
         "--answers",
         help=(
-            "Free-text MiFID questionnaire answers (read by the LLM), or a "
+            "Your optimisation inputs as free text (read by the LLM), or a "
             "MiFIDAnswers JSON used verbatim with no LLM extraction. Visible in "
             "shell history and the process list; prefer --answers-file."
         ),
@@ -422,7 +406,10 @@ def profile(
     base_currency: str | None = typer.Option(None, "--base-currency"),
     asof: str | None = typer.Option(None, "--asof", help="ISO date; default today."),
 ) -> None:
-    """Drive the MiFID profiler to its adviser-approval gate, then detach."""
+    """Record your optimisation inputs up to their approval gate, then detach.
+
+    The answers are sent to the configured LLM provider.
+    """
     _boot()
     pid = _uuid(portfolio_id, label="portfolio id")
     questionnaire = _read_answers(answers, answers_file)
@@ -455,7 +442,7 @@ def profile(
     finally:
         persistence.pool.close()
     typer.echo(result.message)
-    # A suitability block is committed as a recorded outcome, but nothing is awaiting
+    # A blocked profile is committed as a recorded outcome, but nothing is awaiting
     # approval, so a script must not read the exit as a successful profile.
     _exit(not (result.detail or {}).get("blocked"))
 
@@ -475,8 +462,9 @@ def run(
     benchmark: str | None = typer.Option(None, "--benchmark"),
     interrupt_on: list[str] | None = _INTERRUPT_ON,
 ) -> None:
-    """Resolve the mandate (flags override/upsert), drive one paper rebalance to
-    the ``place_orders`` gate, print the run id, and detach."""
+    """Resolve the portfolio's settings (flags override and save them), compute the
+    candidate portfolios up to the ``place_orders`` gate, print the run id, and
+    detach. Orders are paper tickets only; nothing is sent to a broker."""
     _boot()
     pid = _uuid(portfolio_id, label="portfolio id")
     run_asof = _parse_date(asof)
@@ -496,7 +484,7 @@ def run(
             existing = observe.get_mandate(session, pid)
             if existing is None and capital is None:
                 _fail(
-                    f"no mandate for portfolio {pid}; run 'mandate set' first "
+                    f"no settings for portfolio {pid}; run 'fund mandate set' first "
                     f"or pass --capital"
                 )
             paused = AgentRunRepository(session).list_paused_runs(pid)
@@ -554,12 +542,14 @@ def run(
 # --- approve / reject -------------------------------------------------------
 
 
-def _resume(run_id: str, decision: str) -> None:
+def _resume(run_id: str, decision: str, candidate_id: str | None = None) -> None:
     """Shared driver for ``approve`` / ``reject``: rebuild-to-resume a paused run.
 
     ``resume_run`` dispatches on the run's gate — a profiler ``save_profile`` run
     resumes via ``resume_profiler``, a rebalance ``place_orders`` run via
-    ``resume_fund`` — so one command drives either HITL gate.
+    ``resume_fund`` — so one command drives either HITL gate. ``candidate_id`` is
+    the candidate an approve of a rebalance gate places; a refused id fails the
+    command and leaves the gate open.
     """
     _boot()
     rid = _uuid(run_id, label="run id")
@@ -582,12 +572,10 @@ def _resume(run_id: str, decision: str) -> None:
                     session, persistence.saver, rid, decision
                 ),
                 config=settings,
+                candidate_id=candidate_id,
             )
             session.commit()
-            run = AgentRunRepository(session).get_run(rid)
-            ticketed = decision != "approve" or (
-                run is not None and run.status == "completed"
-            )
+            ticketed = _approve_ticketed(session, rid, decision)
     except typer.Exit:
         raise
     except (RuntimeError, ValueError, LookupError) as exc:
@@ -599,10 +587,33 @@ def _resume(run_id: str, decision: str) -> None:
     _exit(ticketed)
 
 
+def _approve_ticketed(session: Any, run_id: uuid.UUID, decision: str) -> bool:
+    """Whether ``decision`` succeeded: an approve only if it placed a ticket."""
+    if decision != "approve":
+        return True
+    run = AgentRunRepository(session).get_run(run_id)
+    return run is not None and run.status == "completed"
+
+
 @app.command()
-def approve(run_id: str = typer.Argument(..., help="Paused run UUID.")) -> None:
-    """Approve a paused run: commit the paper ticket and finalise it completed."""
-    _resume(run_id, "approve")
+def approve(
+    run_id: str = typer.Argument(..., help="Paused run UUID."),
+    candidate: str | None = typer.Option(
+        None,
+        "--candidate",
+        help=(
+            f"The candidate to place, one of {', '.join(CANDIDATE_IDS)}. Required "
+            "to approve a rebalance gate (there is no default); refused for an "
+            "inputs (profile) gate."
+        ),
+    ),
+) -> None:
+    """Approve a paused run: place the named candidate's paper ticket and finalise it.
+
+    A rebalance gate shows four candidate portfolios and you name the one placed
+    with ``--candidate``; an inputs (profile) gate is approved without one.
+    """
+    _resume(run_id, "approve", candidate_id=candidate)
 
 
 @app.command()
@@ -658,9 +669,104 @@ def _run_ticket(session: Any, run: AgentRun) -> PaperOrder | None:
     )
 
 
+def _report_metric_lines(run: AgentRun) -> list[str]:
+    """The ``metrics:`` line of the run's own user choice, or nothing."""
+    metrics = observe.run_metrics(run)
+    if not metrics:
+        return []
+    return ["metrics: " + ", ".join(f"{k}={v:.4f}" for k, v in sorted(metrics.items()))]
+
+
+# The candidate measures in the order every row prints them.
+_CANDIDATE_MEASURES = (
+    "annualized_volatility",
+    "cvar_95",
+    "largest_position",
+    "n_positions",
+    "turnover",
+)
+_NO_VALUE = "—"
+
+
+def _report_candidate_lines(session: Any, run: AgentRun) -> list[str]:
+    """The run's candidate set as report lines, then the user's choice.
+
+    One row per candidate in the id order the set holds, never re-sorted, each with
+    the same columns: id, label, feasibility or its breaches, the five neutral
+    measures and the constraint check. The choice line follows only once the user
+    has chosen; nothing is listed for a run without a set (a profile run).
+
+    Args:
+        session: A read-only session.
+        run: The run being reported, with its ``decisions`` loaded.
+
+    Returns:
+        The heading, the rows and, when a choice is in force, the choice line.
+    """
+    candidate_set = observe.candidate_set(session, run.id)
+    if candidate_set is None:
+        return []
+    lines = ["candidates (listed by id; you choose):"]
+    lines.extend(_candidate_line(candidate) for candidate in candidate_set.candidates)
+    choice = _adviser_choice(run)
+    if choice is not None:
+        lines.append(f"chosen by you: {choice}")
+    return lines
+
+
+def _candidate_line(candidate: Candidate) -> str:
+    """One report row for ``candidate``; a dash stands for a measure it lacks."""
+    from fund.agents.toolsets import describe_breaches
+
+    status = (
+        "feasible"
+        if candidate.feasible
+        else f"infeasible: {describe_breaches(list(candidate.breaches))}"
+    )
+    values = candidate.metrics.model_dump() if candidate.metrics else {}
+    measures = "  ".join(
+        f"{name}={_measure(values.get(name))}" for name in _CANDIDATE_MEASURES
+    )
+    return (
+        f"  {candidate.candidate_id}  {candidate.label}  {status}  {measures}  "
+        f"check={_check_verdict(candidate.constraint_check)}"
+    )
+
+
+def _measure(value: float | int | None) -> str:
+    if value is None:
+        return _NO_VALUE
+    return str(value) if isinstance(value, int) else f"{value:.4f}"
+
+
+def _check_verdict(check: ConstraintCheck | None) -> str:
+    if check is None:
+        return _NO_VALUE
+    if check.passed:
+        return "passed"
+    return f"failed ({len(check.violations)} violations)"
+
+
+def _adviser_choice(run: AgentRun) -> str | None:
+    """The candidate the user chose, ``edited weights`` for an edit, or ``None``."""
+    from fund.audit.repository import EDIT_DECISION, current_adviser_choice
+
+    choice = current_adviser_choice(list(run.decisions))
+    if choice is None:
+        return None
+    hitl = choice.hitl_decision or {}
+    if hitl.get("decision") == EDIT_DECISION:
+        return "edited weights (no candidate)"
+    return observe.selected_candidate_id(run)
+
+
 @app.command()
 def report(run_id: str = typer.Argument(..., help="Run UUID.")) -> None:
-    """Tabular audit of one run: mandate, weights, metrics, ticket, decisions."""
+    """Tabular audit of one run: settings, weights, candidates, ticket, decisions.
+
+    The candidates are listed by id with neutral measures, followed by the one you
+    chose once a choice exists.
+    """
     _boot()
     rid = _uuid(run_id, label="run id")
     lines: list[str] = []
@@ -681,15 +787,11 @@ def report(run_id: str = typer.Argument(..., help="Run UUID.")) -> None:
             if mandate is not None:
                 # Runs do not snapshot their mandate, so only the live one can be shown.
                 lines.append(
-                    f"current mandate: capital={mandate.capital} "
+                    f"current settings: capital={mandate.capital} "
                     f"{mandate.base_currency} drift={mandate.drift_l1_threshold}"
                 )
-            metrics = observe.run_metrics(run)
-            if metrics:
-                lines.append(
-                    "metrics: "
-                    + ", ".join(f"{k}={v:.4f}" for k, v in sorted(metrics.items()))
-                )
+            lines.extend(_report_metric_lines(run))
+            lines.extend(_report_candidate_lines(session, run))
             ticket = _run_ticket(session, run)
             if ticket is not None:
                 lines.append(
@@ -718,7 +820,7 @@ def nav_mark(
         help="Re-mark every portfolio from its first fill, overwriting stored NAV.",
     ),
 ) -> None:
-    """Mark every active mandate's NAV into ``nav_history`` now (no model).
+    """Mark every active portfolio's NAV into ``nav_history`` now (no model).
 
     The daily scheduler step, run by hand. ``--rebuild`` re-emits the whole series
     rather than the recent window: use it once when the NAV construction changes, so

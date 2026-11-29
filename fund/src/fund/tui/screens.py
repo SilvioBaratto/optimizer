@@ -22,10 +22,10 @@ if TYPE_CHECKING:
 class ConfirmScreen(ModalScreen[bool]):
     """A modal stating an irreversible consequence, awaiting a deliberate choice.
 
-    Pushed before a destructive, undo-less action (the killswitch): it renders the
-    spelled-out consequence over a Confirm | Cancel row and dismisses ``True`` only on
-    an explicit Confirm, ``False`` on Cancel or ``escape`` — so nothing irreversible
-    fires without a second, deliberate step.
+    Pushed before an undo-less action (the killswitch, approving a rebalance gate's
+    candidate): it renders the spelled-out consequence over a Confirm | Cancel row and
+    dismisses ``True`` only on an explicit Confirm, ``False`` on Cancel or ``escape``
+    — so nothing irreversible fires without a second, deliberate step.
 
     Args:
         prompt: The consequence text shown above the buttons.
@@ -74,7 +74,7 @@ def _parse_weights(
     """Parse a ``"ticker:weight, …"`` edit string into a weights mapping.
 
     Args:
-        raw: Comma-separated ``ticker:weight`` pairs the adviser typed.
+        raw: Comma-separated ``ticker:weight`` pairs the user typed.
         allowed: The tickers an edit may name (the gate's proposed names). When
             given, each typed ticker is resolved to its canonical spelling (exact
             match first, then case-insensitive) and anything outside the set is
@@ -253,7 +253,7 @@ class ScopePickScreen(ModalScreen["str | None"]):
 class RationaleConfirmScreen(ModalScreen["str | None"]):
     """A confirm that is gated on a non-empty rationale (the fund-re-arm ceremony).
 
-    Confirm stays disabled until the adviser types a rationale; confirming dismisses
+    Confirm stays disabled until the user types a rationale; confirming dismisses
     the (stripped) rationale, which the caller records on the audit row. Cancel /
     ``escape`` / an empty confirm dismiss ``None``.
 
@@ -319,8 +319,8 @@ class RationaleConfirmScreen(ModalScreen["str | None"]):
 _HELP_TEXT = """\
 GLOBAL
   a approve   r reject   k killswitch   K re-arm
-  ctrl+s save mandate    o override guardrail
-  n new portfolio   p profile   u run now   b barge in
+  ctrl+s save constraints    o override risk limit
+  n new portfolio   p inputs   u run now   b barge in
   t audit actor   f audit overrides   g audit this-pf   e export (Audit)
   tab / shift+tab move focus: header, sidebar, view
   ? / F1 help   q quit
@@ -328,8 +328,9 @@ GLOBAL
 VIEW-SCOPED
   Posture       d daily brief
   Deliberation  f follow live   x expand read-out
-  Decisions     e edit weights   s steer PM
-  Mandate       x remove directive
+  Decisions     ↵ select gate / candidate (a then confirms it)
+                e edit weights   s steer the run
+  Constraints   x remove instruction
   Performance   ↵ drill into a holding
   Ask           ↵ ask   /clear delete history   shift+tab log, then e export
   Daily brief   ← / → day   ↵ deliberation   e export   esc sidebar"""

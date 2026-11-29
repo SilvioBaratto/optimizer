@@ -1,20 +1,20 @@
-"""MiFID II suitability questionnaire I/O (Fase 5, runtime step 0).
+"""Optimisation-inputs questionnaire I/O (Fase 5, runtime step 0).
 
 Three pure, frozen, serialisable pydantic-v2 shapes the profiler consumes and
 produces — building any of them imports **no** ``optimizer`` / ``deepagents``
-code (the deterministic MiFID→knob mapping lives in ``agents/profiler.py``, and
+code (the deterministic answers→knob mapping lives in ``agents/profiler.py``, and
 the LLM only ever emits typed answers, never a knob):
 
-* ``MiFIDQuestion`` (+ the ``QUESTION_BANK`` constant) — the questions the adviser
-  asks, one per row, tagged by ESMA pillar.
-* ``MiFIDAnswers`` — the four ESMA pillars as nested frozen models: knowledge &
+* ``MiFIDQuestion`` (+ the ``QUESTION_BANK`` constant) — the questions the form
+  asks, one per row, tagged by the input section it belongs to.
+* ``MiFIDAnswers`` — the four input sections as nested frozen models: knowledge &
   experience (``KnowledgeAnswers``), financial / loss-capacity
   (``CapacityAnswers``), investment objectives incl. the risk-tolerance Likert +
   horizon + reaction-to-loss (``ObjectivesAnswers``), and ESG (``EsgAnswers``).
-* ``SuitabilityAssessment`` — the structured MiFID record: the per-pillar answer
-  snapshot, the two appetite scores (tolerance / capacity, kept disjoint), the
-  binding ``a_gamma`` + its named ``RiskToleranceBand``, the derived ESG
-  exclusions, ``inconsistency_flags`` and a free-text ``rationale``.
+* ``SuitabilityAssessment`` — the structured record of the saved inputs: the
+  per-section answer snapshot, the two appetite scores (tolerance / capacity, kept
+  disjoint), the binding ``a_gamma`` + its named ``RiskToleranceBand``, the derived
+  ESG exclusions, ``inconsistency_flags`` and a free-text ``rationale``.
 
 Validation matches SPEC §5: an out-of-range Likert response, a non-ISO currency,
 and an unknown GICS sector are all rejected at construction. Everything is
@@ -24,13 +24,15 @@ The answer models also *close* the object (``extra="forbid"``) and require every
 pillar, ESG included, with no defaults. A small tool-calling model extracts these
 from free text, and an omitted ``esg`` pillar or a mis-keyed one (``excluded_sectors``
 next to a valid ``exclusions``) must raise and trigger the retry rather than read as
-"no exclusions" and silently drop a client's hard ESG block.
+"no exclusions" and silently drop a user's hard ESG block.
 
-Because every datum is required, a client text that never mentions one (a cash
+Because every datum is required, a user text that never mentions one (a cash
 buffer, say) would otherwise force the extractor to invent it. ``MiFIDAnswers.
 unanswered`` is the escape hatch: the extractor lists the datum it could not ground in
 the text, the profiler turns each entry into an inconsistency flag shown at the HITL
-gate, and the adviser sees that the value was assumed rather than client-provided.
+gate, and the user sees that the value was assumed rather than stated in the text.
+The ESG section is the exception: excluding sectors is optional, so an empty
+exclusion list is a complete answer and no ESG datum is ever listed beside it.
 """
 
 from __future__ import annotations
@@ -68,7 +70,7 @@ LikertScore = Annotated[int, Field(ge=1, le=7)]
 
 # Every datum of ``MiFIDAnswers`` as a dotted path. Closed on purpose: a mis-spelled
 # path must fail validation (and trigger the extraction retry) instead of becoming a
-# flag the adviser cannot map back to a field.
+# flag the user cannot map back to a field.
 UnansweredDatum = Literal[
     "base_currency",
     "knowledge.level",
@@ -85,6 +87,10 @@ UnansweredDatum = Literal[
 # Owed only when sectors are excluded: with nothing excluded there is no fund screen
 # for the figure to loosen.
 LOOK_THROUGH_TOLERANCE_PATH: UnansweredDatum = "esg.look_through_tolerance"
+# The ESG filter is optional, so with no sector excluded neither ESG datum can be
+# missing. Both stay valid entries: stored records may list them, and a sector list
+# the extraction model marks as unstated must still reach the review gate.
+_ESG_DATA: frozenset[str] = frozenset({"esg.exclusions", LOOK_THROUGH_TOLERANCE_PATH})
 
 _Pillar = Literal["knowledge", "capacity", "objectives", "esg"]
 _QuestionKind = Literal["single_choice", "multi_choice", "likert", "numeric"]
@@ -95,10 +101,10 @@ _ANSWERS_CONFIG = ConfigDict(frozen=True, extra="forbid")
 
 
 class MiFIDQuestion(BaseModel):
-    """One questionnaire item, tagged by the ESMA pillar it assesses.
+    """One questionnaire item, tagged by the input section it belongs to.
 
     Presentation-only metadata — the mapping never reads a question, only the
-    typed ``MiFIDAnswers`` the adviser records. ``options`` lists the allowed
+    typed ``MiFIDAnswers`` the user enters. ``options`` lists the allowed
     responses for a choice question (empty for ``likert`` / ``numeric``).
     """
 
@@ -112,7 +118,7 @@ class MiFIDQuestion(BaseModel):
 
 
 class KnowledgeAnswers(BaseModel):
-    """Pillar 1 — knowledge & experience. Low ``level`` (``none`` / ``basic``)
+    """Input section 1 — knowledge & experience. Low ``level`` (``none`` / ``basic``)
     drives the ``UniverseFilters`` restrictions the fund toolsets enforce."""
 
     model_config = _ANSWERS_CONFIG
@@ -120,15 +126,15 @@ class KnowledgeAnswers(BaseModel):
     level: KnowledgeLevel = Field(
         description=(
             "Investing knowledge & experience — exactly one of: none, basic, "
-            "informed, advanced. This is NOT the client's risk tolerance."
+            "informed, advanced. This is NOT the user's risk tolerance."
         ),
     )
 
 
 class CapacityAnswers(BaseModel):
-    """Pillar 2 — financial situation / loss capacity (attitude-independent).
+    """Input section 2 — financial situation / loss capacity (attitude-independent).
 
-    ``max_1yr_loss_pct`` is the largest one-year loss the client can absorb as a
+    ``max_1yr_loss_pct`` is the largest one-year loss the user can absorb as a
     fraction of the invested capital; ``buffer_months`` is the emergency cash
     buffer (months of essential expenses) held **outside** this portfolio. Both
     feed ``_appetite_from_capacity`` (SPEC §8.2) — never fused with tolerance.
@@ -154,7 +160,7 @@ class CapacityAnswers(BaseModel):
 
 
 class ObjectivesAnswers(BaseModel):
-    """Pillar 3 — investment objectives, horizon, and attitudinal risk tolerance.
+    """Input section 3 — investment objectives, horizon, attitudinal risk tolerance.
 
     ``likert_items`` are the attitudinal risk-tolerance responses (the appetite
     driver); ``loss_reaction`` is the reaction to an extreme drawdown scenario
@@ -192,11 +198,11 @@ class ObjectivesAnswers(BaseModel):
 
 
 class EsgAnswers(BaseModel):
-    """Pillar 4 — ESG preferences. ``exclusions`` are GICS sectors the client
-    refuses to hold; the profiler turns them into a HARD ``EsgPolicy`` block.
+    """Input section 4 — ESG preferences. ``exclusions`` are GICS sectors the user
+    wants excluded; the profiler turns them into a HARD ``EsgPolicy`` block.
     ``exclusions`` has no default: "no preference" is an explicit empty tuple, so an
     omitted answer cannot pass as one. ``other_preferences`` keeps the stated
-    preferences no sector expresses so the adviser sees them.
+    preferences no sector expresses so the user sees them.
 
     ``look_through_tolerance`` is how much of a *fund* may sit in an excluded sector.
     A fund has no single sector, so without a stated share the only fund screen is
@@ -207,17 +213,20 @@ class EsgAnswers(BaseModel):
 
     exclusions: tuple[GicsSector, ...] = Field(
         description=(
-            "GICS sectors the client refuses to hold on ESG grounds (a subset of "
-            "the 11 sectors). Always present: an empty list when the client names "
-            "none."
+            "GICS sectors the user wants excluded on ESG grounds (a subset of "
+            "the 11 sectors). Optional: always present, as an empty list when the "
+            "user names none, a complete answer. With no sector excluded list "
+            "neither 'esg.exclusions' nor 'esg.look_through_tolerance' in "
+            "unanswered; list 'esg.exclusions' only when it holds a sector you "
+            "cannot tell the user named."
         ),
     )
     other_preferences: tuple[str, ...] = Field(
         default=(),
         description=(
-            "ESG preferences the client stated that are NOT a GICS sector (e.g. "
+            "ESG preferences the user stated that are NOT a GICS sector (e.g. "
             "'no tobacco', 'no weapons'), verbatim. Never map one onto an arbitrary "
-            "sector; they are surfaced to the adviser, not enforced."
+            "sector; they are shown to the user, not enforced."
         ),
     )
     look_through_tolerance: float = Field(
@@ -227,21 +236,22 @@ class EsgAnswers(BaseModel):
         description=(
             "Largest share of a FUND's weight allowed in an excluded sector, as a "
             "FRACTION in [0, 1] (0.05 means 5%). 0 means none at all. Set it only "
-            "from a figure the client stated; otherwise leave 0 and list "
-            "'esg.look_through_tolerance' in unanswered."
+            "from a figure the user stated. When sectors are excluded and the user "
+            "stated no figure, leave 0 and list 'esg.look_through_tolerance' in "
+            "unanswered; with no sector excluded it needs no entry."
         ),
     )
 
 
 class MiFIDAnswers(BaseModel):
-    """The four ESMA pillars a suitability assessment consumes.
+    """The user's optimisation inputs: the four input sections the limits derive from.
 
-    ``base_currency`` is the client's reporting currency (ISO-4217 alpha).
+    ``base_currency`` is the user's reporting currency (ISO-4217 alpha).
     The ``portfolio_id`` is **not** carried here — it is a persistence concern
     supplied to ``build_constraint_set`` / ``run_profiler`` at mapping time.
 
-    ``unanswered`` names the data the client text did not state; the values filled in
-    for them are placeholders, not client answers, and the profiler flags each one at
+    ``unanswered`` names the data the user's text did not state; the values filled in
+    for them are placeholders, not the user's answers, and the profiler flags each at
     the HITL gate. It defaults to empty so a fully-answered form, the TUI form path and
     records persisted before the field existed all validate unchanged.
     """
@@ -251,7 +261,7 @@ class MiFIDAnswers(BaseModel):
     base_currency: str = Field(
         pattern=r"^[A-Z]{3}$",
         description=(
-            "Client reporting currency as an ISO-4217 alpha code, e.g. EUR, USD."
+            "The user's reporting currency as an ISO-4217 alpha code, e.g. EUR, USD."
         ),
     )
     knowledge: KnowledgeAnswers
@@ -261,8 +271,8 @@ class MiFIDAnswers(BaseModel):
     unanswered: tuple[UnansweredDatum, ...] = Field(
         default=(),
         description=(
-            "Dotted paths of every datum the client did NOT state (e.g. "
-            "'capacity.buffer_months'). Empty when the client answered everything."
+            "Dotted paths of every datum the user did NOT state (e.g. "
+            "'capacity.buffer_months'). Empty when the user answered everything."
         ),
     )
 
@@ -278,29 +288,69 @@ class MiFIDAnswers(BaseModel):
         unstated. Anything this cannot read is passed on for the field validators to
         reject.
         """
-        if not isinstance(data, dict):
+        esg = _raw_esg_answer(data)
+        unanswered = _raw_unanswered(data)
+        if esg is None or unanswered is None:
             return data
-        esg = data.get("esg")
-        if isinstance(esg, EsgAnswers):
-            excluded = bool(esg.exclusions)
-            stated = "look_through_tolerance" in esg.model_fields_set
-        elif isinstance(esg, dict):
-            excluded = bool(esg.get("exclusions"))
-            stated = "look_through_tolerance" in esg
-        else:
-            return data
-        unanswered = data.get("unanswered", ())
-        if not isinstance(unanswered, list | tuple):
-            return data
+        excluded, stated = esg
         if not excluded or stated or LOOK_THROUGH_TOLERANCE_PATH in unanswered:
             return data
         return {**data, "unanswered": (*unanswered, LOOK_THROUGH_TOLERANCE_PATH)}
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_exclusions_answer_the_esg_section(cls, data: Any) -> Any:
+        """Drop the ESG data from ``unanswered`` when no sector is excluded.
+
+        The ESG filter is optional and an empty list is the user's answer, while the
+        fund tolerance only matters once a sector is excluded. Left listed, either
+        path would reach the review gate as an assumed value the user was never
+        required to give.
+        """
+        esg = _raw_esg_answer(data)
+        unanswered = _raw_unanswered(data)
+        if esg is None or unanswered is None:
+            return data
+        excluded, _ = esg
+        kept = tuple(path for path in unanswered if path not in _ESG_DATA)
+        if excluded or len(kept) == len(unanswered):
+            return data
+        return {**data, "unanswered": kept}
+
+
+def _raw_esg_answer(data: Any) -> tuple[bool, bool] | None:
+    """``(sectors excluded, tolerance stated)`` read from raw ``MiFIDAnswers`` input.
+
+    ``None`` when ``data`` is no mapping or its ESG section is neither a mapping nor an
+    ``EsgAnswers``, so the field validators report it. For a typed ``EsgAnswers`` the
+    tolerance counts as stated only when its constructor was given one.
+    """
+    if not isinstance(data, dict):
+        return None
+    esg = data.get("esg")
+    if isinstance(esg, EsgAnswers):
+        return bool(esg.exclusions), "look_through_tolerance" in esg.model_fields_set
+    if isinstance(esg, dict):
+        return bool(esg.get("exclusions")), "look_through_tolerance" in esg
+    return None
+
+
+def _raw_unanswered(data: Any) -> list[Any] | tuple[Any, ...] | None:
+    """The raw ``unanswered`` entries of a mapping input.
+
+    ``None`` when ``data`` is no mapping or the entries are no sequence, so the field
+    validators report it.
+    """
+    if not isinstance(data, dict):
+        return None
+    unanswered = data.get("unanswered", ())
+    return unanswered if isinstance(unanswered, list | tuple) else None
+
 
 class SuitabilityAssessment(BaseModel):
-    """The structured MiFID suitability record (no rendered document this phase).
+    """The structured record of a portfolio's saved optimisation inputs.
 
-    Retains the per-pillar ``answers`` snapshot, the two disjoint appetite scores
+    Retains the per-section ``answers`` snapshot, the two disjoint appetite scores
     (``appetite_from_tolerance`` / ``appetite_from_capacity`` ∈ [0, 1]), the
     binding ``a_gamma`` and its named ``band``, the derived ESG ``esg_exclusions``
     (the HARD block), any ``inconsistency_flags`` surfaced at the HITL gate, and a
@@ -321,7 +371,7 @@ class SuitabilityAssessment(BaseModel):
 
 # ---------------------------------------------------------------------------
 # The default questionnaire — one entry per pillar sub-datum. Presentation only;
-# the adviser records the typed ``MiFIDAnswers`` the deterministic mapping reads.
+# the user records the typed ``MiFIDAnswers`` the deterministic mapping reads.
 # ---------------------------------------------------------------------------
 QUESTION_BANK: tuple[MiFIDQuestion, ...] = (
     MiFIDQuestion(

@@ -52,6 +52,43 @@ def test_redact_secrets_leaves_other_text_untouched(text: str) -> None:
     assert redact_secrets(text) == text
 
 
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "could not reach postgresql://postgres:S3CRET@db:5432/optimizer_db",
+            "could not reach postgresql://postgres:***@db:5432/optimizer_db",
+        ),
+        (
+            "url=postgresql+psycopg2://u:S3CRET@localhost/x and more",
+            "url=postgresql+psycopg2://u:***@localhost/x and more",
+        ),
+        ("https://:S3CRET@proxy.example:3128", "https://:***@proxy.example:3128"),
+    ],
+)
+def test_redact_secrets_masks_the_password_in_a_url(text: str, expected: str) -> None:
+    """Validates app.utils.log_redaction.redact_secrets on a URL's user:password@
+    part, which a driver or compose error can echo into an error or a log line."""
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.criterion("REQ-ING-033")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "postgresql://postgres@db/optimizer_db",
+        "https://medium.com/@someone",
+        "http://host:8080/path@anchor",
+        "postgresql://postgres:***@db/optimizer_db",
+    ],
+)
+def test_redact_secrets_leaves_a_url_without_a_password_untouched(text: str) -> None:
+    """Validates app.utils.log_redaction.redact_secrets: a user without a password,
+    an ``@`` in a path, a port, or a password already masked stay as they are."""
+    assert redact_secrets(text) == text
+
+
 class _OkHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         body = b'{"observations": []}'

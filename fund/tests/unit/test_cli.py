@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import re
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -34,11 +35,13 @@ import pytest
 import typer.main
 from _fund_fakes import (
     ASOF,
+    MEAN_RISK,
     PORTFOLIO_ID,
     UNIVERSE,
     FreezeMidRunModel,
     PmFailsAfterOrderModel,
     ScriptedFundModel,
+    audit_candidate_set,
     expected_weights,
     make_constraint_set,
     seed_panel,
@@ -66,11 +69,24 @@ from fund.audit import (
     put_constraint_set,
 )
 from fund.audit.human_audit_repository import HumanAuditLogRepository
+from fund.audit.orders_repository import weights_hash
 from fund.config import FundConfig, settings
+from fund.schemas.candidates import CANDIDATE_IDS
 from fund.schemas.enums import GicsSector
 from fund.schemas.mandate import PortfolioMandate, RunTriggers
 
 _ASOF_STR = ASOF.isoformat()
+# A rebalance gate is approved by naming one candidate; the fixture's profile maps
+# the old single optimizer onto ``mean_risk``.
+_CANDIDATE = ("--candidate", MEAN_RISK)
+_OTHER_THAN_MEAN_RISK = tuple(cid for cid in CANDIDATE_IDS if cid != MEAN_RISK)
+_REPORT_CANDIDATES_HEADING = "candidates (listed by id; you choose):"
+# The same words the fund-run language guard refuses: the report must not rank either.
+_RECOMMENDATION = re.compile(
+    r"recommend|best|prefer|suggest|optimal|ideal|winner"
+    r"|matching the (client|profile|user|inputs)",
+    re.IGNORECASE,
+)
 
 
 # --- fakes for the injected persistence handles -----------------------------
@@ -197,7 +213,6 @@ def _rich_mandate(base_currency: str = "USD") -> PortfolioMandate:
         benchmark="SPY",
         remembered_directives=("no EM", "cap tech 20%"),
         eligible_tickers=tuple(UNIVERSE),
-        tradeable_only=True,
     )
 
 
@@ -402,89 +417,6 @@ def test_mandate_show_prints_a_dash_for_an_unrestricted_mandate(harness) -> None
     assert "eligible:   -" in res.output
 
 
-def test_mandate_set_exposes_the_tradeable_only_toggle() -> None:
-    click_app = typer.main.get_command(cli.app)
-    command = click_app.commands["mandate"].commands["set"]  # type: ignore[attr-defined]
-    options = {opt for param in command.params for opt in param.opts}
-    options |= {opt for param in command.params for opt in param.secondary_opts}
-    assert {"--tradeable-only", "--no-tradeable-only"} <= options
-
-
-def test_mandate_set_tradeable_only_turns_the_scope_on(harness) -> None:
-    _set_mandate(harness)
-    assert _stored_mandate(harness).tradeable_only is False
-
-    res = harness.runner.invoke(
-        cli.app, ["mandate", "set", str(PORTFOLIO_ID), "--tradeable-only"]
-    )
-
-    assert res.exit_code == 0, res.output
-    assert _stored_mandate(harness).tradeable_only is True
-
-
-def test_mandate_set_no_tradeable_only_turns_the_scope_off(harness) -> None:
-    _persist_mandate(harness, _rich_mandate())
-
-    res = harness.runner.invoke(
-        cli.app, ["mandate", "set", str(PORTFOLIO_ID), "--no-tradeable-only"]
-    )
-
-    assert res.exit_code == 0, res.output
-    assert _stored_mandate(harness).tradeable_only is False
-
-
-def test_mandate_set_without_the_toggle_carries_the_scope_over(harness) -> None:
-    _persist_mandate(harness, _rich_mandate())
-
-    res = harness.runner.invoke(
-        cli.app, ["mandate", "set", str(PORTFOLIO_ID), "--drift", "0.07"]
-    )
-
-    assert res.exit_code == 0, res.output
-    assert _stored_mandate(harness).tradeable_only is True
-
-
-def test_mandate_set_tradeable_only_leaves_the_allowlist_alone(harness) -> None:
-    _persist_mandate(
-        harness, _rich_mandate().model_copy(update={"tradeable_only": False})
-    )
-
-    res = harness.runner.invoke(
-        cli.app, ["mandate", "set", str(PORTFOLIO_ID), "--tradeable-only"]
-    )
-
-    assert res.exit_code == 0, res.output
-    stored = _stored_mandate(harness)
-    assert stored.tradeable_only is True
-    assert stored.eligible_tickers == tuple(UNIVERSE)
-
-
-def test_mandate_set_warns_when_the_overlay_has_not_run(harness) -> None:
-    _seed(harness)
-    _set_mandate(harness)
-
-    res = harness.runner.invoke(
-        cli.app, ["mandate", "set", str(PORTFOLIO_ID), "--tradeable-only"]
-    )
-
-    assert res.exit_code == 0, res.output
-    assert "warning:" in res.output
-    assert "Trading 212" in res.output
-
-
-def test_mandate_show_reports_the_broker_scope(harness) -> None:
-    _persist_mandate(harness, _rich_mandate())
-
-    on = harness.runner.invoke(cli.app, ["mandate", "show", str(PORTFOLIO_ID)])
-    _persist_mandate(
-        harness, _rich_mandate().model_copy(update={"tradeable_only": False})
-    )
-    off = harness.runner.invoke(cli.app, ["mandate", "show", str(PORTFOLIO_ID)])
-
-    assert "tradeable:  Trading 212 only" in on.output
-    assert "tradeable:  -" in off.output
-
-
 def test_mandate_set_without_capital_needs_an_existing_mandate(harness) -> None:
     res = harness.runner.invoke(cli.app, ["mandate", "set", str(PORTFOLIO_ID)])
     assert res.exit_code != 0
@@ -553,7 +485,7 @@ def test_run_rejects_a_drift_that_could_never_be_breached(harness, monkeypatch) 
 def test_mandate_show_missing_errors(harness) -> None:
     res = harness.runner.invoke(cli.app, ["mandate", "show", str(PORTFOLIO_ID)])
     assert res.exit_code != 0
-    assert "no mandate" in res.output.lower()
+    assert "no settings" in res.output.lower()
 
 
 # --- run --------------------------------------------------------------------
@@ -737,16 +669,18 @@ def test_run_without_mandate_reports_the_error_exactly_once(
     assert res.exit_code == 1
     error_lines = [ln for ln in res.output.splitlines() if ln.startswith("error:")]
     assert len(error_lines) == 1, res.output
-    assert error_lines[0] != "error:" and "no mandate" in error_lines[0]
+    assert error_lines[0] != "error:" and "no settings" in error_lines[0]
     assert harness.pool.closed >= 1  # pool still released on the early exit
 
 
 # --- approve / reject -------------------------------------------------------
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_finalizes_run(harness, monkeypatch) -> None:
+    """Validates fund.cli.approve."""
     run_id, expected, _res = _seed_and_run(harness, monkeypatch)
-    res = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    res = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
     assert res.exit_code == 0, res.output
     with harness.read() as session:
         row = AgentRunRepository(session).get_run(run_id)
@@ -755,17 +689,20 @@ def test_approve_finalizes_run(harness, monkeypatch) -> None:
     assert harness.pool.closed >= 2  # run + approve each closed the pool
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_without_a_fill_bar_is_refused_and_the_run_stays_paused(
     harness, monkeypatch
 ) -> None:
-    """No close after ``asof`` yet: the approve fails before the graph resumes, so the
+    """Validates fund.cli.approve.
+
+    No close after ``asof`` yet: the approve fails before the graph resumes, so the
     run stays paused at its live gate and the operator can approve again later."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
     with harness.read() as session:
         session.query(PriceHistory).filter(PriceHistory.date > ASOF).delete()
         session.commit()
 
-    res = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    res = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     assert res.exit_code != 0
     assert "no paper ticket" in res.output
@@ -773,10 +710,13 @@ def test_approve_without_a_fill_bar_is_refused_and_the_run_stays_paused(
         assert AgentRunRepository(session).get_run(run_id).status == "paused"
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_without_a_ticket_says_so_and_exits_nonzero(
     harness, monkeypatch
 ) -> None:
-    """``place_orders`` finding no fill bar finalises the run incomplete with no
+    """Validates fund.cli.approve.
+
+    ``place_orders`` finding no fill bar finalises the run incomplete with no
     ticket: the CLI must not echo a bare "approved" nor exit 0 for it."""
     from fund.agents import graph as graph_mod
 
@@ -786,7 +726,7 @@ def test_approve_without_a_ticket_says_so_and_exits_nonzero(
         session.query(PriceHistory).filter(PriceHistory.date > ASOF).delete()
         session.commit()
 
-    res = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    res = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     assert res.exit_code != 0
     assert "no paper ticket" in res.output
@@ -794,8 +734,11 @@ def test_approve_without_a_ticket_says_so_and_exits_nonzero(
         assert AgentRunRepository(session).get_run(run_id).status == "incomplete"
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_surfaces_a_failed_pm_follow_up(harness, monkeypatch) -> None:
-    """A PM turn that dies after the gate was consumed leaves the decision standing
+    """Validates fund.cli.approve.
+
+    A PM turn that dies after the gate was consumed leaves the decision standing
     (exit 0, run completed) but the operator must be told the model did not finish."""
     run_id, expected, _res = _seed_and_run(harness, monkeypatch)
     monkeypatch.setattr(
@@ -804,20 +747,23 @@ def test_approve_surfaces_a_failed_pm_follow_up(harness, monkeypatch) -> None:
         lambda *a, **k: PmFailsAfterOrderModel(universe=UNIVERSE, weights=expected),
     )
 
-    res = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    res = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     assert res.exit_code == 0, res.output
-    assert "PM follow-up failed" in res.output
+    assert "orchestrator follow-up failed" in res.output
     with harness.read() as session:
         assert AgentRunRepository(session).get_run(run_id).status == "completed"
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 @pytest.mark.parametrize("verb", ["approve", "reject"])
 def test_resolving_a_run_appends_a_cli_audit_row(
     harness, monkeypatch, cli_actor, verb
 ) -> None:
+    """Validates fund.cli.approve and fund.cli.reject."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
-    res = harness.runner.invoke(cli.app, [verb, str(run_id)])
+    candidate = _CANDIDATE if verb == "approve" else ()
+    res = harness.runner.invoke(cli.app, [verb, str(run_id), *candidate])
     assert res.exit_code == 0, res.output
     (row,) = _audit_rows(harness, verb)
     assert row["run_id"] == run_id
@@ -830,20 +776,25 @@ def test_resolving_a_run_appends_a_cli_audit_row(
         assert row["idempotency_key"] == f"{run_id}:reject"
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_repeated_approve_replays_instead_of_resuming_again(
     harness, monkeypatch
 ) -> None:
+    """Validates fund.cli.approve."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
-    first = harness.runner.invoke(cli.app, ["approve", str(run_id)])
-    again = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    first = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
+    again = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
     assert first.exit_code == 0, first.output
     assert again.exit_code == 0, again.output
     assert "already applied" in again.output
     assert len(_audit_rows(harness, "approve")) == 1
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_second_approve_resumes_a_run_that_regated(harness, monkeypatch) -> None:
-    """An approve whose placement is refused re-gates the run; approving that new gate
+    """Validates fund.cli.approve.
+
+    An approve whose placement is refused re-gates the run; approving that new gate
     must resume it, not replay the first approve's audit row."""
     from fund.agents import graph as graph_mod
 
@@ -864,7 +815,7 @@ def test_second_approve_resumes_a_run_that_regated(harness, monkeypatch) -> None
         session.query(PriceHistory).filter(PriceHistory.date > ASOF).delete()
         session.commit()
 
-    first = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    first = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
     assert first.exit_code != 0
     assert "no paper ticket" in first.output
     with harness.read() as session:
@@ -872,7 +823,7 @@ def test_second_approve_resumes_a_run_that_regated(harness, monkeypatch) -> None
         session.execute(PriceHistory.__table__.insert(), bars)
         session.commit()
 
-    second = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    second = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     assert second.exit_code == 0, second.output
     assert "already applied" not in second.output
@@ -882,7 +833,9 @@ def test_second_approve_resumes_a_run_that_regated(harness, monkeypatch) -> None
     assert len(set(keys)) == 2
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_refuses_a_run_older_than_a_completed_one(harness, monkeypatch) -> None:
+    """Validates fund.cli.approve."""
     stale_id, expected, _res = _seed_and_run(harness, monkeypatch)
     with harness.read() as session:
         audit = AgentRunRepository(session)
@@ -899,7 +852,7 @@ def test_approve_refuses_a_run_older_than_a_completed_one(harness, monkeypatch) 
         audit.get_run(newer.id).started_at = datetime(2026, 10, 26, 7, 0)
         session.commit()
 
-    res = harness.runner.invoke(cli.app, ["approve", str(stale_id)])
+    res = harness.runner.invoke(cli.app, ["approve", str(stale_id), *_CANDIDATE])
 
     assert res.exit_code == 1, res.output
     assert "newer" in res.output
@@ -907,6 +860,96 @@ def test_approve_refuses_a_run_older_than_a_completed_one(harness, monkeypatch) 
         assert AgentRunRepository(session).get_run(stale_id).status == "paused"
         session.rollback()
     assert _audit_rows(harness, "approve") == []
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_approve_requires_the_candidate_flag_for_a_rebalance_gate(
+    harness, monkeypatch
+) -> None:
+    """Validates fund.cli.approve: a rebalance gate approved without --candidate is
+    refused with the ids to choose from, exits 1 and leaves the gate open."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+
+    res = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+
+    assert res.exit_code == 1, res.output
+    assert "requires a candidate id" in res.output
+    for candidate_id in CANDIDATE_IDS:
+        assert candidate_id in res.output
+    with harness.read() as session:
+        assert AgentRunRepository(session).get_run(run_id).status == "paused"
+        assert OrderRepository(session).list_for_portfolio(PORTFOLIO_ID) == []
+        session.rollback()
+    assert _audit_rows(harness, "approve") == []
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_approve_with_an_unknown_candidate_is_refused(harness, monkeypatch) -> None:
+    """Validates fund.cli.approve: an id outside the set is refused by name."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+
+    res = harness.runner.invoke(
+        cli.app, ["approve", str(run_id), "--candidate", "max_sharpe"]
+    )
+
+    assert res.exit_code == 1, res.output
+    assert "'max_sharpe' is not in the run's candidate set" in res.output
+    with harness.read() as session:
+        assert AgentRunRepository(session).get_run(run_id).status == "paused"
+        session.rollback()
+    assert _audit_rows(harness, "approve") == []
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+@pytest.mark.parametrize("candidate_id", _OTHER_THAN_MEAN_RISK)
+def test_approve_with_candidate_places_that_candidate(
+    harness, monkeypatch, candidate_id
+) -> None:
+    """Validates fund.cli.approve: the run, its ticket and the audit row carry the
+    named candidate's weights, not the questionnaire's mean-risk ones."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+    with harness.read() as session:
+        named = observe.candidate_set(session, run_id).candidate(candidate_id)
+        session.rollback()
+
+    res = harness.runner.invoke(
+        cli.app, ["approve", str(run_id), "--candidate", candidate_id]
+    )
+
+    assert res.exit_code == 0, res.output
+    with harness.read() as session:
+        run = AgentRunRepository(session).get_run(run_id)
+        assert run.status == "completed"
+        assert run.weights == named.weights
+        (order,) = OrderRepository(session).list_for_portfolio(PORTFOLIO_ID)
+        assert order.weights_hash == weights_hash(named.weights)
+        session.rollback()
+    (row,) = _audit_rows(harness, "approve")
+    assert row["new_value"]["candidate_id"] == candidate_id
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_profile_gate_approve_takes_no_candidate(harness, monkeypatch) -> None:
+    """Validates fund.cli.approve: --candidate on a profile gate is refused and the
+    gate stays open; the same gate approves without one."""
+    run_id = _profile_to_gate(harness, monkeypatch)
+
+    named = harness.runner.invoke(
+        cli.app, ["approve", str(run_id), "--candidate", MEAN_RISK]
+    )
+
+    assert named.exit_code == 1, named.output
+    assert "inputs (profile) gate" in named.output
+    with harness.read() as session:
+        assert AgentRunRepository(session).get_run(run_id).status == "paused"
+        session.rollback()
+
+    bare = harness.runner.invoke(cli.app, ["approve", str(run_id)])
+
+    assert bare.exit_code == 0, bare.output
+    with harness.read() as session:
+        assert AgentRunRepository(session).get_run(run_id).status == "completed"
+        session.rollback()
 
 
 def test_reject_finalizes_run(harness, monkeypatch) -> None:
@@ -979,9 +1022,11 @@ def test_status_labels_responded_run_in_both_views(harness, monkeypatch) -> None
     assert scoped_line.endswith("hitl=True")
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_renders_after_approve(harness, monkeypatch) -> None:
+    """Validates fund.cli.report."""
     run_id, expected, _res = _seed_and_run(harness, monkeypatch)
-    harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
     res = harness.runner.invoke(cli.app, ["report", str(run_id)])
     assert res.exit_code == 0, res.output
     assert str(run_id) in res.output
@@ -1000,11 +1045,16 @@ def _placed_ticket_id(harness):
         return order.id
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_shows_the_ticket_the_run_placed_not_the_portfolios_newest(
     harness, monkeypatch
 ) -> None:
+    """Validates fund.cli.report."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
-    assert harness.runner.invoke(cli.app, ["approve", str(run_id)]).exit_code == 0
+    assert (
+        harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE]).exit_code
+        == 0
+    )
     placed = _placed_ticket_id(harness)
     with harness.read() as session:
         # A later, unrelated ticket for the same portfolio (another run's approval).
@@ -1031,9 +1081,14 @@ def test_report_shows_the_ticket_the_run_placed_not_the_portfolios_newest(
     assert "777777" not in res.output
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_of_a_rejected_run_shows_no_ticket(harness, monkeypatch) -> None:
+    """Validates fund.cli.report."""
     first, _expected, _res = _seed_and_run(harness, monkeypatch)
-    assert harness.runner.invoke(cli.app, ["approve", str(first)]).exit_code == 0
+    assert (
+        harness.runner.invoke(cli.app, ["approve", str(first), *_CANDIDATE]).exit_code
+        == 0
+    )
     assert _placed_ticket_id(harness)  # the portfolio now has a filled ticket
     again = harness.runner.invoke(
         cli.app, ["run", str(PORTFOLIO_ID), "--asof", _ASOF_STR]
@@ -1052,17 +1107,21 @@ def test_report_of_a_rejected_run_shows_no_ticket(harness, monkeypatch) -> None:
     assert "no ticket for this run" in res.output
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_metrics_come_from_the_requested_run(harness, monkeypatch) -> None:
-    first, expected, _res = _seed_and_run(harness, monkeypatch)
+    """Validates fund.cli.report with fund.observe.run_metrics: an approved run
+    reports the measures of the candidate the adviser chose for it, and a newer run
+    still awaiting its choice has no metrics line (its candidates are listed, each
+    with its own measures)."""
+    first, _expected, _res = _seed_and_run(harness, monkeypatch)
+    assert (
+        harness.runner.invoke(cli.app, ["approve", str(first), *_CANDIDATE]).exit_code
+        == 0
+    )
     with harness.read() as session:
-        AgentRunRepository(session).append_decision(
-            first,
-            agent="allocator",
-            step="optimize_portfolio",
-            llm_response=json.dumps({"weights": expected, "metrics": {"sharpe": 1.5}}),
-        )
-        session.commit()
-    assert harness.runner.invoke(cli.app, ["approve", str(first)]).exit_code == 0
+        chosen = observe.candidate_set(session, first).candidate(MEAN_RISK)
+        volatility = chosen.metrics.annualized_volatility
+        session.rollback()
     again = harness.runner.invoke(
         cli.app, ["run", str(PORTFOLIO_ID), "--asof", _ASOF_STR]
     )
@@ -1074,11 +1133,11 @@ def test_report_metrics_come_from_the_requested_run(harness, monkeypatch) -> Non
     own = harness.runner.invoke(cli.app, ["report", str(first)])
     other = harness.runner.invoke(cli.app, ["report", str(second_id)])
 
-    assert "sharpe=1.5000" in own.output
-    # The newest run reports the optimizer figures it logged itself, never the first
-    # run's.
-    assert "metrics:" in other.output
-    assert "sharpe=1.5000" not in other.output
+    (own_metrics,) = [ln for ln in own.output.splitlines() if ln.startswith("metrics:")]
+    assert f"annualized_volatility={volatility:.4f}" in own_metrics
+    # The newer run has no adviser choice yet, so no figures are reported as its
+    # metrics, never the first run's.
+    assert not any(ln.startswith("metrics:") for ln in other.output.splitlines())
 
 
 def test_report_labels_the_mandate_as_the_current_one(harness, monkeypatch) -> None:
@@ -1086,23 +1145,28 @@ def test_report_labels_the_mandate_as_the_current_one(harness, monkeypatch) -> N
 
     res = harness.runner.invoke(cli.app, ["report", str(run_id)])
 
-    assert "current mandate:" in res.output
+    assert "current settings:" in res.output
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_prints_the_optimizer_metrics_of_the_run(harness, monkeypatch) -> None:
+    """Validates fund.cli.report."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
-    harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     res = harness.runner.invoke(cli.app, ["report", str(run_id)])
 
     assert res.exit_code == 0, res.output
     assert "metrics:" in res.output
-    assert "sharpe_ratio=" in res.output
+    # The chosen candidate's neutral measures are the run's metrics.
+    assert "annualized_volatility=" in res.output
 
 
+@pytest.mark.criterion("REQ-FUND-049")
 def test_report_ignores_a_newer_runs_metrics(harness, monkeypatch) -> None:
+    """Validates fund.cli.report."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
-    harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
     with harness.read() as session:
         repo = AgentRunRepository(session)
         newer = repo.create_run(
@@ -1135,7 +1199,144 @@ def test_report_unknown_run_errors(harness) -> None:
     assert "no run" in res.output.lower()
 
 
+def _candidate_lines(output: str) -> list[str]:
+    """The report's candidate rows, in the order printed."""
+    return [
+        line
+        for line in output.splitlines()
+        if any(line.startswith(f"  {cid}  ") for cid in CANDIDATE_IDS)
+    ]
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_report_lists_candidates_in_id_order_with_metrics_and_the_choice(
+    harness, monkeypatch
+) -> None:
+    """Validates fund.cli._report_candidate_lines: every candidate in id order with
+    its label, feasibility, five measures and check, then the adviser's choice."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+    chosen = "min_risk"
+    approved = harness.runner.invoke(
+        cli.app, ["approve", str(run_id), "--candidate", chosen]
+    )
+    assert approved.exit_code == 0, approved.output
+    with harness.read() as session:
+        candidate_set = observe.candidate_set(session, run_id)
+        session.rollback()
+
+    res = harness.runner.invoke(cli.app, ["report", str(run_id)])
+
+    assert res.exit_code == 0, res.output
+    assert _REPORT_CANDIDATES_HEADING in res.output
+    rows = _candidate_lines(res.output)
+    assert [row.split()[0] for row in rows] == list(CANDIDATE_IDS)
+    for row, candidate in zip(rows, candidate_set.candidates, strict=True):
+        metrics = candidate.metrics
+        assert candidate.label in row
+        assert "  feasible  " in row
+        assert f"annualized_volatility={metrics.annualized_volatility:.4f}" in row
+        assert f"cvar_95={metrics.cvar_95:.4f}" in row
+        assert f"largest_position={metrics.largest_position:.4f}" in row
+        assert f"n_positions={metrics.n_positions}" in row
+        assert f"turnover={metrics.turnover:.4f}" in row
+        assert row.endswith("check=passed")
+    assert f"chosen by you: {chosen}" in res.output
+    assert res.output.index(rows[-1]) < res.output.index("chosen by you")
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_report_of_a_paused_run_lists_the_candidates_and_no_choice(
+    harness, monkeypatch
+) -> None:
+    """Validates fund.cli._report_candidate_lines: before the adviser chooses, the
+    candidates are listed and no choice is claimed."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+
+    res = harness.runner.invoke(cli.app, ["report", str(run_id)])
+
+    assert res.exit_code == 0, res.output
+    assert len(_candidate_lines(res.output)) == len(CANDIDATE_IDS)
+    assert "chosen by you" not in res.output
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_report_shows_an_infeasible_candidate_with_its_breach(
+    harness, monkeypatch
+) -> None:
+    """Validates fund.cli._report_candidate_lines: an infeasible candidate keeps its
+    row, names its breach and shows no measures."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+    with harness.read() as session:
+        audit_candidate_set(session, run_id, {"AAA": 0.5, "CCC": 0.5})
+        session.commit()
+
+    res = harness.runner.invoke(cli.app, ["report", str(run_id)])
+
+    rows = _candidate_lines(res.output)
+    (hrp,) = (row for row in rows if row.startswith("  hrp  "))
+    assert "infeasible: portfolio (solver_failed: not fitted by this test)" in hrp
+    assert "annualized_volatility=—" in hrp
+    assert hrp.endswith("check=—")
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_report_of_a_run_without_a_candidate_set_lists_none(
+    harness, monkeypatch
+) -> None:
+    """Validates fund.cli._report_candidate_lines: a profile run has no candidates."""
+    run_id = _profile_to_gate(harness, monkeypatch)
+
+    res = harness.runner.invoke(cli.app, ["report", str(run_id)])
+
+    assert res.exit_code == 0, res.output
+    assert _REPORT_CANDIDATES_HEADING not in res.output
+    assert _candidate_lines(res.output) == []
+
+
+@pytest.mark.criterion("REQ-FUND-053")
+def test_report_text_has_no_recommendation_language(harness, monkeypatch) -> None:
+    """Validates fund.cli.report: neither a paused nor an approved run's report
+    ranks or recommends a candidate."""
+    run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
+    paused = harness.runner.invoke(cli.app, ["report", str(run_id)])
+    approve = harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
+    assert approve.exit_code == 0, approve.output
+    approved = harness.runner.invoke(cli.app, ["report", str(run_id)])
+
+    assert f"chosen by you: {MEAN_RISK}" in approved.output
+    for output in (paused.output, approved.output):
+        assert _REPORT_CANDIDATES_HEADING in output
+        assert _RECOMMENDATION.search(output) is None, _RECOMMENDATION.search(output)
+
+
 # --- profile ----------------------------------------------------------------
+
+
+def _profile_to_gate(harness, monkeypatch) -> uuid.UUID:
+    """Drive ``profile`` to its save_profile gate and make the resume model a plain
+    closing turn; return the paused profiler run's id."""
+    answers = make_answers()
+    monkeypatch.setattr(
+        cli,
+        "build_primary",
+        lambda *a, **k: make_profiler_model(answers, portfolio_id=str(PORTFOLIO_ID)),
+    )
+    res = harness.runner.invoke(
+        cli.app,
+        ["profile", str(PORTFOLIO_ID), "--answers", "Growth over ten years, EUR."],
+    )
+    assert res.exit_code == 0, res.output
+    monkeypatch.setattr(
+        cli,
+        "build_primary",
+        lambda *a, **k: ScriptedProfilerModel(
+            chat_responses=[final_reply(), final_reply()]
+        ),
+    )
+    with harness.read() as session:
+        (paused,) = AgentRunRepository(session).list_paused_runs(PORTFOLIO_ID)
+        session.rollback()
+        return paused.id
 
 
 def test_profile_reaches_gate_and_detaches(harness, monkeypatch) -> None:
@@ -1489,15 +1690,17 @@ def test_run_builds_the_fallback_model_and_hands_it_to_the_round(
     assert seen["run"] is fallback
 
 
+@pytest.mark.criterion("REQ-FUND-053")
 def test_approve_builds_the_fallback_model_and_hands_it_to_the_resume(
     harness, monkeypatch
 ) -> None:
+    """Validates fund.cli.approve."""
     run_id, _expected, _res = _seed_and_run(harness, monkeypatch)
     fallback = ScriptedFundModel(universe=UNIVERSE)
     monkeypatch.setattr(cli, "build_fallback", lambda *_a, **_k: fallback)
     seen = _spy_apply_action(monkeypatch)
 
-    harness.runner.invoke(cli.app, ["approve", str(run_id)])
+    harness.runner.invoke(cli.app, ["approve", str(run_id), *_CANDIDATE])
 
     assert seen["approve"] is fallback
 
@@ -1514,3 +1717,11 @@ def test_a_fallback_that_cannot_be_built_does_not_block_the_command(
     _seed_and_run(harness, monkeypatch)
 
     assert seen["run"] is None
+
+
+@pytest.mark.criterion("REQ-ING-029")
+def test_profile_help_says_the_answers_go_to_the_llm_provider() -> None:
+    """Validates ``fund.cli.profile``: ``--help`` says where the answers are sent."""
+    result = CliRunner().invoke(cli.app, ["profile", "--help"])
+    help_text = " ".join(result.output.split())
+    assert "The answers are sent to the configured LLM provider." in help_text

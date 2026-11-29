@@ -5,6 +5,16 @@ service, repository, and scheduler functions directly against an in-memory
 SQLite database.
 """
 
+import os
+
+# app.setup.terms imports only the standard library, so this pulls in no app.config.
+from app.setup.terms import ACKNOWLEDGEMENT_ENV_VAR
+
+# Set before anything imports app.config, whose module-level Settings() reads it: the
+# daemon refuses to start without the acknowledgement, and the suites that boot it
+# (unit, deployment) model an operator who gave it. Tests of the refusal override it.
+os.environ[ACKNOWLEDGEMENT_ENV_VAR] = "true"
+
 from collections.abc import Generator
 from unittest.mock import MagicMock
 
@@ -18,7 +28,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from tests._fixtures import seed_macro, seed_market_data, seed_universe
+from tests._fixtures import seed_market_data, seed_universe
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 
@@ -111,11 +121,6 @@ def seeded_universe(db_session: Session):
 @pytest.fixture
 def seeded_market_data(db_session: Session):
     return seed_market_data(db_session)
-
-
-@pytest.fixture
-def seeded_macro(db_session: Session):
-    return seed_macro(db_session)
 
 
 @pytest.fixture

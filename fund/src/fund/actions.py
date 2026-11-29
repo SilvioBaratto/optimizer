@@ -16,7 +16,7 @@ keyless import.
 Transaction discipline (D1): :func:`apply_action` opens no session of its own and
 never commits — the caller injects a sync session and owns the transaction boundary
 (the TUI worker commits once the action lands, exactly like ``resume_run``). The one
-exception is a ``profile`` action that hits a MiFID suitability breach:
+exception is a ``profile`` action whose inputs block the profile (a hard breach):
 ``run_profiler`` then rolls the session back and commits only the blocked run's
 trail (see its docstring), so the staged work of that action sequence is discarded.
 """
@@ -45,10 +45,12 @@ if TYPE_CHECKING:
     from portopt_db.models import HumanAuditLog
     from sqlalchemy.orm import Session
 
+    from fund.agents.graph_candidates import ApprovalChoice
+
 # Each resume-style action maps to the ``resume_run`` verb it drives the paused run
 # with. approve/reject/respond are self-named; killswitch finalises a paused run as a
 # reject but is logged distinctly (its own audit action, no paired undo). ``respond``
-# is a ``place_orders``-only barge-in that threads the adviser's ``pm_directive`` back
+# is a ``place_orders``-only barge-in that threads the user's ``pm_directive`` back
 # to the PM — not a terminal decision: the run re-gates as ``responded`` (still
 # awaiting approval) or finalises incomplete. The keys are the kinds ACTION_HANDLERS
 # routes to the resume handler.
@@ -68,7 +70,7 @@ MODEL_FREE_ACTIONS = frozenset({"reject", "killswitch"})
 # a terminal outcome (mirrors the guard in ``resume_fund``).
 _FINAL_STATUSES = ("completed", "rejected", "incomplete", "blocked", "failed")
 
-# Resolution of the weights the shell shows and the adviser edits (4 decimals).
+# Resolution of the weights the shell shows and the user edits (4 decimals).
 _EDIT_RESOLUTION = 1e-4
 # Float noise on the headroom comparison, so a residual exactly at capacity is absorbed.
 _ROUNDING_EPS = 1e-12
@@ -99,7 +101,7 @@ class ActionResult:
         message: A one-line summary for the status bar.
         detail: The underlying driver's return value (e.g. ``resume_run``'s result;
             ``{"status": ...}`` for ``run``), a ``{"blocked": True, "reason": ...}``
-            marker for a ``profile`` stopped by a suitability breach,
+            marker for a ``profile`` its inputs blocked (``SuitabilityBreachError``),
             ``{"warnings": [...]}`` for a mandate saved with a benchmark that cannot
             be priced, or ``None`` when the action produces none.
     """
@@ -146,7 +148,7 @@ class ActionTarget:
 
 @dataclass(frozen=True)
 class ActionPayload:
-    """What the adviser supplied, and the provenance its audit row records.
+    """What the user supplied, and the provenance its audit row records.
 
     Attributes:
         mandate: The mandate to save (``mandate_edit`` / ``new_portfolio``) or run.
@@ -159,10 +161,11 @@ class ActionPayload:
         actor: Who acted.
         source: Provenance recorded on the audit row.
         override_flag: A guardrail edited past its MiFID band.
-        suitability_flag: Outside the suitability band.
+        suitability_flag: Outside the risk-limit band.
         idempotency_key: Dedup key; a repeated key replays the first result.
         rationale: Free-text reason recorded with the action.
-        pm_directive: Adviser text threaded to the PM by ``respond``.
+        pm_directive: User text threaded to the PM by ``respond``.
+        candidate_id: The candidate an ``approve`` of a rebalance gate places.
     """
 
     mandate: Any | None
@@ -179,6 +182,7 @@ class ActionPayload:
     idempotency_key: str | None
     rationale: str | None
     pm_directive: str | None
+    candidate_id: str | None
 
 
 @dataclass(frozen=True)
@@ -208,7 +212,7 @@ class ActionRequest:
 
     Attributes:
         target: What the action is applied to.
-        payload: What the adviser supplied, with its audit provenance.
+        payload: What the user supplied, with its audit provenance.
         deps: The collaborators the action runs with.
     """
 
@@ -246,6 +250,7 @@ def apply_action(
     pm_directive: str | None = None,
     scope: str | None = None,
     config: FundConfig = settings,
+    candidate_id: str | None = None,
 ) -> ActionResult:
     """Apply one human action and append its ``human_audit_log`` row.
 
@@ -257,14 +262,16 @@ def apply_action(
     commits: the caller injects ``session`` and owns the transaction (D1).
 
     ``approve`` resumes the paused run via :func:`fund.agents.graph.resume_run`
-    (dispatched by gate); ``reject`` finalises it rejected in the DB alone, so the
+    (dispatched by gate); approving a rebalance gate names the ``candidate_id`` the
+    user chose, and a missing, unknown or infeasible id is refused before anything
+    is written. ``reject`` finalises it rejected in the DB alone, so the
     emergency stop needs no model, store or checkpointer (:data:`MODEL_FREE_ACTIONS`).
-    ``respond`` threads the adviser's ``pm_directive`` back to the PM at the
+    ``respond`` threads the user's ``pm_directive`` back to the PM at the
     ``place_orders`` gate (the run re-gates as ``responded`` or finalises incomplete)
     and, like every action here, is recorded with its own ``human_audit_log`` row;
     ``killswitch`` finalises a paused run through the same reject path but is logged
     under its own action (no paired undo).
-    ``edit`` validates the adviser-supplied ``new_value`` weights against the risk
+    ``edit`` validates the user-supplied ``new_value`` weights against the risk
     invariants, logs them as a fresh allocator decision, and resumes via the approve
     path so the ticket/positions/run all commit the edited allocation (⚑ override).
     ``freeze`` / ``rearm`` flip the autonomy posture at ``scope``: a ``run`` freeze is
@@ -273,7 +280,7 @@ def apply_action(
     requires a non-empty ``rationale``.
     ``mandate_edit`` upserts the run-policy mandate (persisted);
     ``guardrail_override`` is **audit-only** — it records a guardrail touch and, when
-    the caller marks it past the MiFID suitability band, stamps the ⚑/⚠ flags. Each logs
+    the caller marks it past the risk-limit band, stamps the ⚑/⚠ flags. Each logs
     the human decision with run/portfolio provenance; a resume action recovers
     ``portfolio_id`` from its run when omitted. The keywords are grouped into an
     :class:`ActionRequest` for the handler :data:`ACTION_HANDLERS` holds for the
@@ -306,16 +313,20 @@ def apply_action(
         actor: Who acted; defaults to ``"human"``.
         source: Provenance recorded on the audit row.
         override_flag: ⚑ a guardrail edited past its MiFID band.
-        suitability_flag: ⚠ outside the suitability band.
+        suitability_flag: ⚠ outside the risk-limit band.
         idempotency_key: Dedup key; a repeated key returns the first audit row. For a
             gate resolution build it with :func:`resolution_key` so it names the gate,
             not just the run.
         rationale: Free-text reason recorded with the action.
-        pm_directive: Adviser free text threaded to the PM for a ``respond`` barge-in;
+        pm_directive: User free text threaded to the PM for a ``respond`` barge-in;
             required (non-empty) for ``respond``, ignored by the other actions.
         scope: Autonomy scope for ``freeze`` (``run`` / ``portfolio`` / ``fund``) or
             ``rearm`` (``portfolio`` / ``fund``); ignored by the other actions.
         config: Fund settings threaded to the resumer.
+        candidate_id: The candidate (``hrp``, ``mean_risk``, ``min_risk`` or
+            ``risk_parity``) an ``approve`` of a rebalance gate places; required
+            there unless a user edit is in force, and refused on every other
+            action and on a profiler gate.
 
     Returns:
         An :class:`ActionResult` describing the outcome and the audit row id.
@@ -324,7 +335,12 @@ def apply_action(
         ValueError: The action kind is unknown, or a required argument is missing
             (``run_id`` for a resume action; ``pm_directive`` for ``respond``;
             ``mandate`` for ``mandate_edit`` / ``new_portfolio`` / ``run``;
-            ``portfolio_id`` for ``profile`` / ``run``).
+            ``portfolio_id`` for ``profile`` / ``run``); or the approve of a
+            rebalance gate names no candidate, an unknown or infeasible one, or one
+            the current mandate refuses, the run has no candidate set, or a
+            candidate is named where none belongs. Nothing is committed: every
+            refusal but the mandate re-check comes before the audit row, and for that
+            one the caller's rollback drops the audit row already appended.
         LookupError: ``run_id`` names no run (propagated from ``resume_run``).
         RuntimeError: ``run`` on a portfolio with no active ``ConstraintSet``
             (propagated from ``run_fund`` — profile it first); or ``approve`` /
@@ -350,6 +366,7 @@ def apply_action(
             idempotency_key=idempotency_key,
             rationale=rationale,
             pm_directive=pm_directive,
+            candidate_id=candidate_id,
         ),
         deps=ActionDeps(
             session=session,
@@ -397,6 +414,7 @@ def _handle_resume(kind: ActionKind, request: ActionRequest) -> ActionResult:
         model=deps.model,
         fallback=deps.fallback,
         pm_directive=payload.pm_directive,
+        candidate_id=payload.candidate_id,
         actor=payload.actor,
         source=payload.source,
         override_flag=payload.override_flag,
@@ -408,7 +426,7 @@ def _handle_resume(kind: ActionKind, request: ActionRequest) -> ActionResult:
 
 
 def _handle_edit(request: ActionRequest) -> ActionResult:
-    """Approve a paused run with the adviser's edited weights."""
+    """Approve a paused run with the user's edited weights."""
     target, payload, deps = request.target, request.payload, request.deps
     return _apply_edit(
         session=deps.session,
@@ -544,7 +562,7 @@ def _handle_run(request: ActionRequest) -> ActionResult:
     )
 
 
-# Exactly one handler per kind: a kind left out would only fail once an adviser used it.
+# Exactly one handler per kind: a kind left out would only fail once a user used it.
 ACTION_HANDLERS: dict[ActionKind, ActionHandler] = {
     ActionKind.APPROVE: partial(_handle_resume, ActionKind.APPROVE),
     ActionKind.REJECT: partial(_handle_resume, ActionKind.REJECT),
@@ -574,6 +592,7 @@ def _apply_resume(
     model: Any | None,
     fallback: Any | None,
     pm_directive: str | None,
+    candidate_id: str | None,
     actor: str,
     source: str | None,
     override_flag: bool,
@@ -587,16 +606,14 @@ def _apply_resume(
     ``decision`` is the ``resume_run`` verb (``approve`` / ``reject`` / ``respond``);
     ``action`` is what gets logged — they coincide for approve/reject/respond but
     diverge for killswitch (logged distinctly, resumed as a reject). ``respond`` threads
-    the adviser's ``pm_directive`` (required) back to the PM at the ``place_orders``
-    gate. The agent stack is imported here, never at module scope.
+    the user's ``pm_directive`` (required) back to the PM at the ``place_orders``
+    gate, and an approve of that gate names the ``candidate_id`` the user chose,
+    which is checked against the run's candidate set before the audit row is written.
+    The agent stack is imported here, never at module scope.
     """
-    if run_id is None:
-        raise ValueError(f"{action!r} requires a run_id")
-    if action == "respond" and not pm_directive:
-        raise ValueError("'respond' requires a pm_directive")
-    rid = run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id))
+    rid = _require_resume_args(action, run_id, pm_directive, candidate_id)
     pid = portfolio_id if portfolio_id is not None else _portfolio_of(session, rid)
-    ticketed = _ticketed_weights(session, rid) if decision == "approve" else None
+    ticketed = _ticketed_weights(session, rid, decision, candidate_id, checkpointer)
     # Claim the idempotency key before resuming: the checkpointer commits on its own
     # connection, so once the graph has moved nothing rolls it back, and the audit row's
     # unique key is the only thing that can turn a concurrent duplicate submit away.
@@ -629,6 +646,7 @@ def _apply_resume(
             model=model,
             fallback=fallback,
             pm_directive=pm_directive,
+            candidate_id=candidate_id,
             config=config,
         )
     return ActionResult(
@@ -641,6 +659,31 @@ def _apply_resume(
     )
 
 
+def _require_resume_args(
+    action: str,
+    run_id: uuid.UUID | str | None,
+    pm_directive: str | None,
+    candidate_id: str | None,
+) -> uuid.UUID:
+    """The run a resume action targets, once its arguments are complete.
+
+    A candidate belongs to an approve alone: naming one on a reject, killswitch or
+    respond would read as a choice the user never made.
+
+    Raises:
+        ValueError: ``run_id`` is missing, ``respond`` has no ``pm_directive``, or a
+            ``candidate_id`` is named on anything but an approve.
+    """
+    from fund.agents.graph_candidates import refuse_candidate_outside_approve
+
+    if run_id is None:
+        raise ValueError(f"{action!r} requires a run_id")
+    if action == "respond" and not pm_directive:
+        raise ValueError("'respond' requires a pm_directive")
+    refuse_candidate_outside_approve(action, candidate_id)
+    return run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id))
+
+
 def resume_message(
     session: Session, run_id: uuid.UUID, action: str, result: dict[str, Any] | None
 ) -> str:
@@ -649,10 +692,10 @@ def resume_message(
     ``place_orders`` reports a missing fill bar or unknown ticker as a soft failure, so
     the resume itself succeeds. An approve/edit whose run did not end ``completed``
     (finalised ``incomplete``, or re-gated and left ``paused`` / ``responded``) placed
-    no paper ticket; claiming plain success would hide that from the adviser. A respond
+    no paper ticket; claiming plain success would hide that from the user. A respond
     the PM answered without re-gating is reported ``incomplete``, not ``responded``.
     A PM follow-up turn that failed after the gate was consumed (``resume_error``) is
-    appended: the decision stands, but the adviser should know the model did not finish.
+    appended: the decision stands, but the user should know the model did not finish.
 
     Args:
         session: A sync session that sees the resume's writes; not committed here.
@@ -674,31 +717,83 @@ def resume_message(
         run = AgentRunRepository(session).get_run(run_id)
         if run is not None and run.status == "incomplete":
             # The PM answered without re-gating, so the run was finalised: "responded"
-            # alone would send the adviser to wait for a gate that never appears.
+            # alone would send the user to wait for a gate that never appears.
             message = (
-                f"run {run_id} incomplete (the PM did not re-gate after the response)"
+                f"run {run_id} incomplete (the orchestrator did not re-gate after the "
+                "response)"
             )
     error = (result or {}).get("resume_error")
     if error:
-        message += f" (PM follow-up failed: {error})"
+        message += f" (orchestrator follow-up failed: {error})"
     return message
 
 
-def _ticketed_weights(session: Session, run_id: uuid.UUID) -> dict[str, Any] | None:
+def _ticketed_weights(
+    session: Session,
+    run_id: uuid.UUID,
+    decision: str,
+    candidate_id: str | None,
+    checkpointer: Any | None,
+) -> dict[str, Any] | None:
     """The allocation an approve will ticket, in the shape the audit row records.
 
-    The gated ``place_orders`` ignores the PM's own ``weights`` argument and trades the
-    allocator's audited optimizer weights, so those (not what the gate echoed) are what
-    the adviser's approval commits. ``None`` when the run has no allocator proposal,
-    e.g. a profiler gate.
+    The gated ``place_orders`` ignores the PM's own args and places only the
+    candidate the user names (or weights the user typed in an edit still in
+    force), so that choice is what the approval commits. It is resolved against the
+    gate the run is paused at (read from ``checkpointer``; with none, the order
+    gate's rule applies) and the run's stored candidate set here, before the audit
+    row exists, so a refused id writes nothing.
+
+    Returns:
+        ``{"weights", "weights_hash"}`` plus ``candidate_id`` and
+        ``candidate_set_hash`` for a named candidate; ``None`` for any decision but
+        an approve and when the approve commits no weights (a profiler gate, an
+        unknown run, or a gate other than ``place_orders``).
+
+    Raises:
+        ValueError: A candidate is named on a profiler gate or another gate that
+            shows no candidates, or the approve of the order gate is refused (see
+            :func:`fund.agents.graph_candidates.resolve_approval`).
     """
-    from fund.audit.orders_repository import weights_hash
+    from fund import observe
+    from fund.agents.graph_candidates import (
+        pending_gate_names,
+        refuse_candidate_at_profiler_gate,
+        resolve_approval,
+    )
     from fund.audit.repository import AgentRunRepository
 
-    weights = AgentRunRepository(session).latest_optimizer_weights(run_id)
-    if not weights:
+    run = AgentRunRepository(session).get_run(run_id)
+    if decision != "approve" or run is None:
         return None
-    return {"weights": weights, "weights_hash": weights_hash(weights)}
+    if observe.is_profiler_run(run):
+        refuse_candidate_at_profiler_gate(run_id, candidate_id)
+        return None
+    interrupt = (
+        observe.interrupt_for(checkpointer, run) if checkpointer is not None else None
+    )
+    return _approval_record(
+        resolve_approval(
+            session, run_id, candidate_id, pending=pending_gate_names(interrupt)
+        )
+    )
+
+
+def _approval_record(choice: ApprovalChoice) -> dict[str, Any] | None:
+    """The approve row's ``new_value`` for ``choice``: its weights and their hash,
+    plus the candidate and its set when one was named; ``None`` without weights."""
+    from fund.audit.orders_repository import weights_hash
+
+    if not choice.weights:
+        return None
+    record: dict[str, Any] = {
+        "weights": choice.weights,
+        "weights_hash": weights_hash(choice.weights),
+    }
+    if choice.candidate is not None:
+        record["candidate_id"] = choice.candidate.candidate_id
+        record["candidate_set_hash"] = choice.candidate_set_hash
+    return record
 
 
 def _apply_edit(
@@ -717,21 +812,24 @@ def _apply_edit(
     rationale: str | None,
     config: FundConfig,
 ) -> ActionResult:
-    """Commit adviser-edited weights, then resume the paused run via ``approve``.
+    """Commit user-edited weights, then resume the paused run via ``approve``.
 
     The edit never touches the gated tool's args. It resolves ``new_value`` (the
-    ``{ticker: weight}`` the adviser typed) onto the tickers the run's allocator
-    proposed (case/whitespace-insensitive; anything else is refused), validates it
+    ``{ticker: weight}`` the user typed) onto the run's tickers, those of every
+    allocator row plus the universe of its newest candidate set (see
+    :func:`_edit_universe`; case/whitespace-insensitive; anything else is refused),
+    validates it
     against the same gate the risk agent's ``risk_check`` applies (long-only /
     fully-invested bounds, the K&E position cap, the ESG and instrument screen; a book
     that misses the budget only by display rounding is nudged onto it first, see
     :func:`_absorb_rounding`), confirms every line can fill, then appends a fresh
     **allocator / optimize_portfolio** decision carrying the edited weights and resumes
-    through the existing approve path.
-    ``_place_orders_impl`` re-reads ``latest_optimizer_weights`` on resume, so that
-    appended row is the single source every downstream record (the paper ticket +
-    ``weights_hash``, ``agent_runs.weights``, and the positions snapshot) derives
-    from — no graph change, no divergence. The audit row is stamped ⚑
+    through the existing approve path, with no candidate id.
+    ``_place_orders_impl`` places ``latest_selected_weights`` (the user's choice in
+    force, which an edit newer than the candidate set is), so that appended row is the
+    single source every downstream record (the paper ticket + ``weights_hash``,
+    ``agent_runs.weights``, and the positions snapshot) derives from — no graph
+    change, no divergence. The audit row is stamped ⚑
     ``override_flag`` since the human overrode the optimizer's allocation.
 
     Raises:
@@ -751,7 +849,7 @@ def _apply_edit(
         check_weights_against_mandate,
         mandate_bounds,
     )
-    from fund.audit.repository import AgentRunRepository
+    from fund.audit.repository import EDIT_DECISION, AgentRunRepository
     from fund.tools.eligibility import resolve_mandate_eligibility
     from fund.tools.orders import fill_shortfalls
 
@@ -767,15 +865,7 @@ def _apply_edit(
         raise LookupError(f"no agent_run {rid}")
     if run.portfolio_id is None:
         raise ValueError(f"agent_run {rid} has no portfolio_id")
-    # Every allocator row, not just the latest: a prior edit may have dropped a name
-    # the adviser now wants back.
-    universe = {
-        ticker
-        for decision in run.decisions
-        if decision.agent == "allocator" and decision.step == "optimize_portfolio"
-        for ticker in run_repo.decode_weights(decision)
-    }
-    edited = _canonical_weights(new_value, universe)
+    edited = _canonical_weights(new_value, _edit_universe(session, run))
     ctx = RunContext(
         session=session,
         asof=run.asof,
@@ -785,7 +875,7 @@ def _apply_edit(
         portfolio_id=run.portfolio_id,
     )
     # The edit has no mandate of its own; without the persisted allowlist it would
-    # let an adviser type the run into a name the portfolio may not hold.
+    # let a user type the run into a name the portfolio may not hold.
     ctx = dataclasses.replace(
         ctx,
         eligible=resolve_mandate_eligibility(
@@ -829,11 +919,11 @@ def _apply_edit(
         agent="allocator",
         step="optimize_portfolio",
         llm_response=json.dumps({"weights": edited}),
-        hitl_decision={"decision": "edit", "human_override": True},
+        hitl_decision={"decision": EDIT_DECISION, "human_override": True},
     )
     # The bound ``place_orders`` refuses weights the risk gate has not passed. The
     # edit just cleared the same mandate check ``risk_check`` applies, so record that
-    # as the verdict, labelled as the adviser's.
+    # as the verdict, labelled as the user's.
     run_repo.append_risk_verdict(
         rid, weights=edited, passed=True, violations=[], source="adviser_edit"
     )
@@ -857,6 +947,28 @@ def _apply_edit(
     )
 
 
+def _edit_universe(session: Session, run: Any) -> set[str]:
+    """The tickers a user edit may weight for ``run``.
+
+    Every allocator row, not just the latest, since a prior edit may have dropped a
+    name the user now wants back, plus the universe the run's newest candidate set
+    was fitted on, the one the candidates the user reviewed hold.
+    """
+    from fund import observe
+    from fund.audit.repository import AgentRunRepository
+
+    repo = AgentRunRepository(session)
+    proposed = {
+        ticker
+        for decision in run.decisions
+        if decision.agent == "allocator" and decision.step == "optimize_portfolio"
+        for ticker in repo.decode_weights(decision)
+    }
+    candidate_set = observe.candidate_set(session, run.id)
+    fitted = set(candidate_set.universe) if candidate_set is not None else set()
+    return proposed | fitted
+
+
 def _absorb_rounding(
     weights: dict[str, float], bounds: dict[str, float] | None
 ) -> dict[str, float]:
@@ -867,7 +979,7 @@ def _absorb_rounding(
     risk gate's 1e-6 budget tolerance would bounce. Each name is only known to within
     half a step, so the residual is shared out in proportion to how far each held name
     can move in the needed direction: at most half a step, never past its min/max
-    bound, and a name the adviser dropped stays dropped. A residual that headroom
+    bound, and a name the user dropped stays dropped. A residual that headroom
     cannot cover is a real hole in the book and is left for ``risk_check`` to refuse.
     """
     limits = bounds or {}
@@ -894,7 +1006,7 @@ def _absorb_rounding(
 
 
 def _canonical_weights(new_value: Any, universe: set[str]) -> dict[str, float]:
-    """Map the adviser's typed ``{ticker: weight}`` onto the allocator's own tickers.
+    """Map the user's typed ``{ticker: weight}`` onto the allocator's own tickers.
 
     Matching ignores case and surrounding whitespace so ``" aaa "`` lands on ``AAA``
     instead of becoming a phantom position. Tickers outside ``universe`` bypass the
@@ -939,7 +1051,7 @@ def _reject_at_gate(
     interrupt without recording the reject. The standing interrupt is left alone, as a
     portfolio/fund freeze leaves it: the finalised status keeps ``resume_fund`` from
     ever re-driving it. Writes the same decision row the graph path logs for the gate,
-    tagged with ``via`` when something other than the adviser's own reject closed it.
+    tagged with ``via`` when something other than the user's own reject closed it.
     No commit (the caller owns it).
 
     Raises:
@@ -1231,7 +1343,7 @@ def resolution_key(
         run_id: The run being resolved.
         action: The logged action (``approve`` / ``reject`` / ``killswitch`` /
             ``edit``).
-        expected_gate: The gate id the adviser was shown (``observe.live_gate_id`` at
+        expected_gate: The gate id the user was shown (``observe.live_gate_id`` at
             render time). When the run is parked at another gate the decision is
             refused, so an approve never releases orders nobody has seen; a finished
             run still replays, and ``reject`` / ``killswitch`` never wait on it.
@@ -1331,7 +1443,7 @@ def _check_benchmark(session: Session, mandate: Any) -> tuple[Any, list[str]]:
     """Canonicalise the mandate's benchmark to the stored ticker, or warn about it.
 
     A benchmark that names no instrument with price history is saved anyway (the
-    adviser may be about to add it), but every NAV point would then carry no
+    user may be about to add it), but every NAV point would then carry no
     benchmark, so the caller reports the warning instead of staying silent.
 
     Returns:
@@ -1373,7 +1485,7 @@ def _check_eligible(session: Session, mandate: Any) -> list[str]:
     The allowlist is saved anyway: onboarding sets the mandate first and adds the
     instrument second, so a hard error would block the documented order. The
     resolver bars such a name at run time (``not_priced`` / ``no_instrument``), and
-    this tells the adviser before then.
+    this tells the user before then.
     """
     tickers = _normalised_tickers(mandate.eligible_tickers)
     if not tickers:
@@ -1391,51 +1503,6 @@ def _check_eligible(session: Session, mandate: Any) -> list[str]:
     )
     logger.warning("actions: %s", warning)
     return [warning]
-
-
-def _check_tradeable(session: Session, mandate: Any) -> list[str]:
-    """Warnings when the broker scope is on but cannot bite as the adviser expects.
-
-    Three cases: no instrument has been checked against Trading 212 yet (the scope is a
-    no-op until the annotation step runs, and the resolver says so on every run too),
-    some eligible tickers are known to be absent from the broker (they stay barred as
-    ``not_t212_tradeable``), or some eligible tickers could not be checked at all (no
-    ISIN to match, so they are kept: a clean save would otherwise read as a verified
-    scope). The mandate is saved anyway, like an unpriced ticker: the catalogue
-    refreshes independently of the adviser's edit.
-    """
-    if not mandate.tradeable_only:
-        return []
-    from fund.readers import universe_reader
-    from fund.tools.eligibility import unchecked_names_note
-
-    # An empty list asks about nothing rather than everything: with no allowlist the
-    # whole refusal list would be thousands of names, and only the "not evaluated"
-    # answer is worth a warning.
-    tickers = _normalised_tickers(mandate.eligible_tickers)
-    overlay = universe_reader(session)
-    refused = overlay.get_t212_untradeable_tickers(tickers)
-    warnings: list[str] = []
-    if refused is None:
-        warnings.append(
-            "tradeable_only is set but no instrument has been checked against the "
-            "Trading 212 catalogue yet, so it restricts nothing until the "
-            "annotation step has run"
-        )
-    else:
-        if refused:
-            warnings.append(
-                f"eligible tickers not on Trading 212: {', '.join(refused)}; they "
-                "stay barred (not_t212_tradeable) while tradeable_only is set"
-            )
-        unchecked = overlay.get_t212_unevaluated_tickers(
-            [t for t in tickers if t not in refused]
-        )
-        if unchecked:
-            warnings.append(unchecked_names_note(unchecked))
-    for warning in warnings:
-        logger.warning("actions: %s", warning)
-    return warnings
 
 
 def _check_capacity(session: Session, mandate: Any) -> list[str]:
@@ -1486,7 +1553,6 @@ def _check_mandate(session: Session, mandate: Any) -> tuple[Any, list[str]]:
         *checked.stored_value_warnings(),
         *warnings,
         *_check_eligible(session, checked),
-        *_check_tradeable(session, checked),
         *_check_capacity(session, checked),
     ]
 
@@ -1577,7 +1643,7 @@ def _apply_mandate_edit(
         run_id=None,
         portfolio_id=pid,
         audit_id=row.id,
-        message=_with_warnings(f"mandate updated for {pid}", warnings),
+        message=_with_warnings(f"settings updated for {pid}", warnings),
         detail={"warnings": warnings} if warnings else None,
     )
 
@@ -1598,7 +1664,7 @@ def _apply_guardrail_override(
 ) -> ActionResult:
     """Log a guardrail touch — **audit-only** this phase (no enforcement, no persist).
 
-    The caller decides whether the proposed value sits past the MiFID suitability band
+    The caller decides whether the proposed value sits past the risk-limit band
     (see :func:`is_within_suitability_band`) and passes the ⚑/⚠ flags; this just records
     the prev/new value on an immutable row. Live enforcement is ``03-copilot``.
     """
@@ -1623,7 +1689,7 @@ def _apply_guardrail_override(
         run_id=None,
         portfolio_id=portfolio_id,
         audit_id=row.id,
-        message=f"guardrail {target} logged{flagged}",
+        message=f"risk-limit override {target} logged{flagged}",
     )
 
 
@@ -1701,7 +1767,7 @@ def _apply_profile(
     later (through ``apply_action("approve", ...)``) persists the profile and caches
     the active set. The agent stack is imported here, never at module scope.
 
-    A hard suitability breach (ESG exclusions covering every sector) does not raise:
+    Inputs that block the profile (ESG exclusions covering every sector) do not raise:
     the blocked run is audited and returned as an :class:`ActionResult` whose
     ``detail`` is ``{"blocked": True, "reason": ...}``.
 
@@ -1750,13 +1816,13 @@ def _apply_profile(
             run_id=exc.run_id,
             portfolio_id=portfolio_id,
             audit_id=row.id,
-            message=f"profile blocked by a suitability breach: {exc}",
+            message=f"inputs blocked: {exc}",
             detail={"blocked": True, "reason": str(exc)},
         )
     if run.interrupt is None:
         raise RuntimeError(
-            f"profiler run {run.run_id} ended without reaching the approval gate; "
-            "no profile was saved and there is nothing to approve"
+            f"inputs run {run.run_id} ended without reaching the approval gate; "
+            "no inputs were saved and there is nothing to approve"
         )
     row = _append_audit(
         session,
@@ -1776,7 +1842,7 @@ def _apply_profile(
         run_id=run.run_id,
         portfolio_id=portfolio_id,
         audit_id=row.id,
-        message=f"profiler run {run.run_id} awaiting approval",
+        message=f"inputs run {run.run_id} awaiting approval",
     )
 
 
@@ -1898,8 +1964,8 @@ def _apply_run(
 
 
 # RiskToleranceBand ordered least→most risk-tolerant. The active SuitabilityAssessment's
-# band is the ceiling the client is suited for; a guardrail edit to a *riskier* band is
-# the override we flag (de-risking below the ceiling is always suitable).
+# band is the ceiling the saved inputs set; an edit to a *riskier* band is the override
+# we flag (moving below the ceiling only takes less risk, so it is never flagged).
 _BAND_RANK = {
     "defensive": 0,
     "conservative": 1,
@@ -1910,15 +1976,16 @@ _BAND_RANK = {
 
 
 def is_within_suitability_band(proposed_band: str, suitability_band: str) -> bool:
-    """Whether a proposed risk band stays within the suitability ceiling.
+    """Whether a proposed risk band stays within the risk-limit ceiling.
 
     Args:
         proposed_band: The edited ``RiskToleranceBand`` value.
-        suitability_band: The active assessment's ``RiskToleranceBand`` value (ceiling).
+        suitability_band: The ``RiskToleranceBand`` value of the active saved inputs
+            (the ceiling).
 
     Returns:
         ``True`` when ``proposed_band`` is no riskier than ``suitability_band``. An
-        unrecognised band resolves toward *flagging*, not silence (the compliance-safe
+        unrecognised band resolves toward *flagging*, not silence (the fail-safe
         direction): an unknown proposal is treated as most-risky and an unknown ceiling
         as most-restrictive, so a typo or an unmapped future band surfaces the override
         rather than hiding it.

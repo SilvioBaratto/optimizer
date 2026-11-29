@@ -1,9 +1,11 @@
-"""``fund/entrypoint.sh``: bounded DB wait, prompt shutdown, then ``exec`` the command.
+"""``fund/entrypoint.sh``: bounded DB wait, pending check, prompt shutdown, ``exec``.
 
 The script is PID 1 of the fund container until ``exec``. A PID-namespace init drops
 any signal it has no handler for, so without a trap ``docker stop`` during the DB wait
-or the migrations hangs for the whole grace period and ends in SIGKILL. The tests run
-the real script against fake ``pg_isready`` / ``alembic`` executables.
+or the migrations hangs for the whole grace period and ends in SIGKILL. Before
+migrating it asks ``python -m portopt_db.migration_state`` and stops with that exit
+code when revisions are pending on a database that holds data. The tests run the real
+script against fake ``pg_isready`` / ``python`` / ``alembic`` executables.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
+from portopt_db.migration_state import EXIT_ERROR, EXIT_REFUSED
 
 _ENTRYPOINT = Path(__file__).resolve().parents[2] / "entrypoint.sh"
 _SIGTERM_EXIT = 143
@@ -26,9 +29,25 @@ def _executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
+# The pending-check tests wait generously, so a slow CI runner does not fail them,
+# while a prompt exit stays well inside the 10 s docker stop allows before SIGKILL.
+_RUN_TIMEOUT_SECONDS = 15
+_PID_FILE_TIMEOUT_SECONDS = 5
+_STOP_TIMEOUT_SECONDS = 5
+_PROMPT_EXIT_SECONDS = 3
+_POLL_SECONDS = 0.05
+# Far longer than any wait above, so only the signal can end the stub.
+_STUB_BLOCK_SECONDS = 30
+
+
 @pytest.fixture
 def stubs(tmp_path: Path) -> Path:
-    """A bin dir whose ``pg_isready`` fails and ``alembic`` blocks, plus a DB dir."""
+    """A bin dir whose ``pg_isready`` fails and ``alembic`` blocks, plus a DB dir.
+
+    The ``python`` stub stands in for ``python -m portopt_db.migration_state``: it
+    records where and how it ran, then exits with ``$CHECK_EXIT`` (0 by default,
+    the empty or current database that migrates on start as before).
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (tmp_path / "db").mkdir()
@@ -36,6 +55,11 @@ def stubs(tmp_path: Path) -> Path:
     _executable(
         bin_dir / "alembic",
         f'echo $$ > "{tmp_path}/alembic.pid"\nexec sleep 30',
+    )
+    _executable(
+        bin_dir / "python",
+        f'printf "%s\\n" "$(pwd -P)" "$*" >> "{tmp_path}/check.log"\n'
+        'exit "${CHECK_EXIT:-0}"',
     )
     return tmp_path
 
@@ -135,3 +159,83 @@ def test_a_ready_database_migrates_then_runs_the_command(stubs: Path) -> None:
     assert proc.returncode == 0
     assert "Migrations complete" in output
     assert output.rstrip().endswith("daemon-started")
+
+
+def _ready_and_recording(stubs: Path) -> None:
+    _executable(stubs / "bin" / "pg_isready", "exit 0")
+    _executable(stubs / "bin" / "alembic", f'touch "{stubs}/alembic.ran"')
+
+
+@pytest.mark.criterion("REQ-OPS-006")
+def test_the_pending_check_runs_in_the_migrations_dir_before_alembic(
+    stubs: Path,
+) -> None:
+    """Validates fund/entrypoint.sh: the check reads the same tree alembic upgrades,
+    and an empty or current database still migrates on start."""
+    _ready_and_recording(stubs)
+    proc = _start(stubs, "echo", "daemon-started")
+
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
+
+    assert proc.returncode == 0
+    check = (stubs / "check.log").read_text().splitlines()
+    assert check == [str((stubs / "db").resolve()), "-m portopt_db.migration_state"]
+    assert (stubs / "alembic.ran").exists()
+    assert output.rstrip().endswith("daemon-started")
+
+
+@pytest.mark.criterion("REQ-OPS-006")
+def test_pending_migrations_stop_the_start_with_exit_three(stubs: Path) -> None:
+    """Validates fund/entrypoint.sh: a database with data and pending revisions is
+    left as it is and the worker never starts."""
+    _ready_and_recording(stubs)
+    proc = _start(
+        stubs, "echo", "daemon-started", env={"CHECK_EXIT": str(EXIT_REFUSED)}
+    )
+
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
+
+    assert proc.returncode == EXIT_REFUSED
+    assert not (stubs / "alembic.ran").exists()
+    assert "daemon-started" not in output
+
+
+@pytest.mark.criterion("REQ-OPS-006")
+def test_a_failed_check_stops_the_start_without_migrating(stubs: Path) -> None:
+    """Validates fund/entrypoint.sh when the state cannot be read: fail closed."""
+    _ready_and_recording(stubs)
+    proc = _start(stubs, "echo", "daemon-started", env={"CHECK_EXIT": str(EXIT_ERROR)})
+
+    output, _ = proc.communicate(timeout=_RUN_TIMEOUT_SECONDS)
+
+    assert proc.returncode == EXIT_ERROR
+    assert not (stubs / "alembic.ran").exists()
+    assert "daemon-started" not in output
+
+
+@pytest.mark.criterion("REQ-OPS-006")
+def test_sigterm_during_the_pending_check_exits_promptly(stubs: Path) -> None:
+    """Validates fund/entrypoint.sh: the check runs under the signal trap too."""
+    _executable(stubs / "bin" / "pg_isready", "exit 0")
+    _executable(
+        stubs / "bin" / "python",
+        "exec >/dev/null 2>&1\n"
+        f'echo $$ > "{stubs}/check.tmp" && mv "{stubs}/check.tmp" "{stubs}/check.pid"\n'
+        f"exec sleep {_STUB_BLOCK_SECONDS}",
+    )
+    proc = _start(stubs)
+    _await_output(proc, "Checking for pending migrations")
+    pid_file = stubs / "check.pid"
+    deadline = time.monotonic() + _PID_FILE_TIMEOUT_SECONDS
+    while not pid_file.exists() and time.monotonic() < deadline:
+        time.sleep(_POLL_SECONDS)
+    check_pid = int(pid_file.read_text())
+
+    started = time.monotonic()
+    proc.send_signal(signal.SIGTERM)
+    proc.communicate(timeout=_STOP_TIMEOUT_SECONDS)
+
+    assert proc.returncode == _SIGTERM_EXIT
+    assert time.monotonic() - started < _PROMPT_EXIT_SECONDS
+    with pytest.raises(ProcessLookupError):
+        os.kill(check_pid, 0)

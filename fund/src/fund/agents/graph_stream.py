@@ -40,8 +40,10 @@ def _message_text(message: Any) -> str:
 
 _UNGATED_END_TEXT = {
     "pm_round_cap": "delegation round cap reached before a ticket",
-    "output_truncated": "the model's output limit cut off the PM's order call",
-    "invalid_tool_call": "the PM's order call was malformed",
+    "output_truncated": "the model's output limit cut off the order call",
+    "invalid_tool_call": "the orchestrator's order call was malformed",
+    "no_candidate_set": "the round reached the gate without a candidate set",
+    "no_feasible_candidate": "no candidate met your constraints",
 }
 
 
@@ -81,7 +83,7 @@ def _round_end_event(
     index: int,
     interrupt_value: dict[str, Any] | None,
 ) -> StreamEvent:
-    """How :func:`stream_fund` tells the adviser the way :func:`_settle_round` ended."""
+    """How :func:`stream_fund` tells the user the way :func:`_settle_round` ended."""
     if end.status == "paused":
         return _terminal_event(
             run_id,
