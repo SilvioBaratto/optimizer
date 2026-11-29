@@ -9,10 +9,10 @@ swallows any error they raise, and :class:`ProgressConsole` keeps a closed stdou
 from raising at all.
 
 A SIGTERM while a live view is up kills the process with the terminal's cursor
-hidden (``tput cnorm`` shows it again). Restoring it would take a signal handler
-that writes to stdout, which can land inside another write of the same stream and
-be refused, and that would change how ``portopt start`` dies on SIGTERM; so none is
-installed.
+hidden (``tput cnorm`` shows it again). No handler is installed for it, because one
+would change how ``portopt start`` dies on SIGTERM: the default action ends it at
+once with the signal's exit status, while a handler has to run Python code first and
+then re-deliver the signal by hand.
 """
 
 from __future__ import annotations

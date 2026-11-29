@@ -113,9 +113,9 @@ The entries under Security affect privacy or configuration and come first.
   - The commands, their environment and their exit codes do not change. A failed build
     or start stops with the same message as before, followed by the last 40 lines of
     its output (stdout and stderr together) instead of all of stderr. A status poll
-    that fails shows nothing and never fails the start, and neither does a display
-    that fails: output piped into `head` that exits early, or a Ctrl-C while the bar
-    starts, which still stops the docker command and shows the cursor again.
+    that fails shows nothing and never fails the start, a closed stdout (output piped
+    into `head` that exits early) never fails the start, and a Ctrl-C while the bar
+    starts still stops the docker command and shows the cursor again.
 - **ingestion**: `portopt migrate`, the way through a start that stopped on pending
   migrations.
   - It brings the db service up and does nothing for an empty or current database.
