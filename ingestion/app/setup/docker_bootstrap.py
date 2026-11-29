@@ -416,6 +416,31 @@ def _drain(
         _notify(view.line, line)
 
 
+class _NoView:
+    """Shows nothing: stands in for a display that could not be built."""
+
+    def start(self) -> None:
+        """Do nothing."""
+
+    def line(self, text: str) -> None:
+        """Do nothing."""
+
+    def tick(self) -> None:
+        """Do nothing."""
+
+    def stop(self, returncode: int | None) -> None:
+        """Do nothing."""
+
+
+def _view_or_none(factory: Callable[[], StreamView]) -> StreamView:
+    """Build a progress view; a display that cannot be built leaves the call bare."""
+    try:
+        return factory()
+    except Exception:
+        logger.debug("no progress display; the command runs without it", exc_info=True)
+        return _NoView()
+
+
 def _notify(hook: Callable[..., None], *args: object) -> None:
     """Call a view hook; a display failure is logged, never raised."""
     try:
@@ -1054,7 +1079,7 @@ def _build_images(
         repo=repo,
         extra_env=stamp_env,
         timeout=_BUILD_TIMEOUT,
-        view=start_progress.build_view(),
+        view=_view_or_none(start_progress.build_view),
     )
     if build.returncode != 0:
         raise DockerError(f"`docker compose build` failed:\n{build.output}")
@@ -1084,7 +1109,7 @@ def _start_and_wait(
         repo=repo,
         extra_env=env,
         timeout=wait_timeout + _UP_TIMEOUT,
-        view=start_progress.wait_view(poll),
+        view=_view_or_none(partial(start_progress.wait_view, poll)),
     )
     if up.returncode != 0:
         raise DockerError(f"`docker compose up --wait` failed:\n{up.output}")

@@ -540,3 +540,27 @@ def test_a_failing_status_poll_never_fails_the_start(
     assert out[0] == "Starting the services and waiting until they report healthy..."
     assert re.fullmatch(f"Services up in {_DURATION}", out[1])
     assert len(out) == 2
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_display_that_cannot_be_built_never_fails_the_start(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` when no view can be created."""
+
+    def _no_terminal(*args: object, **kwargs: object) -> None:
+        raise OSError("the terminal is gone")
+
+    monkeypatch.setattr(db.start_progress, "build_view", _no_terminal)
+    monkeypatch.setattr(db.start_progress, "wait_view", _no_terminal)
+    fake = _install(monkeypatch, _Script(lines=sample.SUCCESS_LINES), _Script())
+    monkeypatch.setattr(db.subprocess, "run", _Ps())
+
+    assert db.build_and_up(profiles=("ingestion",)) == []
+
+    assert len(fake.children) == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "Rebuilding images: the checkout changed since they were built."
+    ]
