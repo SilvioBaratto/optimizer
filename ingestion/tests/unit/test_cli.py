@@ -29,7 +29,7 @@ import pytest
 import typer.main
 from typer.testing import CliRunner
 
-from app.cli import _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
+from app.cli import _LIBRARY_LOGGERS, _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
 from app.setup import terms
 
 runner = CliRunner()
@@ -45,18 +45,6 @@ def _no_db():
     """``_boot`` builds a real engine — stub it out for every command."""
     with patch("app.cli.init_db"):
         yield
-
-
-_LIBRARY_LOGGERS = ("alembic", "sqlalchemy.engine")
-
-
-@pytest.fixture(autouse=True)
-def _restore_library_log_levels():
-    """Undo the library log levels a lifecycle command sets for its whole process."""
-    levels = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
-    yield
-    for name, level in levels.items():
-        logging.getLogger(name).setLevel(level)
 
 
 class TestSetupCommand:
@@ -711,6 +699,13 @@ class TestLibraryLogNoise:
         assert (logging.INFO, "Context impl PostgresqlImpl.") in _library_messages(
             caplog
         )
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_the_suite_restores_every_logger_the_commands_quiet(self) -> None:
+        """Validates ``app.cli._LIBRARY_LOGGERS`` against the unit conftest's copy."""
+        from tests.unit import conftest
+
+        assert conftest._LIFECYCLE_QUIETED_LOGGERS == _LIBRARY_LOGGERS
 
     @pytest.mark.criterion("REQ-ING-034")
     def test_a_fresh_process_prints_no_alembic_lines_from_the_lifecycle_import(

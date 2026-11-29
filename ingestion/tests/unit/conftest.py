@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -72,6 +74,27 @@ def _no_host_database_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr("app.setup.host_database.inspect_migration_state", _refuse)
+
+
+# The loggers `app.cli._LIBRARY_LOGGERS` names, spelled out so this conftest does not
+# import the CLI (whose import loads the `.env` of the working directory).
+_LIFECYCLE_QUIETED_LOGGERS = ("alembic", "sqlalchemy.engine")
+
+
+@pytest.fixture(autouse=True)
+def _restore_library_log_levels() -> Iterator[None]:
+    """Undo the library log levels a lifecycle command sets for its whole process.
+
+    ``portopt start``, ``setup``, ``stop`` and ``status`` hold Alembic and
+    SQLAlchemy at WARNING for the rest of the process, which in the test session
+    would silence them for every later test.
+    """
+    levels = {
+        name: logging.getLogger(name).level for name in _LIFECYCLE_QUIETED_LOGGERS
+    }
+    yield
+    for name, level in levels.items():
+        logging.getLogger(name).setLevel(level)
 
 
 @pytest.fixture(autouse=True)
