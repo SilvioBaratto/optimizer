@@ -58,8 +58,34 @@ logger = logging.getLogger(__name__)
 
 app = typer.Typer(
     add_completion=False,
-    help="Manual triggers for the ingestion pipeline.",
+    invoke_without_command=True,
+    help="Run the stack, the data-ingestion steps and the fund commands.",
 )
+
+# The three groups `portopt --help` shows; a command with no panel would fall into
+# an unlabelled default group, which the panel test forbids.
+_STACK_PANEL = "Stack"
+_DATA_PANEL = "Data"
+_FUND_PANEL = "Fund"
+
+_START_HERE = """\
+portopt: market-data ingestion and the fund engine.
+
+  First time:   portopt setup
+  Open the app: optimizer
+  All commands: portopt --help"""
+
+
+@app.callback()
+def _start_here(ctx: typer.Context) -> None:
+    """Print where to start when `portopt` is run with no command.
+
+    Does no booting (no logging, no database): it must answer instantly on a
+    machine where nothing is set up yet, and it must leave every subcommand alone.
+    """
+    if ctx.invoked_subcommand is None:
+        typer.echo(_START_HERE)
+        raise typer.Exit(0)
 
 
 class FetchMode(str, Enum):
@@ -132,7 +158,7 @@ def _exit(ok: bool) -> NoReturn:
     raise typer.Exit(code=0 if ok else 1)
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def daily() -> None:
     """Run the full daily pipeline: fx, yfinance, fred, news, digest."""
     _boot()
@@ -141,7 +167,7 @@ def daily() -> None:
     run_daily_pipeline()
 
 
-@app.command(name="refetch-all")
+@app.command(name="refetch-all", rich_help_panel=_DATA_PANEL)
 def refetch_all() -> None:
     """Full rebuild: universe, then yfinance (5y), then FRED."""
     _boot()
@@ -156,7 +182,7 @@ def refetch_all() -> None:
     run_fred_step(incremental=False)
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def universe() -> None:
     """Rebuild the instrument universe from the yfinance Screener (exchanges + instruments)."""
     _boot()
@@ -165,7 +191,7 @@ def universe() -> None:
     _exit(run_universe_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def yfinance(
     mode: FetchMode = typer.Option(
         FetchMode.INCREMENTAL,
@@ -193,7 +219,7 @@ def yfinance(
     _exit(run_yfinance_step(mode=mode.value, period=period, workers=workers))
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def fx() -> None:
     """Fetch daily FX rates for the universe's currencies into fx_rates."""
     _boot()
@@ -202,7 +228,7 @@ def fx() -> None:
     _exit(run_fx_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def fred(
     incremental: bool = typer.Option(
         True,
@@ -219,7 +245,7 @@ def fred(
     _exit(run_fred_step(incremental=incremental))
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def news() -> None:
     """Fetch macro news articles into macro_news."""
     _boot()
@@ -228,7 +254,7 @@ def news() -> None:
     _exit(run_news_step())
 
 
-@app.command(name="market-structure")
+@app.command(name="market-structure", rich_help_panel=_DATA_PANEL)
 def market_structure() -> None:
     """Fetch sector/industry rollups across regions into sector_* tables."""
     _boot()
@@ -237,7 +263,7 @@ def market_structure() -> None:
     _exit(run_market_structure_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def calendars() -> None:
     """Fetch market-wide earnings/IPO/splits/economic calendars."""
     _boot()
@@ -246,7 +272,7 @@ def calendars() -> None:
     _exit(run_calendars_step())
 
 
-@app.command(name="market-summary")
+@app.command(name="market-summary", rich_help_panel=_DATA_PANEL)
 def market_summary() -> None:
     """Fetch regional market summaries into market_summaries."""
     _boot()
@@ -255,7 +281,7 @@ def market_summary() -> None:
     _exit(run_market_summary_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def options() -> None:
     """Fetch full option chains into options_chain (own staleness gate)."""
     _boot()
@@ -278,7 +304,7 @@ _MIGRATE_HELP = (
 )
 
 
-@app.command(name="daily-events")
+@app.command(name="daily-events", rich_help_panel=_DATA_PANEL)
 def daily_events(
     backfill: str | None = typer.Option(
         None,
@@ -433,7 +459,7 @@ def _choice_check(enum_path: str, label: str) -> Callable[[str | None], str | No
 _ENUMS = "app.services.universe.builder.enums"
 
 
-@app.command(name="add-instrument")
+@app.command(name="add-instrument", rich_help_panel=_DATA_PANEL)
 def add_instrument_command(
     yahoo_ticker: str = typer.Argument(
         ..., metavar="YAHOO_TICKER", help="Yahoo symbol, e.g. VWCE.DE or EGLN.L."
@@ -591,7 +617,7 @@ def _run_add_instrument(
     return not price_errors
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def setup(
     non_interactive: bool = typer.Option(
         False,
@@ -752,7 +778,7 @@ def _print_post_install_note() -> None:
     )
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def start(
     rebuild: bool = typer.Option(
         False,
@@ -786,7 +812,7 @@ def start(
     typer.echo("portopt is running.")
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def stop(
     all_services: bool = typer.Option(
         False,
@@ -816,7 +842,7 @@ def stop(
         typer.echo("fund stopped (ingestion daemon still running).")
 
 
-@app.command(help=_MIGRATE_HELP)
+@app.command(help=_MIGRATE_HELP, rich_help_panel=_STACK_PANEL)
 def migrate(
     backup_dir: Path | None = typer.Option(
         None,
@@ -864,7 +890,7 @@ def migrate(
         raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def status() -> None:
     """Report Docker + service health (exit non-zero if anything is not ok).
 
@@ -897,7 +923,9 @@ _FUND_PASSTHROUGH_CONTEXT = {
 }
 
 
-@app.command("fund", rich_help_panel="Fund", context_settings=_FUND_PASSTHROUGH_CONTEXT)
+@app.command(
+    "fund", rich_help_panel=_FUND_PANEL, context_settings=_FUND_PASSTHROUGH_CONTEXT
+)
 def fund(ctx: typer.Context) -> None:
     """Run a fund command in the fund container: `portopt fund --help` lists them."""
     from app.fund_passthrough import run_fund

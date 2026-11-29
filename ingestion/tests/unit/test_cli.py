@@ -1406,6 +1406,78 @@ class TestAddInstrument:
         job_service.assert_not_called()
 
 
+_HELP_PANELS: dict[str, tuple[str, ...]] = {
+    "Stack": ("setup", "start", "stop", "status", "migrate"),
+    "Data": (
+        "daily",
+        "refetch-all",
+        "universe",
+        "yfinance",
+        "fx",
+        "fred",
+        "news",
+        "market-structure",
+        "calendars",
+        "market-summary",
+        "options",
+        "daily-events",
+        "add-instrument",
+    ),
+    "Fund": ("fund",),
+}
+
+
+class TestHelpPanelsAndBareCommand:
+    """``portopt --help`` groups the commands and bare ``portopt`` says where to start."""
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_every_command_is_in_a_panel(self) -> None:
+        """Validates ``app.cli.app``: each command sits in its Stack, Data or Fund panel."""
+        expected = {
+            command: panel
+            for panel, commands in _HELP_PANELS.items()
+            for command in commands
+        }
+
+        registered = typer.main.get_command(app).commands  # type: ignore[attr-defined]
+        actual = {name: command.rich_help_panel for name, command in registered.items()}
+
+        assert actual == expected
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_bare_portopt_says_where_to_start(self) -> None:
+        """Validates ``app.cli._start_here``: bare ``portopt`` prints the start-here text."""
+        result = runner.invoke(app, [])
+
+        assert result.exit_code == 0, result.output
+        assert "First time:   portopt setup" in result.output
+        assert "Open the app: optimizer" in result.output
+        assert "All commands: portopt --help" in result.output
+        assert "Usage:" not in result.output
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_a_subcommand_still_runs_after_the_callback(self) -> None:
+        """Validates ``app.cli._start_here``: a subcommand runs and the callback prints nothing."""
+        from app.setup import lifecycle
+
+        with patch.object(
+            lifecycle, "run_status", return_value={"db": lifecycle.STATUS_OK}
+        ) as run_status:
+            result = runner.invoke(app, ["status"])
+
+        run_status.assert_called_once_with()
+        assert result.exit_code == 0, result.output
+        assert result.output == "db: ok\n"
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_daily_help_is_unchanged(self) -> None:
+        """Validates ``app.cli.daily``: ``portopt daily --help`` still shows the command's help."""
+        result = runner.invoke(app, ["daily", "--help"], env={"NO_COLOR": "1"})
+
+        assert result.exit_code == 0, result.output
+        assert "daily pipeline" in result.output.lower()
+
+
 def _registered_commands() -> set[str]:
     return set(typer.main.get_command(app).commands)  # type: ignore[attr-defined]
 
