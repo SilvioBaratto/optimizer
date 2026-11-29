@@ -232,7 +232,8 @@ OPTIMIZER_REPO=/path/to/optimizer portopt setup
 ```
 
 `--force` lets uv replace an `optimizer` link that an older setup left in `~/.local/bin`;
-without it uv stops with "Executable already exists".
+without it uv stops with "Executable already exists" when that link still points at an
+existing script.
 
 **`portopt setup`** first shows Yahoo's terms and asks you to acknowledge them
 (declining stops it before any key or setting is stored; a `--non-interactive`
@@ -290,8 +291,8 @@ database has not run yet and the database already holds data, the start stops an
 says which revision the database is at and how far behind it is, because some
 migrations delete data (see "Destructive migrations" in
 [`packages/portopt-db/README.md`](packages/portopt-db/README.md)). Run
-`portopt migrate`. It lists the revisions and asks, refuses while a fund command
-or the cockpit (a round, an approval) runs in the fund
+`portopt migrate`. It lists the revisions and asks, refuses while a round, an approval
+or the cockpit is running in the fund
 container, stops the scheduler and fund, writes a `pg_dump` of the whole database to
 `~/.portopt/backups/optimizer_db-<YYYYmmdd>-<HHMMSS>-pre-migrate.dump`, checks that the
 dump lists every table and reads back in full, and only then applies the
@@ -467,9 +468,8 @@ fund engine is not running and names `portopt start`, which starts it only when 
 backend is configured. The arguments reach the command untouched, the exit status is the
 command's own, and a terminal is passed to it only when both stdin and stdout are
 terminals, so `portopt fund report <run_id> > report.txt` writes no carriage returns.
-Under Git Bash (mintty) on Windows stdin is often a pipe, so `portopt fund` runs without a
-terminal and a command that prompts, such as `portopt fund profile`, gets none: use
-PowerShell, cmd or WSL for the interactive fund commands there.
+Under Git Bash (mintty) on Windows stdin is often a pipe, so `portopt fund` runs there
+without a terminal and its output is plain text.
 
 #### The cockpit
 

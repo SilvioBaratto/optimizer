@@ -121,9 +121,7 @@ The entries under Security affect privacy or configuration and come first.
   - A terminal is allocated in the container only when both stdin and stdout are terminals.
     With either piped (`portopt fund ... > report.csv`) the command runs without one, so the
     output carries no carriage returns. Under Git Bash (mintty) on Windows stdin is often a
-    pipe, so the command runs without a terminal and one that prompts, such as
-    `portopt fund profile`, gets none: use PowerShell, cmd or WSL for the interactive fund
-    commands there.
+    pipe, so the command runs there without a terminal and its output is plain text.
   - The exit status is the command's own, or 1 with a message and no traceback when no
     checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is not
     running. The stopped-engine message has two lines. The first says "portopt fund: the
@@ -329,9 +327,9 @@ Behaviour changes to know about:
   `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout, or `install.sh` /
   `install.ps1`. The three setup scripts now pass
   `--force` to `uv tool install`, as the install scripts already did, because uv refuses to
-  create `~/.local/bin/optimizer` over the link an older setup made ("Executable already
-  exists"); the by-hand `uv tool install` commands in `README.md` and `ingestion/README.md`
-  carry it too.
+  create `~/.local/bin/optimizer` over the link an older setup made, while the link still
+  points at an existing script ("Executable already exists"); the by-hand
+  `uv tool install` commands in `README.md` and `ingestion/README.md` carry it too.
 - **fund**: the messages that name a fund command now give the host command:
   `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
   `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where

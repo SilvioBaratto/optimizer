@@ -93,7 +93,7 @@ Unlike the step commands it claims no job slot, like `daily-events --backfill`. 
 `portopt` shim runs a non-editable snapshot of `app/`, so the command appears there only after
 `uv tool install --reinstall --force --from ./ingestion portopt` (`--force` lets uv replace an
 `optimizer` link an older setup left in `~/.local/bin`; without it uv stops with "Executable
-already exists"); in the container it needs an image rebuild (`portopt start --rebuild`).
+already exists" when that link still points at an existing script); in the container it needs an image rebuild (`portopt start --rebuild`).
 
 Single-step commands exit non-zero when the step did not complete, so shell drivers can gate
 on them. The composite commands `daily` and `refetch-all` always exit 0, even when a step
