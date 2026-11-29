@@ -215,6 +215,41 @@ def test_a_failed_cleanup_does_not_skip_the_path_edit(
 
 
 @pytest.mark.criterion("REQ-ING-038")
+def test_setup_logs_the_launcher_links_it_removed(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: the paths
+    ``path_install.remove_legacy_launcher`` removed are logged at INFO in one line, so
+    the user can see an old launcher link was replaced."""
+    removed = [Path("/home/u/.local/bin/optimizer"), Path("/home/u/.local/bin/o.cmd")]
+    monkeypatch.setattr(
+        wizard.path_install, "remove_legacy_launcher", lambda *a, **kw: removed
+    )
+    with caplog.at_level("INFO", logger=wizard.__name__):
+        wizard.run_setup_noninteractive(passphrase=_PW)
+
+    (record,) = [
+        r for r in caplog.records if "old optimizer launcher" in r.getMessage()
+    ]
+    assert record.levelname == "INFO"
+    assert "\n" not in record.getMessage()
+    for path in removed:
+        assert str(path) in record.getMessage()
+
+
+@pytest.mark.criterion("REQ-ING-038")
+def test_setup_logs_nothing_when_no_launcher_was_left(
+    patched: dict, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: when there was no old launcher
+    to remove, the removal is not mentioned."""
+    with caplog.at_level("INFO", logger=wizard.__name__):
+        wizard.run_setup_noninteractive(passphrase=_PW)
+
+    assert "launcher" not in caplog.text
+
+
+@pytest.mark.criterion("REQ-ING-038")
 def test_a_failed_checkout_record_does_not_skip_the_other_steps(
     patched: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

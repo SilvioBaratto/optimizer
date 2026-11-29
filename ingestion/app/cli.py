@@ -669,7 +669,11 @@ def setup(
     skip_path_install: bool = typer.Option(
         False,
         "--skip-path-install",
-        help="Do not add the tool's bin directory to PATH (CI / manual PATH setup).",
+        help=(
+            "Skip the PATH step: do not add the tool's bin directory to PATH, record "
+            "the checkout (repo_path) or remove an old optimizer launcher link "
+            "(CI / manual PATH setup)."
+        ),
     ),
     skip_validation: bool = typer.Option(
         False,
@@ -774,10 +778,7 @@ def _print_post_install_note() -> None:
         "to your encrypted secrets."
     )
     typer.echo("  - Adminer: http://localhost:18081   metrics: http://localhost:9000")
-    typer.echo(
-        "  - Open a new terminal (or run `hash -r`) so the `optimizer` launcher "
-        "resolves on PATH, then run `optimizer <portfolio_id>`."
-    )
+    typer.echo("  - Open a new terminal and run `optimizer` to open the app.")
 
 
 @app.command(rich_help_panel=_STACK_PANEL)
@@ -824,8 +825,8 @@ def stop(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Stop even while a fund run, approval or TUI is running in the fund "
-        "container (it is killed mid-flight).",
+        help="Stop even while a fund run, approval or the cockpit is running in the "
+        "fund container (it is killed mid-flight).",
     ),
 ) -> None:
     """Stop the fund decision engine (the ingestion daemon + db keep running)."""

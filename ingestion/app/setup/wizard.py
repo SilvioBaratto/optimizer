@@ -216,14 +216,7 @@ def _prepare_path() -> None:
             "Could not record the checkout for the `optimizer` command on PATH: %s.",
             exc,
         )
-    try:
-        path_install.remove_legacy_launcher()
-    except OSError as exc:
-        logger.warning(
-            "Could not remove the old `optimizer` launcher from ~/.local/bin: %s. "
-            "Delete it by hand so the new `optimizer` command on PATH is used.",
-            exc,
-        )
+    _remove_old_launcher()
     try:
         path_install.ensure_bin_dir_on_path()
     except (path_install.PathInstallError, OSError) as exc:
@@ -231,6 +224,29 @@ def _prepare_path() -> None:
             "Could not add the tool's bin directory to PATH: %s. "
             "Add it to PATH manually.",
             exc,
+        )
+
+
+def _remove_old_launcher() -> None:
+    """Remove the launcher an older setup linked into ``~/.local/bin``, and log it.
+
+    A failure is a warning: the stale link would shadow the tool's own ``optimizer``,
+    but secrets are already stored and the database migrated, so setup carries on.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        removed = path_install.remove_legacy_launcher()
+    except OSError as exc:
+        logger.warning(
+            "Could not remove the old `optimizer` launcher from ~/.local/bin: %s. "
+            "Delete it by hand so the new `optimizer` command on PATH is used.",
+            exc,
+        )
+        return
+    if removed:
+        logger.info(
+            "Removed the old optimizer launcher: %s",
+            ", ".join(str(path) for path in removed),
         )
 
 

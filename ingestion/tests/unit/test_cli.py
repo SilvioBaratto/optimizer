@@ -261,6 +261,34 @@ class TestSetupCommand:
         assert result.exit_code == 0
         assert "PORTOPT_PASSPHRASE" in result.stdout
 
+    @pytest.mark.criterion("REQ-ING-035")
+    def test_the_post_install_note_names_the_optimizer_command(self) -> None:
+        """Validates ``app.cli._print_post_install_note``: the note says to open a new
+        terminal and run ``optimizer``, and no longer mentions a portfolio id or
+        ``hash -r``, because the command exists after every tool install."""
+        with patch("app.setup.wizard.run_setup_noninteractive"):
+            result = runner.invoke(app, ["setup", "--non-interactive"])
+
+        note = " ".join(result.stdout.split())
+        assert result.exit_code == 0
+        assert "Open a new terminal and run `optimizer`" in note
+        assert "<portfolio_id>" not in note
+        assert "hash -r" not in note
+        assert "launcher" not in note
+
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_skip_path_install_help_names_every_step_it_skips(self) -> None:
+        """Validates ``app.cli.setup``: ``--skip-path-install`` says it also skips
+        recording the checkout and removing an old launcher link, not only the PATH
+        edit."""
+        command = typer.main.get_command(app).commands["setup"]  # type: ignore[attr-defined]
+        option = next(p for p in command.params if p.name == "skip_path_install")
+
+        help_text = " ".join((option.help or "").split())
+        assert "PATH" in help_text
+        assert "repo_path" in help_text
+        assert "launcher" in help_text
+
     def test_interactive_invokes_wizard(self) -> None:
         with (
             patch("app.setup.wizard.run_setup_interactive") as mock_run,
@@ -561,6 +589,17 @@ class TestLifecycleCommands:
             result = runner.invoke(app, ["stop", "--force"])
         assert result.exit_code == 0
         mock_run.assert_called_once_with(all_services=False, force=True)
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_stop_force_help_says_cockpit_not_tui(self) -> None:
+        """Validates ``app.cli.stop``: the ``--force`` help names the cockpit, the word
+        the user sees, not the container's ``TUI``."""
+        command = typer.main.get_command(app).commands["stop"]  # type: ignore[attr-defined]
+        option = next(p for p in command.params if p.name == "force")
+
+        help_text = " ".join((option.help or "").split())
+        assert "cockpit" in help_text
+        assert "TUI" not in help_text
 
     def test_stop_without_a_checkout_exits_nonzero(self) -> None:
         from app.setup.lifecycle import LifecycleError
