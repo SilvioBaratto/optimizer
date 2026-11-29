@@ -67,6 +67,10 @@ failed to solve: process "/bin/sh -c python -m compileall -q src" did not comple
 """
 
 LINES = SAMPLE.splitlines(keepends=True)
+# The same build up to the failing step: a transcript of a build that succeeds.
+SUCCESS_LINES = LINES[
+    : LINES.index("#12 [fund builder  5/10] RUN python -m compileall -q src\n")
+]
 
 # The step lines a plain-output view prints, one per step as it starts.
 STARTED_LABELS = [

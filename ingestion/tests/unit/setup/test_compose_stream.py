@@ -8,7 +8,9 @@ message and enforces the same timeout as a captured call. No real Docker runs he
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import subprocess
 import threading
 from collections.abc import Sequence
@@ -20,6 +22,7 @@ import pytest
 
 from app.setup import ca_bundle
 from app.setup import docker_bootstrap as db
+from tests.unit.setup import _buildkit_sample as sample
 
 # Seconds a scripted child waits for a gate before it gives up; only reached when
 # the code under test never opens the gate, so the test fails instead of hanging.
@@ -147,13 +150,21 @@ class _RecordingView:
         return [str(event[1]) for event in self.events if event[0] == "line"]
 
 
+_REAL_SPAWN = db._spawn
+
+
 @pytest.fixture(autouse=True)
 def _no_real_docker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail any test here that would start a real process instead of a fake."""
+    """Run the real runner, but fail any test here that would start a real process.
+
+    The unit conftest refuses ``_spawn`` for every test; these tests exercise it
+    over a fake ``subprocess.Popen`` instead.
+    """
 
     def _refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("a test reached a real subprocess; install a fake")
 
+    monkeypatch.setattr(db, "_spawn", _REAL_SPAWN)
     monkeypatch.setattr(db.subprocess, "Popen", _refuse)
     monkeypatch.setattr(db.subprocess, "run", _refuse)
 
@@ -345,3 +356,187 @@ def test_streamed_compose_runs_exactly_what_compose_would_run(
     assert child.kwargs["env"] == compose_kwargs["env"]
     if extra_env is None and not corporate_bundle:
         assert child.kwargs["env"] is None
+
+
+_NEW_HASH = "checkout-hash"
+_ACK_ENV = {"YAHOO_TERMS_ACKNOWLEDGED": "true"}
+_DURATION = r"\d+(m\d\ds)?s?"
+
+
+def _ps_json(**health_by_service: str) -> str:
+    rows = [
+        {"Service": name, "State": "running", "Health": health}
+        for name, health in health_by_service.items()
+    ]
+    return "\n".join(json.dumps(row) for row in rows) + "\n"
+
+
+class _Ps:
+    """Stands in for ``subprocess.run`` behind the status poll's ``compose ps``."""
+
+    def __init__(
+        self,
+        stdout: str = "",
+        *,
+        returncode: int = 0,
+        error: BaseException | None = None,
+        polled: threading.Event | None = None,
+    ) -> None:
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
+        self._stdout = stdout
+        self._returncode = returncode
+        self._error = error
+        self._polled = polled
+
+    def __call__(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        self.calls.append((cmd, kwargs))
+        if self._polled is not None:
+            self._polled.set()
+        if self._error is not None:
+            raise self._error
+        return subprocess.CompletedProcess(
+            cmd, self._returncode, stdout=self._stdout, stderr=""
+        )
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkout whose images are stale, fast ticks, and a wide plain stdout."""
+    monkeypatch.setattr(db, "compose_dir", lambda: tmp_path)
+    monkeypatch.setattr(db, "warn_stale_versions", list)
+    monkeypatch.setattr(db.image_source, "source_hash", lambda repo, image: _NEW_HASH)
+    monkeypatch.setattr(db, "_image_source_hash", lambda ref: "built-from-older-code")
+    monkeypatch.setattr(db, "_TICK_SECONDS", _FAST_TICK_SECONDS)
+    for name in ("FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("COLUMNS", "200")
+    return tmp_path
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_stale_image_streams_the_build_then_shows_the_services_until_healthy(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` end to end with fake Docker."""
+    polled = threading.Event()
+    fake = _install(
+        monkeypatch,
+        _Script(lines=sample.SUCCESS_LINES),
+        _Script(lines=[" Container optimizer_db  Healthy\n"], gate=polled),
+    )
+    ps = _Ps(_ps_json(db="healthy", scheduler="starting"), polled=polled)
+    monkeypatch.setattr(db.subprocess, "run", ps)
+
+    assert db.build_and_up(profiles=("ingestion",), extra_env=_ACK_ENV) == []
+
+    out = capsys.readouterr().out.splitlines()
+    steps = len(sample.STARTED_LABELS) - 1
+    assert out[0] == "Rebuilding images: the checkout changed since they were built."
+    assert out[1 : 1 + steps] == sample.STARTED_LABELS[:-1]
+    assert re.fullmatch(f"Build finished in {_DURATION}", out[1 + steps])
+    assert out[2 + steps : -1] == [
+        "Starting the services and waiting until they report healthy...",
+        "  db healthy, scheduler starting",
+    ]
+    assert re.fullmatch(f"Services up in {_DURATION}", out[-1])
+
+    build, up = fake.children
+    assert build.cmd[-4:] == ["--progress", "plain", "build", "--pull"]
+    assert up.cmd[up.cmd.index("up") :] == [
+        "up",
+        "-d",
+        "--wait",
+        "--wait-timeout",
+        "300",
+    ]
+    assert up.kwargs["env"]["PORTOPT_SCHEDULER_SOURCE_HASH"] == _NEW_HASH
+    ps_cmd, ps_kwargs = ps.calls[0]
+    assert ps_cmd[ps_cmd.index("ps") :] == ["ps", "--all", "--format", "json"]
+    assert ps_cmd[ps_cmd.index("--profile") + 1] == "ingestion"
+    assert ps_kwargs["env"] == up.kwargs["env"]
+    assert ps_kwargs["timeout"] < db._QUICK_TIMEOUT
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_failed_build_raises_with_the_tail_of_its_output(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up``: a failed build quotes its tail."""
+    fake = _install(monkeypatch, _Script(lines=sample.LINES, returncode=1))
+    monkeypatch.setattr(db.subprocess, "run", _Ps())
+
+    with pytest.raises(db.DockerError) as caught:
+        db.build_and_up(profiles=("fund", "ingestion"))
+
+    message = str(caught.value).splitlines()
+    assert message[0] == "`docker compose build` failed:"
+    assert message[1:] == [
+        line.rstrip("\n") for line in sample.LINES[-db._TAIL_LINES :]
+    ]
+    assert any(line.startswith("#12 ERROR: process") for line in message)
+    assert len(fake.children) == 1
+    assert re.search(f"^Build failed after {_DURATION}$", capsys.readouterr().out, re.M)
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_failed_start_raises_with_the_tail_of_its_output(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up``: a failed ``up`` quotes its tail."""
+    monkeypatch.setattr(db, "_image_source_hash", lambda ref: _NEW_HASH)
+    unhealthy = "dependency failed to start: container optimizer_scheduler is unhealthy"
+    fake = _install(
+        monkeypatch,
+        _Script(
+            lines=[" Container optimizer_db  Healthy\n", f"{unhealthy}\n"], returncode=1
+        ),
+    )
+    monkeypatch.setattr(db.subprocess, "run", _Ps())
+
+    with pytest.raises(db.DockerError) as caught:
+        db.build_and_up(profiles=("ingestion",))
+
+    assert str(caught.value) == (
+        "`docker compose up --wait` failed:\n"
+        f" Container optimizer_db  Healthy\n{unhealthy}"
+    )
+    assert len(fake.children) == 1
+    out = capsys.readouterr().out
+    assert "Building" not in out and "Rebuilding" not in out
+    assert re.search(f"^Services not up after {_DURATION}$", out, re.M)
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize(
+    "ps",
+    [
+        pytest.param({"error": subprocess.TimeoutExpired("docker", 10)}, id="hung"),
+        pytest.param({"error": FileNotFoundError("docker")}, id="vanished"),
+        pytest.param({"returncode": 1}, id="failed"),
+        pytest.param({"stdout": "not json\n"}, id="garbled"),
+    ],
+)
+def test_a_failing_status_poll_never_fails_the_start(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ps: dict[str, Any],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` when ``compose ps`` misbehaves."""
+    monkeypatch.setattr(db, "_image_source_hash", lambda ref: _NEW_HASH)
+    polled = threading.Event()
+    _install(monkeypatch, _Script(lines=["ok\n"], gate=polled))
+    monkeypatch.setattr(db.subprocess, "run", _Ps(polled=polled, **ps))
+
+    assert db.build_and_up(profiles=("ingestion",)) == []
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "Starting the services and waiting until they report healthy..."
+    assert re.fullmatch(f"Services up in {_DURATION}", out[1])
+    assert len(out) == 2

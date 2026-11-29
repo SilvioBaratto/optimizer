@@ -22,13 +22,20 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from portopt_db.migration_state import MigrationStateError
 
-from app.setup import ca_bundle, host_database, image_source, path_install
+from app.setup import (
+    ca_bundle,
+    host_database,
+    image_source,
+    path_install,
+    start_progress,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +67,9 @@ _MIGRATE_TIMEOUT = 1800.0
 _TAIL_LINES = 40
 # Seconds between two view ticks while a streamed call runs (the status poll).
 _TICK_SECONDS = 2.0
+# Seconds one status poll may take, so a slow daemon freezes the status line briefly
+# rather than for a whole quick-call timeout.
+_STATUS_POLL_TIMEOUT = 10.0
 
 
 def _hung_message(cmd: Sequence[str], timeout: float | None) -> str:
@@ -733,6 +743,13 @@ def service_states(*, repo: Path | None = None) -> dict[str, ServiceState]:
         result = _compose("ps", "--all", "--format", "json", repo=repo)
     except DockerError:
         return {}
+    return _parse_service_states(result)
+
+
+def _parse_service_states(
+    result: subprocess.CompletedProcess[str],
+) -> dict[str, ServiceState]:
+    """Read ``compose ps --format json`` output; ``{}`` for a failed call."""
     if result.returncode != 0:
         return {}
     states: dict[str, ServiceState] = {}
@@ -962,7 +979,8 @@ def build_and_up(
     ``up -d --wait`` so the caller blocks until every service reports healthy. An
     image is compared by the source hash stamped on it at build time, so an upgraded
     checkout never keeps running the code of the previous one against a database the
-    new migrations already moved on.
+    new migrations already moved on. Both steps show their progress on stdout while
+    they run (:mod:`app.setup.start_progress`).
 
     Args:
         profiles: The compose profiles to build and start (default ``("fund",)``;
@@ -982,7 +1000,8 @@ def build_and_up(
         The advisory version warnings surfaced (empty when tooling is current).
 
     Raises:
-        DockerError: If the build or the ``up --wait`` command fails.
+        DockerError: If the build or the ``up --wait`` command fails (the message
+            quotes the last lines of its output) or hangs.
     """
     warnings = warn_stale_versions()
     for warning in warnings:
@@ -999,26 +1018,63 @@ def build_and_up(
     missing = any(found is None for found in current.values())
     stale = any(current[image] != stamps[image] for image in images)
     if force_build or stale:
-        if missing:
-            print("Building images — slow the first time; later starts reuse them.")
-        elif stale:
-            print("Rebuilding images: the checkout changed since they were built.")
-        else:
-            print("Rebuilding images as requested.")
-        build = _compose(
-            *profile_args,
-            "--progress",
-            "plain",
-            "build",
-            "--pull",
-            repo=repo,
-            extra_env=stamp_env,
-            timeout=_BUILD_TIMEOUT,
-        )
-        if build.returncode != 0:
-            raise DockerError(f"`docker compose build` failed:\n{build.stderr}")
+        print(_build_reason(missing=missing, stale=stale))
+        _build_images(profile_args, repo=repo, stamp_env=stamp_env)
+    _start_and_wait(
+        profile_args,
+        repo=repo,
+        env={**(extra_env or {}), **stamp_env},
+        wait_timeout=wait_timeout,
+    )
+    return warnings
 
-    up = _compose(
+
+def _build_reason(*, missing: bool, stale: bool) -> str:
+    if missing:
+        return "Building images — slow the first time; later starts reuse them."
+    if stale:
+        return "Rebuilding images: the checkout changed since they were built."
+    return "Rebuilding images as requested."
+
+
+def _build_images(
+    profile_args: Sequence[str], *, repo: Path | None, stamp_env: Mapping[str, str]
+) -> None:
+    """Build the profiles' images with ``--pull``, showing BuildKit's progress.
+
+    Raises:
+        DockerError: The build failed (the message quotes its output's tail) or hung.
+    """
+    build = _stream_compose(
+        *profile_args,
+        "--progress",
+        "plain",
+        "build",
+        "--pull",
+        repo=repo,
+        extra_env=stamp_env,
+        timeout=_BUILD_TIMEOUT,
+        view=start_progress.build_view(),
+    )
+    if build.returncode != 0:
+        raise DockerError(f"`docker compose build` failed:\n{build.output}")
+
+
+def _start_and_wait(
+    profile_args: Sequence[str],
+    *,
+    repo: Path | None,
+    env: Mapping[str, str],
+    wait_timeout: int,
+) -> None:
+    """``up -d --wait`` the profiles, showing the services' states until healthy.
+
+    Raises:
+        DockerError: A service did not turn healthy in time (the message quotes the
+            output's tail), or the call hung.
+    """
+    poll = partial(_poll_service_states, profile_args, repo=repo, extra_env=env)
+    up = _stream_compose(
         *profile_args,
         "up",
         "-d",
@@ -1026,9 +1082,37 @@ def build_and_up(
         "--wait-timeout",
         str(wait_timeout),
         repo=repo,
-        extra_env={**(extra_env or {}), **stamp_env},
+        extra_env=env,
         timeout=wait_timeout + _UP_TIMEOUT,
+        view=start_progress.wait_view(poll),
     )
     if up.returncode != 0:
-        raise DockerError(f"`docker compose up --wait` failed:\n{up.stderr}")
-    return warnings
+        raise DockerError(f"`docker compose up --wait` failed:\n{up.output}")
+
+
+def _poll_service_states(
+    profile_args: Sequence[str],
+    *,
+    repo: Path | None,
+    extra_env: Mapping[str, str],
+) -> dict[str, ServiceState]:
+    """Read the profiles' service states for the progress display.
+
+    It sees the same compose model as the ``up`` it reports on (same profiles, same
+    environment) and is read-only. Any failure reads as ``{}``: a status line is not
+    worth failing a start for.
+    """
+    try:
+        result = _compose(
+            *profile_args,
+            "ps",
+            "--all",
+            "--format",
+            "json",
+            repo=repo,
+            extra_env=extra_env,
+            timeout=_STATUS_POLL_TIMEOUT,
+        )
+    except DockerError:
+        return {}
+    return _parse_service_states(result)

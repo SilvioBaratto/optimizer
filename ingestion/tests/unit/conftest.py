@@ -75,6 +75,25 @@ def _no_host_database_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_streamed_docker_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any test that would launch a streamed ``docker compose`` command.
+
+    ``portopt start`` builds the images and starts the stack through
+    ``docker_bootstrap._spawn``, which on a developer machine reaches the live
+    stack. The runner's own tests fake ``subprocess.Popen`` and put the real
+    ``_spawn`` back; every other test fakes the call above it.
+    """
+
+    def _refuse(cmd: list[str], **kwargs: object) -> None:
+        raise AssertionError(
+            f"a unit test reached docker_bootstrap._spawn ({cmd[:3]}); fake the "
+            "streamed call instead of running Docker"
+        )
+
+    monkeypatch.setattr("app.setup.docker_bootstrap._spawn", _refuse)
+
+
+@pytest.fixture(autouse=True)
 def _populated_universe_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """Report a populated universe so ``run_daily_pipeline`` never probes a database.
 
