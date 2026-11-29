@@ -23,12 +23,12 @@
 #            makes `portopt <job>` a pass-through to it; today `portopt <job>` runs the
 #            step in the host process.
 #   kind     the ActionKind value (fund/src/fund/actions.py) the cockpit key applies
-#            through apply_action; "" when it applies none (Stack, Data, read-only
-#            places, `nav-mark`, and `remove-directive`, which only edits the list the
-#            next `mandate_edit` saves) or when it only delivers another entry's kind:
-#            barge-in sends its directive as `respond` (placed by fund.respond) and `n`
-#            also runs `profile` (placed by fund.profile). Every ActionKind member must
-#            be the kind of some entry.
+#            through apply_action. Every ActionKind member must be the kind of some
+#            entry. It is "" only for: Stack and Data (no cockpit place yet), read-only
+#            places, `nav-mark` (no cockpit place yet), `remove-directive` (it only edits
+#            the list the next `mandate_edit` saves) and barge-in (its directive is sent
+#            as `respond`, whose place is fund.respond). `n` has `new_portfolio`; it also
+#            runs `profile`, whose place is fund.profile.
 #   gap      what is missing today and which later part closes it; "" when both the
 #            command and the cockpit place exist. An entry with both sides and a gap
 #            fails: remove the gap and lower MAX_GAPS.
