@@ -302,7 +302,7 @@ def test_persist_repo_path_records_an_absolute_path(
     command reads it back from another working directory."""
     monkeypatch.chdir(tmp_path)
 
-    path_install.persist_repo_path(Path("."))
+    path_install.persist_repo_path(Path())
 
     assert stub_userpath["repo_saved"] == {"repo_path": str(Path.cwd())}
 

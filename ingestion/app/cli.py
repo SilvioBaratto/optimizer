@@ -712,10 +712,8 @@ def setup(
     from app.setup.prompts import PromptError, make_prompter
     from app.setup.validators import ValidationNetworkError
 
-    # Non-interactive/CI must never silently mutate the User PATH or the user's
-    # ~/.local/bin: `--non-interactive` implies skip unless the operator opts in via
-    # interactive setup. The skip does not stop setup from recording the checkout, a
-    # config write that `optimizer` needs from a new terminal.
+    # CI must not silently edit PATH or ~/.local/bin, so `--non-interactive` implies the
+    # skip; the checkout is still recorded, which `optimizer` needs in a new terminal.
     effective_skip_path_install = skip_path_install or non_interactive
     try:
         if corp_ca:
