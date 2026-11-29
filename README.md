@@ -292,10 +292,10 @@ migrated, not even with that variable or `portopt migrate --no-backup`: nothing 
 which migrations already ran there. The refusal says how to go on: dump it yourself,
 record the revision its schema matches with Alembic's stamp command, then run
 `portopt migrate`, or restore a dump of a stamped database into a new database.
-Once the database is current, the start rebuilds every image whose sources changed
-("Rebuilding images: the checkout changed since they were built.") and shows the
-build's progress as it goes; the first build after an upgrade can take several
-minutes.
+Once the database is current, the start rebuilds the images when any one's sources
+changed ("Rebuilding images: the checkout changed since they were built."), each of
+them mostly from the build cache, and shows the build's progress as it goes; the
+first build after an upgrade can take several minutes.
 
 **First run.** Setup seeds no data, so a fresh database has an empty `instruments`
 table. The first `daily_pipeline` (07:00, or run it straight away with
