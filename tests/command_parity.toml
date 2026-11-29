@@ -4,28 +4,45 @@
 #
 # [[action]]
 #   id       unique and dotted
-#   portopt  the command as typed after `portopt` ("fund approve"); "" when none
+#   portopt  the command as typed after `portopt` ("fund approve"); "" when none. Each
+#            command belongs to one entry.
 #   cockpit  "<view-key>:<key>", or "<view-key>" when the action has no key of its own
 #            (a read-only place); "" when none. A key is the one the code binds
 #            (BINDINGS of the app or of that view), so "ctrl+s" and "K" are spelled as
-#            Textual spells them.
+#            Textual spells them. The test checks that the view and the key exist; which
+#            view a key acts in was checked by hand against the handlers' guards, because
+#            the app-level keys are live in every view. `K` (re-arm) has no guard and
+#            works from any view, although it is listed on Decisions beside the
+#            killswitch.
 #   runs     where the action executes. "host" is the portopt process on the user's
 #            machine (it needs docker, the terminal and the passphrase prompt, so the
 #            cockpit reaches it through a hand-off). "container" is a stack container:
 #            the fund container for `fund ...`, the scheduler container for the data
-#            jobs (the documented way to run one is `docker compose exec scheduler
-#            python -m app.cli <job>`; `portopt <job>` becomes a pass-through to it).
+#            jobs. For the 13 jobs this is the TARGET state: the documented way to run
+#            one is `docker compose exec scheduler python -m app.cli <job>`, and part 3
+#            makes `portopt <job>` a pass-through to it; today `portopt <job>` runs the
+#            step in the host process.
+#   kind     the ActionKind value (fund/src/fund/actions.py) the cockpit key applies
+#            through apply_action; "" when it applies none (Stack, Data, read-only
+#            places, `nav-mark`, and `remove-directive`, which only edits the list the
+#            next `mandate_edit` saves) or when it only delivers another entry's kind:
+#            barge-in sends its directive as `respond` (placed by fund.respond) and `n`
+#            also runs `profile` (placed by fund.profile). Every ActionKind member must
+#            be the kind of some entry.
 #   gap      what is missing today and which later part closes it; "" when both the
-#            command and the cockpit place exist
+#            command and the cockpit place exist. An entry with both sides and a gap
+#            fails: remove the gap and lower MAX_GAPS.
 #   exempt   why the action never needs both sides; "" otherwise. Never set together
 #            with `gap`.
 #
 # [[view]]
 #   a cockpit view that no [[action]] points at (a read-only view) and the `portopt`
 #   command that shows the same data. `portopt` is "" while there is none, and then
-#   `gap` says which part adds it.
+#   `gap` says which part adds it. A view an [[action]] already places is not listed
+#   again.
 #
 # The number of non-empty `gap` fields is MAX_GAPS in the test: closing a gap lowers it.
+# Adding a command, a view or an ActionKind means adding or changing an entry here.
 
 # --- Stack: the host commands --------------------------------------------------------
 
@@ -34,6 +51,7 @@ id = "stack.setup"
 portopt = "setup"
 cockpit = ""
 runs = "host"
+kind = ""
 gap = "no cockpit place; part 2 (Stack view) offers setup (`setup --reconfigure`)"
 exempt = ""
 
@@ -42,6 +60,7 @@ id = "stack.start"
 portopt = "start"
 cockpit = ""
 runs = "host"
+kind = ""
 gap = "no cockpit place; part 2 (Stack view) offers start"
 exempt = ""
 
@@ -50,6 +69,7 @@ id = "stack.stop"
 portopt = "stop"
 cockpit = ""
 runs = "host"
+kind = ""
 gap = "no cockpit place; part 2 (Stack view) offers stop"
 exempt = ""
 
@@ -58,6 +78,7 @@ id = "stack.migrate"
 portopt = "migrate"
 cockpit = ""
 runs = "host"
+kind = ""
 gap = "no cockpit place; part 2 (Stack view) offers migrate"
 exempt = ""
 
@@ -66,6 +87,7 @@ id = "stack.status"
 portopt = "status"
 cockpit = ""
 runs = "host"
+kind = ""
 gap = "no cockpit place; part 2 (Stack view) shows the services"
 exempt = ""
 
@@ -76,6 +98,7 @@ id = "data.daily"
 portopt = "daily"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -84,6 +107,7 @@ id = "data.refetch-all"
 portopt = "refetch-all"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -92,6 +116,7 @@ id = "data.universe"
 portopt = "universe"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -100,6 +125,7 @@ id = "data.yfinance"
 portopt = "yfinance"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it with a form for --mode, --period, --workers"
 exempt = ""
 
@@ -108,6 +134,7 @@ id = "data.fx"
 portopt = "fx"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -116,6 +143,7 @@ id = "data.fred"
 portopt = "fred"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it with a form for --incremental"
 exempt = ""
 
@@ -124,6 +152,7 @@ id = "data.news"
 portopt = "news"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -132,6 +161,7 @@ id = "data.market-structure"
 portopt = "market-structure"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -140,6 +170,7 @@ id = "data.calendars"
 portopt = "calendars"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -148,6 +179,7 @@ id = "data.market-summary"
 portopt = "market-summary"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -156,6 +188,7 @@ id = "data.options"
 portopt = "options"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it in the background"
 exempt = ""
 
@@ -164,6 +197,7 @@ id = "data.daily-events"
 portopt = "daily-events"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) starts it with a form for --backfill and --force"
 exempt = ""
 
@@ -172,6 +206,7 @@ id = "data.add-instrument"
 portopt = "add-instrument"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 3 (Data view) adds an 'Add instrument' form (no job slot)"
 exempt = ""
 
@@ -182,6 +217,7 @@ id = "fund.profile"
 portopt = "fund profile"
 cockpit = "posture:p"
 runs = "container"
+kind = "profile"
 gap = ""
 exempt = ""
 
@@ -190,6 +226,7 @@ id = "fund.run"
 portopt = "fund run"
 cockpit = "posture:u"
 runs = "container"
+kind = "run"
 gap = ""
 exempt = ""
 
@@ -198,6 +235,7 @@ id = "fund.approve"
 portopt = "fund approve"
 cockpit = "decisions:a"
 runs = "container"
+kind = "approve"
 gap = ""
 exempt = ""
 
@@ -206,6 +244,7 @@ id = "fund.reject"
 portopt = "fund reject"
 cockpit = "decisions:r"
 runs = "container"
+kind = "reject"
 gap = ""
 exempt = ""
 
@@ -214,6 +253,7 @@ id = "fund.mandate-set"
 portopt = "fund mandate set"
 cockpit = "mandate:ctrl+s"
 runs = "container"
+kind = "mandate_edit"
 gap = ""
 exempt = ""
 
@@ -224,6 +264,7 @@ id = "fund.status"
 portopt = "fund status"
 cockpit = "decisions"
 runs = "container"
+kind = ""
 gap = ""
 exempt = ""
 
@@ -232,6 +273,7 @@ id = "fund.report"
 portopt = "fund report"
 cockpit = "deliberation"
 runs = "container"
+kind = ""
 gap = ""
 exempt = ""
 
@@ -240,6 +282,7 @@ id = "fund.mandate-show"
 portopt = "fund mandate show"
 cockpit = "mandate"
 runs = "container"
+kind = ""
 gap = ""
 exempt = ""
 
@@ -250,6 +293,7 @@ id = "fund.nav-mark"
 portopt = "fund nav-mark"
 cockpit = ""
 runs = "container"
+kind = ""
 gap = "no cockpit place; part 4 (CLI parity) adds a Performance key, with --rebuild behind a confirm"
 exempt = ""
 
@@ -260,6 +304,7 @@ id = "fund.killswitch"
 portopt = ""
 cockpit = "decisions:k"
 runs = "container"
+kind = "killswitch"
 gap = "no typed command; part 4 (CLI parity) adds `portopt fund killswitch` (the run scope of `k`)"
 exempt = ""
 
@@ -268,6 +313,7 @@ id = "fund.freeze"
 portopt = ""
 cockpit = "decisions:k"
 runs = "container"
+kind = "freeze"
 gap = "no typed command; part 4 (CLI parity) adds `portopt fund freeze` (the portfolio and fund scopes of `k`)"
 exempt = ""
 
@@ -276,6 +322,7 @@ id = "fund.rearm"
 portopt = ""
 cockpit = "decisions:K"
 runs = "container"
+kind = "rearm"
 gap = "no typed command; part 4 (CLI parity) adds `portopt fund rearm`"
 exempt = ""
 
@@ -284,6 +331,7 @@ id = "fund.edit"
 portopt = ""
 cockpit = "decisions:e"
 runs = "container"
+kind = "edit"
 gap = "no typed command; part 4 (CLI parity) adds `portopt fund edit`"
 exempt = ""
 
@@ -292,6 +340,7 @@ id = "fund.respond"
 portopt = ""
 cockpit = "decisions:s"
 runs = "container"
+kind = "respond"
 gap = "no typed command; part 4 (CLI parity) adds `portopt fund respond`"
 exempt = ""
 
@@ -300,7 +349,8 @@ id = "fund.new-portfolio"
 portopt = ""
 cockpit = "posture:n"
 runs = "container"
-gap = "no typed command; part 4 (CLI parity) adds the onboarding of a new portfolio (`mandate set` only saves settings)"
+kind = "new_portfolio"
+gap = "no typed command; part 4 (CLI parity) adds the onboarding flow of `n`, the questionnaire and the profiler in one step (`mandate set` on a new id creates the portfolio but has neither)"
 exempt = ""
 
 [[action]]
@@ -308,6 +358,7 @@ id = "fund.guardrail-override"
 portopt = ""
 cockpit = "mandate:o"
 runs = "container"
+kind = "guardrail_override"
 gap = "no typed command; part 4 (CLI parity) adds the risk-limit override"
 exempt = ""
 
@@ -316,6 +367,7 @@ id = "fund.remove-directive"
 portopt = ""
 cockpit = "mandate:x"
 runs = "container"
+kind = ""
 gap = "no typed command; part 4 (CLI parity) adds removing a remembered directive"
 exempt = ""
 
@@ -326,6 +378,7 @@ id = "fund.barge-in"
 portopt = ""
 cockpit = "deliberation:b"
 runs = "container"
+kind = ""
 gap = ""
 exempt = "a live round has no typed analogue; `respond` answers a paused run"
 

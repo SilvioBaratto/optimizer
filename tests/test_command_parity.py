@@ -1,18 +1,36 @@
 """Guard: every user action exists as a typed command and in the cockpit.
 
 ``tests/command_parity.toml`` lists each action once: the command typed after
-``portopt`` and the cockpit view and key that do the same thing. The tests below read
-the two CLIs and the cockpit with ``ast`` and never import ``app`` or ``fund``, which
-the root suite does not depend on. They fail when a command or a view is missing from
-the manifest, when the manifest names something that no longer exists, and when the
-number of known gaps changes without ``MAX_GAPS`` following it.
+``portopt``, the cockpit view and key that do the same thing, and the ``ActionKind``
+the cockpit applies. The tests below read the two CLIs, the cockpit and the
+``ActionKind`` enum with ``ast`` and never import ``app`` or ``fund``, which the root
+suite does not depend on.
+
+Guarded, each failing with the entry to add or fix:
+
+- every command of ``ingestion/app/cli.py`` and of ``fund/src/fund/cli.py`` (typed
+  ``fund <name>``), and every manifest command that no longer exists;
+- every view of ``VIEW_SPECS``, and no view listed twice;
+- every ``ActionKind`` member, and every ``kind`` that names no member;
+- every cockpit key the manifest names, which must be bound in the app or in that view;
+- the reasons: a missing side needs a gap or an exemption, a complete entry carries
+  none, and the number of gaps equals ``MAX_GAPS``.
+
+Not guarded:
+
+- a new key binding that no manifest entry names, and a navigation key;
+- which view a key acts in: the app-level keys are live in every view and their handlers
+  refuse off-view at runtime, so the view of each entry was checked by hand;
+- a command written ``app.command("x")(fn)``, defined inside an ``if`` block or mounted
+  from a sub-app in another module: the extractors read decorators on module-level
+  functions of one file.
 """
 
 from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -20,30 +38,62 @@ import pytest
 import tomllib
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _shown(path: Path) -> str:
+    """Name a repository file the way a person looks it up: relative, with slashes."""
+    return path.resolve().relative_to(_REPO_ROOT).as_posix()
+
+
 _MANIFEST = Path(__file__).with_name("command_parity.toml")
 _PORTOPT_CLI = _REPO_ROOT / "ingestion" / "app" / "cli.py"
 _FUND_CLI = _REPO_ROOT / "fund" / "src" / "fund" / "cli.py"
+_ACTIONS_MODULE = _REPO_ROOT / "fund" / "src" / "fund" / "actions.py"
 _TUI = _REPO_ROOT / "fund" / "src" / "fund" / "tui"
 _VIEWS_MODULE = _TUI / "views.py"
 _APP_MODULE = _TUI / "app.py"
 _VIEW_MODULES = _TUI / "_views"
+
+# Paths as the failure messages print them, so a moved file cannot leave a stale one.
+_MANIFEST_NAME = _shown(_MANIFEST)
+_THIS_TEST_NAME = _shown(Path(__file__))
+_PORTOPT_CLI_NAME = _shown(_PORTOPT_CLI)
+_FUND_CLI_NAME = _shown(_FUND_CLI)
+_ACTIONS_MODULE_NAME = _shown(_ACTIONS_MODULE)
 
 # The host command that forwards to the fund CLI inside the container, and the class
 # whose bindings are live in every cockpit view.
 _FUND_GROUP = "fund"
 _APP_CLASS = "ShellApp"
 
-# Names the extractors look for in the code under test.
+# The extractors match these names textually, so a rename in the code under test fails
+# one named constant here instead of silently reading nothing.
 _TYPER = "Typer"
 _ADD_TYPER = "add_typer"
 _COMMAND = "command"
 _PANEL_KEYWORD = "rich_help_panel"
+_NAME_KEYWORD = "name"
+_KEY_KEYWORD = "key"
 _BINDINGS = "BINDINGS"
 _VIEW_SPECS = "VIEW_SPECS"
 _VIEW_CLASSES = "_VIEW_CLASSES"
+_ACTION_KIND = "ActionKind"
 
-_ACTION_TEXT_KEYS = ("id", "portopt", "cockpit", "runs", "gap", "exempt")
-_VIEW_TEXT_KEYS = ("key", "portopt", "gap")
+# Table and field names of the manifest.
+_ACTION_TABLE = "action"
+_VIEW_TABLE = "view"
+_ID = "id"
+_PORTOPT = "portopt"
+_COCKPIT = "cockpit"
+_RUNS = "runs"
+_GAP = "gap"
+_EXEMPT = "exempt"
+_KIND = "kind"
+_VIEW_KEY = "key"
+_PLACE_SEPARATOR = ":"
+
+_ACTION_TEXT_KEYS = (_ID, _PORTOPT, _COCKPIT, _RUNS, _GAP, _EXEMPT, _KIND)
+_VIEW_TEXT_KEYS = (_VIEW_KEY, _PORTOPT, _GAP)
 _RUNS_VALUES = frozenset({"host", "container"})
 
 # The number of non-empty ``gap`` fields in the manifest. It is exact on purpose: the
@@ -126,7 +176,7 @@ def _mounts(tree: ast.Module) -> dict[str, tuple[str, str]]:
             continue
         parent = node.func.value if isinstance(node.func, ast.Attribute) else None
         child = node.args[0] if node.args else None
-        word = _text(_keyword(node, "name"), {})
+        word = _text(_keyword(node, _NAME_KEYWORD), {})
         if isinstance(parent, ast.Name) and isinstance(child, ast.Name) and word:
             mounts[child.id] = (parent.id, word)
     return mounts
@@ -135,6 +185,8 @@ def _mounts(tree: ast.Module) -> dict[str, tuple[str, str]]:
 def _prefix(variable: str, mounts: dict[str, tuple[str, str]]) -> list[str]:
     """List the words typed before the commands of ``variable``, outermost first."""
     words: list[str] = []
+    # Typer rejects a mount cycle, but the bound keeps a malformed module from hanging
+    # the test instead of failing it.
     while variable in mounts and len(words) <= len(mounts):
         variable, word = mounts[variable]
         words.insert(0, word)
@@ -164,7 +216,7 @@ def _command_name(
     function: str, call: ast.Call | None, constants: dict[str, str]
 ) -> str:
     """Return the name Typer gives a command: explicit, else the function name."""
-    explicit = _text(_keyword(call, "name"), constants)
+    explicit = _text(_keyword(call, _NAME_KEYWORD), constants)
     if explicit is None and call is not None and call.args:
         explicit = _text(call.args[0], constants)
     return explicit or function.lower().replace("_", "-")
@@ -203,7 +255,7 @@ def _first_argument(item: ast.expr) -> str | None:
     if isinstance(item, ast.Tuple | ast.List) and item.elts:
         head = item.elts[0]
     elif isinstance(item, ast.Call):
-        head = item.args[0] if item.args else _keyword(item, "key")
+        head = item.args[0] if item.args else _keyword(item, _KEY_KEYWORD)
     if isinstance(head, ast.Constant) and isinstance(head.value, str):
         return head.value
     return None
@@ -267,6 +319,26 @@ def _view_classes(source: str) -> dict[str, str]:
     }
 
 
+def _action_kinds(source: str) -> set[str]:
+    """Return the values of the members of the ``ActionKind`` enum.
+
+    Args:
+        source: Python source of the module that defines ``ActionKind``.
+
+    Returns:
+        The string each ``MEMBER = "value"`` assignment of the class body carries.
+    """
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ClassDef) and node.name == _ACTION_KIND:
+            return {
+                value.value
+                for statement in node.body
+                for _, value in _assignments(statement)
+                if isinstance(value, ast.Constant) and isinstance(value.value, str)
+            }
+    raise AssertionError(f"class {_ACTION_KIND} is not defined at module level")
+
+
 # --- what the code says today -------------------------------------------------------
 
 
@@ -284,12 +356,12 @@ def _typed_commands(portopt_source: str, fund_source: str) -> dict[str, str]:
     host = _command_panels(portopt_source)
     assert _FUND_GROUP in host, f"the host CLI no longer registers `{_FUND_GROUP}`"
     typed = {
-        name: f"ingestion/app/cli.py, panel {panel}"
+        name: f"{_PORTOPT_CLI_NAME}, panel {panel}"
         for name, panel in host.items()
         if name != _FUND_GROUP
     }
     for name in _command_panels(fund_source):
-        typed[f"{_FUND_GROUP} {name}"] = "fund/src/fund/cli.py"
+        typed[f"{_FUND_GROUP} {name}"] = _FUND_CLI_NAME
     return typed
 
 
@@ -318,8 +390,8 @@ def _cockpit_keys() -> dict[str, set[str]]:
 
 def _manifest() -> tuple[list[Entry], list[Entry]]:
     """Load the ``[[action]]`` and ``[[view]]`` tables of the manifest."""
-    data = tomllib.loads(_read(_MANIFEST))
-    return data.get("action", []), data.get("view", [])
+    tables = tomllib.loads(_read(_MANIFEST))
+    return tables.get(_ACTION_TABLE, []), tables.get(_VIEW_TABLE, [])
 
 
 def _text_field(entry: Entry, key: str) -> str:
@@ -328,56 +400,86 @@ def _text_field(entry: Entry, key: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _listed_commands(actions: list[Entry], views: list[Entry]) -> set[str]:
-    """Return every non-empty ``portopt`` value in the manifest."""
-    return {
+def _listed_commands(actions: list[Entry], views: list[Entry]) -> list[str]:
+    """Return every non-empty ``portopt`` value in the manifest, repeats included."""
+    return [
         command
         for entry in [*actions, *views]
-        if (command := _text_field(entry, "portopt"))
-    }
+        if (command := _text_field(entry, _PORTOPT))
+    ]
+
+
+def _repeated(values: Iterable[str]) -> list[str]:
+    """Return the non-empty values that occur more than once, sorted."""
+    counts = Counter(value for value in values if value)
+    return sorted(value for value, count in counts.items() if count > 1)
+
+
+def _wrong_text_problem(
+    label: str, entry: Entry, required: tuple[str, ...]
+) -> list[str]:
+    """Name the ``required`` fields of ``entry`` that are absent or not text."""
+    wrong_type_keys = [key for key in required if not isinstance(entry.get(key), str)]
+    if not wrong_type_keys:
+        return []
+    return [f'{label}: {wrong_type_keys} must be present and text (use "" for none)']
+
+
+def _closed_gap_problem(label: str) -> str:
+    """Return the message for an entry that has both sides and still a gap."""
+    return (
+        f"{label}: has both a command and a cockpit place, so its gap is closed: "
+        f"remove the gap and lower MAX_GAPS in {_THIS_TEST_NAME}"
+    )
 
 
 def _reason_problems(label: str, entry: Entry) -> list[str]:
-    """Check that an action explains a missing side, and never both ways at once."""
-    gap, exempt = _text_field(entry, "gap"), _text_field(entry, "exempt")
+    """Check that an action explains a missing side, and never a complete one."""
+    gap, exempt = _text_field(entry, _GAP), _text_field(entry, _EXEMPT)
+    both_sides = bool(_text_field(entry, _PORTOPT) and _text_field(entry, _COCKPIT))
     if gap and exempt:
         return [f"{label}: has a gap and an exemption; keep only one"]
-    both_sides = _text_field(entry, "portopt") and _text_field(entry, "cockpit")
+    if gap and both_sides:
+        return [_closed_gap_problem(label)]
     if gap or exempt or both_sides:
         return []
     return [
         f"{label}: lacks a portopt command or a cockpit place; fill both, "
-        "or state in `gap` what is missing and which part adds it, or in "
-        "`exempt` why it never will exist"
+        f"or state in `{_GAP}` what is missing and which part adds it, or in "
+        f"`{_EXEMPT}` why it never will exist"
     ]
 
 
 def _action_problems(entry: Entry) -> list[str]:
     """Describe what is wrong with one ``[[action]]`` table, or return nothing."""
-    label = f"action {entry.get('id', '<no id>')!r}"
-    bad = [key for key in _ACTION_TEXT_KEYS if not isinstance(entry.get(key), str)]
-    if bad:
-        return [f'{label}: {bad} must be present and text (use "" for none)']
+    label = f"action {entry.get(_ID, '<no id>')!r}"
+    problems = _wrong_text_problem(label, entry, _ACTION_TEXT_KEYS)
+    if problems:
+        return problems
     problems = _reason_problems(label, entry)
-    if entry["runs"] not in _RUNS_VALUES:
-        problems.append(f"{label}: runs must be 'host' or 'container'")
+    if entry[_RUNS] not in _RUNS_VALUES:
+        problems.append(f"{label}: {_RUNS} must be 'host' or 'container'")
     return problems
 
 
 def _view_problems(entry: Entry) -> list[str]:
     """Describe what is wrong with one ``[[view]]`` table, or return nothing."""
-    label = f"view {entry.get('key', '<no key>')!r}"
-    bad = [key for key in _VIEW_TEXT_KEYS if not isinstance(entry.get(key), str)]
-    if bad:
-        return [f'{label}: {bad} must be present and text (use "" for none)']
-    if not (_text_field(entry, "portopt") or _text_field(entry, "gap")):
-        return [f"{label}: has no portopt command; state in `gap` what adds one"]
+    label = f"view {entry.get(_VIEW_KEY, '<no key>')!r}"
+    problems = _wrong_text_problem(label, entry, _VIEW_TEXT_KEYS)
+    if problems:
+        return problems
+    has_command = bool(_text_field(entry, _PORTOPT))
+    has_gap = bool(_text_field(entry, _GAP))
+    if has_command and has_gap:
+        return [_closed_gap_problem(label)]
+    if not (has_command or has_gap):
+        return [f"{label}: has no portopt command; state in `{_GAP}` what adds one"]
     return []
 
 
 def _place_problem(label: str, place: str, keys: dict[str, set[str]]) -> str | None:
     """Return why a ``cockpit`` value names no real view or key, else ``None``."""
-    view, has_key, key = place.partition(":")
+    view, has_key, key = place.partition(_PLACE_SEPARATOR)
     if view not in keys:
         return f"{label}: cockpit {place!r} names no view; the views are {sorted(keys)}"
     if has_key and key not in keys[view]:
@@ -388,9 +490,45 @@ def _place_problem(label: str, place: str, keys: dict[str, set[str]]) -> str | N
     return None
 
 
+def _view_accounting(
+    view_keys: list[str], actions: list[Entry], views: list[Entry]
+) -> tuple[list[str], list[str], list[str]]:
+    """Compare the cockpit views with what the manifest says about them.
+
+    Returns:
+        The views no entry covers, the ``[[view]]`` keys that are no view, and the
+        views that an ``[[action]]`` places and a ``[[view]]`` lists as well.
+    """
+    placed = {
+        view
+        for entry in actions
+        if (view := _text_field(entry, _COCKPIT).partition(_PLACE_SEPARATOR)[0])
+    }
+    listed = {_text_field(entry, _VIEW_KEY) for entry in views}
+    missing = [key for key in view_keys if key not in placed | listed]
+    return missing, sorted(listed - set(view_keys)), sorted(listed & placed)
+
+
+def _kind_differences(
+    kinds: set[str], actions: list[Entry]
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Compare the ``ActionKind`` values with the ``kind`` fields of the manifest.
+
+    Returns:
+        The values no entry names, and each ``kind`` that names no member with the
+        ids of the entries that carry it.
+    """
+    named: dict[str, list[str]] = {}
+    for entry in actions:
+        if kind := _text_field(entry, _KIND):
+            named.setdefault(kind, []).append(_text_field(entry, _ID))
+    stale = {kind: ids for kind, ids in named.items() if kind not in kinds}
+    return sorted(kinds - named.keys()), stale
+
+
 def _gap_count(actions: list[Entry], views: list[Entry]) -> int:
     """Count the manifest entries whose ``gap`` is non-empty."""
-    return sum(1 for entry in [*actions, *views] if _text_field(entry, "gap"))
+    return sum(1 for entry in [*actions, *views] if _text_field(entry, _GAP))
 
 
 # --- tests: the manifest against the code -------------------------------------------
@@ -404,15 +542,15 @@ def test_every_portopt_command_is_in_the_manifest() -> None:
     actions, views = _manifest()
     typed = _typed_commands(_read(_PORTOPT_CLI), _read(_FUND_CLI))
     assert typed, "no command found: the extractor no longer reads the CLI files"
-    listed = _listed_commands(actions, views)
+    listed = set(_listed_commands(actions, views))
     missing = {name: where for name, where in typed.items() if name not in listed}
     stale = sorted(listed - set(typed))
     assert not missing and not stale, (
-        "tests/command_parity.toml and the commands differ.\n"
+        f"{_MANIFEST_NAME} and the commands differ.\n"
         f"  commands with no manifest entry: {missing}\n"
-        "    add an [[action]] with portopt = '<command>', the cockpit place of the "
-        "same action (or a gap naming the part that adds one) and runs\n"
-        f"  portopt values that are no command: {stale}\n"
+        f"    add an [[action]] with {_PORTOPT} = '<command>', the cockpit place of "
+        f"the same action (or a {_GAP} naming the part that adds one) and {_RUNS}\n"
+        f"  {_PORTOPT} values that are no command: {stale}\n"
         "    the command was renamed or removed: fix or delete the entry"
     )
 
@@ -421,20 +559,45 @@ def test_every_portopt_command_is_in_the_manifest() -> None:
 def test_every_cockpit_view_is_accounted_for() -> None:
     """Validates every view key of ``VIEW_SPECS`` in ``fund/src/fund/tui/views.py``
     appears in a ``cockpit`` value of ``tests/command_parity.toml`` or as a
-    ``[[view]]``, and that every ``[[view]]`` key is a real view."""
+    ``[[view]]``, every ``[[view]]`` key is a real view, and no view is both."""
     actions, views = _manifest()
     keys = _view_keys(_read(_VIEWS_MODULE))
-    assert keys, "VIEW_SPECS is empty or unreadable"
-    placed = {_text_field(a, "cockpit").partition(":")[0] for a in actions}
-    listed = {_text_field(view, "key") for view in views}
-    missing = [key for key in keys if key not in placed | listed]
-    stale = sorted(listed - set(keys))
-    assert not missing and not stale, (
-        "tests/command_parity.toml and the cockpit views differ.\n"
+    assert keys, f"{_VIEW_SPECS} is empty or unreadable"
+    missing, stale, duplicated = _view_accounting(keys, actions, views)
+    assert not (missing or stale or duplicated), (
+        f"{_MANIFEST_NAME} and the cockpit views differ.\n"
         f"  views with no entry: {missing}\n"
-        "    point an [[action]] cockpit at '<view>:<key>', or list the view as a "
-        "[[view]] with the `portopt` command that reads the same data (or a gap)\n"
-        f"  [[view]] keys that are no view: {stale}"
+        f"    point an [[action]] {_COCKPIT} at '<view>:<key>', or list the view as "
+        f"a [[view]] with the `{_PORTOPT}` command that reads the same data (or a "
+        f"{_GAP})\n"
+        f"  [[view]] keys that are no view: {stale}\n"
+        f"  views both placed by an [[action]] and listed as a [[view]]: "
+        f"{duplicated}\n"
+        "    a [[view]] is a view no [[action]] points at: delete the [[view]]"
+    )
+
+
+@pytest.mark.criterion("REQ-ING-039")
+def test_every_action_kind_is_in_the_manifest() -> None:
+    """Validates every member of ``ActionKind`` in ``fund/src/fund/actions.py`` is the
+    ``kind`` of an ``[[action]]`` of ``tests/command_parity.toml``, and that every
+    ``kind`` names a member."""
+    actions, _ = _manifest()
+    kinds = _action_kinds(_read(_ACTIONS_MODULE))
+    assert kinds, f"{_ACTION_KIND} has no member: the extractor reads nothing"
+    missing, stale = _kind_differences(kinds, actions)
+    assert not missing and not stale, (
+        f"{_MANIFEST_NAME} and {_ACTION_KIND} in {_ACTIONS_MODULE_NAME} differ.\n"
+        + "".join(
+            f"  {_ACTION_KIND} {kind!r} is named by no entry: set {_KIND} = "
+            f"{kind!r} on the [[action]] that is its cockpit place, or add one\n"
+            for kind in missing
+        )
+        + "".join(
+            f"  {_KIND} {kind!r} of {ids} is no {_ACTION_KIND} member: fix the "
+            "value, or empty it if the entry applies no action\n"
+            for kind, ids in stale.items()
+        )
     )
 
 
@@ -442,12 +605,13 @@ def test_every_cockpit_view_is_accounted_for() -> None:
 def test_every_gap_and_exemption_has_a_reason() -> None:
     """Validates every ``[[action]]`` and ``[[view]]`` of
     ``tests/command_parity.toml`` has text fields, never a gap and an exemption on
-    one entry, and, with neither, a ``portopt`` command and a cockpit place."""
+    one entry, a gap only while a side is missing, and, with neither, a ``portopt``
+    command and a cockpit place."""
     actions, views = _manifest()
     assert actions, "the manifest has no [[action]] table"
     problems = [p for entry in actions for p in _action_problems(entry)]
     problems += [p for entry in views for p in _view_problems(entry)]
-    assert not problems, "\n".join(["tests/command_parity.toml:", *problems])
+    assert not problems, "\n".join([f"{_MANIFEST_NAME}:", *problems])
 
 
 @pytest.mark.criterion("REQ-ING-039")
@@ -458,13 +622,13 @@ def test_the_gap_count_cannot_grow() -> None:
     actions, views = _manifest()
     gaps = _gap_count(actions, views)
     assert gaps <= MAX_GAPS, (
-        f"{gaps} gaps in tests/command_parity.toml, above MAX_GAPS={MAX_GAPS}: give "
-        "the new action both a portopt command and a cockpit place, or close "
-        "another gap in the same change"
+        f"{gaps} gaps in {_MANIFEST_NAME}, above MAX_GAPS={MAX_GAPS}: give the new "
+        f"action both a {_PORTOPT} command and a {_COCKPIT} place, or close another "
+        "gap in the same change"
     )
     assert gaps == MAX_GAPS, (
-        f"{gaps} gaps in tests/command_parity.toml, below MAX_GAPS={MAX_GAPS}: "
-        f"lower MAX_GAPS to {gaps} in tests/test_command_parity.py to record it"
+        f"{gaps} gaps in {_MANIFEST_NAME}, below MAX_GAPS={MAX_GAPS}: "
+        f"lower MAX_GAPS to {gaps} in {_THIS_TEST_NAME} to record it"
     )
 
 
@@ -473,12 +637,26 @@ def test_the_manifest_ids_are_unique() -> None:
     """Validates the ``id`` of every ``[[action]]`` and the ``key`` of every
     ``[[view]]`` in ``tests/command_parity.toml`` is non-empty and used once."""
     actions, views = _manifest()
-    ids = Counter(_text_field(entry, "id") for entry in actions)
-    keys = Counter(_text_field(entry, "key") for entry in views)
-    repeated = sorted(name for name, n in [*ids.items(), *keys.items()] if n > 1)
-    assert not repeated and "" not in ids and "" not in keys, (
-        f"tests/command_parity.toml: ids used twice or empty: {repeated}; "
-        "give each [[action]] a unique dotted id and each [[view]] a unique key"
+    ids = [_text_field(entry, _ID) for entry in actions]
+    keys = [_text_field(entry, _VIEW_KEY) for entry in views]
+    repeated = [*_repeated(ids), *_repeated(keys)]
+    empty = sum(1 for name in [*ids, *keys] if not name)
+    assert not repeated and not empty, (
+        f"{_MANIFEST_NAME}: ids used twice: {repeated}; entries with no id or "
+        f"key: {empty}; give each [[action]] a unique dotted {_ID} and each "
+        f"[[view]] a unique {_VIEW_KEY}"
+    )
+
+
+@pytest.mark.criterion("REQ-ING-039")
+def test_no_command_is_listed_twice() -> None:
+    """Validates no ``portopt`` value is listed by two entries of
+    ``tests/command_parity.toml``, which a copy-pasted entry would do."""
+    actions, views = _manifest()
+    repeated = _repeated(_listed_commands(actions, views))
+    assert not repeated, (
+        f"{_MANIFEST_NAME}: {_PORTOPT} values used by more than one entry: "
+        f"{repeated}; each command belongs to one action"
     )
 
 
@@ -492,13 +670,13 @@ def test_every_cockpit_place_names_a_real_view_and_key() -> None:
     problems = [
         problem
         for entry in actions
-        if (place := _text_field(entry, "cockpit"))
-        and (problem := _place_problem(f"action {entry.get('id')!r}", place, keys))
+        if (place := _text_field(entry, _COCKPIT))
+        and (problem := _place_problem(f"action {entry.get(_ID)!r}", place, keys))
     ]
-    assert not problems, "\n".join(["tests/command_parity.toml:", *problems])
+    assert not problems, "\n".join([f"{_MANIFEST_NAME}:", *problems])
 
 
-# --- tests: the extractors on small sources -----------------------------------------
+# --- tests: the extractors and checks on small inputs -------------------------------
 
 _TYPER_SOURCE = """
 import typer
@@ -596,36 +774,98 @@ def test_the_cockpit_extractors_read_views_and_bindings() -> None:
     }
 
 
+_ACTION_KIND_SOURCE = '''
+class Other:
+    """Not the enum."""
+
+    NOT_A_KIND = "other"
+
+
+class ActionKind(str, Enum):
+    """Every action."""
+
+    APPROVE = "approve"
+    MANDATE_EDIT = "mandate_edit"
+'''
+
+
+@pytest.mark.criterion("REQ-ING-039")
+def test_the_action_kind_extractor_and_check_name_each_difference() -> None:
+    """Validates the ``ActionKind`` extractor and check of
+    ``tests/test_command_parity.py`` read the enum's values only, report a member no
+    entry names (here a fake one) and a ``kind`` that names no member."""
+    kinds = _action_kinds(_ACTION_KIND_SOURCE)
+    assert kinds == {"approve", "mandate_edit"}
+    named = [{"id": "a", "kind": "approve"}, {"id": "b", "kind": "mandate_edit"}]
+    assert _kind_differences(kinds, named) == ([], {})
+    assert _kind_differences(kinds | {"fake"}, named) == (["fake"], {})
+    assert _kind_differences(kinds, [*named, {"id": "c", "kind": "gone"}]) == (
+        [],
+        {"gone": ["c"]},
+    )
+    assert _kind_differences(kinds, [{"id": "a", "kind": "approve"}]) == (
+        ["mandate_edit"],
+        {},
+    )
+
+
 @pytest.mark.criterion("REQ-ING-039")
 def test_the_action_checks_name_each_problem() -> None:
     """Validates the action checks of ``tests/test_command_parity.py`` flag a gap with
-    an exemption, a half-filled entry, a bad ``runs`` value and missing fields, and
-    accept a complete entry and an exempt one."""
+    an exemption, a half-filled entry, a closed gap that is still listed, a bad
+    ``runs`` value and missing fields, and accept a complete entry and an exempt one."""
     full = {
         "id": "a.b",
         "portopt": "x",
         "cockpit": "v:k",
         "runs": "host",
+        "kind": "",
         "gap": "",
         "exempt": "",
     }
     assert _action_problems(full) == []
     assert _action_problems({**full, "portopt": "", "exempt": "never"}) == []
+    assert _action_problems({**full, "portopt": "", "gap": "later"}) == []
     assert _action_problems({**full, "gap": "g", "exempt": "e"})
     assert _action_problems({**full, "cockpit": ""})
+    assert _action_problems({**full, "gap": "still listed"})
     assert _action_problems({**full, "runs": "cloud"})
-    assert _action_problems({"id": "a.b"})
+    assert _action_problems({k: v for k, v in full.items() if k != "kind"})
 
 
 @pytest.mark.criterion("REQ-ING-039")
 def test_the_view_and_place_checks_name_each_problem() -> None:
     """Validates the view and place checks of ``tests/test_command_parity.py`` flag a
-    ``[[view]]`` with neither a command nor a gap and a cockpit place that names no
-    view or no bound key, and accept the valid forms."""
+    ``[[view]]`` with neither a command nor a gap, one with both, and a cockpit place
+    that names no view or no bound key, and accept the valid forms."""
     assert _view_problems({"key": "v", "portopt": "", "gap": ""})
+    assert _view_problems({"key": "v", "portopt": "x", "gap": "later"})
     assert _view_problems({"key": "v", "portopt": "", "gap": "later"}) == []
     assert _view_problems({"key": "v", "portopt": "x", "gap": ""}) == []
     assert _place_problem("a", "v:z", {"v": {"k"}})
     assert _place_problem("a", "w", {"v": {"k"}})
     assert _place_problem("a", "v:k", {"v": {"k"}}) is None
     assert _place_problem("a", "v", {"v": {"k"}}) is None
+
+
+@pytest.mark.criterion("REQ-ING-039")
+def test_the_view_accounting_names_missing_stale_and_duplicated_views() -> None:
+    """Validates the view accounting of ``tests/test_command_parity.py`` reports a view
+    no entry covers, a ``[[view]]`` key that is no view and a view that an
+    ``[[action]]`` places and a ``[[view]]`` lists as well."""
+    placed = [{"cockpit": "p:a"}, {"cockpit": "q"}, {"cockpit": ""}]
+    listed = [{"key": "r"}, {"key": "q"}]
+    assert _view_accounting(["p", "q", "r", "s"], placed, listed) == (
+        ["s"],
+        [],
+        ["q"],
+    )
+    assert _view_accounting(["p"], placed, [{"key": "gone"}]) == ([], ["gone"], [])
+
+
+@pytest.mark.criterion("REQ-ING-039")
+def test_the_repeat_check_ignores_empty_values_and_names_each_repeat() -> None:
+    """Validates the repeat check of ``tests/test_command_parity.py`` names a value
+    used twice, such as a copy-pasted ``portopt`` command, and ignores empty ones."""
+    assert _repeated(["start", "stop", "start", "", ""]) == ["start"]
+    assert _repeated(["start", "stop"]) == []
