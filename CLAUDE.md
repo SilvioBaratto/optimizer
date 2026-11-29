@@ -66,7 +66,7 @@ docker compose exec scheduler python -m app.cli daily
 docker compose exec scheduler python -m app.cli refetch-all
 docker compose exec scheduler python -m app.cli yfinance --mode full --period 5y
 # also: universe | fx | fred | news | market-structure | calendars | market-summary | options | add-instrument | daily-events (--backfill START:END)
-# lifecycle: setup | start | stop | status | migrate   (there is NO `reference-indices` command; migrate = verified pg_dump to ~/.portopt/backups, then the upgrade)
+# lifecycle: setup | start | stop | status | migrate | fund   (`portopt fund <args>` runs `fund <args>` in the fund container; there is NO `reference-indices` command; migrate = verified pg_dump to ~/.portopt/backups, then the upgrade)
 
 # Fund CLI (package portopt-fund)
 fund profile <portfolio_id>          # record/refresh a portfolio's optimisation inputs

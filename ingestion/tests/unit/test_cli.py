@@ -37,7 +37,7 @@ from app.setup import terms
 runner = CliRunner()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status", "migrate"})
+_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status", "migrate", "fund"})
 
 SCHED = "app.services.jobs.scheduler"
 
@@ -1478,7 +1478,7 @@ class TestCliSurfaceMatchesTooling:
         required = _registered_commands()
         if doc.parent.name == "ingestion":
             # The manual-run list drives `docker compose exec scheduler`; the
-            # lifecycle commands run on the host, not inside that container.
+            # lifecycle commands and `fund` run on the host, not inside that container.
             required -= _LIFECYCLE_COMMANDS
 
         missing = required - _documented_commands(doc)

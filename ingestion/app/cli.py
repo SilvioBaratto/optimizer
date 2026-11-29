@@ -40,6 +40,7 @@ load_dotenv(find_dotenv(usecwd=True))
 import importlib
 import logging
 import os
+import sys
 from collections.abc import Callable
 from contextlib import suppress
 from enum import Enum
@@ -883,6 +884,27 @@ def status() -> None:
     if lifecycle.STATUS_DISABLED in report.values():
         typer.echo(lifecycle.FUND_DISABLED_HINT)
     _exit(lifecycle.status_ok(report))
+
+
+# Everything after `fund` belongs to the fund command, including `--help` and options
+# portopt has never heard of. Parsing stops at the first word so that a later `--`,
+# which the parser would otherwise drop, still reaches a value that starts with a dash.
+_FUND_PASSTHROUGH_CONTEXT = {
+    "allow_extra_args": True,
+    "ignore_unknown_options": True,
+    "allow_interspersed_args": False,
+    "help_option_names": [],
+}
+
+
+@app.command("fund", rich_help_panel="Fund", context_settings=_FUND_PASSTHROUGH_CONTEXT)
+def fund(ctx: typer.Context) -> None:
+    """Run a fund command in the fund container: `portopt fund --help` lists them."""
+    from app.fund_passthrough import run_fund
+
+    stdin_tty, stdout_tty = sys.stdin.isatty(), sys.stdout.isatty()
+    status = run_fund(ctx.args, stdin_is_tty=stdin_tty, stdout_is_tty=stdout_tty)
+    raise typer.Exit(status)
 
 
 if __name__ == "__main__":

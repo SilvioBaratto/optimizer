@@ -400,7 +400,8 @@ Full CLI surface (`portopt <command>` or `python -m app.cli <command>`):
 `market-structure`, `calendars`, `market-summary`, `options`, `add-instrument`
 (validates one Yahoo ticker, stores 5y of prices; `--pin` keeps it through the
 weekly universe build), `daily-events` (`--backfill START:END` rebuilds a date
-range), plus the lifecycle commands `setup`, `start`, `stop`, `status`, `migrate`.
+range), plus the lifecycle commands `setup`, `start`, `stop`, `status`, `migrate`,
+and `fund` (`portopt fund <command>` runs `fund <command>` in the fund container).
 
 ### The fund component (`fund`)
 

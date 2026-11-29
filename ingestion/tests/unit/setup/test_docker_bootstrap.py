@@ -1425,6 +1425,32 @@ class TestRunInteractive:
         ]
         assert argv == (["winpty", *compose] if first == "winpty" else compose)
 
+    @pytest.mark.parametrize(
+        ("winpty", "first"),
+        [(True, "winpty"), (False, "docker")],
+        ids=["wanted", "declined"],
+    )
+    def test_the_caller_can_decline_winpty(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        checkout: Path,
+        winpty: bool,
+        first: str,
+    ) -> None:
+        """Validates that `winpty=False` keeps the command unwrapped even under Git
+        Bash with winpty installed, for a caller whose streams are piped."""
+        monkeypatch.setenv("MSYSTEM", "MINGW64")
+        monkeypatch.setattr(
+            db.shutil,
+            "which",
+            lambda name: "/mingw64/bin/winpty" if name == "winpty" else None,
+        )
+        fake = self._install(monkeypatch)
+        db.run_interactive("exec", "fund", "status", repo=checkout, winpty=winpty)
+
+        ((argv, _),) = fake.calls
+        assert argv[0] == first
+
     def test_no_checkout_raises_before_running_anything(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

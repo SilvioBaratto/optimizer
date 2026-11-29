@@ -512,7 +512,7 @@ def exec_in_service(
         ) from exc
 
 
-def run_interactive(*args: str, repo: Path | None = None) -> int:
+def run_interactive(*args: str, repo: Path | None = None, winpty: bool = True) -> int:
     """Run ``docker compose <args>`` with this terminal handed to the child.
 
     The child reads this process's stdin and writes its stdout and stderr, so a
@@ -523,6 +523,8 @@ def run_interactive(*args: str, repo: Path | None = None) -> int:
         *args: Arguments for ``docker compose`` (for example ``exec fund fund-tui``).
         repo: A checkout the caller already resolved. It is also passed as
             ``--project-directory``; without it the checkout is located here.
+        winpty: ``False`` never fronts the command with ``winpty``, for a caller
+            whose streams are piped: winpty needs a real console on both ends.
 
     Returns:
         The child's exit status, or 130 when the person interrupts with Ctrl-C.
@@ -534,7 +536,7 @@ def run_interactive(*args: str, repo: Path | None = None) -> int:
     argv = call.argv
     # Git Bash's console is not a real Windows console, so docker cannot allocate a
     # tty through it; winpty bridges the two.
-    if os.environ.get("MSYSTEM") and shutil.which("winpty"):
+    if winpty and os.environ.get("MSYSTEM") and shutil.which("winpty"):
         argv = ["winpty", *argv]
     # No timeout and no capture: a session lasts as long as the person stays in it,
     # and capturing would take the terminal away from the child.
