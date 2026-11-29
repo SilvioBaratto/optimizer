@@ -8,6 +8,7 @@ credentials are auto-detected before prompting.
 """
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,9 @@ from app.setup.prompts import NonInteractivePrompter
 
 # Long enough for the new-store passphrase policy.
 _PW = "correct-horse-battery"
+
+# What the patched `path_install.locate_repo` reports as the checkout.
+_CHECKOUT = Path("/checkout/optimizer")
 
 # Captured at import, before the `patched` fixture swaps the module attributes, so
 # a test can run the wizard against the real on-disk config merge.
@@ -41,14 +45,28 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> dict:
         "saved_secrets": None,
         "saved_config": None,
         "bootstrapped": [],
-        "path_installed": False,
+        "path_steps": [],
         "launched": False,
     }
     monkeypatch.setattr(wizard.docker_bootstrap, "ensure_docker", lambda: None)
+    monkeypatch.setattr(wizard.path_install, "locate_repo", lambda: _CHECKOUT)
+    # The preflight asks for the compose directory through `locate_repo` too; answer it
+    # here so a test that makes `locate_repo` fail exercises only the PATH step.
+    monkeypatch.setattr(wizard.docker_bootstrap, "compose_dir", lambda: _CHECKOUT)
     monkeypatch.setattr(
         wizard.path_install,
-        "install_launcher",
-        lambda **kw: calls.update(path_installed=True),
+        "persist_repo_path",
+        lambda repo: calls["path_steps"].append(("persist_repo_path", repo)),
+    )
+    monkeypatch.setattr(
+        wizard.path_install,
+        "remove_legacy_launcher",
+        lambda *a, **kw: calls["path_steps"].append("remove_legacy_launcher") or [],
+    )
+    monkeypatch.setattr(
+        wizard.path_install,
+        "ensure_bin_dir_on_path",
+        lambda *a, **kw: calls["path_steps"].append("ensure_bin_dir_on_path"),
     )
     monkeypatch.setattr(
         wizard.docker_bootstrap,
@@ -114,36 +132,110 @@ def test_noninteractive_minimal_bootstraps(patched: dict) -> None:
     assert patched["bootstrapped"] == ["db", "migrate"]
 
 
-def test_setup_installs_launcher_by_default(patched: dict) -> None:
-    """Setup installs the `optimizer` launcher onto PATH unless told to skip."""
+@pytest.mark.criterion("REQ-ING-038")
+def test_setup_records_the_checkout_cleans_the_old_launcher_and_fixes_path(
+    patched: dict,
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: the PATH step records the
+    checkout, removes a leftover launcher, then keeps the bin directory on PATH, in
+    that order, and installs no launcher of its own."""
     wizard.run_setup_noninteractive(passphrase=_PW)
-    assert patched["path_installed"] is True
+    assert patched["path_steps"] == [
+        ("persist_repo_path", _CHECKOUT),
+        "remove_legacy_launcher",
+        "ensure_bin_dir_on_path",
+    ]
 
 
+@pytest.mark.criterion("REQ-ING-038")
 def test_setup_skip_path_install_leaves_path_untouched(patched: dict) -> None:
-    """`skip_path_install=True` persists + bootstraps but does no PATH edit."""
+    """Validates ``wizard.run_setup_noninteractive``: ``skip_path_install=True``
+    persists + bootstraps but takes none of the PATH steps."""
     wizard.run_setup_noninteractive(passphrase=_PW, skip_path_install=True)
     assert patched["bootstrapped"] == ["db", "migrate"]
-    assert patched["path_installed"] is False
+    assert patched["path_steps"] == []
 
 
-def test_setup_survives_path_install_failure(
+@pytest.mark.criterion("REQ-ING-038")
+def test_setup_records_no_checkout_when_none_is_found(
     patched: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A PathInstallError is a warning, not a setup failure — secrets are persisted
-    and the DB migrated before the launcher install runs, so it must not roll back."""
-
-    def boom(**kw):
-        raise wizard.path_install.PathInstallError("no PATH")
-
-    monkeypatch.setattr(wizard.path_install, "install_launcher", boom)
+    """Validates ``wizard.run_setup_noninteractive``: without a checkout nothing is
+    recorded (a site-packages fallback path must never become ``repo_path``), but the
+    old launcher is still removed and PATH still fixed."""
+    monkeypatch.setattr(wizard.path_install, "locate_repo", lambda: None)
     wizard.run_setup_noninteractive(passphrase=_PW)
+    assert patched["path_steps"] == ["remove_legacy_launcher", "ensure_bin_dir_on_path"]
+
+
+@pytest.mark.criterion("REQ-ING-038")
+@pytest.mark.parametrize(
+    "error",
+    [wizard.path_install.PathInstallError("no PATH"), OSError("read-only home")],
+    ids=["PathInstallError", "OSError"],
+)
+def test_setup_survives_a_path_failure_and_names_the_path(
+    patched: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: a PathInstallError or OSError
+    from the PATH edit is a warning that names the PATH, not a setup failure; secrets
+    are persisted and the DB migrated before the step runs, so it must not roll back."""
+
+    def boom(*a: object, **kw: object) -> None:
+        raise error
+
+    monkeypatch.setattr(wizard.path_install, "ensure_bin_dir_on_path", boom)
+    with caplog.at_level("WARNING"):
+        wizard.run_setup_noninteractive(passphrase=_PW)
     assert patched["bootstrapped"] == ["db", "migrate"]
     assert patched["saved_secrets"] == {}
+    assert "Add it to PATH manually" in caplog.text
+    assert str(error) in caplog.text
 
 
-def test_interactive_installs_launcher_by_default(patched: dict) -> None:
-    """The interactive path also installs the launcher by default."""
+@pytest.mark.criterion("REQ-ING-038")
+def test_a_failed_cleanup_does_not_skip_the_path_edit(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: an OSError while removing the old
+    launcher is logged, and the bin directory is still put on PATH."""
+
+    def boom(*a: object, **kw: object) -> None:
+        raise PermissionError("not yours")
+
+    monkeypatch.setattr(wizard.path_install, "remove_legacy_launcher", boom)
+    with caplog.at_level("WARNING"):
+        wizard.run_setup_noninteractive(passphrase=_PW)
+    assert "not yours" in caplog.text
+    assert "PATH" in caplog.text
+    assert patched["path_steps"][-1] == "ensure_bin_dir_on_path"
+
+
+@pytest.mark.criterion("REQ-ING-038")
+def test_a_failed_checkout_record_does_not_skip_the_other_steps(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: an OSError while locating the
+    checkout (e.g. a deleted working directory) is logged, and the cleanup and the PATH
+    edit still run."""
+
+    def boom() -> None:
+        raise FileNotFoundError("cwd is gone")
+
+    monkeypatch.setattr(wizard.path_install, "locate_repo", boom)
+    with caplog.at_level("WARNING"):
+        wizard.run_setup_noninteractive(passphrase=_PW)
+    assert "cwd is gone" in caplog.text
+    assert patched["path_steps"] == ["remove_legacy_launcher", "ensure_bin_dir_on_path"]
+
+
+@pytest.mark.criterion("REQ-ING-038")
+def test_interactive_runs_the_path_steps_by_default(patched: dict) -> None:
+    """Validates ``wizard.run_setup_interactive``: the interactive path also records
+    the checkout, cleans up and fixes PATH by default."""
     prompter = NonInteractivePrompter(
         {
             wizard._MSG_PASSPHRASE: _PW,
@@ -153,11 +245,17 @@ def test_interactive_installs_launcher_by_default(patched: dict) -> None:
         }
     )
     wizard.run_setup_interactive(prompter)
-    assert patched["path_installed"] is True
+    assert patched["path_steps"] == [
+        ("persist_repo_path", _CHECKOUT),
+        "remove_legacy_launcher",
+        "ensure_bin_dir_on_path",
+    ]
 
 
+@pytest.mark.criterion("REQ-ING-038")
 def test_interactive_skip_path_install(patched: dict) -> None:
-    """The interactive path honours skip_path_install (forwarded to the bootstrap)."""
+    """Validates ``wizard.run_setup_interactive``: ``skip_path_install`` is forwarded
+    to the bootstrap, so none of the PATH steps run."""
     prompter = NonInteractivePrompter(
         {
             wizard._MSG_PASSPHRASE: _PW,
@@ -167,7 +265,7 @@ def test_interactive_skip_path_install(patched: dict) -> None:
         }
     )
     wizard.run_setup_interactive(prompter, skip_path_install=True)
-    assert patched["path_installed"] is False
+    assert patched["path_steps"] == []
 
 
 @pytest.mark.criterion("REQ-ING-013")

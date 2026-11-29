@@ -669,7 +669,7 @@ def setup(
     skip_path_install: bool = typer.Option(
         False,
         "--skip-path-install",
-        help="Do not install the `optimizer` launcher onto PATH (CI / manual PATH setup).",
+        help="Do not add the tool's bin directory to PATH (CI / manual PATH setup).",
     ),
     skip_validation: bool = typer.Option(
         False,

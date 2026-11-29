@@ -1,19 +1,19 @@
-r"""Install the ``optimizer`` launcher onto the user's PATH (SPEC D9, task T12).
+"""Find the checkout and keep the ``portopt`` tool reachable from the user's PATH.
 
-POSIX writes a *symlink* ``~/.local/bin/optimizer`` -> ``scripts/optimizer`` (a
-symlink, not a copy, so a ``git pull`` updates the launcher in place). Windows writes
-``%USERPROFILE%\.local\bin\optimizer.cmd`` with the repo path baked in and puts that
-directory on the User PATH via ``userpath`` (never ``setx`` — it truncates PATH at
-1024 chars). The step is idempotent: it skips the PATH edit when the directory already
-resolves and repoints a stale symlink instead of erroring.
+``optimizer`` is a console script of the ``portopt`` tool, so setup installs no launcher
+of its own. What this module still does: find the checkout the commands start from
+(``resolve_repo`` / ``locate_repo``), record it for a run from outside any checkout
+(``persist_repo_path``), put ``~/.local/bin`` on the User PATH through ``userpath``
+(never ``setx``, which truncates PATH at 1024 chars; ``ensure_bin_dir_on_path``), and
+clean up the symlink (POSIX) or ``.cmd`` copy (Windows) that an older setup left there
+(``remove_legacy_launcher``).
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import userpath
 
@@ -23,18 +23,13 @@ _logger = logging.getLogger(__name__)
 
 _BIN_DIR = Path.home() / ".local" / "bin"
 
-# cmd.exe decodes a batch file with the console's code page (OEM by default), never
-# UTF-8, so the baked repo path has to be written in that encoding to survive a
-# non-ASCII directory name. "oem" is a Windows-only codec.
-_CMD_ENCODING = "oem" if sys.platform == "win32" else "utf-8"
-
 # The env var the front doors (setup.sh/.ps1/.cmd) export so an out-of-repo tool-venv
 # install of `portopt` (uv tool install --from .) can still locate the checkout.
 _REPO_ENV = "OPTIMIZER_REPO"
 
 
 class PathInstallError(RuntimeError):
-    """Raised when the launcher cannot be installed onto the user's PATH."""
+    """Raised when the tool's bin directory cannot be put on the user's PATH."""
 
 
 def _repo_root() -> Path:
@@ -92,51 +87,14 @@ def locate_repo() -> Path | None:
     return repo if is_repo(repo) else None
 
 
-def install_launcher(*, repo: Path | None = None, bin_dir: Path | None = None) -> Path:
-    """Install the ``optimizer`` launcher onto the user's PATH.
+def persist_repo_path(repo: Path) -> None:
+    """Record ``repo`` as config ``repo_path`` so ``optimizer`` finds it from anywhere.
 
-    Chooses the POSIX (symlink) or Windows (``.cmd`` + User PATH) strategy by
-    ``os.name`` and is idempotent — a re-run repoints a stale symlink and skips the
-    PATH edit when ``bin_dir`` already resolves. The resolved checkout is persisted to
-    config ``repo_path`` so the launcher self-heals a moved repo on a later run.
+    Best-effort: a config-write failure is logged and swallowed, because the caller is
+    a setup step that must not fail over it.
 
     Args:
-        repo: The checkout to point the launcher at; resolved via ``resolve_repo()``
-            when omitted.
-        bin_dir: Directory to install into; defaults to ``~/.local/bin`` (which uv
-            already exposes on PATH on POSIX). Created if absent.
-
-    Returns:
-        The created symlink (POSIX) or ``.cmd`` file (Windows).
-
-    Raises:
-        PathInstallError: If the symlink/``.cmd`` cannot be written or the PATH edit
-            fails. Callers treat this as non-fatal — the launcher install is the last,
-            least-critical setup step.
-    """
-    try:
-        target_dir = bin_dir or _BIN_DIR
-        target_dir.mkdir(parents=True, exist_ok=True)
-        resolved = resolve_repo(repo)
-        _persist_repo_path(resolved)
-        installed = (
-            _install_windows(target_dir, resolved)
-            if os.name == "nt"
-            else _install_posix(target_dir, resolved)
-        )
-        _ensure_on_path(target_dir)
-    except Exception as exc:
-        # Deliberately broad: this is the last, non-critical setup step, and userpath
-        # can raise beyond OSError (e.g. UnicodeDecodeError on a malformed Windows PATH
-        # value). Any failure must degrade to a warning at the call site, never a crash.
-        raise PathInstallError(str(exc)) from exc
-    return installed
-
-
-def _persist_repo_path(repo: Path) -> None:
-    """Record ``repo`` as config ``repo_path`` for the launcher's moved-repo self-heal.
-
-    Best-effort: a config-write failure must not fail the launcher install itself.
+        repo: The checkout to remember; a path that holds ``docker-compose.yml``.
     """
     try:
         config_file.update_config({"repo_path": str(repo)})
@@ -144,46 +102,82 @@ def _persist_repo_path(repo: Path) -> None:
         _logger.warning("Could not persist repo_path to config: %s", exc)
 
 
-def _install_posix(bin_dir: Path, repo: Path) -> Path:
-    """Symlink ``bin_dir/optimizer`` at the repo launcher, repointing a stale link."""
-    link = bin_dir / "optimizer"
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(repo / "scripts" / "optimizer")
-    return link
+def remove_legacy_launcher(bin_dir: Path | None = None) -> list[Path]:
+    r"""Remove the ``optimizer`` launcher an older setup put in ``bin_dir``.
 
+    An old setup linked ``bin_dir/optimizer`` at the repo's ``scripts/optimizer``
+    (POSIX) or copied ``scripts\optimizer.cmd`` to ``bin_dir/optimizer.cmd`` with the
+    repo path baked in (Windows). Both are replaced by the tool's own ``optimizer``
+    executable, and the stale link would otherwise stop uv from creating it. A link is
+    judged by its target *text* (not resolved, so a dangling link still counts), and
+    anything else stays: the uv tool's own link, a regular file, a foreign ``.cmd``.
 
-def _install_windows(bin_dir: Path, repo: Path) -> Path:
-    """Write ``bin_dir/optimizer.cmd`` with the repo path baked in (not ``%~dp0``).
+    Args:
+        bin_dir: Directory to clean; defaults to ``~/.local/bin``.
+
+    Returns:
+        The paths that were removed, in the order they were removed (empty when
+        nothing was left over, including when ``bin_dir`` does not exist).
 
     Raises:
-        PathInstallError: If the repo path has characters the console code page
-            cannot represent. The existing launcher is left untouched.
+        OSError: If a leftover cannot be read or deleted (for example no permission).
     """
-    template = (repo / "scripts" / "optimizer.cmd").read_text(encoding="utf-8")
-    launcher = bin_dir / "optimizer.cmd"
-    baked = template.replace("%~dp0..", str(repo)).replace("\n", "\r\n")
-    try:
-        payload = baked.encode(_CMD_ENCODING)
-    except UnicodeEncodeError as exc:
-        raise PathInstallError(
-            f"{repo} has characters the console code page ({_CMD_ENCODING}) cannot "
-            "represent; move the checkout to an ASCII-only path."
-        ) from exc
-    launcher.write_bytes(payload)
-    return launcher
+    target_dir = bin_dir or _BIN_DIR
+    removed: list[Path] = []
+    link = target_dir / "optimizer"
+    if _is_legacy_link(link):
+        link.unlink()
+        removed.append(link)
+    cmd = target_dir / "optimizer.cmd"
+    if _is_legacy_cmd(cmd):
+        cmd.unlink()
+        removed.append(cmd)
+    return removed
 
 
-def _ensure_on_path(bin_dir: Path) -> None:
+def _is_legacy_link(path: Path) -> bool:
+    """Whether ``path`` is a symlink whose target text ends in ``scripts/optimizer``."""
+    if not path.is_symlink():
+        return False
+    # Compared as text with both separators: a link made under Git Bash on Windows may
+    # hold backslashes, and a dangling link cannot be resolved at all.
+    target = PurePosixPath(str(path.readlink()).replace("\\", "/"))
+    return target.parts[-2:] == ("scripts", "optimizer")
+
+
+def _is_legacy_cmd(path: Path) -> bool:
+    r"""Whether ``path`` is a regular file that runs ``scripts\optimizer``."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    # Bytes, not text: cmd.exe wrote the baked repo path in the console code page, so
+    # the file is not valid UTF-8 for a non-ASCII checkout, but the marker is ASCII.
+    return b"scripts\\optimizer" in path.read_bytes()
+
+
+def ensure_bin_dir_on_path(bin_dir: Path | None = None) -> None:
     """Add ``bin_dir`` to the User PATH via userpath unless it already resolves.
 
     A userpath.append that reports failure (returns falsey) is a warning, not an
-    error: the launcher file is still installed and the user can add the dir manually.
+    error: the tool is still installed and the user can add the directory manually.
+
+    Args:
+        bin_dir: Directory to put on PATH; defaults to ``~/.local/bin``, where uv
+            places the tool's executables.
+
+    Raises:
+        PathInstallError: If userpath fails. Callers treat this as non-fatal.
     """
-    location = str(bin_dir)
-    if userpath.in_current_path(location) or userpath.in_new_path(location):
-        return
-    if not userpath.append(location, "optimizer"):
+    location = str(bin_dir or _BIN_DIR)
+    try:
+        if userpath.in_current_path(location) or userpath.in_new_path(location):
+            return
+        added = userpath.append(location, "optimizer")
+    except Exception as exc:
+        # Deliberately broad: userpath can raise beyond OSError (e.g. UnicodeDecodeError
+        # on a malformed Windows PATH value), and this is the last, non-critical setup
+        # step, so any failure must degrade to a warning at the call site.
+        raise PathInstallError(str(exc)) from exc
+    if not added:
         _logger.warning(
             "Could not add %s to PATH automatically; add it to PATH manually.",
             location,

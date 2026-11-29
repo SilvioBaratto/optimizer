@@ -188,19 +188,50 @@ def _persist_and_bootstrap(
     docker_bootstrap.migrate()
     secret_store.save_secrets(merged, passphrase)
     # Merge, never clobber: a re-run that omits a section must keep the config the
-    # earlier run persisted (and the repo_path the launcher install records).
+    # earlier run persisted (and the repo_path the PATH step records).
     config_file.update_config(config)
     if not skip_path_install:
-        # Best-effort: secrets are already encrypted and the DB migrated, so a PATH
-        # failure must not fail the whole setup — warn and let the user add it manually.
-        try:
-            path_install.install_launcher()
-        except path_install.PathInstallError as exc:
-            logging.getLogger(__name__).warning(
-                "Could not install the `optimizer` launcher on PATH: %s. "
-                "Add scripts/optimizer to PATH manually.",
-                exc,
-            )
+        _prepare_path()
+
+
+def _prepare_path() -> None:
+    """Record the checkout, drop an old launcher and keep the bin directory on PATH.
+
+    Best-effort and in that order: secrets are already encrypted and the DB migrated,
+    so no failure here may fail the whole setup. Each step is guarded on its own so a
+    leftover that cannot be deleted does not also skip the PATH edit; the user gets a
+    warning naming the manual fix. ``optimizer`` itself is installed by uv with the
+    tool, so nothing is installed here.
+    """
+    logger = logging.getLogger(__name__)
+    try:
+        # Only a real checkout is recorded: the fallback ``resolve_repo`` returns for a
+        # tool install with no clone points into site-packages and would mislead the
+        # `optimizer` command on PATH into using it.
+        repo = path_install.locate_repo()
+        if repo is not None:
+            path_install.persist_repo_path(repo)
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "Could not record the checkout for the `optimizer` command on PATH: %s.",
+            exc,
+        )
+    try:
+        path_install.remove_legacy_launcher()
+    except OSError as exc:
+        logger.warning(
+            "Could not remove the old `optimizer` launcher from ~/.local/bin: %s. "
+            "Delete it by hand so the new `optimizer` command on PATH is used.",
+            exc,
+        )
+    try:
+        path_install.ensure_bin_dir_on_path()
+    except (path_install.PathInstallError, OSError) as exc:
+        logger.warning(
+            "Could not add the tool's bin directory to PATH: %s. "
+            "Add it to PATH manually.",
+            exc,
+        )
 
 
 def _auto_launch(passphrase: str) -> None:
