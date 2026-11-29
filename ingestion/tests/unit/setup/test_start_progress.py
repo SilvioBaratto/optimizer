@@ -3,20 +3,23 @@
 On a terminal a rich progress line redraws in place; anywhere else (a pipe, a CI
 log, ``TERM=dumb``, ``NO_COLOR``) each build step gets one plain line when it starts
 and the wait gets one line per change of the services' states, without escape
-codes. Every view ends with one line saying how long it took.
+codes. Every view ends with one line saying how long it took, and none of them lets
+a closed stdout (``portopt start | head``) end the command.
 """
 
 from __future__ import annotations
 
 import io
 import re
+import sys
+from collections.abc import Callable
 
 import pytest
 from rich.console import Console
 
 from app.setup import start_progress
 from app.setup.build_progress import shorten
-from app.setup.docker_bootstrap import ServiceState
+from app.setup.docker_bootstrap import ServiceState, StreamView
 from tests.unit.setup import _buildkit_sample as sample
 
 _WIDE = 200
@@ -40,8 +43,32 @@ def _plain_console(width: int = _WIDE) -> Console:
     return Console(file=io.StringIO(), width=width)
 
 
+class _Screen(io.StringIO):
+    """A terminal the test can read back: ``isatty`` says yes."""
+
+    def isatty(self) -> bool:
+        """Claim to be a terminal."""
+        return True
+
+
+class _ClosedPipe(io.StringIO):
+    """A stdout whose reader went away (``portopt start | head``)."""
+
+    def __init__(self, *, tty: bool = False) -> None:
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        """Answer as the terminal or the pipe this stands in for."""
+        return self._tty
+
+    def write(self, text: str) -> int:
+        """Fail like a pipe whose reader exited."""
+        raise BrokenPipeError(32, "Broken pipe")
+
+
 def _terminal_console(width: int = _WIDE) -> Console:
-    return Console(file=io.StringIO(), width=width, force_terminal=True)
+    return Console(file=_Screen(), width=width, force_terminal=True)
 
 
 def _text(console: Console) -> str:
@@ -130,7 +157,7 @@ def test_live_build_view_shows_the_bar_steps_current_step_and_elapsed_time() -> 
 
     lines = _visible_lines(console)
     final_bar = next(line for line in reversed(lines) if "steps" in line)
-    assert f"{sample.DONE_STEPS}/{sample.TOTAL_STEPS} steps" in final_bar
+    assert f"{sample.TOTAL_STEPS}/{sample.TOTAL_STEPS} steps" in final_bar
     assert "0:04:12" in final_bar
     assert "[fund builder 4/10] COPY fund/src ./src" in final_bar
     assert "━" in final_bar
@@ -280,3 +307,109 @@ def test_views_default_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert isinstance(view, start_progress.PlainBuildView)
     assert capsys.readouterr().out.startswith("Build finished in ")
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("forcing", ["FORCE_COLOR", "TTY_COMPATIBLE"])
+def test_a_pipe_forced_to_look_like_a_terminal_still_gets_plain_lines(
+    monkeypatch: pytest.MonkeyPatch, forcing: str
+) -> None:
+    """Validates ``start_progress.is_live`` on a pipe that rich treats as a terminal."""
+    monkeypatch.setenv(forcing, "1")
+    console = Console(file=io.StringIO(), width=_WIDE)
+    assert console.is_terminal
+
+    view = start_progress.build_view(console)
+    view.start()
+    for line in sample.SUCCESS_LINES:
+        view.line(line)
+    view.stop(0)
+
+    assert isinstance(view, start_progress.PlainBuildView)
+    assert "\x1b" not in _text(console)
+    assert _text(console).splitlines()[0] == sample.STARTED_LABELS[0]
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_live_build_view_fills_the_bar_when_the_build_succeeds() -> None:
+    """Validates ``start_progress.LiveBuildView.stop`` after a shared-vertex build."""
+    console = _terminal_console()
+    view = start_progress.LiveBuildView(console, clock=_Clock())
+
+    view.start()
+    for line in sample.SUCCESS_LINES:
+        view.line(line)
+    view.stop(0)
+
+    final_bar = next(
+        line for line in reversed(_visible_lines(console)) if "steps" in line
+    )
+    total = sample.TOTAL_STEPS
+    assert f"{total}/{total} steps" in final_bar
+    assert "━" in final_bar
+    assert "╸" not in final_bar and "╺" not in final_bar
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("returncode", [1, None])
+def test_live_build_view_leaves_a_failed_build_where_it_stopped(
+    returncode: int | None,
+) -> None:
+    """Validates ``start_progress.LiveBuildView.stop`` after a failed or killed build."""
+    console = _terminal_console()
+    view = start_progress.LiveBuildView(console, clock=_Clock())
+
+    view.start()
+    for line in sample.LINES:
+        view.line(line)
+    view.stop(returncode)
+
+    final_bar = next(
+        line for line in reversed(_visible_lines(console)) if "steps" in line
+    )
+    assert f"{sample.DONE_STEPS}/{sample.TOTAL_STEPS} steps" in final_bar
+
+
+def _every_hook(view: StreamView) -> None:
+    view.start()
+    for line in sample.SUCCESS_LINES:
+        view.line(line)
+    view.tick()
+    view.stop(0)
+
+
+_RUNNING_DB = {"db": ServiceState("running", "healthy")}
+_VIEWS: dict[str, Callable[[Console], StreamView]] = {
+    "plain build": lambda console: start_progress.PlainBuildView(console),
+    "live build": lambda console: start_progress.LiveBuildView(console),
+    "plain wait": lambda console: start_progress.PlainWaitView(
+        console, lambda: _RUNNING_DB
+    ),
+    "live wait": lambda console: start_progress.LiveWaitView(
+        console, lambda: _RUNNING_DB
+    ),
+}
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("kind", list(_VIEWS))
+def test_a_closed_stdout_quiets_every_hook_of_every_view(kind: str) -> None:
+    """Validates ``start_progress.ProgressConsole`` under each view and hook."""
+    console = start_progress.ProgressConsole(
+        file=_ClosedPipe(tty=kind.startswith("live")), width=_WIDE
+    )
+
+    _every_hook(_VIEWS[kind](console))
+
+    assert console.quiet
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_the_default_console_survives_a_closed_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates ``start_progress.build_view`` and ``wait_view`` on a closed stdout."""
+    monkeypatch.setattr(sys, "stdout", _ClosedPipe())
+
+    _every_hook(start_progress.build_view())
+    _every_hook(start_progress.wait_view(lambda: _RUNNING_DB))

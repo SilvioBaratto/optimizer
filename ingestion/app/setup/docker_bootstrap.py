@@ -329,8 +329,10 @@ def _stream(
     tail: deque[str] = deque(maxlen=_TAIL_LINES)
     deadline = time.monotonic() + timeout
     returncode: int | None = None
-    _notify(view.start)
     try:
+        # Inside the try: a Ctrl-C while the view starts must still reap the child
+        # and give the view its stop, which shows the cursor rich's live bar hid.
+        _notify(view.start)
         if not _drain(lines, tail, view, deadline=deadline, tick_seconds=tick_seconds):
             raise subprocess.TimeoutExpired(cmd, timeout)
         returncode = child.wait(timeout=max(0.0, deadline - time.monotonic()))
@@ -442,10 +444,16 @@ def _view_or_none(factory: Callable[[], StreamView]) -> StreamView:
 
 
 def _notify(hook: Callable[..., None], *args: object) -> None:
-    """Call a view hook; a display failure is logged, never raised."""
+    """Call a view hook; a display failure is logged, never raised.
+
+    ``SystemExit`` counts as a display failure: rich answers a write to a closed
+    stdout (``portopt start | head``) with it, and the build or start it shows must
+    still finish. ``KeyboardInterrupt`` is the operator's, so it reaches the runner,
+    which reaps the child before re-raising it.
+    """
     try:
         hook(*args)
-    except Exception:
+    except (Exception, SystemExit):
         logger.debug("progress display failed; the command carries on", exc_info=True)
 
 
@@ -1124,8 +1132,9 @@ def _poll_service_states(
     """Read the profiles' service states for the progress display.
 
     It sees the same compose model as the ``up`` it reports on (same profiles, same
-    environment) and is read-only. Any failure reads as ``{}``: a status line is not
-    worth failing a start for.
+    environment) and is read-only. A hung or missing ``docker``, a failed call and
+    output it cannot parse all read as ``{}``: a status line is not worth failing a
+    start for.
     """
     try:
         result = _compose(
@@ -1138,6 +1147,6 @@ def _poll_service_states(
             extra_env=extra_env,
             timeout=_STATUS_POLL_TIMEOUT,
         )
-    except DockerError:
+    except (DockerError, OSError):
         return {}
     return _parse_service_states(result)

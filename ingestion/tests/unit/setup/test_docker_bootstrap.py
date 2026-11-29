@@ -34,7 +34,7 @@ def _nothing_pending(monkeypatch: pytest.MonkeyPatch) -> None:
 def _streams_through_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hand the streamed build and `up` to the patched `subprocess.run`.
 
-    Those two calls stream through `subprocess.Popen` now. The tests below pin
+    Those two calls stream their output through `subprocess.Popen`. The tests below pin
     their command, directory, environment, timeout and failure on the patched
     `subprocess.run`, so this fake runs them through it as captured calls and
     replays what it answered to the view. `test_compose_stream.py` covers the real

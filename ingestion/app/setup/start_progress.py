@@ -5,13 +5,21 @@ error, which leaves BuildKit and compose printing to nobody until the call ends.
 These views, fed line by line by ``docker_bootstrap``'s streaming runner, show the
 progress instead: a live line on a terminal, and plain lines without escape codes in
 a pipe, a CI log, ``TERM=dumb`` or under ``NO_COLOR``. They only present; the runner
-swallows any error they raise.
+swallows any error they raise, and :class:`ProgressConsole` keeps a closed stdout
+from raising at all.
+
+A SIGTERM while a live view is up kills the process with the terminal's cursor
+hidden (``tput cnorm`` shows it again). Restoring it would take a signal handler
+that writes to stdout, which can land inside another write of the same stream and
+be refused, and that would change how ``portopt start`` dies on SIGTERM; so none is
+installed.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Protocol
 
 from rich.console import Console
@@ -56,23 +64,51 @@ class ServiceSnapshot(Protocol):  # pragma: no cover - stub-only interface
 ServicePoll = Callable[[], Mapping[str, ServiceSnapshot]]
 
 
+class ProgressConsole(Console):
+    """A rich console that goes quiet when the reader of its output goes away.
+
+    rich's own answer to a ``BrokenPipeError`` points stdout at ``/dev/null`` and
+    raises ``SystemExit``, which would end ``portopt start`` because its output was
+    piped into ``head``. Here the console only stops printing; the build or start it
+    shows carries on.
+    """
+
+    def on_broken_pipe(self) -> None:
+        """Print nothing more, without exiting."""
+        self.quiet = True
+
+
 def is_live(console: Console) -> bool:
     """Return whether ``console`` can redraw a progress line in place.
 
     A pipe or a CI log would keep every redraw, ``TERM=dumb`` cannot move the
     cursor, and ``NO_COLOR`` asks for output without escape codes, so all three get
-    plain lines instead.
+    plain lines instead. ``FORCE_COLOR`` or ``TTY_COMPATIBLE`` make rich take a pipe
+    for a terminal, so the stream itself must also be one; the plain lines carry no
+    style, so they stay free of escape codes even then.
     """
-    return console.is_terminal and not console.is_dumb_terminal and not console.no_color
+    if console.is_dumb_terminal or console.no_color or not console.is_terminal:
+        return False
+    return _is_tty(console.file)
+
+
+def _is_tty(stream: object) -> bool:
+    isatty = getattr(stream, "isatty", None)
+    try:
+        return bool(isatty()) if callable(isatty) else False
+    except ValueError:
+        # A closed stream: nothing to redraw on.
+        return False
 
 
 def build_view(console: Console | None = None) -> LiveBuildView | PlainBuildView:
     """Return the build display that suits ``console``.
 
     Args:
-        console: Where to draw; standard output when omitted.
+        console: Where to draw; a :class:`ProgressConsole` on standard output when
+            omitted.
     """
-    target = console if console is not None else Console()
+    target = console if console is not None else ProgressConsole()
     return LiveBuildView(target) if is_live(target) else PlainBuildView(target)
 
 
@@ -84,9 +120,10 @@ def wait_view(
     Args:
         poll: Reads the services' states. It is called on every tick, so it must be
             cheap and answer an empty mapping when it cannot read them.
-        console: Where to draw; standard output when omitted.
+        console: Where to draw; a :class:`ProgressConsole` on standard output when
+            omitted.
     """
-    target = console if console is not None else Console()
+    target = console if console is not None else ProgressConsole()
     return (
         LiveWaitView(target, poll) if is_live(target) else PlainWaitView(target, poll)
     )
@@ -116,6 +153,35 @@ def _status_word(snapshot: ServiceSnapshot) -> str:
     if snapshot.state == _RUNNING and snapshot.health:
         return snapshot.health
     return snapshot.state or _UNKNOWN_STATE
+
+
+@dataclass(frozen=True)
+class _Outcomes:
+    """How a view's closing line reads for a finished, failed or stopped command."""
+
+    finished: str
+    failed: str
+    stopped: str
+
+    def line(self, returncode: int | None, seconds: float) -> str:
+        took = format_duration(seconds)
+        if returncode == 0:
+            return f"{self.finished} {took}"
+        if returncode is None:
+            return f"{self.stopped} {took}"
+        return f"{self.failed} {took}"
+
+
+_BUILD_OUTCOMES = _Outcomes(
+    finished="Build finished in",
+    failed="Build failed after",
+    stopped="Build stopped after",
+)
+_WAIT_OUTCOMES = _Outcomes(
+    finished="Services up in",
+    failed="Services not up after",
+    stopped="Stopped waiting after",
+)
 
 
 def _say(console: Console, text: str) -> None:
@@ -156,14 +222,7 @@ class _BuildDisplay:
         """Do nothing: a build has nothing to poll, and rich redraws the clock itself."""
 
     def _close(self, returncode: int | None) -> None:
-        took = format_duration(self._build.elapsed)
-        if returncode == 0:
-            outcome = f"Build finished in {took}"
-        elif returncode is None:
-            outcome = f"Build stopped after {took}"
-        else:
-            outcome = f"Build failed after {took}"
-        _say(self._console, outcome)
+        _say(self._console, _BUILD_OUTCOMES.line(returncode, self._build.elapsed))
 
 
 class PlainBuildView(_BuildDisplay):
@@ -234,7 +293,14 @@ class LiveBuildView(_BuildDisplay):
         )
 
     def stop(self, returncode: int | None) -> None:
-        """Remove the bar and print how the build ended and how long it took."""
+        """Remove the bar and print how the build ended and how long it took.
+
+        A successful build fills the bar first: steps both images share count once,
+        so the step count alone ends a few steps short of the total.
+        """
+        if returncode == 0 and self._task is not None:
+            total = self._build.total
+            self._bar.update(self._task, completed=1.0, steps=f"{total}/{total} steps")
         self._bar.stop()
         self._close(returncode)
 
@@ -261,14 +327,8 @@ class _WaitDisplay:
         """Ignore compose's own lines: they only feed the error tail."""
 
     def _close(self, returncode: int | None) -> None:
-        took = format_duration(self._clock() - self._started_at)
-        if returncode == 0:
-            outcome = f"Services up in {took}"
-        elif returncode is None:
-            outcome = f"Stopped waiting after {took}"
-        else:
-            outcome = f"Services not up after {took}"
-        _say(self._console, outcome)
+        elapsed = self._clock() - self._started_at
+        _say(self._console, _WAIT_OUTCOMES.line(returncode, elapsed))
 
 
 class PlainWaitView(_WaitDisplay):

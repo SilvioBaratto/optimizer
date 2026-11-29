@@ -3,15 +3,18 @@
 ``docker_bootstrap._stream`` runs one ``docker compose`` command, hands each line of
 its merged output to a view as it arrives, keeps the last lines for the error
 message and enforces the same timeout as a captured call. No real Docker runs here:
-``subprocess.Popen`` is a scripted fake, and any unfaked call fails the test.
+``subprocess.Popen`` is a scripted fake, and any unfaked call fails the test; two
+tests stream a short Python child through a real pipe instead.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
 import subprocess
+import sys
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -19,8 +22,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.console import Console
 
-from app.setup import ca_bundle
+from app.setup import ca_bundle, start_progress
 from app.setup import docker_bootstrap as db
 from tests.unit.setup import _buildkit_sample as sample
 
@@ -29,6 +33,10 @@ from tests.unit.setup import _buildkit_sample as sample
 _GATE_SAFETY_SECONDS = 5.0
 _KILLED_RETURNCODE = -9
 _FAST_TICK_SECONDS = 0.01
+_REAL_CHILD_TIMEOUT_SECONDS = 30.0
+_HUNG_CHILD_TIMEOUT_SECONDS = 0.5
+_HIDE_CURSOR = "\x1b[?25l"
+_SHOW_CURSOR = "\x1b[?25h"
 
 
 @dataclass
@@ -73,6 +81,7 @@ class _Child:
         self.kwargs = kwargs
         self.script = script
         self.killed = False
+        self.waited = False
         self.exited = threading.Event()
         self.stdout = _Output(self)
 
@@ -83,6 +92,7 @@ class _Child:
 
     def wait(self, timeout: float | None = None) -> int:
         """Return the exit code, or raise like Popen when a hung child outlasts it."""
+        self.waited = True
         if self.script.hang and not self.exited.wait(timeout):
             raise subprocess.TimeoutExpired(self.cmd, timeout or 0.0)
         return _KILLED_RETURNCODE if self.killed else self.script.returncode
@@ -151,6 +161,31 @@ class _RecordingView:
 
 
 _REAL_SPAWN = db._spawn
+_REAL_POPEN = subprocess.Popen
+
+
+class _Screen(io.StringIO):
+    """A terminal the test can read back: ``isatty`` says yes."""
+
+    def isatty(self) -> bool:
+        """Claim to be a terminal."""
+        return True
+
+
+class _ClosedPipe(io.StringIO):
+    """A stdout whose reader went away (``portopt start | head``)."""
+
+    def __init__(self, *, tty: bool = False) -> None:
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        """Answer as the terminal or the pipe this stands in for."""
+        return self._tty
+
+    def write(self, text: str) -> int:
+        """Fail like a pipe whose reader exited."""
+        raise BrokenPipeError(32, "Broken pipe")
 
 
 @pytest.fixture(autouse=True)
@@ -413,13 +448,8 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-@pytest.mark.criterion("REQ-ING-034")
-def test_a_stale_image_streams_the_build_then_shows_the_services_until_healthy(
-    checkout: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Validates ``docker_bootstrap.build_and_up`` end to end with fake Docker."""
+def _start_stale_stack(monkeypatch: pytest.MonkeyPatch) -> tuple[_FakeDocker, _Ps]:
+    """Start over a stale image: a streamed build, then ``up`` until one status poll."""
     polled = threading.Event()
     fake = _install(
         monkeypatch,
@@ -430,6 +460,17 @@ def test_a_stale_image_streams_the_build_then_shows_the_services_until_healthy(
     monkeypatch.setattr(db.subprocess, "run", ps)
 
     assert db.build_and_up(profiles=("ingestion",), extra_env=_ACK_ENV) == []
+    return fake, ps
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_stale_image_streams_the_build_then_shows_the_services_until_healthy(
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` end to end: what it prints."""
+    _start_stale_stack(monkeypatch)
 
     out = capsys.readouterr().out.splitlines()
     steps = len(sample.STARTED_LABELS) - 1
@@ -441,6 +482,14 @@ def test_a_stale_image_streams_the_build_then_shows_the_services_until_healthy(
         "  db healthy, scheduler starting",
     ]
     assert re.fullmatch(f"Services up in {_DURATION}", out[-1])
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_the_build_up_and_status_poll_run_the_expected_commands(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` end to end: what it runs."""
+    fake, ps = _start_stale_stack(monkeypatch)
 
     build, up = fake.children
     assert build.cmd[-4:] == ["--progress", "plain", "build", "--pull"]
@@ -564,3 +613,182 @@ def test_a_display_that_cannot_be_built_never_fails_the_start(
     assert capsys.readouterr().out.splitlines() == [
         "Rebuilding images: the checkout changed since they were built."
     ]
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("hook", ["start", "line", "tick", "stop"])
+def test_a_view_that_exits_never_aborts_the_command(
+    monkeypatch: pytest.MonkeyPatch, hook: str
+) -> None:
+    """Validates ``docker_bootstrap._stream`` when a view hook raises ``SystemExit``.
+
+    rich answers a write to a closed stdout with ``SystemExit``; the command it
+    displays must still finish and hand back its result.
+    """
+    gate = threading.Event()
+    fake = _install(monkeypatch, _Script(lines=["#1 [a 1/1] RUN x\n"], gate=gate))
+    view = _RecordingView(
+        raise_in=hook, error=SystemExit(1), open_after_ticks=(1, gate)
+    )
+
+    result = _stream(view)
+
+    assert result == db.StreamResult(0, ("#1 [a 1/1] RUN x",))
+    child = fake.children[0]
+    assert not child.killed
+    assert child.waited
+    assert view.events[-1] == ("stop", 0)
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_ctrl_c_in_the_view_start_still_reaps_the_child_and_stops_the_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates ``docker_bootstrap._stream`` on a ``KeyboardInterrupt`` in ``start``."""
+    fake = _install(monkeypatch, _Script(lines=["#1 [a 1/2] RUN x\n"], hang=True))
+    view = _RecordingView(raise_in="start", error=KeyboardInterrupt())
+
+    with pytest.raises(KeyboardInterrupt):
+        _stream(view)
+
+    child = fake.children[0]
+    assert child.killed
+    assert child.waited
+    assert view.events == [("start",), ("stop", None)]
+
+
+class _InterruptedLiveBuildView(start_progress.LiveBuildView):
+    """A live bar whose start is cut short by a Ctrl-C after the cursor was hidden."""
+
+    def start(self) -> None:
+        """Start the bar, then take the Ctrl-C."""
+        super().start()
+        raise KeyboardInterrupt
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_ctrl_c_while_the_live_bar_starts_restores_the_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates ``docker_bootstrap._stream`` with a live view interrupted in ``start``."""
+    monkeypatch.setenv("TERM", "xterm-256color")
+    fake = _install(monkeypatch, _Script(lines=["#1 [a 1/2] RUN x\n"], hang=True))
+    screen = _Screen()
+    view = _InterruptedLiveBuildView(Console(file=screen, width=80))
+
+    with pytest.raises(KeyboardInterrupt):
+        _stream(view)
+
+    assert fake.children[0].killed
+    output = screen.getvalue()
+    assert output.rindex(_SHOW_CURSOR) > output.index(_HIDE_CURSOR)
+
+
+def _real_stream(
+    code: str, cwd: Path, view: _RecordingView, *, timeout: float
+) -> db.StreamResult:
+    return db._stream(
+        [sys.executable, "-c", code],
+        cwd=str(cwd),
+        env=None,
+        timeout=timeout,
+        view=view,
+        tick_seconds=_FAST_TICK_SECONDS,
+    )
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_real_child_streams_its_merged_output_through_the_pipe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Validates ``docker_bootstrap._stream`` over a real pipe and reader thread."""
+    monkeypatch.setattr(db.subprocess, "Popen", _REAL_POPEN)
+    view = _RecordingView()
+
+    result = _real_stream(
+        "import sys\n"
+        "print('to stdout', flush=True)\n"
+        "print('to stderr', file=sys.stderr, flush=True)\n"
+        "sys.exit(3)\n",
+        tmp_path,
+        view,
+        timeout=_REAL_CHILD_TIMEOUT_SECONDS,
+    )
+
+    assert result == db.StreamResult(3, ("to stdout", "to stderr"))
+    assert view.lines == ["to stdout\n", "to stderr\n"]
+    assert view.events[-1] == ("stop", 3)
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_a_real_child_that_hangs_is_killed_on_the_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Validates ``docker_bootstrap._stream``: the timeout kills a real process."""
+    spawned: list[subprocess.Popen[str]] = []
+
+    def _recording_popen(*args: Any, **kwargs: Any) -> subprocess.Popen[str]:
+        child = _REAL_POPEN(*args, **kwargs)
+        spawned.append(child)
+        return child
+
+    monkeypatch.setattr(db.subprocess, "Popen", _recording_popen)
+    view = _RecordingView()
+
+    with pytest.raises(db.DockerError, match="did not finish within"):
+        _real_stream(
+            "import time\nprint('up', flush=True)\ntime.sleep(60)\n",
+            tmp_path,
+            view,
+            timeout=_HUNG_CHILD_TIMEOUT_SECONDS,
+        )
+
+    assert spawned[0].poll() is not None
+    assert view.events[-1] == ("stop", None)
+
+
+@pytest.mark.criterion("REQ-ING-034")
+def test_the_status_poll_reads_a_docker_it_cannot_launch_as_no_states(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Validates ``docker_bootstrap._poll_service_states`` on an ``OSError``."""
+
+    def _vanished(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(db.subprocess, "run", _vanished)
+
+    states = db._poll_service_states(
+        ["--profile", "ingestion"], repo=tmp_path, extra_env={}
+    )
+
+    assert states == {}
+
+
+@pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("tty", [False, True], ids=["pipe", "terminal"])
+def test_a_closed_stdout_never_aborts_the_build_or_the_start(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, tty: bool
+) -> None:
+    """Validates ``docker_bootstrap.build_and_up`` when stdout's reader went away."""
+    monkeypatch.setenv("TERM", "xterm-256color")
+    closed = start_progress.ProgressConsole(file=_ClosedPipe(tty=tty), width=80)
+    build_view, wait_view = start_progress.build_view, start_progress.wait_view
+    monkeypatch.setattr(db.start_progress, "build_view", lambda: build_view(closed))
+    monkeypatch.setattr(
+        db.start_progress, "wait_view", lambda poll: wait_view(poll, closed)
+    )
+    polled = threading.Event()
+    fake = _install(
+        monkeypatch,
+        _Script(lines=sample.SUCCESS_LINES),
+        _Script(lines=["ok\n"], gate=polled),
+    )
+    monkeypatch.setattr(
+        db.subprocess, "run", _Ps(_ps_json(db="healthy"), polled=polled)
+    )
+
+    assert db.build_and_up(profiles=("ingestion",)) == []
+
+    assert [child.killed for child in fake.children] == [False, False]
+    assert closed.quiet
