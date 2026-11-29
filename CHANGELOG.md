@@ -95,6 +95,20 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: the `optimizer` command is installed with `portopt` as a second console
+  script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
+  run from the checkout so that the checkout's `.env` is read, then opens the cockpit
+  (`fund-tui`) in the fund container: `optimizer` for the fund-wide cockpit,
+  `optimizer <portfolio-uuid>` for one portfolio (the UUID in its hyphenated or 32-digit
+  form). The stack commands (`setup`, `start`, `stop`, `status`, `migrate`) stay under
+  `portopt`.
+  - Anything that is not one portfolio id is refused before the stack starts and before the
+    passphrase is asked for: a word meant for `portopt` (`optimizer status`), an option
+    such as `--help`, or a second argument. The command prints the usage and exits 2.
+  - The exit status is 0, or the cockpit's own status after a session, and 1 for any
+    failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
+    error, or the fund engine not running (the message names `portopt setup --reconfigure`).
+    Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
