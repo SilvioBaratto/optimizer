@@ -236,6 +236,14 @@ portopt migrate   # back up the database (verified pg_dump), then apply pending 
 > pipeline alone and prints one line saying so; run `portopt setup --reconfigure`
 > to add a backend, then `portopt start` again.
 >
+> While it builds the images and waits for the services to report healthy,
+> `portopt start` shows its progress. On a terminal that is one redrawn line with a
+> bar, the BuildKit step count, the elapsed time and the step running now, then a
+> spinner with the services' states (`db healthy, scheduler starting`). In a pipe, a CI
+> log, `TERM=dumb` or with `NO_COLOR` set it prints one plain line per build step and
+> per change of the states instead. Each phase ends with the time it took, and a build
+> or start that fails ends with the last 40 lines of Docker's output.
+>
 > `portopt start` renders the encrypted secrets into git-ignored
 > `./secrets/<name>` files. `portopt stop` deletes the LLM keys only the fund
 > mounts, but keeps the FRED key the ingestion daemon mounts: the daemon
@@ -284,6 +292,10 @@ migrated, not even with that variable or `portopt migrate --no-backup`: nothing 
 which migrations already ran there. The refusal says how to go on: dump it yourself,
 record the revision its schema matches with Alembic's stamp command, then run
 `portopt migrate`, or restore a dump of a stamped database into a new database.
+Once the database is current, the start rebuilds every image whose sources changed
+("Rebuilding images: the checkout changed since they were built.") and shows the
+build's progress as it goes; the first build after an upgrade can take several
+minutes.
 
 **First run.** Setup seeds no data, so a fresh database has an empty `instruments`
 table. The first `daily_pipeline` (07:00, or run it straight away with
