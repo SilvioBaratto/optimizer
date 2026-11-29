@@ -81,6 +81,37 @@ def _boot() -> None:
     init_db()
 
 
+# Alembic logs at INFO every plugin it registers when first imported and the
+# migration context of every state check, and the lifecycle commands do both on the
+# operator's terminal. Their warnings and errors still show, and LOG_LEVEL=DEBUG,
+# set to diagnose, keeps everything.
+_LIBRARY_LOGGERS = ("alembic", "sqlalchemy.engine")
+
+
+def _log_level() -> int:
+    level: int = getattr(logging, settings.log_level.upper())
+    return level
+
+
+def _quiet_library_logs() -> None:
+    if _log_level() <= logging.DEBUG:
+        return
+    for name in _LIBRARY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def _boot_lifecycle_logging() -> None:
+    """Configure logging for ``setup`` and ``start`` before they import Alembic.
+
+    One step, so the console handler never exists without the library loggers
+    already held at WARNING (unless ``LOG_LEVEL`` is DEBUG); the daemons and
+    ``migrate`` keep their own setup.
+    """
+    logging.basicConfig(level=_log_level())
+    _quiet_library_logs()
+    install_secret_redaction()
+
+
 def _check_period(value: str) -> str:
     """Reject a period yfinance would answer with an empty frame, before booting."""
     from pydantic import ValidationError
@@ -637,8 +668,7 @@ def setup(
     ),
 ) -> None:
     """Install wizard: verify Docker, validate keys live, encrypt secrets, migrate the DB."""
-    logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
-    install_secret_redaction()
+    _boot_lifecycle_logging()
     from app.setup import docker_bootstrap, wizard
     from app.setup.ca_bundle import CABundleError
     from app.setup.prompts import PromptError, make_prompter
@@ -733,8 +763,7 @@ def start(
 
     The fund engine starts only when an LLM backend is configured.
     """
-    logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
-    install_secret_redaction()
+    _boot_lifecycle_logging()
     from app.setup import lifecycle
     from app.setup.docker_bootstrap import DockerError
     from app.setup.prompts import PromptError, make_prompter
@@ -771,6 +800,7 @@ def stop(
     ),
 ) -> None:
     """Stop the fund decision engine (the ingestion daemon + db keep running)."""
+    _quiet_library_logs()
     from app.setup import lifecycle
     from app.setup.docker_bootstrap import DockerError
 
@@ -840,6 +870,7 @@ def status() -> None:
     The fund engine is "disabled", not a failure, while no LLM backend is
     configured or after `portopt stop`.
     """
+    _quiet_library_logs()
     from app.setup import lifecycle
 
     try:

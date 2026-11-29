@@ -21,6 +21,8 @@ import logging
 import os
 import re
 import signal
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -29,7 +31,7 @@ import pytest
 import typer.main
 from typer.testing import CliRunner
 
-from app.cli import _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
+from app.cli import _LIBRARY_LOGGERS, _MIGRATE_FAILED_EXIT, _SIGNAL_EXIT_BASE, app
 from app.setup import terms
 
 runner = CliRunner()
@@ -630,6 +632,180 @@ class TestLifecycleCommands:
         assert result.exit_code == 0
         assert "fund: disabled" in result.output
         assert "portopt start" in result.output
+
+
+def _chatty_library_logs(*args: object, **kwargs: object) -> dict[str, str]:
+    """Log what Alembic and SQLAlchemy say during a migration-state check."""
+    logging.getLogger("alembic.runtime.migration").info("Context impl PostgresqlImpl.")
+    logging.getLogger("alembic.runtime.plugins").info("setup plugin alembic.ext.x")
+    logging.getLogger("sqlalchemy.engine.Engine").info("SELECT 1")
+    logging.getLogger("alembic.runtime.migration").warning("a warning stays visible")
+    return {"docker": "ok"}
+
+
+def _library_messages(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name.startswith(_LIBRARY_LOGGERS)
+    ]
+
+
+class TestLibraryLogNoise:
+    """The lifecycle commands print no Alembic or SQLAlchemy INFO lines.
+
+    ``portopt start`` and ``setup`` read the database's migration state through
+    Alembic, which logs each plugin it registers and its migration context at INFO;
+    with the CLI's root logger at INFO those lines reached the operator's terminal.
+    """
+
+    @pytest.mark.criterion("REQ-ING-034")
+    @pytest.mark.parametrize(
+        ("argv", "target"),
+        [
+            (["start"], "app.setup.lifecycle.run_start"),
+            (
+                ["setup", "--non-interactive"],
+                "app.setup.wizard.run_setup_noninteractive",
+            ),
+            (["stop"], "app.setup.lifecycle.run_stop"),
+            (["status"], "app.setup.lifecycle.run_status"),
+        ],
+    )
+    def test_lifecycle_commands_keep_library_info_off_the_console(
+        self,
+        argv: list[str],
+        target: str,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Validates ``app.cli`` lifecycle commands: library INFO is dropped."""
+        from app.cli import settings
+
+        # The default level: a LOG_LEVEL=DEBUG in the shell or a `.env` keeps them.
+        monkeypatch.setattr(settings, "log_level", "INFO")
+        caplog.set_level(logging.INFO)
+
+        with (
+            patch(target, side_effect=_chatty_library_logs),
+            patch.dict(os.environ, {"PORTOPT_PASSPHRASE": "pw"}),
+        ):
+            runner.invoke(app, argv)
+
+        assert _library_messages(caplog) == [
+            (logging.WARNING, "a warning stays visible")
+        ]
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_migrate_keeps_its_alembic_output(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates ``app.cli.migrate``: its log output is left as it was."""
+        caplog.set_level(logging.INFO)
+
+        with patch("app.setup.migration.run_migrate", side_effect=_chatty_library_logs):
+            runner.invoke(app, ["migrate", "--yes"])
+
+        assert (logging.INFO, "Context impl PostgresqlImpl.") in _library_messages(
+            caplog
+        )
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_the_suite_restores_every_logger_the_commands_quiet(self) -> None:
+        """Validates ``app.cli._LIBRARY_LOGGERS`` against the unit conftest's copy."""
+        from tests.unit import conftest
+
+        assert conftest._LIFECYCLE_QUIETED_LOGGERS == _LIBRARY_LOGGERS
+
+    @pytest.mark.criterion("REQ-ING-034")
+    @pytest.mark.parametrize(
+        ("argv", "target"),
+        [
+            (["start"], "app.setup.lifecycle.run_start"),
+            (["status"], "app.setup.lifecycle.run_status"),
+        ],
+    )
+    def test_debug_logging_keeps_the_library_info_lines(
+        self,
+        argv: list[str],
+        target: str,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Validates ``app.cli._quiet_library_logs`` under ``LOG_LEVEL=DEBUG``."""
+        from app.cli import settings
+
+        monkeypatch.setattr(settings, "log_level", "DEBUG")
+        caplog.set_level(logging.DEBUG)
+
+        with (
+            patch(target, side_effect=_chatty_library_logs),
+            patch.dict(os.environ, {"PORTOPT_PASSPHRASE": "pw"}),
+        ):
+            runner.invoke(app, argv)
+
+        assert (logging.INFO, "Context impl PostgresqlImpl.") in _library_messages(
+            caplog
+        )
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_a_fresh_process_prints_no_alembic_lines_from_the_lifecycle_import(
+        self, tmp_path: Path
+    ) -> None:
+        """Validates ``app.cli._boot_lifecycle_logging`` before the lifecycle import.
+
+        Alembic registers its plugins, logging each at INFO, when ``start`` and
+        ``setup`` first import the lifecycle modules; only a fresh interpreter
+        imports them for the first time.
+        """
+        result = _run_logging_probe(tmp_path, log_level="INFO")
+
+        assert result.returncode == 0, result.stderr
+        assert "WARNING:alembic.runtime.migration:still shown" in result.stderr
+        assert "INFO:alembic" not in result.stderr + result.stdout
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_a_fresh_process_at_debug_prints_the_alembic_lines(
+        self, tmp_path: Path
+    ) -> None:
+        """Validates ``app.cli._boot_lifecycle_logging`` under ``LOG_LEVEL=DEBUG``."""
+        result = _run_logging_probe(tmp_path, log_level="DEBUG")
+
+        assert result.returncode == 0, result.stderr
+        assert "INFO:alembic.runtime.plugins:setup plugin" in result.stderr
+        assert "INFO:alembic.runtime.migration:Context impl x." in result.stderr
+
+
+_LOGGING_PROBE = (
+    "import logging\n"
+    "from app import cli\n"
+    "cli._boot_lifecycle_logging()\n"
+    "import app.setup.lifecycle\n"
+    "logging.getLogger('alembic.runtime.migration').info('Context impl x.')\n"
+    "logging.getLogger('alembic.runtime.migration').warning('still shown')\n"
+)
+
+
+def _run_logging_probe(
+    tmp_path: Path, *, log_level: str
+) -> subprocess.CompletedProcess[str]:
+    """Set up lifecycle logging in a fresh interpreter, then import the lifecycle."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(_LOGGING_PROBE, encoding="utf-8")
+    ingestion = Path(__file__).resolve().parents[2]
+    return subprocess.run(  # noqa: S603 - the test interpreter, a probe we wrote
+        [sys.executable, str(probe)],
+        cwd=tmp_path,
+        env={
+            "PYTHONPATH": str(ingestion),
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "LOG_LEVEL": log_level,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class TestSingleStepCommands:

@@ -30,6 +30,37 @@ def _nothing_pending(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(db.host_database, "pending_refusal", lambda *a, **kw: None)
 
 
+@pytest.fixture(autouse=True)
+def _streams_through_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hand the streamed build and `up` to the patched `subprocess.run`.
+
+    Those two calls stream their output through `subprocess.Popen`. The tests below pin
+    their command, directory, environment, timeout and failure on the patched
+    `subprocess.run`, so this fake runs them through it as captured calls and
+    replays what it answered to the view. `test_compose_stream.py` covers the real
+    streaming runner.
+    """
+
+    def _through_run(
+        cmd: list[str],
+        *,
+        cwd: str,
+        env: dict[str, str] | None,
+        timeout: float,
+        view: db.StreamView,
+        tick_seconds: float,
+    ) -> db.StreamResult:
+        done = db._run(cmd, cwd=cwd, env=env, timeout=timeout)
+        output = [*(done.stdout or "").splitlines(), *(done.stderr or "").splitlines()]
+        view.start()
+        for line in output:
+            view.line(f"{line}\n")
+        view.stop(done.returncode)
+        return db.StreamResult(done.returncode, tuple(output[-db._TAIL_LINES :]))
+
+    monkeypatch.setattr(db, "_stream", _through_run)
+
+
 # What the patched fingerprint reports, so a "present" image is current when its
 # stamp equals it.
 _CURRENT = "current-hash"
