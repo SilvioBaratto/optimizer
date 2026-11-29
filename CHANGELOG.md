@@ -147,9 +147,12 @@ The entries under Security affect privacy or configuration and come first.
     member;
   - a cockpit key that an entry names and that is not bound in that view;
   - an entry with neither both sides nor a reason, an entry with both sides and still a
-    gap, a command listed twice;
-  - a number of gaps different from `MAX_GAPS` (31 today: the Stack and Data actions and
-    the cockpit-only features). Closing a gap lowers the constant in the same change.
+    gap or an exemption, a command listed twice, a view that an action places and the
+    manifest lists again;
+  - a number of gaps different from `MAX_GAPS` (31 today: the 5 Stack and 13 Data commands
+    that have no cockpit place, `portopt fund nav-mark`, which only the command line has,
+    and the 8 actions and 4 views that only the cockpit has). Closing a gap lowers the
+    constant in the same change.
 
   A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
   an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
