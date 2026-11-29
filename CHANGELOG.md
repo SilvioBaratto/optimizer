@@ -109,6 +109,19 @@ The entries under Security affect privacy or configuration and come first.
     failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
     error, or the fund engine not running (the message names `portopt setup --reconfigure`).
     Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
+- **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
+  (REQ-ING-036), so the fund commands (`fund run`, `fund approve`, `fund mandate set`,
+  `fund status`, ...) are reachable from the host, where only `portopt` is installed.
+  `portopt fund --help` lists them.
+  - Everything after `fund` reaches the container as typed: no shell and no splitting, and
+    an option such as `--help` or a value after `--` belongs to the fund command, not to
+    `portopt`.
+  - A terminal is allocated in the container only when both stdin and stdout are terminals.
+    With either piped (`portopt fund ... > report.csv`) the command runs without one, so the
+    output carries no carriage returns.
+  - The exit status is the command's own. It is 1 with one line, not a traceback, when no
+    checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is
+    not running; that message names `portopt start`.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
