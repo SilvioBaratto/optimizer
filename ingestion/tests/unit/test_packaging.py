@@ -8,8 +8,10 @@ runtime dependency fails loudly.
 
 import importlib.metadata as im
 import importlib.util
+from pathlib import Path
 
 import pytest
+import tomllib
 
 
 def test_library_distribution_renamed_to_portopt_core() -> None:
@@ -20,6 +22,18 @@ def test_library_distribution_renamed_to_portopt_core() -> None:
 def test_portopt_console_script_targets_cli_app() -> None:
     scripts = {ep.name: ep.value for ep in im.entry_points(group="console_scripts")}
     assert scripts.get("portopt") == "app.cli:app"
+
+
+@pytest.mark.criterion("REQ-ING-035")
+def test_the_console_scripts_are_declared() -> None:
+    """Validates that the distribution declares both commands: `portopt` for the stack
+    and `optimizer` for the cockpit."""
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    declared = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    assert declared["scripts"] == {
+        "portopt": "app.cli:app",
+        "optimizer": "app.optimizer_cli:main",
+    }
 
 
 @pytest.mark.parametrize("pkg", ["questionary", "rich", "cryptography"])

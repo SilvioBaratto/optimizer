@@ -76,6 +76,7 @@ test = [
 # ingestion triggers). `app.cli:app` is the callable Typer instance.
 [project.scripts]
 portopt = "app.cli:app"
+optimizer = "app.optimizer_cli:main"
 
 # Resolve portopt-db from the workspace (local path), not PyPI.
 [tool.uv.sources]
