@@ -1445,6 +1445,33 @@ class TestHelpPanelsAndBareCommand:
         assert actual == expected
 
     @pytest.mark.criterion("REQ-ING-037")
+    def test_commands_are_registered_panel_by_panel_in_help_order(self) -> None:
+        """Validates ``app.cli._order_commands_by_panel``: Stack, Data, Fund, each in order."""
+        panels = [info.rich_help_panel for info in app.registered_commands]
+        commands = typer.main.get_command(app).commands  # type: ignore[attr-defined]
+
+        assert list(dict.fromkeys(panels)) == ["Stack", "Data", "Fund"]
+        assert [(c.rich_help_panel, name) for name, c in commands.items()] == [
+            *(
+                ("Stack", name)
+                for name in ("setup", "start", "stop", "migrate", "status")
+            ),
+            *(("Data", name) for name in _HELP_PANELS["Data"]),
+            ("Fund", "fund"),
+        ]
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_help_lists_the_panels_stack_data_fund(self) -> None:
+        """Validates ``app.cli._order_commands_by_panel``: ``--help`` shows Stack first."""
+        env = {"NO_COLOR": "1", "COLUMNS": "120", "TERMINAL_WIDTH": "120"}
+
+        result = runner.invoke(app, ["--help"], env=env)
+
+        headings = re.findall(r"^╭─ (\w+) ─", result.output, flags=re.MULTILINE)
+        assert result.exit_code == 0, result.output
+        assert [h for h in headings if h in _HELP_PANELS] == ["Stack", "Data", "Fund"]
+
+    @pytest.mark.criterion("REQ-ING-037")
     def test_bare_portopt_says_where_to_start(self) -> None:
         """Validates ``app.cli._start_here``: bare ``portopt`` prints the start-here text."""
         result = runner.invoke(app, [])

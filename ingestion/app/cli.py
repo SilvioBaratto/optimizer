@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import typer
+from typer.models import CommandInfo
 
 from app.config import settings
 from app.database import init_db
@@ -67,6 +68,7 @@ app = typer.Typer(
 _STACK_PANEL = "Stack"
 _DATA_PANEL = "Data"
 _FUND_PANEL = "Fund"
+_PANEL_ORDER = (_STACK_PANEL, _DATA_PANEL, _FUND_PANEL)
 
 _START_HERE = """\
 portopt: market-data ingestion and the fund engine.
@@ -933,6 +935,27 @@ def fund(ctx: typer.Context) -> None:
     stdin_tty, stdout_tty = sys.stdin.isatty(), sys.stdout.isatty()
     status = run_fund(ctx.args, stdin_is_tty=stdin_tty, stdout_is_tty=stdout_tty)
     raise typer.Exit(status)
+
+
+def _order_commands_by_panel() -> None:
+    """Register the commands panel by panel: Stack, Data, Fund.
+
+    Typer lists the help panels in the order their first command was registered,
+    and the Data commands are defined first in this file. A first-time user needs
+    `setup` and `start` before any ingestion step, so the Stack panel has to lead.
+    The sort is stable, so each panel keeps its commands in definition order, and
+    a command in no known panel goes last (the panel test flags it).
+    """
+    rank = {panel: position for position, panel in enumerate(_PANEL_ORDER)}
+
+    def position(info: CommandInfo) -> int:
+        panel = info.rich_help_panel
+        return rank[panel] if isinstance(panel, str) and panel in rank else len(rank)
+
+    app.registered_commands.sort(key=position)
+
+
+_order_commands_by_panel()
 
 
 if __name__ == "__main__":
