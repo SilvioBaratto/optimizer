@@ -243,7 +243,7 @@ class ShellApp(
 
         Args:
             portfolio_id: Portfolio to focus, or ``None`` for the fund-wide
-                landing (the launcher opens the shell before a pick is made).
+                landing (``optimizer`` opens the shell before a pick is made).
             session_factory: Callable returning a context-manager-managed
                 SQLAlchemy Session for read ticks and the portfolio picker.
             persistence: Langgraph persistence bundle exposing ``.saver`` and

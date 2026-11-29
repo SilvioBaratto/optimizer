@@ -725,7 +725,7 @@ def _prepare_fund_run(
     if constraint_set is None:
         raise RuntimeError(
             f"No active ConstraintSet for portfolio {pid_str}; enter its "
-            f"optimisation inputs first (fund profile) to set its risk limits."
+            f"optimisation inputs first (portopt fund profile) to set its risk limits."
         )
 
     # 31 bits: ``agent_runs.seed`` is a signed 32-bit INTEGER on PostgreSQL, so a full
@@ -1253,7 +1253,7 @@ def resume_fund(
     if constraint_set is None:
         raise RuntimeError(
             f"No active ConstraintSet for portfolio {pid_str}; enter its "
-            f"optimisation inputs first (fund profile) to set its risk limits."
+            f"optimisation inputs first (portopt fund profile) to set its risk limits."
         )
 
     # Re-read the mandate so a gate set edited since the run opened takes effect on

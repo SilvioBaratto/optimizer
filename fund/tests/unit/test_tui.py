@@ -454,7 +454,7 @@ async def test_poll_tick_on_a_live_app_does_not_hide_a_missing_widget(
 
 def test_shell_accepts_optional_portfolio_id() -> None:
     # The fund-wide landing seam: __init__ must accept portfolio_id=None without a
-    # session (the launcher opens the shell before any portfolio is focused).
+    # session (`optimizer` opens the shell before any portfolio is focused).
     shell = ShellApp(
         None,
         session_factory=lambda: None,
@@ -10870,6 +10870,8 @@ async def test_help_overlay_opens_on_question_and_f1_and_closes(shell_env) -> No
         assert isinstance(app.screen, HelpScreen)
         body = str(app.screen.query_one("#help-body", Static).render())
         assert "approve" in body and "Ask" in body  # lists the keymap
+        title = str(app.screen.query_one(".help-title", Static).render())
+        assert title == "optimizer — keymap"  # the command the user typed, not fund-tui
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, HelpScreen)

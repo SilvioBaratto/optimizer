@@ -138,7 +138,7 @@ class PortfolioMandate(BaseModel):
             "the drift threshold is clamped just under the L1 bound of "
             f"{self.MAX_DRIFT_L1:g} (a legacy percent-style value such as 5 was "
             "stored), so the drift trigger can never fire; set a fraction, e.g. "
-            "0.05 for 5% (fund mandate set --drift 0.05)"
+            "0.05 for 5% (portopt fund mandate set --drift 0.05)"
         ]
 
     @classmethod

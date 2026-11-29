@@ -519,7 +519,9 @@ def test_resume_fund_requires_active_constraint_set(db_session) -> None:
         _store_with_cs(),
     )
     # An empty store no longer resolves the portfolio's profile → fail fast.
-    with pytest.raises(RuntimeError, match="optimisation inputs"):
+    with pytest.raises(
+        RuntimeError, match=r"optimisation inputs first \(portopt fund profile\)"
+    ):
         resume_fund(
             run.run_id,
             "approve",

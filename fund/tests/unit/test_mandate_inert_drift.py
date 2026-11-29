@@ -215,6 +215,7 @@ class TestCliReportsTheWarning:
         assert res.exit_code == 0, res.output
         assert "warning:" in res.output
         assert "never fire" in res.output
+        assert "portopt fund mandate set --drift 0.05" in res.output
 
     def test_set_without_a_new_drift_repeats_the_warning(self, cli_env) -> None:
         """Saving another field carries the dead value over and says so."""

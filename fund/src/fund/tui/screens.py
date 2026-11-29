@@ -359,7 +359,7 @@ class HelpScreen(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         """Yield the title, the keymap body, and a Close button."""
         with Vertical(classes="help-dialog"):
-            yield Static("fund-tui — keymap", classes="help-title")
+            yield Static("optimizer — keymap", classes="help-title")
             yield Static(_HELP_TEXT, id="help-body", classes="help-body")
             with Horizontal(classes="help-actions"):
                 yield Button("Close", variant="primary", id="help-close")
