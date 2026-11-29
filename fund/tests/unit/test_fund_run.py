@@ -1131,12 +1131,18 @@ def test_reject_places_no_order_and_records_hitl(db_session) -> None:
 # --- missing ConstraintSet → RuntimeError routing to the profiler ------------
 
 
+@pytest.mark.criterion("REQ-ING-040")
 def test_missing_constraint_set_raises(db_session) -> None:
+    """Validates ``fund.agents.graph.run_fund`` (``_prepare_fund_run``): with no active
+    ConstraintSet it raises a RuntimeError that tells the user to run
+    ``portopt fund profile``, before any run row is opened."""
     _seed_panel(db_session)
     model = ScriptedFundModel(universe=_UNIVERSE, weights={"AAA": 1.0})
 
     # An empty store has no active ConstraintSet for the portfolio.
-    with pytest.raises(RuntimeError, match="optimisation inputs"):
+    with pytest.raises(
+        RuntimeError, match=r"optimisation inputs first \(portopt fund profile\)"
+    ):
         _run(model, db_session, store=InMemoryStore())
 
     # Fail-fast before any run row is opened.

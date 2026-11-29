@@ -2,8 +2,8 @@
 
 ``setup.sh`` / ``setup.ps1`` / ``setup.cmd`` / ``make setup`` are razor-thin funnels:
 ensure ``uv``, install the ``portopt`` CLI from the local checkout, export
-``OPTIMIZER_REPO`` (so the out-of-repo tool venv can still locate
-``scripts/optimizer`` — the repo self-heal), then hand off to ``portopt setup`` with
+``OPTIMIZER_REPO`` (so the out-of-repo tool venv can still locate the
+checkout — the repo self-heal), then hand off to ``portopt setup`` with
 the caller's args. These assert the funnel shape, not a live run (live smoke is C4).
 """
 
@@ -109,6 +109,22 @@ class TestSetupSh:
         (install,) = [c for c in run.calls_to("uv") if c[3].startswith("tool install")]
         assert "--reinstall" in install[3].split()
 
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_overwrites_the_optimizer_link_an_old_setup_left(
+        self, tmp_path: Path
+    ) -> None:
+        """Validates ``setup.sh``: ``uv tool install`` runs with ``--force``.
+
+        The tool's ``optimizer`` executable collides with ``~/.local/bin/optimizer``
+        while that is the symlink an older setup made, and uv refuses to replace a file
+        it does not own. ``--force`` lets the reinstall take that name over.
+        """
+        run = run_front_door("setup.sh", tmp_path)
+
+        assert run.result.returncode == 0, run.result.stderr
+        (install,) = [c for c in run.calls_to("uv") if c[3].startswith("tool install")]
+        assert "--force" in install[3].split()
+
 
 class TestSetupPs1:
     """The Windows PowerShell front door funnels into ``portopt setup``."""
@@ -145,6 +161,17 @@ class TestSetupPs1:
             if "uv tool install" in line
         )
         assert "--reinstall" in install.split()
+
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_overwrites_the_optimizer_file_an_old_setup_left(self) -> None:
+        """Validates ``setup.ps1``: ``uv tool install`` runs with ``--force`` so uv may
+        replace a ``~/.local/bin/optimizer`` it did not create."""
+        install = next(
+            line
+            for line in _read("setup.ps1").splitlines()
+            if "uv tool install" in line
+        )
+        assert "--force" in install.split()
 
     def test_puts_uv_tool_bin_on_path_before_installing_the_cli(self) -> None:
         """The session sees ~/.local/bin before ``uv`` and the shim are needed.
@@ -222,6 +249,17 @@ class TestSetupCmd:
             if "uv tool install" in line
         )
         assert "--reinstall" in install.split()
+
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_overwrites_the_optimizer_file_an_old_setup_left(self) -> None:
+        """Validates ``setup.cmd``: ``uv tool install`` runs with ``--force`` so uv may
+        replace a ``~/.local/bin/optimizer`` it did not create."""
+        install = next(
+            line
+            for line in _read("setup.cmd").splitlines()
+            if "uv tool install" in line
+        )
+        assert "--force" in install.split()
 
     def test_puts_uv_tool_bin_on_path_before_installing_the_cli(self) -> None:
         """The session sees ~/.local/bin before ``uv`` and the shim are needed.

@@ -1298,3 +1298,172 @@ class TestEnsureDocker:
         with pytest.raises(db.DockerError, match="not found"):
             db.ensure_docker()
         assert fake.calls == []
+
+
+class _InteractiveRun:
+    """A `subprocess.run` stand-in that records each call and answers a status."""
+
+    def __init__(
+        self, returncode: int = 0, raises: BaseException | None = None
+    ) -> None:
+        self.returncode = returncode
+        self.raises = raises
+        self.calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def __call__(
+        self, argv: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess:
+        self.calls.append((list(argv), kwargs))
+        if self.raises is not None:
+            raise self.raises
+        return subprocess.CompletedProcess(argv, self.returncode)
+
+
+@pytest.mark.criterion("REQ-ING-035")
+class TestRunInteractive:
+    """`run_interactive` hands the terminal to a compose child and returns its status."""
+
+    @pytest.fixture(autouse=True)
+    def _no_git_bash(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("MSYSTEM", raising=False)
+
+    @pytest.fixture
+    def checkout(self, tmp_path: Path) -> Path:
+        (tmp_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+        return tmp_path
+
+    @staticmethod
+    def _install(
+        monkeypatch: pytest.MonkeyPatch,
+        returncode: int = 0,
+        raises: BaseException | None = None,
+    ) -> _InteractiveRun:
+        fake = _InteractiveRun(returncode, raises)
+        monkeypatch.setattr(db.subprocess, "run", fake)
+        return fake
+
+    def test_runs_compose_on_the_checkout_with_the_terminal_inherited(
+        self, monkeypatch: pytest.MonkeyPatch, checkout: Path
+    ) -> None:
+        """Validates that the child gets the compose argv, the checkout as its
+        directory and the caller's own stdin, stdout and stderr, with no timeout."""
+        fake = self._install(monkeypatch)
+        db.run_interactive("exec", "fund", "fund-tui", repo=checkout)
+
+        ((argv, kwargs),) = fake.calls
+        expected = db._compose_invocation(
+            ("exec", "fund", "fund-tui"), repo=checkout, extra_env=None
+        )
+        assert argv == [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(checkout),
+            "exec",
+            "fund",
+            "fund-tui",
+        ]
+        assert kwargs["cwd"] == str(checkout)
+        # Compared as a boolean so a failure never dumps the process environment.
+        same_env = kwargs["env"] == expected.env
+        assert same_env, "env differs from the compose invocation's"
+        inherited = {"stdin", "stdout", "stderr", "capture_output", "timeout", "shell"}
+        assert inherited.isdisjoint(kwargs)
+
+    @pytest.mark.parametrize("status", [0, 3, 130])
+    def test_returns_the_exit_status(
+        self, monkeypatch: pytest.MonkeyPatch, checkout: Path, status: int
+    ) -> None:
+        """Validates that the child's exit status is returned unchanged."""
+        self._install(monkeypatch, returncode=status)
+        assert db.run_interactive("exec", "fund", "fund-tui", repo=checkout) == status
+
+    def test_ctrl_c_returns_130_and_does_not_raise(
+        self, monkeypatch: pytest.MonkeyPatch, checkout: Path
+    ) -> None:
+        """Validates that a Ctrl-C ends the call with the shell's 130, not a
+        traceback."""
+        self._install(monkeypatch, raises=KeyboardInterrupt())
+        assert db.run_interactive("exec", "fund", "fund-tui", repo=checkout) == 130
+
+    @pytest.mark.parametrize(
+        ("msystem", "winpty", "first"),
+        [
+            ("MINGW64", "/mingw64/bin/winpty", "winpty"),
+            (None, "/mingw64/bin/winpty", "docker"),
+            ("MINGW64", None, "docker"),
+        ],
+        ids=["git-bash-with-winpty", "no-git-bash", "git-bash-without-winpty"],
+    )
+    def test_winpty_prefixes_the_command_under_git_bash(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        checkout: Path,
+        msystem: str | None,
+        winpty: str | None,
+        first: str,
+    ) -> None:
+        """Validates that winpty fronts the command only inside Git Bash and only
+        when it is on PATH."""
+        if msystem is not None:
+            monkeypatch.setenv("MSYSTEM", msystem)
+        monkeypatch.setattr(
+            db.shutil, "which", lambda name: winpty if name == "winpty" else None
+        )
+        fake = self._install(monkeypatch)
+        db.run_interactive("exec", "fund", "fund-tui", repo=checkout)
+
+        ((argv, _),) = fake.calls
+        compose = [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(checkout),
+            "exec",
+            "fund",
+            "fund-tui",
+        ]
+        assert argv == (["winpty", *compose] if first == "winpty" else compose)
+
+    @pytest.mark.parametrize(
+        ("winpty", "first"),
+        [(True, "winpty"), (False, "docker")],
+        ids=["wanted", "declined"],
+    )
+    def test_the_caller_can_decline_winpty(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        checkout: Path,
+        winpty: bool,
+        first: str,
+    ) -> None:
+        """Validates that `winpty=False` keeps the command unwrapped even under Git
+        Bash with winpty installed, for a caller whose streams are piped."""
+        monkeypatch.setenv("MSYSTEM", "MINGW64")
+        monkeypatch.setattr(
+            db.shutil,
+            "which",
+            lambda name: "/mingw64/bin/winpty" if name == "winpty" else None,
+        )
+        fake = self._install(monkeypatch)
+        db.run_interactive("exec", "fund", "status", repo=checkout, winpty=winpty)
+
+        ((argv, _),) = fake.calls
+        assert argv[0] == first
+
+    def test_no_checkout_raises_before_running_anything(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Validates that a missing checkout raises DockerError and starts no child."""
+        from app.setup import path_install
+
+        bare = tmp_path / "bare"
+        bare.mkdir()
+        monkeypatch.delenv("OPTIMIZER_REPO", raising=False)
+        monkeypatch.chdir(bare)
+        monkeypatch.setattr(path_install.config_file, "load_config", lambda **kw: {})
+        monkeypatch.setattr(path_install, "_repo_root", lambda: bare)
+        fake = self._install(monkeypatch)
+        with pytest.raises(db.DockerError, match="OPTIMIZER_REPO"):
+            db.run_interactive("exec", "fund", "fund-tui")
+        assert fake.calls == []

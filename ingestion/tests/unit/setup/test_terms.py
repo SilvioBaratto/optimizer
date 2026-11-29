@@ -139,7 +139,7 @@ def test_interactive_setup_stores_the_acknowledgement_when_accepted(
     wizard.run_setup_interactive(prompter, skip_path_install=True, no_launch=True)
 
     stored = config_file.load_config(path=setup_run["config_path"])
-    assert stored == {terms.ACKNOWLEDGEMENT_CONFIG_KEY: True}
+    assert stored[terms.ACKNOWLEDGEMENT_CONFIG_KEY] is True
 
 
 @pytest.mark.criterion("REQ-ING-026")
@@ -170,9 +170,8 @@ def test_accept_flag_persists_acknowledgement_to_config_toml(
     )
 
     config_path = setup_run["config_path"]
-    assert config_file.load_config(path=config_path) == {
-        terms.ACKNOWLEDGEMENT_CONFIG_KEY: True
-    }
+    stored = config_file.load_config(path=config_path)
+    assert stored[terms.ACKNOWLEDGEMENT_CONFIG_KEY] is True
     assert (
         f"{terms.ACKNOWLEDGEMENT_CONFIG_KEY} = true"
         in config_path.read_text(encoding="utf-8").splitlines()

@@ -7,7 +7,7 @@
 # Razor-thin funnel — no logic lives here. It ensures uv, installs the `portopt`
 # CLI from THIS checkout (the `ingestion` member provides the `portopt` dist; it
 # pulls `portopt-db` via a workspace source that isn't on PyPI), exports
-# OPTIMIZER_REPO so the out-of-repo tool venv can still locate scripts/optimizer,
+# OPTIMIZER_REPO so the out-of-repo tool venv can still locate the checkout,
 # then hands off to the tested core `portopt setup` with the caller's args.
 # Keep LF-only (.gitattributes).
 set -euo pipefail
@@ -27,6 +27,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 cd "$here"
 echo "Installing the portopt CLI from this checkout..."
-uv tool install --reinstall --from ./ingestion portopt
+# --force: the tool's `optimizer` executable collides with the ~/.local/bin/optimizer
+# link an older setup made, and uv will not overwrite a file it does not own.
+uv tool install --reinstall --force --from ./ingestion portopt
 
 exec portopt setup "$@"

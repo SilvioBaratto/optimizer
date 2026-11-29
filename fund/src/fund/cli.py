@@ -484,8 +484,8 @@ def run(
             existing = observe.get_mandate(session, pid)
             if existing is None and capital is None:
                 _fail(
-                    f"no settings for portfolio {pid}; run 'fund mandate set' first "
-                    f"or pass --capital"
+                    f"no settings for portfolio {pid}; run "
+                    f"'portopt fund mandate set' first or pass --capital"
                 )
             paused = AgentRunRepository(session).list_paused_runs(pid)
             if paused:
@@ -495,8 +495,8 @@ def run(
                 ids = ", ".join(str(r.id) for r in paused)
                 _fail(
                     f"portfolio {pid} already has a paused run awaiting a decision "
-                    f"({ids}); 'fund approve' or 'fund reject' it before starting "
-                    f"another"
+                    f"({ids}); 'portopt fund approve' or 'portopt fund reject' it "
+                    f"before starting another"
                 )
             if existing is not None and not flags_given:
                 mandate = existing

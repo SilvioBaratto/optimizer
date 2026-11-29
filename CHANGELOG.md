@@ -95,6 +95,77 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: the `optimizer` command is installed with `portopt` as a second console
+  script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
+  run from the checkout so that the checkout's `.env` is read, then opens the cockpit
+  (`fund-tui`) in the fund container: `optimizer` for the fund-wide cockpit,
+  `optimizer <portfolio-uuid>` for one portfolio (the UUID in its hyphenated or 32-digit
+  form). The stack commands (`setup`, `start`, `stop`, `status`, `migrate`) stay under
+  `portopt`.
+  - Anything that is not one portfolio id is refused before the stack starts and before the
+    passphrase is asked for: a word meant for `portopt` (`optimizer status`), an option
+    such as `--help`, or a second argument. The command prints the usage and exits 2.
+  - The exit status is 0, or the cockpit's own status after a session, and 1 for any
+    failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
+    error, or the fund engine not running (the message names `portopt setup --reconfigure`).
+    Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
+  - A relative `OPTIMIZER_REPO` works: the command reads it against the directory it was
+    typed in and makes it absolute before it moves into the checkout.
+- **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
+  (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
+  `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only
+  `portopt` and `optimizer` are installed. `portopt fund --help` lists them, but only
+  while the fund engine is running: the `fund` CLI exists only in the container, so with
+  the engine stopped the help is the stopped-engine message below, not the list.
+  - Everything after `fund` reaches the container as typed: no shell and no splitting, and
+    an option such as `--help` or a value after `--` belongs to the fund command, not to
+    `portopt`.
+  - A terminal is allocated in the container only when both stdin and stdout are terminals.
+    With either piped (`portopt fund ... > report.csv`) the command runs without one, so the
+    output carries no carriage returns. Under Git Bash (mintty) on Windows stdin is often a
+    pipe, so the command runs there without a terminal and its output is plain text.
+  - The exit status is the command's own, or 1 with a message and no traceback when no
+    checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is not
+    running. The stopped-engine message has two lines. The first says "portopt fund: the
+    fund engine is not running." and the second says that `portopt start` starts it, and
+    that it starts only when a model backend is configured (see
+    `portopt setup --reconfigure`). Ctrl-C ends the command with 130.
+- **ingestion**: `portopt --help` groups the commands in three panels, Stack (`setup`,
+  `start`, `stop`, `status`, `migrate`), Data (the ingestion steps and `add-instrument`) and
+  Fund (`fund`), and bare `portopt` prints where to start (`portopt setup` the first time,
+  `optimizer` to open the app, `portopt --help` for the rest) and exits 0 where it used to
+  print a usage error (REQ-ING-037). `portopt --help` ends with the same
+  `Open the app: optimizer` line. Every command keeps its name and its own help:
+  `python -m app.cli daily` and `portopt daily --help` are unchanged.
+- **tests**: a manifest keeps the `portopt` commands and the cockpit in step (REQ-ING-039).
+  `tests/command_parity.toml` lists every user action once, with its `portopt` command,
+  its cockpit view and key, where it runs, the `ActionKind` it applies and, while one
+  side is missing, a gap that names the part of the plan that closes it (or, for barge-in
+  on a live round, a permanent exemption). `tests/test_command_parity.py` reads
+  `ingestion/app/cli.py`, `fund/src/fund/cli.py`, the cockpit and `ActionKind` with `ast`,
+  without importing `app` or `fund`, and fails on:
+  - a command or a cockpit view that no entry lists, or an entry that names one that no
+    longer exists;
+  - an `ActionKind` member that no entry names as its `kind`, or a `kind` that names no
+    member;
+  - a cockpit key that an entry names and that is not bound in that view;
+  - an entry with neither both sides nor a reason, an entry with both sides and still a
+    gap or an exemption, a command listed twice, a view that an action places and the
+    manifest lists again;
+  - a number of gaps different from `MAX_GAPS` (31 today: the 5 Stack and 13 Data commands
+    that have no cockpit place, `portopt fund nav-mark`, which only the command line has,
+    and the 8 actions and 4 views that only the cockpit has). Closing a gap lowers the
+    constant in the same change.
+
+  A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
+  an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
+  the cockpit place when the feature exists on both sides, otherwise a gap that says what is
+  missing. A new key binding that no entry names, and the view a key acts in, are not
+  checked.
+- **tests**: the ingestion unit suite can no longer reach the real `~/.local/bin` or the
+  shell startup files (REQ-ING-038). An autouse fixture points `path_install`'s default bin
+  directory at a throwaway one and makes the `userpath` calls inert, so a setup test that
+  forgets to patch them cannot delete the old `optimizer` link or edit a shell `rc` file.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
@@ -272,6 +343,39 @@ Behaviour changes to know about:
   `restart: unless-stopped` Docker retries a refusing container with a growing delay
   (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
   once the database reaches head.
+- **ingestion**: `portopt setup` no longer installs a launcher script (REQ-ING-038).
+  `optimizer` is a command shipped with the tool, so the step that used to link
+  `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now records
+  the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin` on PATH.
+  `repo_path` is recorded as an absolute path, and only when a real checkout is found: a
+  tool install with no clone has none, and the fallback path inside the installed package
+  is never stored. Setup logs the launcher paths it removed. `--skip-path-install`
+  (implied by `--non-interactive`) skips the removal of the leftover launcher and the PATH
+  edit, which change `~/.local/bin` and the PATH, but not the recording of the checkout,
+  which is a config write: after a `--non-interactive` setup, `optimizer` typed in a new
+  terminal still finds the checkout. The note that ends a setup now says to
+  open a new terminal and run `optimizer`. The removal takes `~/.local/bin/optimizer` only
+  when it is a symlink that points at a `scripts/optimizer` (a dangling one too), and
+  `~/.local/bin/optimizer.cmd` only when it runs `scripts\optimizer`; a link that points
+  anywhere else, such as the tool's own, is never touched. A failure in any of these steps
+  is a warning and does not fail the setup. Re-run the installer to pick up the change:
+  `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout, or `install.sh` /
+  `install.ps1`. The three setup scripts now pass
+  `--force` to `uv tool install`, as the install scripts already did, because uv refuses to
+  create `~/.local/bin/optimizer` over the link an older setup made, while the link still
+  points at an existing script ("Executable already exists"); the by-hand
+  `uv tool install` commands in `README.md` and `ingestion/README.md` carry it too.
+- **fund**: the messages that name a fund command now give the host command:
+  `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
+  `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where
+  it said `fund-tui — keymap`.
+- **docs**: `README.md`, `CLAUDE.md` and `fund/README.md` name `portopt` and `optimizer` as
+  the two commands. The README has a quick start (`portopt setup`, then `optimizer`), lists
+  the commands in the three groups of `portopt --help` (Stack, Data, Fund), writes
+  `portopt fund <command>` where it wrote `fund <command>`, and keeps `fund`, `fund-tui` and
+  `fund-worker`, which exist only in the fund container, in one section.
+  `tests/test_command_names_in_docs.py` holds the README to that. The cockpit has no Stack
+  or Data screens yet, and the README says so: those actions are `portopt` commands only.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It
@@ -643,6 +747,15 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 
 ### Removed
 
+- **The bash launcher `scripts/optimizer` and its Windows twin `scripts/optimizer.cmd`
+  (BREAKING for upgrades)** (REQ-ING-038), with `path_install.install_launcher` that put
+  them on PATH. `optimizer` now starts from the Python console script that `portopt`
+  installs next to itself. The launcher's `.gitattributes` line and its `shellcheck` step
+  in CI went with it. On an existing install `~/.local/bin/optimizer` still links to the
+  deleted script (and the Windows `optimizer.cmd` still calls it), so `optimizer` fails
+  until the installer is run again: `setup.sh`, `setup.ps1` or `setup.cmd` in the
+  checkout, or `install.sh` / `install.ps1`. That reinstalls the tool with `--force`,
+  which replaces the link, and the setup that follows removes any leftover.
 - **The `docs/` folder is no longer published.** The architecture and decision records
   (`ARCHITECTURE.md`, `DECISIONS.md`, `SPEC-RECONCILIATION.md`, `VALIDATION.md`,
   `WRITE-PATH-AUDIT.md`), the ADRs, `integrations.md`, `nfr.md`, `test-plan.md` and the

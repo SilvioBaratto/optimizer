@@ -208,13 +208,17 @@ def cli_env(monkeypatch):
 class TestCliReportsTheWarning:
     """``fund mandate show`` and ``set`` print the warning."""
 
+    @pytest.mark.criterion("REQ-ING-040")
     def test_show_prints_the_warning(self, cli_env) -> None:
-        """The stored 5 is flagged where the adviser reads the mandate."""
+        """Validates ``fund.schemas.mandate.PortfolioMandate.stored_value_warnings`` as
+        printed by the ``mandate show`` command of ``fund.cli``: the stored 5 is flagged
+        where the mandate is read, and the fix is named ``portopt fund mandate set``."""
         res = cli_env.invoke(cli.app, ["mandate", "show", str(PORTFOLIO_ID)])
 
         assert res.exit_code == 0, res.output
         assert "warning:" in res.output
         assert "never fire" in res.output
+        assert "portopt fund mandate set --drift 0.05" in res.output
 
     def test_set_without_a_new_drift_repeats_the_warning(self, cli_env) -> None:
         """Saving another field carries the dead value over and says so."""

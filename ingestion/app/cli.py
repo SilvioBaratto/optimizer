@@ -40,6 +40,7 @@ load_dotenv(find_dotenv(usecwd=True))
 import importlib
 import logging
 import os
+import sys
 from collections.abc import Callable
 from contextlib import suppress
 from enum import Enum
@@ -47,6 +48,7 @@ from pathlib import Path
 from typing import NoReturn
 
 import typer
+from typer.models import CommandInfo
 
 from app.config import settings
 from app.database import init_db
@@ -55,10 +57,41 @@ from app.utils.log_redaction import install_secret_redaction
 
 logger = logging.getLogger(__name__)
 
+_OPEN_THE_APP = "Open the app: optimizer"
+
 app = typer.Typer(
     add_completion=False,
-    help="Manual triggers for the ingestion pipeline.",
+    invoke_without_command=True,
+    help="Run the stack, the data-ingestion steps and the fund commands.",
+    # The cockpit is a separate program, so no command in the panels leads to it.
+    epilog=_OPEN_THE_APP,
 )
+
+# The three groups `portopt --help` shows; a command with no panel would fall into
+# an unlabelled default group, which the panel test forbids.
+_STACK_PANEL = "Stack"
+_DATA_PANEL = "Data"
+_FUND_PANEL = "Fund"
+_PANEL_ORDER = (_STACK_PANEL, _DATA_PANEL, _FUND_PANEL)
+
+_START_HERE = f"""\
+portopt: market-data ingestion and the fund engine.
+
+  First time:   portopt setup
+  {_OPEN_THE_APP}
+  All commands: portopt --help"""
+
+
+@app.callback()
+def _start_here(ctx: typer.Context) -> None:
+    """Print where to start when `portopt` is run with no command.
+
+    Does no booting (no logging, no database): it must answer instantly on a
+    machine where nothing is set up yet, and it must leave every subcommand alone.
+    """
+    if ctx.invoked_subcommand is None:
+        typer.echo(_START_HERE)
+        raise typer.Exit(0)
 
 
 class FetchMode(str, Enum):
@@ -131,7 +164,7 @@ def _exit(ok: bool) -> NoReturn:
     raise typer.Exit(code=0 if ok else 1)
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def daily() -> None:
     """Run the full daily pipeline: fx, yfinance, fred, news, digest."""
     _boot()
@@ -140,7 +173,7 @@ def daily() -> None:
     run_daily_pipeline()
 
 
-@app.command(name="refetch-all")
+@app.command(name="refetch-all", rich_help_panel=_DATA_PANEL)
 def refetch_all() -> None:
     """Full rebuild: universe, then yfinance (5y), then FRED."""
     _boot()
@@ -155,7 +188,7 @@ def refetch_all() -> None:
     run_fred_step(incremental=False)
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def universe() -> None:
     """Rebuild the instrument universe from the yfinance Screener (exchanges + instruments)."""
     _boot()
@@ -164,7 +197,7 @@ def universe() -> None:
     _exit(run_universe_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def yfinance(
     mode: FetchMode = typer.Option(
         FetchMode.INCREMENTAL,
@@ -192,7 +225,7 @@ def yfinance(
     _exit(run_yfinance_step(mode=mode.value, period=period, workers=workers))
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def fx() -> None:
     """Fetch daily FX rates for the universe's currencies into fx_rates."""
     _boot()
@@ -201,7 +234,7 @@ def fx() -> None:
     _exit(run_fx_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def fred(
     incremental: bool = typer.Option(
         True,
@@ -218,7 +251,7 @@ def fred(
     _exit(run_fred_step(incremental=incremental))
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def news() -> None:
     """Fetch macro news articles into macro_news."""
     _boot()
@@ -227,7 +260,7 @@ def news() -> None:
     _exit(run_news_step())
 
 
-@app.command(name="market-structure")
+@app.command(name="market-structure", rich_help_panel=_DATA_PANEL)
 def market_structure() -> None:
     """Fetch sector/industry rollups across regions into sector_* tables."""
     _boot()
@@ -236,7 +269,7 @@ def market_structure() -> None:
     _exit(run_market_structure_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def calendars() -> None:
     """Fetch market-wide earnings/IPO/splits/economic calendars."""
     _boot()
@@ -245,7 +278,7 @@ def calendars() -> None:
     _exit(run_calendars_step())
 
 
-@app.command(name="market-summary")
+@app.command(name="market-summary", rich_help_panel=_DATA_PANEL)
 def market_summary() -> None:
     """Fetch regional market summaries into market_summaries."""
     _boot()
@@ -254,7 +287,7 @@ def market_summary() -> None:
     _exit(run_market_summary_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def options() -> None:
     """Fetch full option chains into options_chain (own staleness gate)."""
     _boot()
@@ -277,7 +310,7 @@ _MIGRATE_HELP = (
 )
 
 
-@app.command(name="daily-events")
+@app.command(name="daily-events", rich_help_panel=_DATA_PANEL)
 def daily_events(
     backfill: str | None = typer.Option(
         None,
@@ -432,7 +465,7 @@ def _choice_check(enum_path: str, label: str) -> Callable[[str | None], str | No
 _ENUMS = "app.services.universe.builder.enums"
 
 
-@app.command(name="add-instrument")
+@app.command(name="add-instrument", rich_help_panel=_DATA_PANEL)
 def add_instrument_command(
     yahoo_ticker: str = typer.Argument(
         ..., metavar="YAHOO_TICKER", help="Yahoo symbol, e.g. VWCE.DE or EGLN.L."
@@ -590,7 +623,7 @@ def _run_add_instrument(
     return not price_errors
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def setup(
     non_interactive: bool = typer.Option(
         False,
@@ -640,7 +673,12 @@ def setup(
     skip_path_install: bool = typer.Option(
         False,
         "--skip-path-install",
-        help="Do not install the `optimizer` launcher onto PATH (CI / manual PATH setup).",
+        help=(
+            "Do not touch PATH: skip adding the tool's bin directory to PATH and "
+            "removing an old optimizer launcher link (CI / manual PATH setup). The "
+            "checkout is still recorded as repo_path, so `optimizer` finds it from "
+            "any directory."
+        ),
     ),
     skip_validation: bool = typer.Option(
         False,
@@ -674,8 +712,8 @@ def setup(
     from app.setup.prompts import PromptError, make_prompter
     from app.setup.validators import ValidationNetworkError
 
-    # Non-interactive/CI must never silently mutate the User PATH:
-    # `--non-interactive` implies skip unless the operator opts in via interactive setup.
+    # CI must not silently edit PATH or ~/.local/bin, so `--non-interactive` implies the
+    # skip; the checkout is still recorded, which `optimizer` needs in a new terminal.
     effective_skip_path_install = skip_path_install or non_interactive
     try:
         if corp_ca:
@@ -745,13 +783,10 @@ def _print_post_install_note() -> None:
         "to your encrypted secrets."
     )
     typer.echo("  - Adminer: http://localhost:18081   metrics: http://localhost:9000")
-    typer.echo(
-        "  - Open a new terminal (or run `hash -r`) so the `optimizer` launcher "
-        "resolves on PATH, then run `optimizer <portfolio_id>`."
-    )
+    typer.echo("  - Open a new terminal and run `optimizer` to open the app.")
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def start(
     rebuild: bool = typer.Option(
         False,
@@ -785,7 +820,7 @@ def start(
     typer.echo("portopt is running.")
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def stop(
     all_services: bool = typer.Option(
         False,
@@ -795,8 +830,8 @@ def stop(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Stop even while a fund run, approval or TUI is running in the fund "
-        "container (it is killed mid-flight).",
+        help="Stop even while a fund run, approval or the cockpit is running in the "
+        "fund container (it is killed mid-flight).",
     ),
 ) -> None:
     """Stop the fund decision engine (the ingestion daemon + db keep running)."""
@@ -815,7 +850,7 @@ def stop(
         typer.echo("fund stopped (ingestion daemon still running).")
 
 
-@app.command(help=_MIGRATE_HELP)
+@app.command(help=_MIGRATE_HELP, rich_help_panel=_STACK_PANEL)
 def migrate(
     backup_dir: Path | None = typer.Option(
         None,
@@ -863,7 +898,7 @@ def migrate(
         raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def status() -> None:
     """Report Docker + service health (exit non-zero if anything is not ok).
 
@@ -883,6 +918,50 @@ def status() -> None:
     if lifecycle.STATUS_DISABLED in report.values():
         typer.echo(lifecycle.FUND_DISABLED_HINT)
     _exit(lifecycle.status_ok(report))
+
+
+# Everything after `fund` belongs to the fund command, including `--help` and options
+# portopt has never heard of. Parsing stops at the first word so that a later `--`,
+# which the parser would otherwise drop, still reaches a value that starts with a dash.
+_FUND_PASSTHROUGH_CONTEXT = {
+    "allow_extra_args": True,
+    "ignore_unknown_options": True,
+    "allow_interspersed_args": False,
+    "help_option_names": [],
+}
+
+
+@app.command(
+    "fund", rich_help_panel=_FUND_PANEL, context_settings=_FUND_PASSTHROUGH_CONTEXT
+)
+def fund(ctx: typer.Context) -> None:
+    """Run a fund command in the fund container: `portopt fund --help` lists them."""
+    from app.fund_passthrough import run_fund
+
+    stdin_tty, stdout_tty = sys.stdin.isatty(), sys.stdout.isatty()
+    status = run_fund(ctx.args, stdin_is_tty=stdin_tty, stdout_is_tty=stdout_tty)
+    raise typer.Exit(status)
+
+
+def _order_commands_by_panel() -> None:
+    """Register the commands panel by panel: Stack, Data, Fund.
+
+    Typer lists the help panels in the order their first command was registered,
+    and the Data commands are defined first in this file. A first-time user needs
+    `setup` and `start` before any ingestion step, so the Stack panel has to lead.
+    The sort is stable, so each panel keeps its commands in definition order, and
+    a command in no known panel goes last (the panel test flags it).
+    """
+    rank = {panel: position for position, panel in enumerate(_PANEL_ORDER)}
+
+    def position(info: CommandInfo) -> int:
+        panel = info.rich_help_panel
+        return rank[panel] if isinstance(panel, str) and panel in rank else len(rank)
+
+    app.registered_commands.sort(key=position)
+
+
+_order_commands_by_panel()
 
 
 if __name__ == "__main__":

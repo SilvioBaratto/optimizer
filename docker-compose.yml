@@ -137,8 +137,8 @@ services:
   # Fund bridge — deepagents/langgraph decision engine + drift-monitor daemon.
   # The one member that imports both `optimizer` and `portopt_db`; deepagents/
   # langgraph live only here. Long-lived command is the `fund-worker` daemon
-  # (mirrors how `scheduler` runs `app.worker`): the container stays up and the
-  # `optimizer` launcher execs a decision round + the cockpit into it.
+  # (mirrors how `scheduler` runs `app.worker`): the container stays up, `portopt
+  # fund <command>` execs the fund commands into it and `optimizer` execs the cockpit.
   #   docker compose exec -d fund fund run <PID> --asof <ISO date>   # driver
   #   docker compose exec    fund fund-tui <PID>                      # cockpit
   # No HTTP API, no metrics port (out of scope for the fund daemon).

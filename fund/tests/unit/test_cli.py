@@ -622,6 +622,40 @@ def test_run_without_mandate_errors(harness, monkeypatch) -> None:
     assert "mandate" in res.output.lower()
 
 
+@pytest.mark.criterion("REQ-ING-040")
+def test_run_without_mandate_names_the_host_command_to_set_one(
+    harness, monkeypatch
+) -> None:
+    """Validates ``fund.cli.run``: the missing-settings error points at
+    ``portopt fund mandate set``, the command the host user types."""
+    _seed(harness)
+    monkeypatch.setattr(
+        cli, "build_primary", lambda *a, **k: ScriptedFundModel(universe=UNIVERSE)
+    )
+    res = harness.runner.invoke(
+        cli.app, ["run", str(PORTFOLIO_ID), "--asof", _ASOF_STR]
+    )
+    assert res.exit_code == 1
+    assert "portopt fund mandate set" in res.output
+
+
+@pytest.mark.criterion("REQ-ING-040")
+def test_run_refusal_names_the_host_commands_that_resolve_the_paused_run(
+    harness, monkeypatch
+) -> None:
+    """Validates ``fund.cli.run``: the paused-run refusal points at
+    ``portopt fund approve`` and ``portopt fund reject``."""
+    _seed_and_run(harness, monkeypatch)
+
+    res = harness.runner.invoke(
+        cli.app, ["run", str(PORTFOLIO_ID), "--asof", _ASOF_STR]
+    )
+
+    assert res.exit_code == 1, res.output
+    assert "portopt fund approve" in res.output
+    assert "portopt fund reject" in res.output
+
+
 def test_run_refuses_while_a_paused_run_awaits_the_adviser(
     harness, monkeypatch
 ) -> None:

@@ -506,8 +506,10 @@ def test_resume_fund_rejects_unknown_decision(db_session) -> None:
 
 
 @pytest.mark.criterion("REQ-FUND-049")
+@pytest.mark.criterion("REQ-ING-040")
 def test_resume_fund_requires_active_constraint_set(db_session) -> None:
-    """Validates fund.agents.graph.resume_fund."""
+    """Validates fund.agents.graph.resume_fund: an empty store fails fast with a
+    RuntimeError that tells the user to run ``portopt fund profile``."""
     seed_panel(db_session)
     expected = expected_weights(db_session)
     saver = MemorySaver()
@@ -519,7 +521,9 @@ def test_resume_fund_requires_active_constraint_set(db_session) -> None:
         _store_with_cs(),
     )
     # An empty store no longer resolves the portfolio's profile → fail fast.
-    with pytest.raises(RuntimeError, match="optimisation inputs"):
+    with pytest.raises(
+        RuntimeError, match=r"optimisation inputs first \(portopt fund profile\)"
+    ):
         resume_fund(
             run.run_id,
             "approve",
