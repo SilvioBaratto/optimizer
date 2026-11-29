@@ -122,6 +122,12 @@ The entries under Security affect privacy or configuration and come first.
   - The exit status is the command's own. It is 1 with one line, not a traceback, when no
     checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is
     not running; that message names `portopt start`.
+- **ingestion**: `portopt --help` groups the commands in three panels, Stack (`setup`,
+  `start`, `stop`, `status`, `migrate`), Data (the ingestion steps and `add-instrument`) and
+  Fund (`fund`), and bare `portopt` prints where to start (`portopt setup` the first time,
+  `optimizer` to open the app, `portopt --help` for the rest) and exits 0 where it used to
+  print a usage error (REQ-ING-037). Every command keeps its name and its own help:
+  `python -m app.cli daily` and `portopt daily --help` are unchanged.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
