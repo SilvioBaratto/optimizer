@@ -219,7 +219,7 @@ def _prepare_path() -> None:
     _remove_old_launcher()
     try:
         path_install.ensure_bin_dir_on_path()
-    except (path_install.PathInstallError, OSError) as exc:
+    except path_install.PathInstallError as exc:
         logger.warning(
             "Could not add the tool's bin directory to PATH: %s. "
             "Add it to PATH manually.",

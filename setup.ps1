@@ -5,7 +5,7 @@
 #
 # Razor-thin funnel — no logic lives here. It ensures uv, installs the `portopt`
 # CLI from THIS checkout (the `ingestion` member provides the `portopt` dist; not
-# PyPI), sets OPTIMIZER_REPO so the out-of-repo tool venv can still locate
+# PyPI), sets OPTIMIZER_REPO so the out-of-repo tool venv can still locate the
 # checkout, then hands off to the tested core `portopt setup` with args.
 $ErrorActionPreference = "Stop"
 
@@ -24,8 +24,8 @@ $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
 
 Set-Location $here
 Write-Host "Installing the portopt CLI from this checkout..."
-# --force: `optimizer` is now an executable of this tool, and uv will not overwrite
-# the optimizer file an older setup left in ~/.local/bin (it is not one uv owns).
+# --force: the tool's `optimizer` executable collides with the optimizer file an older
+# setup left in ~/.local/bin, and uv will not overwrite a file it does not own.
 uv tool install --reinstall --force --from ./ingestion portopt
 # A native command's non-zero exit is not an exception even under "Stop"; without this
 # a failed install would fall through and launch whatever portopt is already on PATH.

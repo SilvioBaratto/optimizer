@@ -10860,8 +10860,11 @@ async def test_ask_export_reports_oserror(shell_env, monkeypatch, tmp_path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.criterion("REQ-ING-040")
 async def test_help_overlay_opens_on_question_and_f1_and_closes(shell_env) -> None:
-    """? and F1 both open the help overlay (listing the keymap); escape closes it."""
+    """Validates ``fund.tui.screens.HelpScreen.compose``: ? and F1 both open the help
+    overlay, which lists the keymap under the title ``optimizer — keymap``; escape
+    closes it."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()

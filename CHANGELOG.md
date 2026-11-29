@@ -712,10 +712,15 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 
 ### Removed
 
-- **The bash launcher `scripts/optimizer` and its Windows twin `scripts/optimizer.cmd`**
-  (REQ-ING-038), with `path_install.install_launcher` that put them on PATH. `optimizer`
-  now starts from the Python console script that `portopt` installs next to itself. The
-  launcher's `.gitattributes` line and its `shellcheck` step in CI went with it.
+- **The bash launcher `scripts/optimizer` and its Windows twin `scripts/optimizer.cmd`
+  (BREAKING for upgrades)** (REQ-ING-038), with `path_install.install_launcher` that put
+  them on PATH. `optimizer` now starts from the Python console script that `portopt`
+  installs next to itself. The launcher's `.gitattributes` line and its `shellcheck` step
+  in CI went with it. On an existing install `~/.local/bin/optimizer` still links to the
+  deleted script (and the Windows `optimizer.cmd` still calls it), so `optimizer` fails
+  until the installer is run again: `setup.sh`, `setup.ps1` or `setup.cmd` in the
+  checkout, or `install.sh` / `install.ps1`. That reinstalls the tool with `--force`,
+  which replaces the link, and the setup that follows removes any leftover.
 - **The `docs/` folder is no longer published.** The architecture and decision records
   (`ARCHITECTURE.md`, `DECISIONS.md`, `SPEC-RECONCILIATION.md`, `VALIDATION.md`,
   `WRITE-PATH-AUDIT.md`), the ADRs, `integrations.md`, `nfr.md`, `test-plan.md` and the

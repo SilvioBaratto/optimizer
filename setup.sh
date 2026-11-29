@@ -27,8 +27,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 cd "$here"
 echo "Installing the portopt CLI from this checkout..."
-# --force: `optimizer` is now an executable of this tool, and uv will not overwrite
-# the ~/.local/bin/optimizer link an older setup made (it is not a file uv owns).
+# --force: the tool's `optimizer` executable collides with the ~/.local/bin/optimizer
+# link an older setup made, and uv will not overwrite a file it does not own.
 uv tool install --reinstall --force --from ./ingestion portopt
 
 exec portopt setup "$@"

@@ -622,7 +622,7 @@ def test_run_without_mandate_errors(harness, monkeypatch) -> None:
     assert "mandate" in res.output.lower()
 
 
-@pytest.mark.criterion("REQ-ING-036")
+@pytest.mark.criterion("REQ-ING-040")
 def test_run_without_mandate_names_the_host_command_to_set_one(
     harness, monkeypatch
 ) -> None:
@@ -639,7 +639,7 @@ def test_run_without_mandate_names_the_host_command_to_set_one(
     assert "portopt fund mandate set" in res.output
 
 
-@pytest.mark.criterion("REQ-ING-036")
+@pytest.mark.criterion("REQ-ING-040")
 def test_run_refusal_names_the_host_commands_that_resolve_the_paused_run(
     harness, monkeypatch
 ) -> None:

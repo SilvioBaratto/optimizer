@@ -169,20 +169,16 @@ def test_setup_records_no_checkout_when_none_is_found(
 
 
 @pytest.mark.criterion("REQ-ING-038")
-@pytest.mark.parametrize(
-    "error",
-    [wizard.path_install.PathInstallError("no PATH"), OSError("read-only home")],
-    ids=["PathInstallError", "OSError"],
-)
 def test_setup_survives_a_path_failure_and_names_the_path(
     patched: dict,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    error: Exception,
 ) -> None:
-    """Validates ``wizard.run_setup_noninteractive``: a PathInstallError or OSError
-    from the PATH edit is a warning that names the PATH, not a setup failure; secrets
-    are persisted and the DB migrated before the step runs, so it must not roll back."""
+    """Validates ``wizard.run_setup_noninteractive``: a PathInstallError from the PATH
+    edit (the only error ``path_install.ensure_bin_dir_on_path`` raises) is a warning
+    that names the PATH, not a setup failure; secrets are persisted and the DB migrated
+    before the step runs, so it must not roll back."""
+    error = wizard.path_install.PathInstallError("no PATH")
 
     def boom(*a: object, **kw: object) -> None:
         raise error

@@ -208,8 +208,11 @@ def cli_env(monkeypatch):
 class TestCliReportsTheWarning:
     """``fund mandate show`` and ``set`` print the warning."""
 
+    @pytest.mark.criterion("REQ-ING-040")
     def test_show_prints_the_warning(self, cli_env) -> None:
-        """The stored 5 is flagged where the adviser reads the mandate."""
+        """Validates ``fund.schemas.mandate.PortfolioMandate.stored_value_warnings`` as
+        printed by the ``mandate show`` command of ``fund.cli``: the stored 5 is flagged
+        where the mandate is read, and the fix is named ``portopt fund mandate set``."""
         res = cli_env.invoke(cli.app, ["mandate", "show", str(PORTFOLIO_ID)])
 
         assert res.exit_code == 0, res.output

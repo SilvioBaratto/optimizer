@@ -23,6 +23,14 @@ _logger = logging.getLogger(__name__)
 
 _BIN_DIR = Path.home() / ".local" / "bin"
 
+# What an older setup left in the bin directory. It is recognised by the script it ran,
+# never by its name alone: the tool's own `optimizer` link sits at the same path. The
+# `.cmd` marker is the same script path in Windows form, so the two checks stay in step.
+_LEGACY_LINK_NAME = "optimizer"
+_LEGACY_CMD_NAME = "optimizer.cmd"
+_LEGACY_SCRIPT_PARTS = ("scripts", "optimizer")
+_LEGACY_CMD_MARKER = "\\".join(_LEGACY_SCRIPT_PARTS).encode()
+
 # The env var the front doors (setup.sh/.ps1/.cmd) export so an out-of-repo tool-venv
 # install of `portopt` (uv tool install --from .) can still locate the checkout.
 _REPO_ENV = "OPTIMIZER_REPO"
@@ -124,11 +132,11 @@ def remove_legacy_launcher(bin_dir: Path | None = None) -> list[Path]:
     """
     target_dir = bin_dir or _BIN_DIR
     removed: list[Path] = []
-    link = target_dir / "optimizer"
+    link = target_dir / _LEGACY_LINK_NAME
     if _is_legacy_link(link):
         link.unlink()
         removed.append(link)
-    cmd = target_dir / "optimizer.cmd"
+    cmd = target_dir / _LEGACY_CMD_NAME
     if _is_legacy_cmd(cmd):
         cmd.unlink()
         removed.append(cmd)
@@ -142,7 +150,7 @@ def _is_legacy_link(path: Path) -> bool:
     # Compared as text with both separators: a link made under Git Bash on Windows may
     # hold backslashes, and a dangling link cannot be resolved at all.
     target = PurePosixPath(str(path.readlink()).replace("\\", "/"))
-    return target.parts[-2:] == ("scripts", "optimizer")
+    return target.parts[-len(_LEGACY_SCRIPT_PARTS) :] == _LEGACY_SCRIPT_PARTS
 
 
 def _is_legacy_cmd(path: Path) -> bool:
@@ -151,7 +159,7 @@ def _is_legacy_cmd(path: Path) -> bool:
         return False
     # Bytes, not text: cmd.exe wrote the baked repo path in the console code page, so
     # the file is not valid UTF-8 for a non-ASCII checkout, but the marker is ASCII.
-    return b"scripts\\optimizer" in path.read_bytes()
+    return _LEGACY_CMD_MARKER in path.read_bytes()
 
 
 def ensure_bin_dir_on_path(bin_dir: Path | None = None) -> None:

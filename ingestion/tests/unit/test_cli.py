@@ -261,7 +261,7 @@ class TestSetupCommand:
         assert result.exit_code == 0
         assert "PORTOPT_PASSPHRASE" in result.stdout
 
-    @pytest.mark.criterion("REQ-ING-035")
+    @pytest.mark.criterion("REQ-ING-038")
     def test_the_post_install_note_names_the_optimizer_command(self) -> None:
         """Validates ``app.cli._print_post_install_note``: the note says to open a new
         terminal and run ``optimizer``, and no longer mentions a portfolio id or

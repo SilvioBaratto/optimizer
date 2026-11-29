@@ -115,9 +115,9 @@ class TestSetupSh:
     ) -> None:
         """Validates ``setup.sh``: ``uv tool install`` runs with ``--force``.
 
-        ``optimizer`` is now an executable of the tool, and uv refuses to replace
-        ``~/.local/bin/optimizer`` while it is the symlink an older setup made (it is
-        not uv's own file). ``--force`` lets the reinstall take that name over.
+        The tool's ``optimizer`` executable collides with ``~/.local/bin/optimizer``
+        while that is the symlink an older setup made, and uv refuses to replace a file
+        it does not own. ``--force`` lets the reinstall take that name over.
         """
         run = run_front_door("setup.sh", tmp_path)
 
