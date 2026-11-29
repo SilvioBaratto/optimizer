@@ -21,6 +21,8 @@ import logging
 import os
 import re
 import signal
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -708,6 +710,37 @@ class TestLibraryLogNoise:
         assert conftest._LIFECYCLE_QUIETED_LOGGERS == _LIBRARY_LOGGERS
 
     @pytest.mark.criterion("REQ-ING-034")
+    @pytest.mark.parametrize(
+        ("argv", "target"),
+        [
+            (["start"], "app.setup.lifecycle.run_start"),
+            (["status"], "app.setup.lifecycle.run_status"),
+        ],
+    )
+    def test_debug_logging_keeps_the_library_info_lines(
+        self,
+        argv: list[str],
+        target: str,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Validates ``app.cli._quiet_library_logs`` under ``LOG_LEVEL=DEBUG``."""
+        from app.cli import settings
+
+        monkeypatch.setattr(settings, "log_level", "DEBUG")
+        caplog.set_level(logging.DEBUG)
+
+        with (
+            patch(target, side_effect=_chatty_library_logs),
+            patch.dict(os.environ, {"PORTOPT_PASSPHRASE": "pw"}),
+        ):
+            runner.invoke(app, argv)
+
+        assert (logging.INFO, "Context impl PostgresqlImpl.") in _library_messages(
+            caplog
+        )
+
+    @pytest.mark.criterion("REQ-ING-034")
     def test_a_fresh_process_prints_no_alembic_lines_from_the_lifecycle_import(
         self, tmp_path: Path
     ) -> None:
@@ -717,38 +750,54 @@ class TestLibraryLogNoise:
         ``setup`` first import the lifecycle modules; only a fresh interpreter
         imports them for the first time.
         """
-        import subprocess
-        import sys
-
-        probe = tmp_path / "probe.py"
-        probe.write_text(
-            "import logging\n"
-            "from app import cli\n"
-            "cli._boot_lifecycle_logging()\n"
-            "import app.setup.lifecycle\n"
-            "logging.getLogger('alembic.runtime.migration').info('Context impl x.')\n"
-            "logging.getLogger('alembic.runtime.migration').warning('still shown')\n",
-            encoding="utf-8",
-        )
-        ingestion = Path(__file__).resolve().parents[2]
-
-        result = subprocess.run(  # noqa: S603 - the test interpreter, a probe we wrote
-            [sys.executable, str(probe)],
-            cwd=tmp_path,
-            env={
-                "PYTHONPATH": str(ingestion),
-                "PATH": "/usr/bin:/bin",
-                "HOME": str(tmp_path),
-                "LOG_LEVEL": "INFO",
-            },
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = _run_logging_probe(tmp_path, log_level="INFO")
 
         assert result.returncode == 0, result.stderr
         assert "WARNING:alembic.runtime.migration:still shown" in result.stderr
         assert "INFO:alembic" not in result.stderr + result.stdout
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_a_fresh_process_at_debug_prints_the_alembic_lines(
+        self, tmp_path: Path
+    ) -> None:
+        """Validates ``app.cli._boot_lifecycle_logging`` under ``LOG_LEVEL=DEBUG``."""
+        result = _run_logging_probe(tmp_path, log_level="DEBUG")
+
+        assert result.returncode == 0, result.stderr
+        assert "INFO:alembic.runtime.plugins:setup plugin" in result.stderr
+        assert "INFO:alembic.runtime.migration:Context impl x." in result.stderr
+
+
+_LOGGING_PROBE = (
+    "import logging\n"
+    "from app import cli\n"
+    "cli._boot_lifecycle_logging()\n"
+    "import app.setup.lifecycle\n"
+    "logging.getLogger('alembic.runtime.migration').info('Context impl x.')\n"
+    "logging.getLogger('alembic.runtime.migration').warning('still shown')\n"
+)
+
+
+def _run_logging_probe(
+    tmp_path: Path, *, log_level: str
+) -> subprocess.CompletedProcess[str]:
+    """Set up lifecycle logging in a fresh interpreter, then import the lifecycle."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(_LOGGING_PROBE, encoding="utf-8")
+    ingestion = Path(__file__).resolve().parents[2]
+    return subprocess.run(  # noqa: S603 - the test interpreter, a probe we wrote
+        [sys.executable, str(probe)],
+        cwd=tmp_path,
+        env={
+            "PYTHONPATH": str(ingestion),
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "LOG_LEVEL": log_level,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class TestSingleStepCommands:

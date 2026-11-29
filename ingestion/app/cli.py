@@ -83,11 +83,19 @@ def _boot() -> None:
 
 # Alembic logs at INFO every plugin it registers when first imported and the
 # migration context of every state check, and the lifecycle commands do both on the
-# operator's terminal. Their warnings and errors still show.
+# operator's terminal. Their warnings and errors still show, and LOG_LEVEL=DEBUG,
+# set to diagnose, keeps everything.
 _LIBRARY_LOGGERS = ("alembic", "sqlalchemy.engine")
 
 
+def _log_level() -> int:
+    level: int = getattr(logging, settings.log_level.upper())
+    return level
+
+
 def _quiet_library_logs() -> None:
+    if _log_level() <= logging.DEBUG:
+        return
     for name in _LIBRARY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
 
@@ -96,9 +104,10 @@ def _boot_lifecycle_logging() -> None:
     """Configure logging for ``setup`` and ``start`` before they import Alembic.
 
     One step, so the console handler never exists without the library loggers
-    already held at WARNING; the daemons and ``migrate`` keep their own setup.
+    already held at WARNING (unless ``LOG_LEVEL`` is DEBUG); the daemons and
+    ``migrate`` keep their own setup.
     """
-    logging.basicConfig(level=getattr(logging, settings.log_level.upper()))
+    logging.basicConfig(level=_log_level())
     _quiet_library_logs()
     install_secret_redaction()
 
