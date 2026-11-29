@@ -1427,6 +1427,20 @@ _HELP_PANELS: dict[str, tuple[str, ...]] = {
 }
 
 
+@pytest.fixture
+def plain_help_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render Typer help as 120-column plain text, whatever the host environment.
+
+    Typer reads GITHUB_ACTIONS, FORCE_COLOR, PY_COLORS and TERMINAL_WIDTH once, at
+    import, to force a terminal (ANSI around every border) and a width; CI sets the
+    first, so a test that parses the panel borders must override the module values.
+    """
+    monkeypatch.setattr("typer.rich_utils.FORCE_TERMINAL", False)
+    monkeypatch.setattr("typer.rich_utils.MAX_WIDTH", 120)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("COLUMNS", "120")
+
+
 class TestHelpPanelsAndBareCommand:
     """``portopt --help`` groups the commands and bare ``portopt`` says where to start."""
 
@@ -1451,6 +1465,8 @@ class TestHelpPanelsAndBareCommand:
         commands = typer.main.get_command(app).commands  # type: ignore[attr-defined]
 
         assert list(dict.fromkeys(panels)) == ["Stack", "Data", "Fund"]
+        # Definition order in cli.py (migrate is defined before status), which is
+        # the order the help shows; `_HELP_PANELS` only records panel membership.
         assert [(c.rich_help_panel, name) for name, c in commands.items()] == [
             *(
                 ("Stack", name)
@@ -1461,11 +1477,10 @@ class TestHelpPanelsAndBareCommand:
         ]
 
     @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
     def test_help_lists_the_panels_stack_data_fund(self) -> None:
         """Validates ``app.cli._order_commands_by_panel``: ``--help`` shows Stack first."""
-        env = {"NO_COLOR": "1", "COLUMNS": "120", "TERMINAL_WIDTH": "120"}
-
-        result = runner.invoke(app, ["--help"], env=env)
+        result = runner.invoke(app, ["--help"])
 
         headings = re.findall(r"^╭─ (\w+) ─", result.output, flags=re.MULTILINE)
         assert result.exit_code == 0, result.output
@@ -1474,8 +1489,10 @@ class TestHelpPanelsAndBareCommand:
     @pytest.mark.criterion("REQ-ING-037")
     def test_bare_portopt_says_where_to_start(self) -> None:
         """Validates ``app.cli._start_here``: bare ``portopt`` prints the start-here text."""
-        result = runner.invoke(app, [])
+        with patch("app.cli._boot") as boot:
+            result = runner.invoke(app, [])
 
+        boot.assert_not_called()
         assert result.exit_code == 0, result.output
         assert "First time:   portopt setup" in result.output
         assert "Open the app: optimizer" in result.output
@@ -1497,9 +1514,10 @@ class TestHelpPanelsAndBareCommand:
         assert result.output == "db: ok\n"
 
     @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
     def test_daily_help_is_unchanged(self) -> None:
         """Validates ``app.cli.daily``: ``portopt daily --help`` still shows the command's help."""
-        result = runner.invoke(app, ["daily", "--help"], env={"NO_COLOR": "1"})
+        result = runner.invoke(app, ["daily", "--help"])
 
         assert result.exit_code == 0, result.output
         assert "daily pipeline" in result.output.lower()
