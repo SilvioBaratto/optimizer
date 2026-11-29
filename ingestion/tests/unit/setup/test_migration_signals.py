@@ -5,6 +5,11 @@ database and Alembic collaborators are fakes (nothing is contacted), blocks it i
 dump or in the upgrade, sends it the signal, and checks what a real operator would
 find afterwards: the partial dump gone, the stopped daemon restarted, the process
 ended by the signal's conventional exit status.
+
+The parent sends at most one signal, once the child reports it is blocked. Any further
+signal comes from the child itself, from the exact step where the test needs it to
+land: two signals sent from the parent would race the child's own handling of the
+first, and the outcome would depend on scheduling.
 """
 
 from __future__ import annotations
@@ -12,8 +17,11 @@ from __future__ import annotations
 import signal
 import subprocess
 import sys
-import time
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import IO
 
 import pytest
 
@@ -23,13 +31,11 @@ _SIGNAL_TIMEOUT_SECONDS = 30
 _READY_TIMEOUT_SECONDS = 30
 # A blocked step outlasts the parent's wait, so only the signal can end it in time.
 _BLOCK_SECONDS = 2 * _SIGNAL_TIMEOUT_SECONDS
-# Long enough for the parent's SIGHUP to land while the dump is still running.
-_NOHUP_DUMP_SECONDS = 2
 
 # The child: every collaborator faked, one step blocks until a signal arrives. It
 # reads the parent's constants from the prelude _child_script puts in front of it.
 _CHILD = r'''
-import os, signal, subprocess, sys, time
+import os, select, signal, subprocess, sys
 from pathlib import Path
 
 from portopt_db.migration_state import MigrationState, MigrationStatus, PendingRevision
@@ -68,17 +74,34 @@ def restart(names, **kw):
     say("RESTARTED", *names)
 
 
+def block():
+    """Tell the parent this step is running, then wait for its signal."""
+    # A sleep would run to its end if the signal landed just before it began, because
+    # Python runs its handler only once the call returns; the wakeup pipe holds the
+    # signal's byte until the select reads it, whenever the signal came.
+    wake_read, wake_write = os.pipe()
+    os.set_blocking(wake_write, False)
+    signal.set_wakeup_fd(wake_write, warn_on_full_buffer=False)
+    try:
+        say("BLOCKED")
+        select.select([wake_read], [], [], BLOCK_SECONDS)
+    finally:
+        if phase == "two-signals":
+            # The first signal has switched the handlers to noting and the partial dump
+            # is still on disk, so this one must not skip its removal.
+            os.kill(os.getpid(), signal.SIGTERM)
+
+
 def exec_in_service(service, argv, *, repo, stdin=None, stdout=None, timeout):
     """Play pg_dump and pg_restore; the dump blocks in the phases that signal it."""
     if argv[0] == "pg_dump":
         stdout.write(b"PGDMP partial archive")
         stdout.flush()
         if phase in ("dump", "signal-during-restart", "two-signals"):
-            say("BLOCKED")
-            time.sleep(BLOCK_SECONDS)
+            block()
         elif phase == "nohup":
-            say("BLOCKED")
-            time.sleep(NOHUP_DUMP_SECONDS)
+            # What a closed terminal sends, while the dump is certainly running.
+            os.kill(os.getpid(), signal.SIGHUP)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
     stdin.read()
     listing = LISTING if "--list" in argv else b""
@@ -90,8 +113,7 @@ def run_alembic_upgrade(db_dir):
     if phase == "nohup":
         upgraded.append(True)
         return subprocess.CompletedProcess(["alembic"], 0, "", "")
-    say("BLOCKED")
-    time.sleep(BLOCK_SECONDS)
+    block()
     raise AssertionError("the upgrade was never interrupted")
 
 
@@ -121,14 +143,40 @@ except migration.TerminationSignal as exc:
 
 def _child_script() -> str:
     prelude = (
-        f"SIGNAL_EXIT_BASE = {_SIGNAL_EXIT_BASE}\n"
-        f"BLOCK_SECONDS = {_BLOCK_SECONDS}\n"
-        f"NOHUP_DUMP_SECONDS = {_NOHUP_DUMP_SECONDS}\n"
+        f"SIGNAL_EXIT_BASE = {_SIGNAL_EXIT_BASE}\nBLOCK_SECONDS = {_BLOCK_SECONDS}\n"
     )
     return prelude + _CHILD
 
 
+@contextmanager
+def _watchdog(proc: subprocess.Popen[str], seconds: float) -> Iterator[None]:
+    """Kill ``proc`` after ``seconds``, so a stuck child fails the test, not hangs it."""
+    timer = threading.Timer(seconds, proc.kill)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
+def _read_until_blocked(proc: subprocess.Popen[str], stdout: IO[str]) -> list[str]:
+    """Return the child's output up to its ``BLOCKED`` line; fail if it never comes."""
+    lines: list[str] = []
+    with _watchdog(proc, _READY_TIMEOUT_SECONDS):
+        # readline returns "" only at end of output: the child exited or was killed.
+        for line in iter(stdout.readline, ""):
+            lines.append(line)
+            if line.startswith("BLOCKED"):
+                return lines
+    pytest.fail(f"child ended or timed out before blocking: {''.join(lines)}")
+
+
 def _run_child(tmp_path: Path, phase: str, *signums: int) -> tuple[int, str]:
+    """Run the child to its end and return its exit status and everything it printed.
+
+    ``signums`` are sent once the child has reported it is blocked; with none, the
+    child runs on its own and sends itself whatever the phase needs.
+    """
     script = tmp_path / "child.py"
     script.write_text(_child_script(), encoding="utf-8")
     proc = subprocess.Popen(  # noqa: S603 - this interpreter, the test's own child
@@ -137,19 +185,21 @@ def _run_child(tmp_path: Path, phase: str, *signums: int) -> tuple[int, str]:
         stderr=subprocess.STDOUT,
         text=True,
     )
-    assert proc.stdout is not None
-    lines: list[str] = []
-    deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
-        lines.append(line)
-        if line.startswith("BLOCKED"):
-            break
-        if not line and proc.poll() is not None:
-            pytest.fail(f"child exited before blocking: {''.join(lines)}")
-    for signum in signums:
-        proc.send_signal(signum)
-    rest, _ = proc.communicate(timeout=_SIGNAL_TIMEOUT_SECONDS)
+    stdout = proc.stdout
+    assert stdout is not None
+    try:
+        lines = _read_until_blocked(proc, stdout) if signums else []
+        for signum in signums:
+            proc.send_signal(signum)
+        with _watchdog(proc, _SIGNAL_TIMEOUT_SECONDS):
+            # Not communicate(): with a timeout it reads the raw descriptor and would
+            # miss whatever readline already buffered.
+            rest = stdout.read()
+            proc.wait()
+    finally:
+        proc.kill()
+        proc.wait()
+        stdout.close()
     return proc.returncode, "".join(lines) + rest
 
 
@@ -218,7 +268,7 @@ def test_under_nohup_a_hangup_is_ignored_and_the_migrate_finishes(
     """Validates app.setup.migration.run_migrate under ``nohup``: SIGHUP was ignored
     before the run, so it stays ignored and a dropped session no longer stops a
     migrate that was started to survive one."""
-    code, out = _run_child(tmp_path, "nohup", signal.SIGHUP)
+    code, out = _run_child(tmp_path, "nohup")
 
     assert code == 0, out
     assert "MIGRATED" in out
@@ -230,9 +280,10 @@ def test_under_nohup_a_hangup_is_ignored_and_the_migrate_finishes(
 @pytest.mark.criterion("REQ-ING-033")
 def test_two_signals_in_a_row_still_clean_up_and_restart(tmp_path: Path) -> None:
     """Validates app.setup.migration.run_migrate when a closed terminal sends SIGHUP
-    and then another signal at once: the first one starts the cleanup, the second is
-    only noted, so the partial is removed and the scheduler comes back."""
-    code, out = _run_child(tmp_path, "two-signals", signal.SIGHUP, signal.SIGTERM)
+    and another signal follows as the cleanup starts: the first one starts the
+    cleanup, the second is only noted, so the partial is removed and the scheduler
+    comes back."""
+    code, out = _run_child(tmp_path, "two-signals", signal.SIGHUP)
 
     assert code == _SIGNAL_EXIT_BASE + signal.SIGHUP, out
     assert "finishing that first" in out
