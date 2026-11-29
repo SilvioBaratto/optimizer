@@ -26,8 +26,8 @@ def test_portopt_console_script_targets_cli_app() -> None:
 
 @pytest.mark.criterion("REQ-ING-035")
 def test_the_console_scripts_are_declared() -> None:
-    """Validates that the distribution declares both commands: `portopt` for the stack
-    and `optimizer` for the cockpit."""
+    """Validates the `[project.scripts]` table of ingestion/pyproject.toml: it declares
+    both commands, `portopt` for the stack and `optimizer` for the cockpit."""
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     declared = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
     assert declared["scripts"] == {

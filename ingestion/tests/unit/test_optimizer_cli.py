@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,7 @@ class _Collaborators:
         self.events: list[str] = []
         self.start_calls: list[bool] = []
         self.repo_env_during_start: str | None = None
+        self.cwd_during_start: Path | None = None
         self.running_calls: list[Path | None] = []
         self.attach_calls: list[tuple[tuple[str, ...], Path | None]] = []
 
@@ -43,10 +46,11 @@ class _Collaborators:
         return self.located
 
     def start(self, rebuild: bool = False) -> None:
-        """Record the call and the pinned checkout, then fail when told to."""
+        """Record the call, the pinned checkout and the directory, then fail on cue."""
         self.events.append("start")
         self.start_calls.append(rebuild)
         self.repo_env_during_start = os.environ.get("OPTIMIZER_REPO")
+        self.cwd_during_start = Path.cwd()
         if self.start_error is not None:
             raise self.start_error
 
@@ -67,10 +71,17 @@ class _Collaborators:
 
 @pytest.fixture
 def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Collaborators:
-    """Replace the stack start, the compose calls and the checkout lookup."""
-    # `main` writes the pinned checkout straight into os.environ; setting it through
-    # monkeypatch first guarantees the previous value is restored afterwards.
+    """Replace the stack start, the compose calls and the checkout lookup.
+
+    The command is started from a directory that is not the checkout, as when a
+    person types it anywhere on the machine.
+    """
+    # `main` writes the pinned checkout into os.environ and changes the working
+    # directory; going through monkeypatch first guarantees both are restored.
     monkeypatch.setenv("OPTIMIZER_REPO", "set-by-the-test")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
     fake = _Collaborators(tmp_path)
     monkeypatch.setattr(cli, "start", fake.start)
     monkeypatch.setattr(path_install, "locate_repo", fake.locate_repo)
@@ -124,12 +135,25 @@ class TestOpeningTheCockpit:
         self, fakes: _Collaborators
     ) -> None:
         """Validates optimizer_cli.main: `OPTIMIZER_REPO` names the resolved checkout
-        before the stack starts and stays set for the attach, because `portopt start`
-        ranks a recorded `repo_path` above the working directory."""
+        before the stack starts, and so before `app.cli` is imported and its `.env`
+        loaded, and stays set for the attach."""
         optimizer_cli.main([])
 
         assert fakes.repo_env_during_start == str(fakes.repo)
         assert os.environ["OPTIMIZER_REPO"] == str(fakes.repo)
+
+    def test_the_stack_starts_from_inside_the_checkout(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: the working directory is the checkout while
+        `portopt start` runs, so the checkout's `.env` is the one `app.cli` loads
+        wherever the command was typed."""
+        assert Path.cwd().resolve() != fakes.repo.resolve()
+
+        optimizer_cli.main([])
+
+        assert fakes.cwd_during_start is not None
+        assert fakes.cwd_during_start.resolve() == fakes.repo.resolve()
 
 
 @pytest.mark.criterion("REQ-ING-035")
@@ -175,6 +199,21 @@ class TestRefusals:
         ]
         assert fakes.events == []
 
+    def test_a_rejected_argument_cannot_inject_terminal_escapes(
+        self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Validates optimizer_cli.main: a rejected argument is echoed in its repr, so
+        an escape sequence typed or pasted into it never reaches the terminal."""
+        assert optimizer_cli.main(["\x1b[31mred\x07"]) == 2
+
+        err = capsys.readouterr().err
+        assert "\x1b" not in err
+        assert "\x07" not in err
+        assert err.splitlines()[0] == (
+            "optimizer: '\\x1b[31mred\\x07' is not a portfolio id (expected a UUID)."
+        )
+        assert fakes.events == []
+
     def test_a_trailing_newline_is_not_part_of_an_id(self) -> None:
         """Validates optimizer_cli.parse_portfolio_id: the id patterns match the whole
         argument, so a value ending in a newline is refused."""
@@ -199,10 +238,23 @@ class TestRefusals:
     def test_a_failed_start_stops_everything(self, fakes: _Collaborators) -> None:
         """Validates optimizer_cli.main: when `portopt start` fails (it has already
         printed why) the command returns that status and attaches nothing."""
-        fakes.start_error = typer.Exit(1)
+        fakes.start_error = typer.Exit(3)
 
-        assert optimizer_cli.main([]) == 1
+        assert optimizer_cli.main([]) == 3
 
+        assert fakes.events == ["locate", "start"]
+
+    def test_an_interrupted_start_is_a_plain_message(
+        self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Validates optimizer_cli.main: Ctrl-C during the build or the wait for the
+        services returns 130 with one plain line, attaches nothing and shows no
+        traceback."""
+        fakes.start_error = KeyboardInterrupt()
+
+        assert optimizer_cli.main([]) == 130
+
+        assert capsys.readouterr().err == "optimizer: interrupted\n"
         assert fakes.events == ["locate", "start"]
 
     def test_a_stopped_fund_engine_gets_an_explanation(
@@ -232,3 +284,24 @@ class TestRefusals:
         assert optimizer_cli.main([]) == 1
 
         assert capsys.readouterr().err == "optimizer: compose is unavailable\n"
+
+
+@pytest.mark.criterion("REQ-ING-035")
+def test_importing_the_command_does_not_import_the_stack_cli() -> None:
+    """Validates optimizer_cli's import of app.cli: it happens inside `main` only,
+    because app.cli loads `.env` at import and `portopt start` must configure
+    lifecycle logging before Alembic is imported."""
+    probe = (
+        "import sys, app.optimizer_cli; "
+        "sys.exit(0 if 'app.cli' not in sys.modules else 1)"
+    )
+
+    result = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, "-I", "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

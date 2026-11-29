@@ -22,9 +22,13 @@ from app.setup import docker_bootstrap, path_install
 
 _EXIT_FAILURE = 1
 _EXIT_USAGE = 2
+# The shell convention (128 + SIGINT) that `run_interactive` also reports on Ctrl-C.
+_EXIT_INTERRUPTED = 130
 
-# `portopt start` ranks the checkout recorded in config above the working directory, so
-# the one resolved here is exported for it and for the compose calls that follow.
+# Exported before `app.cli` is imported: that import runs `load_dotenv`, which never
+# overrides a variable already set, so a `.env` that names another checkout cannot win
+# over the one resolved here. `path_install.resolve_repo` and the host Alembic upgrade
+# of `portopt start` (`docker_bootstrap._find_db_package`) read the same variable.
 _REPO_ENV = "OPTIMIZER_REPO"
 
 _FUND_SERVICE = "fund"
@@ -89,8 +93,10 @@ def parse_portfolio_id(args: Sequence[str]) -> str | None:
     if not args:
         return None
     if not _is_portfolio_id(args[0]):
+        # repr, not the raw text: the argument is untrusted and may carry escape
+        # sequences that would otherwise reach the terminal.
         raise OptimizerUsageError(
-            f"'{args[0]}' is not a portfolio id (expected a UUID)."
+            f"{args[0]!r} is not a portfolio id (expected a UUID)."
         )
     return args[0]
 
@@ -126,6 +132,21 @@ def _attach_cockpit(repo: Path, portfolio_id: str | None) -> int:
     )
 
 
+def _run_session(repo: Path, portfolio_id: str | None) -> int:
+    """Start the stack on ``repo``, then attach the cockpit; return the exit status."""
+    try:
+        failed = _start_stack()
+        if failed is not None:
+            return failed
+        return _attach_cockpit(repo, portfolio_id)
+    except docker_bootstrap.DockerError as exc:
+        _report(f"optimizer: {exc}")
+        return _EXIT_FAILURE
+    except KeyboardInterrupt:
+        _report("optimizer: interrupted")
+        return _EXIT_INTERRUPTED
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the stack and open the fund cockpit, fund-wide or on one portfolio.
 
@@ -135,7 +156,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         0, or the cockpit's own exit status, after a session. 1 when no checkout can
         be found, the stack does not start, the fund engine is not running or Docker
-        fails. 2 when the arguments are not one optional portfolio id.
+        fails; the status `portopt start` exits with, when it fails. 130 when the
+        person interrupts the start with Ctrl-C. 2 when the arguments are not one
+        optional portfolio id.
     """
     args = sys.argv[1:] if argv is None else list(argv)
     try:
@@ -149,15 +172,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _report(f"optimizer: {_NO_CHECKOUT_MESSAGE}")
         return _EXIT_FAILURE
     os.environ[_REPO_ENV] = str(repo)
-
-    failed = _start_stack()
-    if failed is not None:
-        return failed
-    try:
-        return _attach_cockpit(repo, portfolio_id)
-    except docker_bootstrap.DockerError as exc:
-        _report(f"optimizer: {exc}")
-        return _EXIT_FAILURE
+    # `app.cli` loads the `.env` found from the working directory when it is imported,
+    # and that file holds the passphrase, auto-migrate, Yahoo terms and log settings
+    # `portopt start` reads. Run from the checkout, wherever the command was typed.
+    os.chdir(repo)
+    return _run_session(repo, portfolio_id)
 
 
 if __name__ == "__main__":
