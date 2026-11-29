@@ -109,6 +109,8 @@ The entries under Security affect privacy or configuration and come first.
     failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
     error, or the fund engine not running (the message names `portopt setup --reconfigure`).
     Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
+  - A relative `OPTIMIZER_REPO` works: the command reads it against the directory it was
+    typed in and makes it absolute before it moves into the checkout.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
   (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
   `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only
@@ -132,7 +134,8 @@ The entries under Security affect privacy or configuration and come first.
   `start`, `stop`, `status`, `migrate`), Data (the ingestion steps and `add-instrument`) and
   Fund (`fund`), and bare `portopt` prints where to start (`portopt setup` the first time,
   `optimizer` to open the app, `portopt --help` for the rest) and exits 0 where it used to
-  print a usage error (REQ-ING-037). Every command keeps its name and its own help:
+  print a usage error (REQ-ING-037). `portopt --help` ends with the same
+  `Open the app: optimizer` line. Every command keeps its name and its own help:
   `python -m app.cli daily` and `portopt daily --help` are unchanged.
 - **tests**: a manifest keeps the `portopt` commands and the cockpit in step (REQ-ING-039).
   `tests/command_parity.toml` lists every user action once, with its `portopt` command,
@@ -159,6 +162,10 @@ The entries under Security affect privacy or configuration and come first.
   the cockpit place when the feature exists on both sides, otherwise a gap that says what is
   missing. A new key binding that no entry names, and the view a key acts in, are not
   checked.
+- **tests**: the ingestion unit suite can no longer reach the real `~/.local/bin` or the
+  shell startup files (REQ-ING-038). An autouse fixture points `path_install`'s default bin
+  directory at a throwaway one and makes the `userpath` calls inert, so a setup test that
+  forgets to patch them cannot delete the old `optimizer` link or edit a shell `rc` file.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
@@ -340,10 +347,13 @@ Behaviour changes to know about:
   `optimizer` is a command shipped with the tool, so the step that used to link
   `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now records
   the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin` on PATH.
-  `repo_path` is recorded only when a real checkout is found: a tool install with no clone
-  has none, and the fallback path inside the installed package is never stored. Setup logs
-  the launcher paths it removed, and `--skip-path-install` (implied by `--non-interactive`)
-  skips all three steps, not only the PATH edit. The note that ends a setup now says to
+  `repo_path` is recorded as an absolute path, and only when a real checkout is found: a
+  tool install with no clone has none, and the fallback path inside the installed package
+  is never stored. Setup logs the launcher paths it removed. `--skip-path-install`
+  (implied by `--non-interactive`) skips the removal of the leftover launcher and the PATH
+  edit, which change `~/.local/bin` and the PATH, but not the recording of the checkout,
+  which is a config write: after a `--non-interactive` setup, `optimizer` typed in a new
+  terminal still finds the checkout. The note that ends a setup now says to
   open a new terminal and run `optimizer`. The removal takes `~/.local/bin/optimizer` only
   when it is a symlink that points at a `scripts/optimizer` (a dangling one too), and
   `~/.local/bin/optimizer.cmd` only when it runs `scripts\optimizer`; a link that points

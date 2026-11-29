@@ -44,7 +44,7 @@
 
 ## What's in here
 
-`optimizer` is not a single program — it is a workspace of four cooperating
+This repository is not a single program — it is a workspace of four cooperating
 Python packages that share one virtual environment but keep strict import
 boundaries:
 
@@ -72,9 +72,11 @@ Two commands are installed. **`portopt`** runs the stack and the data jobs.
 curl -LsSf https://raw.githubusercontent.com/SilvioBaratto/optimizer/development/install.sh | bash
 
 portopt setup   # the installer ran it once; run it again to change a key or a setting
-optimizer       # start the stack (asks for your passphrase), then open the cockpit
+optimizer       # in a new terminal: start the stack (asks for your passphrase), open the cockpit
 ```
 
+On a fresh machine the installer puts `~/.local/bin` on your PATH for shells started
+afterwards, so run `optimizer` in a new terminal.
 `optimizer` brings the stack up as `portopt start` does and opens the cockpit, a
 terminal app with eight views, inside the fund container; `optimizer <portfolio-uuid>`
 opens it on one portfolio. It needs the fund engine, which `portopt start` runs only
@@ -211,9 +213,12 @@ venv does not provide one. The scripts therefore clone into `~/optimizer`
 (`%USERPROFILE%\optimizer` on Windows; set `PORTOPT_HOME` to choose elsewhere, which
 `install.sh` also accepts as `PORTOPT_DIR`), reuse that directory if it already holds a
 checkout, and export `OPTIMIZER_REPO` for the wizard, which then remembers the location
-in `~/.portopt/config.toml`. `install.sh` also launches the wizard from inside the
-checkout and, on a re-run, updates an existing git checkout to `PORTOPT_REF`; it refuses
-to touch a directory that is a checkout of some other repo. Without a checkout,
+in `~/.portopt/config.toml`, so `optimizer` finds the checkout from any directory (a
+`--non-interactive` setup, or `--skip-path-install`, skips the PATH edit and the removal
+of an old launcher link, and still records it). `install.sh` also launches the wizard
+from inside the checkout and, on a re-run, updates an existing git checkout to
+`PORTOPT_REF`; it refuses to touch a directory that is a checkout of some other repo.
+Without a checkout,
 `portopt setup` stops with "Cannot locate the optimizer checkout" before it persists
 anything.
 
@@ -285,8 +290,10 @@ portopt migrate   # back up the database (verified pg_dump), then apply pending 
 > cockpit is running inside the fund container, because stopping it would kill that
 > round mid-flight; add `--force` to stop anyway.
 
-**Upgrading.** After you pull a new version, `portopt start` checks the database
-before it rebuilds or starts anything. If the new code brings migrations the
+**Upgrading.** After you pull a new version, re-run the installer (`install.sh` or
+`install.ps1`, or `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout): it reinstalls
+the `portopt` and `optimizer` commands from the new code. Then `portopt start` checks
+the database before it rebuilds or starts anything. If the new code brings migrations the
 database has not run yet and the database already holds data, the start stops and
 says which revision the database is at and how far behind it is, because some
 migrations delete data (see "Destructive migrations" in
