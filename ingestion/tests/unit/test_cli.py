@@ -1562,6 +1562,26 @@ class TestHelpPanelsAndBareCommand:
         assert result.exit_code == 0, result.output
         assert "daily pipeline" in result.output.lower()
 
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_help_points_to_the_optimizer_command(self) -> None:
+        """Validates ``app.cli.app``: ``portopt --help`` closes with the line that names
+        ``optimizer``, so the program that opens the app is findable from the help."""
+        result = runner.invoke(app, ["--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "Open the app: optimizer" in result.output
+
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_a_command_help_does_not_carry_the_epilog(self) -> None:
+        """Validates ``app.cli.app``: the pointer to ``optimizer`` belongs to the top
+        level help only, not to every command's own help."""
+        result = runner.invoke(app, ["daily", "--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "Open the app" not in result.output
+
 
 def _registered_commands() -> set[str]:
     return set(typer.main.get_command(app).commands)  # type: ignore[attr-defined]

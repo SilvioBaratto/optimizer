@@ -57,10 +57,14 @@ from app.utils.log_redaction import install_secret_redaction
 
 logger = logging.getLogger(__name__)
 
+_OPEN_THE_APP = "Open the app: optimizer"
+
 app = typer.Typer(
     add_completion=False,
     invoke_without_command=True,
     help="Run the stack, the data-ingestion steps and the fund commands.",
+    # The cockpit is a separate program, so no command in the panels leads to it.
+    epilog=_OPEN_THE_APP,
 )
 
 # The three groups `portopt --help` shows; a command with no panel would fall into
@@ -70,11 +74,11 @@ _DATA_PANEL = "Data"
 _FUND_PANEL = "Fund"
 _PANEL_ORDER = (_STACK_PANEL, _DATA_PANEL, _FUND_PANEL)
 
-_START_HERE = """\
+_START_HERE = f"""\
 portopt: market-data ingestion and the fund engine.
 
   First time:   portopt setup
-  Open the app: optimizer
+  {_OPEN_THE_APP}
   All commands: portopt --help"""
 
 
