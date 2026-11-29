@@ -18,7 +18,7 @@ Python-only **uv workspace**, **four packages** (one shared venv):
 - **`packages/portopt-core/`** (declared from the repo-root `pyproject.toml`) — Pure-Python optimization library (DB-agnostic, sklearn/skfolio-based). Dist **`portopt-core`**, import `optimizer`. **The `optimizer` package lives at `packages/portopt-core/optimizer/`, NOT at the repo root** (src-layout move; `[tool.setuptools.packages.find] where = ["packages/portopt-core"]`).
 - **`ingestion/`** — Headless **ingestion daemon**. APScheduler in-process, no HTTP API. Fetches market / fundamental / macro data into PostgreSQL on a schedule. Entrypoint `ingestion/app/worker.py`; manual runs via `ingestion/app/cli.py`. Dist **`portopt`**, import `app`.
 - **`packages/portopt-db/`** — Shared **DB layer** (import `portopt_db`): SQLAlchemy `Base`, the ORM models, the shared repositories, `DatabaseManager`/`RepositoryBase`, the DB circuit breaker (`resilience.py`), the read ports `fund` reads through (`ports.py`) and the single Alembic tree. `ingestion` keeps `BackgroundJobRepository`; `fund` keeps its own repositories in `fund/src/fund/audit/*repository.py`. Dist **`portopt-db`** (internal; consumed by both `ingestion` and `fund`).
-- **`fund/`** — **LIVE** deepagents/langgraph bridge (Phases 0–9 code complete). *The optimizer computes candidate portfolios; you choose; paper tickets only.* Dist **`portopt-fund`**, import `fund` (src-layout `fund/src/fund/`). Entrypoints: `fund` CLI, `fund-worker` daemon, `fund-tui`.
+- **`fund/`** — **LIVE** deepagents/langgraph bridge (Phases 0–9 code complete). *The optimizer computes candidate portfolios; you choose; paper tickets only.* Dist **`portopt-fund`**, import `fund` (src-layout `fund/src/fund/`). Entrypoints, the fund container's own (the host has `portopt` and `optimizer`): `fund` CLI, `fund-worker` daemon, `fund-tui`.
 
 **Boundary (guarded, load-bearing)**: `ingestion/` and `portopt-db/` do **not** import `optimizer`; `portopt-db/` carries no sklearn/skfolio stack. `optimizer` (`portopt-core`) does **not** import `portopt_db`. The daemon **does** ship `scikit-learn` (scipy transitively): yfinance's price-repair path (`repair=True`) imports `sklearn.cluster.DBSCAN`, so without it ~22% of tickers return empty history and get dropped. sklearn here is a data-layer dep, not optimization. With a single shared venv there is no install isolation — static import-scan tests are the enforcement: `ingestion/tests/unit/hygiene/test_no_optimizer_import.py`, `packages/portopt-db/tests/test_no_optimizer_import.py`, `packages/portopt-db/tests/test_no_ingestion_daemon_import.py` (`portopt_db` ⊬ `app`), root `tests/test_no_portopt_db_import.py` and root `tests/test_no_downstream_import.py` (`optimizer` ⊬ `app`, `fund` or the agent stack). The `fund/` bridge adds a second axis: `fund` **may** import `optimizer` + `portopt_db` (the only member that may), but `deepagents`/`langgraph` live only in `fund/` — guarded by `fund/tests/unit/hygiene/test_no_ingestion_import.py` (fund ⊬ `app`) plus `test_no_agent_stack_import.py` in both `ingestion` and `packages/portopt-db` (neither imports `deepagents`/`langgraph`/`fund`).
 
@@ -65,15 +65,17 @@ uv run --package portopt-fund python -m fund.worker # fund daemon (fund-worker):
 docker compose exec scheduler python -m app.cli daily
 docker compose exec scheduler python -m app.cli refetch-all
 docker compose exec scheduler python -m app.cli yfinance --mode full --period 5y
-# also: universe | fx | fred | news | market-structure | calendars | market-summary | options | add-instrument | daily-events (--backfill START:END)
-# lifecycle: setup | start | stop | status | migrate | fund   (`portopt fund <args>` runs `fund <args>` in the fund container; there is NO `reference-indices` command; migrate = verified pg_dump to ~/.portopt/backups, then the upgrade)
+# Data: universe | fx | fred | news | market-structure | calendars | market-summary | options | add-instrument | daily-events (the other 10 of the 13 data commands, with daily, refetch-all and yfinance above; `portopt <command>` on the host; daily-events takes --backfill START:END)
+# Stack: setup | start | stop | status | migrate   (there is NO `reference-indices` command; migrate = verified pg_dump to ~/.portopt/backups, then the upgrade)
+# Fund: fund   (`portopt fund <command>` runs that fund command in the fund container; the eight commands are below)
 
-# Fund CLI (package portopt-fund)
-fund profile <portfolio_id>          # record/refresh a portfolio's optimisation inputs
-fund run <portfolio_id> --asof DATE  # compute the candidate portfolios for a rebalance bar
-fund approve <run_id> --candidate <id> | reject <run_id> | status [portfolio_id] | report <run_id>
-fund nav-mark [--rebuild]            # the daily NAV mark, on demand
-fund mandate set <portfolio_id> ... | fund mandate show <portfolio_id>
+# Fund CLI (package portopt-fund). On the host: `portopt fund <command>`. `fund`, `fund-tui` and `fund-worker` are the fund container's own
+# entry points, not installed on the host, which has `portopt` and `optimizer` only (`optimizer [<portfolio-uuid>]` starts the stack and opens `fund-tui` there)
+portopt fund profile <portfolio_id>          # record/refresh a portfolio's optimisation inputs
+portopt fund run <portfolio_id> --asof DATE  # compute the candidate portfolios for a rebalance bar
+portopt fund approve <run_id> --candidate <id> | reject <run_id> | status [portfolio_id] | report <run_id>
+portopt fund nav-mark [--rebuild]            # the daily NAV mark, on demand
+portopt fund mandate set <portfolio_id> ... | portopt fund mandate show <portfolio_id>
 ```
 
 > **Gotcha — where CI runs.** `ci.yml` runs on pushes to `main`, `development`, `feature/**`, `bugfix/**`, `hotfix/**` and `release/**` (`tests/test_ci_triggers.py`), on pull requests into `main` and `development`, and as the gate inside `release.yml`. A push to a branch with another prefix gets no CI until a PR targets `main` or `development`. The `Makefile` (`make lint | typecheck`) and CI lint the src-layout path `packages/portopt-core/optimizer/` (repointed in `570a01b`) next to the other trees.

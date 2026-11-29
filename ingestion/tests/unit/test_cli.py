@@ -1573,14 +1573,17 @@ _COMMAND_TOKEN = re.compile(r"[a-z][a-z-]*")
 def _documented_commands(doc: Path) -> set[str]:
     """Collect the CLI commands a doc advertises, in any of the forms it uses.
 
-    Covers ``python -m app.cli <cmd>`` invocations, ``# also: a | b`` summary
-    comments, and the backticked list under "Full CLI surface". A trailing
+    Covers ``python -m app.cli <cmd>`` invocations, ``# Data: a | b``, ``# Stack:``
+    and ``# Fund:`` summary comments (``# also:`` and ``# lifecycle:`` before the
+    three groups), and the backticked list under "Full CLI surface". A trailing
     parenthetical (``(there is NO ...)``) is prose, not a command list.
     """
     text = doc.read_text(encoding="utf-8")
     found = set(_INVOCATION.findall(text))
     for line in text.splitlines():
-        match = re.match(r"#\s*(?:also|lifecycle):\s*(.+)", line)
+        match = re.match(
+            r"#\s*(?:also|lifecycle|stack|data|fund):\s*(.+)", line, flags=re.IGNORECASE
+        )
         if match:
             summary = match.group(1).split("(", 1)[0]
             found |= {

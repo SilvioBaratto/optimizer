@@ -41,6 +41,11 @@ fund-tui      # watch terminal -> fund.tui.app:main
 fund-worker   # daemon         -> fund.worker:main
 ```
 
+These three are the fund container's own entry points; a machine that installed `portopt`
+alone (the tool install) has `portopt` and `optimizer` instead. `portopt fund <command>` runs
+`fund <command>` in the container and `optimizer [<portfolio-uuid>]` opens `fund-tui` there,
+so the commands in this file are typed as `portopt fund ...` on the host.
+
 ## Eligible universe
 
 `PortfolioMandate.eligible_tickers` is a hard per-portfolio allowlist; empty means
@@ -52,7 +57,7 @@ outside ticker, `risk_check` records a `not_eligible` violation and `place_order
 a weight edit refuse it. `get_prices` and `get_regime_stats` stay unrestricted. The
 benchmark is not automatically eligible.
 
-Set it with `fund mandate set <portfolio_id> --eligible T [--eligible T ...]`
+Set it with `portopt fund mandate set <portfolio_id> --eligible T [--eligible T ...]`
 (`--clear-eligible` to lift it) or the Constraints view's "eligible tickers" field. Saving
 goes through `apply_action`, which warns once about tickers without a priced instrument
 and syncs the portfolio's `mandate:<id>` pins in `pinned_instruments`, so the weekly
@@ -71,12 +76,17 @@ their sector data is sparse.
 ## TUI (`fund-tui`)
 
 A read-first oversight cockpit (Textual): a left nav rail over one
-content pane. Launch fund-wide or focused on a portfolio:
+content pane. From the host, `optimizer` starts the stack and opens it in the fund
+container, fund-wide or on one portfolio (`optimizer <portfolio-uuid>`). Inside the
+container it is launched directly:
 
 ```bash
 fund-tui                 # fund-wide landing (Posture)
 fund-tui <portfolio-id>  # focus one portfolio
 ```
+
+It has no Stack or Data screens yet: starting and stopping the stack, migrations and the
+data jobs are `portopt` commands only.
 
 **Eight views** (sidebar order): **Posture** (roster + fund strip + focused detail,
 incl. the real NAV tile) · **Deliberation** (run replay + live stream) · **Decisions**

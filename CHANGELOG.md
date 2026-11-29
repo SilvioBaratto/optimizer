@@ -110,18 +110,26 @@ The entries under Security affect privacy or configuration and come first.
     error, or the fund engine not running (the message names `portopt setup --reconfigure`).
     Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
-  (REQ-ING-036), so the fund commands (`fund run`, `fund approve`, `fund mandate set`,
-  `fund status`, ...) are reachable from the host, where only `portopt` is installed.
-  `portopt fund --help` lists them.
+  (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
+  `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only
+  `portopt` and `optimizer` are installed. `portopt fund --help` lists them, but only
+  while the fund engine is running: the `fund` CLI exists only in the container, so with
+  the engine stopped the help is the stopped-engine message below, not the list.
   - Everything after `fund` reaches the container as typed: no shell and no splitting, and
     an option such as `--help` or a value after `--` belongs to the fund command, not to
     `portopt`.
   - A terminal is allocated in the container only when both stdin and stdout are terminals.
     With either piped (`portopt fund ... > report.csv`) the command runs without one, so the
-    output carries no carriage returns.
-  - The exit status is the command's own. It is 1 with one line, not a traceback, when no
-    checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is
-    not running; that message names `portopt start`.
+    output carries no carriage returns. Under Git Bash (mintty) on Windows stdin is often a
+    pipe, so the command runs without a terminal and one that prompts, such as
+    `portopt fund profile`, gets none: use PowerShell, cmd or WSL for the interactive fund
+    commands there.
+  - The exit status is the command's own, or 1 with a message and no traceback when no
+    checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is not
+    running. The stopped-engine message has two lines. The first says "portopt fund: the
+    fund engine is not running." and the second says that `portopt start` starts it, and
+    that it starts only when a model backend is configured (see
+    `portopt setup --reconfigure`). Ctrl-C ends the command with 130.
 - **ingestion**: `portopt --help` groups the commands in three panels, Stack (`setup`,
   `start`, `stop`, `status`, `migrate`), Data (the ingestion steps and `add-instrument`) and
   Fund (`fund`), and bare `portopt` prints where to start (`portopt setup` the first time,
@@ -307,16 +315,34 @@ Behaviour changes to know about:
   once the database reaches head.
 - **ingestion**: `portopt setup` no longer installs a launcher script (REQ-ING-038).
   `optimizer` is a command shipped with the tool, so the step that used to link
-  `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now only
-  records the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin`
-  on PATH. It removes `~/.local/bin/optimizer` only when it is a symlink that points at a
-  `scripts/optimizer` (a dangling one too), and `~/.local/bin/optimizer.cmd` only when it
-  runs `scripts\optimizer`; a link that points anywhere else, such as the tool's own, is
-  never touched. A failure in any of these steps is a warning and does not fail the setup.
-  Re-run the installer to pick up the change: `setup.sh`, `setup.ps1` or `setup.cmd` in
-  the checkout, or `install.sh` / `install.ps1`. The three setup scripts now pass
+  `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now records
+  the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin` on PATH.
+  `repo_path` is recorded only when a real checkout is found: a tool install with no clone
+  has none, and the fallback path inside the installed package is never stored. Setup logs
+  the launcher paths it removed, and `--skip-path-install` (implied by `--non-interactive`)
+  skips all three steps, not only the PATH edit. The note that ends a setup now says to
+  open a new terminal and run `optimizer`. The removal takes `~/.local/bin/optimizer` only
+  when it is a symlink that points at a `scripts/optimizer` (a dangling one too), and
+  `~/.local/bin/optimizer.cmd` only when it runs `scripts\optimizer`; a link that points
+  anywhere else, such as the tool's own, is never touched. A failure in any of these steps
+  is a warning and does not fail the setup. Re-run the installer to pick up the change:
+  `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout, or `install.sh` /
+  `install.ps1`. The three setup scripts now pass
   `--force` to `uv tool install`, as the install scripts already did, because uv refuses to
-  create `~/.local/bin/optimizer` over the link an older setup made.
+  create `~/.local/bin/optimizer` over the link an older setup made ("Executable already
+  exists"); the by-hand `uv tool install` commands in `README.md` and `ingestion/README.md`
+  carry it too.
+- **fund**: the messages that name a fund command now give the host command:
+  `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
+  `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where
+  it said `fund-tui — keymap`.
+- **docs**: `README.md`, `CLAUDE.md` and `fund/README.md` name `portopt` and `optimizer` as
+  the two commands. The README has a quick start (`portopt setup`, then `optimizer`), lists
+  the commands in the three groups of `portopt --help` (Stack, Data, Fund), writes
+  `portopt fund <command>` where it wrote `fund <command>`, and keeps `fund`, `fund-tui` and
+  `fund-worker`, which exist only in the fund container, in one section.
+  `tests/test_command_names_in_docs.py` holds the README to that. The cockpit has no Stack
+  or Data screens yet, and the README says so: those actions are `portopt` commands only.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It
