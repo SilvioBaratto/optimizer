@@ -9,22 +9,28 @@ left to ``portopt migrate``). All commands are static argv lists run without a s
 from __future__ import annotations
 
 import json
+import logging
 import os
+import queue
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Protocol
 
 from portopt_db.migration_state import MigrationStateError
 
 from app.setup import ca_bundle, host_database, image_source, path_install
+
+logger = logging.getLogger(__name__)
 
 # Env var docker-compose.yml's `ca_bundle` secret reads its file path from.
 _CA_BUNDLE_ENV = "CA_BUNDLE_FILE"
@@ -49,6 +55,18 @@ _UP_TIMEOUT = 600.0
 _BUILD_TIMEOUT = 3600.0
 _RUNTIME_START_TIMEOUT = 600.0
 _MIGRATE_TIMEOUT = 1800.0
+# Output lines a failed streamed call quotes: BuildKit's error summary (the failing
+# step's last output and the `failed to solve` line) fits well inside it.
+_TAIL_LINES = 40
+# Seconds between two view ticks while a streamed call runs (the status poll).
+_TICK_SECONDS = 2.0
+
+
+def _hung_message(cmd: Sequence[str], timeout: float | None) -> str:
+    return (
+        f"`{shlex.join(cmd)}` did not finish within {timeout:.0f}s; the Docker "
+        "daemon is not responding. Restart the Docker runtime and retry."
+    )
 
 
 def _run(
@@ -75,10 +93,7 @@ def _run(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise DockerError(
-            f"`{shlex.join(cmd)}` did not finish within {timeout:.0f}s; the Docker "
-            "daemon is not responding. Restart the Docker runtime and retry."
-        ) from exc
+        raise DockerError(_hung_message(cmd, timeout)) from exc
 
 
 def _install_hint() -> str:
@@ -173,17 +188,236 @@ def _compose(
     Raises:
         DockerError: No checkout can be located, or the call timed out.
     """
+    call = _compose_invocation(args, repo=repo, extra_env=extra_env)
+    return _run(call.argv, cwd=call.cwd, env=call.env, timeout=timeout)
+
+
+@dataclass(frozen=True)
+class _Invocation:
+    argv: list[str]
+    cwd: str
+    env: dict[str, str] | None
+
+
+def _compose_invocation(
+    args: Sequence[str],
+    *,
+    repo: Path | None,
+    extra_env: Mapping[str, str] | None,
+) -> _Invocation:
+    """Return the argv, directory and environment of ``docker compose <args>``.
+
+    Shared by the captured and the streamed runner, so both hand Docker the same
+    command, project directory and environment (``None`` inherits this process's).
+
+    Raises:
+        DockerError: ``repo`` is omitted and no checkout can be located.
+    """
     project = repo if repo is not None else compose_dir()
     pin = [] if repo is None else ["--project-directory", str(repo)]
     env = _compose_env(project)
     if extra_env:
         env = {**(os.environ if env is None else env), **extra_env}
-    return _run(
-        ["docker", "compose", *pin, *args],
-        cwd=str(project),
-        env=env,
+    return _Invocation(["docker", "compose", *pin, *args], str(project), env)
+
+
+class StreamView(Protocol):  # pragma: no cover - stub-only interface
+    """What a streamed compose call reports to while it runs.
+
+    Every hook is presentation only. The runner calls :meth:`start` once the
+    process is up, :meth:`line` per output line, :meth:`tick` every few seconds and
+    :meth:`stop` when it ends, and swallows (logging at DEBUG) any exception a hook
+    raises, so a broken display never aborts the command it shows.
+    """
+
+    def start(self) -> None:
+        """Open the display."""
+
+    def line(self, text: str) -> None:
+        """Take one output line, newline included."""
+
+    def tick(self) -> None:
+        """Refresh what does not come from the output (a status poll)."""
+
+    def stop(self, returncode: int | None) -> None:
+        """Close the display; ``returncode`` is ``None`` when the call was killed."""
+
+
+@dataclass(frozen=True)
+class StreamResult:
+    """How a streamed compose call ended.
+
+    Attributes:
+        returncode: The process's exit code.
+        tail: Its last output lines (stdout and stderr merged), newlines stripped.
+    """
+
+    returncode: int
+    tail: tuple[str, ...]
+
+    @property
+    def output(self) -> str:
+        """The tail as one text, for an error message."""
+        return "\n".join(self.tail)
+
+
+def _stream_compose(
+    *args: str,
+    repo: Path | None,
+    extra_env: Mapping[str, str] | None,
+    timeout: float,
+    view: StreamView,
+) -> StreamResult:
+    """Run ``docker compose <args>`` like :func:`_compose`, streaming into ``view``.
+
+    Raises:
+        DockerError: No checkout can be located, or the call timed out.
+    """
+    call = _compose_invocation(args, repo=repo, extra_env=extra_env)
+    return _stream(
+        call.argv,
+        cwd=call.cwd,
+        env=call.env,
         timeout=timeout,
+        view=view,
+        tick_seconds=_TICK_SECONDS,
     )
+
+
+def _stream(
+    cmd: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str] | None,
+    timeout: float,
+    view: StreamView,
+    tick_seconds: float,
+) -> StreamResult:
+    """Run a static argv without a shell, handing each output line to ``view``.
+
+    stderr is merged into stdout, so the tail holds compose's and BuildKit's errors.
+    A reader thread queues the lines and this thread consumes them, so the view and
+    its ticks always run here and a Ctrl-C lands where the child can be reaped.
+
+    Args:
+        cmd: The command and its arguments.
+        cwd: The directory it runs in.
+        env: Its environment; ``None`` inherits this process's.
+        timeout: Seconds before the call is declared hung and its process killed.
+        view: The display to feed.
+        tick_seconds: Seconds between two :meth:`StreamView.tick` calls.
+
+    Returns:
+        The exit code and the last :data:`_TAIL_LINES` output lines.
+
+    Raises:
+        OSError: The command could not be launched.
+        DockerError: It did not finish within ``timeout`` seconds (it is killed).
+        KeyboardInterrupt: The operator pressed Ctrl-C (the child is killed first).
+    """
+    child, lines = _spawn(cmd, cwd=cwd, env=env)
+    tail: deque[str] = deque(maxlen=_TAIL_LINES)
+    deadline = time.monotonic() + timeout
+    returncode: int | None = None
+    _notify(view.start)
+    try:
+        if not _drain(lines, tail, view, deadline=deadline, tick_seconds=tick_seconds):
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        returncode = child.wait(timeout=max(0.0, deadline - time.monotonic()))
+        # Closed only after the reader saw the end: closing a pipe another thread is
+        # still blocked reading can wait on that read's lock.
+        if child.stdout is not None:
+            child.stdout.close()
+        return StreamResult(returncode, tuple(tail))
+    except subprocess.TimeoutExpired as exc:
+        _reap(child)
+        raise DockerError(_hung_message(cmd, timeout)) from exc
+    except BaseException:
+        _reap(child)
+        raise
+    finally:
+        _notify(view.stop, returncode)
+
+
+def _spawn(
+    cmd: list[str], *, cwd: str, env: dict[str, str] | None
+) -> tuple[subprocess.Popen[str], queue.Queue[str | None]]:
+    """Start ``cmd`` with merged text output and a reader thread queueing its lines.
+
+    The reader is a daemon thread: after a kill, a grandchild that inherited the
+    pipe could keep it open, and that must not keep ``portopt`` from exiting.
+    """
+    child = subprocess.Popen(  # noqa: S603 - static, trusted argv; never shell=True
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        cwd=cwd,
+        env=env,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+    threading.Thread(target=_pump, args=(child.stdout, lines), daemon=True).start()
+    return child, lines
+
+
+def _pump(stream: Iterable[str] | None, lines: queue.Queue[str | None]) -> None:
+    """Queue every line of a child's output, then ``None`` once it ends."""
+    try:
+        for line in stream or ():
+            lines.put(line)
+    except (OSError, ValueError):
+        logger.debug("reading a docker command's output stopped early", exc_info=True)
+    finally:
+        lines.put(None)
+
+
+def _drain(
+    lines: queue.Queue[str | None],
+    tail: deque[str],
+    view: StreamView,
+    *,
+    deadline: float,
+    tick_seconds: float,
+) -> bool:
+    """Hand queued lines to ``view`` until the output ends, ticking it meanwhile.
+
+    Returns:
+        ``True`` once the output ended, ``False`` when ``deadline`` passed first.
+    """
+    next_tick = time.monotonic() + tick_seconds
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            return False
+        if now >= next_tick:
+            _notify(view.tick)
+            next_tick = time.monotonic() + tick_seconds
+            continue
+        try:
+            line = lines.get(timeout=min(deadline, next_tick) - now)
+        except queue.Empty:
+            continue
+        if line is None:
+            return True
+        tail.append(line.rstrip("\r\n"))
+        _notify(view.line, line)
+
+
+def _notify(hook: Callable[..., None], *args: object) -> None:
+    """Call a view hook; a display failure is logged, never raised."""
+    try:
+        hook(*args)
+    except Exception:
+        logger.debug("progress display failed; the command carries on", exc_info=True)
+
+
+def _reap(child: subprocess.Popen[str]) -> None:
+    """Kill a streamed child and collect it, so no docker process outlives the call."""
+    child.kill()
+    child.wait()
 
 
 def exec_in_service(
