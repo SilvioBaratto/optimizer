@@ -148,11 +148,44 @@ def test_setup_records_the_checkout_cleans_the_old_launcher_and_fixes_path(
 
 
 @pytest.mark.criterion("REQ-ING-038")
-def test_setup_skip_path_install_leaves_path_untouched(patched: dict) -> None:
+def test_setup_skip_path_install_records_only_the_checkout(patched: dict) -> None:
     """Validates ``wizard.run_setup_noninteractive``: ``skip_path_install=True``
-    persists + bootstraps but takes none of the PATH steps."""
+    persists + bootstraps and still records the checkout (a config write, so the
+    ``optimizer`` command finds it from a new terminal), but neither removes an old
+    launcher link nor edits PATH."""
     wizard.run_setup_noninteractive(passphrase=_PW, skip_path_install=True)
     assert patched["bootstrapped"] == ["db", "migrate"]
+    assert patched["path_steps"] == [("persist_repo_path", _CHECKOUT)]
+
+
+@pytest.mark.criterion("REQ-ING-038")
+def test_setup_skip_path_install_records_no_checkout_when_none_is_found(
+    patched: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: with the PATH step skipped and no
+    checkout found (a tool install with no clone) nothing is recorded or changed."""
+    monkeypatch.setattr(wizard.path_install, "locate_repo", lambda: None)
+    wizard.run_setup_noninteractive(passphrase=_PW, skip_path_install=True)
+    assert patched["path_steps"] == []
+
+
+@pytest.mark.criterion("REQ-ING-038")
+def test_setup_skip_path_install_survives_a_failed_checkout_record(
+    patched: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates ``wizard.run_setup_noninteractive``: with the PATH step skipped, an
+    OSError while locating the checkout is a logged warning, not a setup failure; the
+    secrets are stored and the database migrated before the record is attempted."""
+
+    def boom() -> None:
+        raise FileNotFoundError("cwd is gone")
+
+    monkeypatch.setattr(wizard.path_install, "locate_repo", boom)
+    with caplog.at_level("WARNING"):
+        wizard.run_setup_noninteractive(passphrase=_PW, skip_path_install=True)
+    assert "cwd is gone" in caplog.text
+    assert patched["bootstrapped"] == ["db", "migrate"]
+    assert patched["saved_secrets"] == {}
     assert patched["path_steps"] == []
 
 
@@ -286,7 +319,8 @@ def test_interactive_runs_the_path_steps_by_default(patched: dict) -> None:
 @pytest.mark.criterion("REQ-ING-038")
 def test_interactive_skip_path_install(patched: dict) -> None:
     """Validates ``wizard.run_setup_interactive``: ``skip_path_install`` is forwarded
-    to the bootstrap, so none of the PATH steps run."""
+    to the bootstrap, so the old launcher stays and PATH is left alone, and only the
+    checkout is recorded."""
     prompter = NonInteractivePrompter(
         {
             wizard._MSG_PASSPHRASE: _PW,
@@ -296,7 +330,7 @@ def test_interactive_skip_path_install(patched: dict) -> None:
         }
     )
     wizard.run_setup_interactive(prompter, skip_path_install=True)
-    assert patched["path_steps"] == []
+    assert patched["path_steps"] == [("persist_repo_path", _CHECKOUT)]
 
 
 @pytest.mark.criterion("REQ-ING-013")

@@ -670,9 +670,10 @@ def setup(
         False,
         "--skip-path-install",
         help=(
-            "Skip the PATH step: do not add the tool's bin directory to PATH, record "
-            "the checkout (repo_path) or remove an old optimizer launcher link "
-            "(CI / manual PATH setup)."
+            "Do not touch PATH: skip adding the tool's bin directory to PATH and "
+            "removing an old optimizer launcher link (CI / manual PATH setup). The "
+            "checkout is still recorded as repo_path, so `optimizer` finds it from "
+            "any directory."
         ),
     ),
     skip_validation: bool = typer.Option(
@@ -707,8 +708,10 @@ def setup(
     from app.setup.prompts import PromptError, make_prompter
     from app.setup.validators import ValidationNetworkError
 
-    # Non-interactive/CI must never silently mutate the User PATH:
-    # `--non-interactive` implies skip unless the operator opts in via interactive setup.
+    # Non-interactive/CI must never silently mutate the User PATH or the user's
+    # ~/.local/bin: `--non-interactive` implies skip unless the operator opts in via
+    # interactive setup. The skip does not stop setup from recording the checkout, a
+    # config write that `optimizer` needs from a new terminal.
     effective_skip_path_install = skip_path_install or non_interactive
     try:
         if corp_ca:

@@ -188,22 +188,22 @@ def _persist_and_bootstrap(
     docker_bootstrap.migrate()
     secret_store.save_secrets(merged, passphrase)
     # Merge, never clobber: a re-run that omits a section must keep the config the
-    # earlier run persisted (and the repo_path the PATH step records).
+    # earlier run persisted (and the repo_path recorded below).
     config_file.update_config(config)
+    # Recorded even when the PATH step is skipped (`--skip-path-install`, and so
+    # `--non-interactive`): it is a config write, and the `optimizer` command typed in
+    # a new terminal finds the checkout only through it.
+    _record_checkout()
     if not skip_path_install:
         _prepare_path()
 
 
-def _prepare_path() -> None:
-    """Record the checkout, drop an old launcher and keep the bin directory on PATH.
+def _record_checkout() -> None:
+    """Record the checkout so the ``optimizer`` command finds it from any directory.
 
-    Best-effort and in that order: secrets are already encrypted and the DB migrated,
-    so no failure here may fail the whole setup. Each step is guarded on its own so a
-    leftover that cannot be deleted does not also skip the PATH edit; the user gets a
-    warning naming the manual fix. ``optimizer`` itself is installed by uv with the
-    tool, so nothing is installed here.
+    Best-effort: secrets are already encrypted and the DB migrated, so a failure here
+    is a warning and never fails the whole setup.
     """
-    logger = logging.getLogger(__name__)
     try:
         # Only a real checkout is recorded: the fallback ``resolve_repo`` returns for a
         # tool install with no clone points into site-packages and would mislead the
@@ -212,10 +212,23 @@ def _prepare_path() -> None:
         if repo is not None:
             path_install.persist_repo_path(repo)
     except (OSError, ValueError) as exc:
-        logger.warning(
+        logging.getLogger(__name__).warning(
             "Could not record the checkout for the `optimizer` command on PATH: %s.",
             exc,
         )
+
+
+def _prepare_path() -> None:
+    """Drop an old launcher and keep the bin directory on PATH.
+
+    Best-effort and in that order: secrets are already encrypted and the DB migrated,
+    so no failure here may fail the whole setup. Each step is guarded on its own so a
+    leftover that cannot be deleted does not also skip the PATH edit; the user gets a
+    warning naming the manual fix. ``optimizer`` itself is installed by uv with the
+    tool, so nothing is installed here. These two steps change the user's
+    ``~/.local/bin`` and PATH, which is why a skipped PATH step leaves them alone.
+    """
+    logger = logging.getLogger(__name__)
     _remove_old_launcher()
     try:
         path_install.ensure_bin_dir_on_path()

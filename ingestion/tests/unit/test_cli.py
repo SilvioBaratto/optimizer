@@ -277,17 +277,18 @@ class TestSetupCommand:
         assert "launcher" not in note
 
     @pytest.mark.criterion("REQ-ING-038")
-    def test_skip_path_install_help_names_every_step_it_skips(self) -> None:
-        """Validates ``app.cli.setup``: ``--skip-path-install`` says it also skips
-        recording the checkout and removing an old launcher link, not only the PATH
-        edit."""
+    def test_skip_path_install_help_says_the_checkout_is_still_recorded(self) -> None:
+        """Validates ``app.cli.setup``: ``--skip-path-install`` says it skips the PATH
+        edit and the removal of an old launcher link, and that the checkout
+        (``repo_path``) is still recorded."""
         command = typer.main.get_command(app).commands["setup"]  # type: ignore[attr-defined]
         option = next(p for p in command.params if p.name == "skip_path_install")
 
         help_text = " ".join((option.help or "").split())
         assert "PATH" in help_text
-        assert "repo_path" in help_text
         assert "launcher" in help_text
+        assert "still recorded" in help_text
+        assert "repo_path" in help_text
 
     def test_interactive_invokes_wizard(self) -> None:
         with (
