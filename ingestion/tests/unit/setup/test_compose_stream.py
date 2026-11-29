@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -158,6 +159,20 @@ class _RecordingView:
     @property
     def lines(self) -> list[str]:
         return [str(event[1]) for event in self.events if event[0] == "line"]
+
+
+# The variables rich reads to decide whether a stream is a terminal; a developer's
+# shell or a CI runner may set any of them.
+_TERMINAL_VARIABLES = ("FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every test the same terminal settings, whatever the shell or CI sets."""
+    for name in _TERMINAL_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "200")
 
 
 _REAL_SPAWN = db._spawn
@@ -352,7 +367,25 @@ class _CapturedRun:
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
 
+_RUNNER_UID = 1001
+_RUNNER_GID = 118
+# The hosts `docker_bootstrap.fund_user_env` tells apart: one that adds the fund's
+# user ids to the compose environment (a Linux user other than root or 1000, as on
+# a CI runner) and one that adds nothing.
+_HOSTS = {"linux-user": ("linux", _RUNNER_UID), "macos": ("darwin", 501)}
+
+
+def _pin_host(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    platform, uid = _HOSTS[host]
+    monkeypatch.setattr(db.sys, "platform", platform)
+    monkeypatch.setattr(db.os, "getuid", lambda: uid, raising=False)
+    monkeypatch.setattr(db.os, "getgid", lambda: _RUNNER_GID, raising=False)
+    monkeypatch.delenv("PORTOPT_FUND_UID", raising=False)
+    monkeypatch.delenv("CA_BUNDLE_FILE", raising=False)
+
+
 @pytest.mark.criterion("REQ-ING-034")
+@pytest.mark.parametrize("host", list(_HOSTS))
 @pytest.mark.parametrize(
     ("extra_env", "corporate_bundle"),
     [(None, False), ({"PORTOPT_FUND_SOURCE_HASH": "abc"}, True)],
@@ -362,9 +395,10 @@ def test_streamed_compose_runs_exactly_what_compose_would_run(
     tmp_path: Path,
     extra_env: dict[str, str] | None,
     corporate_bundle: bool,
+    host: str,
 ) -> None:
     """Validates ``docker_bootstrap._stream_compose`` against ``_compose``."""
-    monkeypatch.delenv("CA_BUNDLE_FILE", raising=False)
+    _pin_host(monkeypatch, host)
     if corporate_bundle:
         bundle = tmp_path / ca_bundle.DEFAULT_BUNDLE_PATH
         bundle.parent.mkdir()
@@ -388,9 +422,38 @@ def test_streamed_compose_runs_exactly_what_compose_would_run(
     child = fake.children[0]
     assert child.cmd == compose_cmd
     assert child.kwargs["cwd"] == compose_kwargs["cwd"]
-    assert child.kwargs["env"] == compose_kwargs["env"]
-    if extra_env is None and not corporate_bundle:
-        assert child.kwargs["env"] is None
+    expected = _expected_changes(host, extra_env, corporate_bundle, tmp_path)
+    assert _env_changes(child.kwargs["env"]) == expected
+    assert _env_changes(compose_kwargs["env"]) == expected
+
+
+def _expected_changes(
+    host: str,
+    extra_env: dict[str, str] | None,
+    corporate_bundle: bool,
+    checkout: Path,
+) -> dict[str, str] | None:
+    """What the compose layer should add to this process's environment."""
+    changes: dict[str, str] = dict(extra_env or {})
+    if corporate_bundle:
+        changes["CA_BUNDLE_FILE"] = str(checkout / ca_bundle.DEFAULT_BUNDLE_PATH)
+    if host == "linux-user":
+        changes["PORTOPT_FUND_UID"] = str(_RUNNER_UID)
+        changes["PORTOPT_FUND_GID"] = str(_RUNNER_GID)
+    return changes or None
+
+
+def _env_changes(env: dict[str, str] | None) -> dict[str, str] | None:
+    """Return what ``env`` adds to or changes in ``os.environ``; ``None`` inherits it.
+
+    Comparing only the changes keeps a failure from printing the whole process
+    environment, and with it whatever credentials the shell or the CI runner holds.
+    """
+    if env is None:
+        return None
+    dropped = sorted(set(os.environ) - set(env))
+    assert dropped == [], "the compose environment dropped inherited variables"
+    return {key: value for key, value in env.items() if os.environ.get(key) != value}
 
 
 _NEW_HASH = "checkout-hash"
@@ -436,15 +499,12 @@ class _Ps:
 
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A checkout whose images are stale, fast ticks, and a wide plain stdout."""
+    """A checkout whose images are stale, and fast ticks."""
     monkeypatch.setattr(db, "compose_dir", lambda: tmp_path)
     monkeypatch.setattr(db, "warn_stale_versions", list)
     monkeypatch.setattr(db.image_source, "source_hash", lambda repo, image: _NEW_HASH)
     monkeypatch.setattr(db, "_image_source_hash", lambda ref: "built-from-older-code")
     monkeypatch.setattr(db, "_TICK_SECONDS", _FAST_TICK_SECONDS)
-    for name in ("FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("COLUMNS", "200")
     return tmp_path
 
 
@@ -500,11 +560,13 @@ def test_the_build_up_and_status_poll_run_the_expected_commands(
         "--wait-timeout",
         "300",
     ]
-    assert up.kwargs["env"]["PORTOPT_SCHEDULER_SOURCE_HASH"] == _NEW_HASH
+    up_changes = _env_changes(up.kwargs["env"])
+    assert up_changes is not None
+    assert up_changes["PORTOPT_SCHEDULER_SOURCE_HASH"] == _NEW_HASH
     ps_cmd, ps_kwargs = ps.calls[0]
     assert ps_cmd[ps_cmd.index("ps") :] == ["ps", "--all", "--format", "json"]
     assert ps_cmd[ps_cmd.index("--profile") + 1] == "ingestion"
-    assert ps_kwargs["env"] == up.kwargs["env"]
+    assert _env_changes(ps_kwargs["env"]) == up_changes
     assert ps_kwargs["timeout"] < db._QUICK_TIMEOUT
 
 
@@ -671,7 +733,6 @@ def test_ctrl_c_while_the_live_bar_starts_restores_the_cursor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Validates ``docker_bootstrap._stream`` with a live view interrupted in ``start``."""
-    monkeypatch.setenv("TERM", "xterm-256color")
     fake = _install(monkeypatch, _Script(lines=["#1 [a 1/2] RUN x\n"], hang=True))
     screen = _Screen()
     view = _InterruptedLiveBuildView(Console(file=screen, width=80))
@@ -688,7 +749,8 @@ def _real_stream(
     code: str, cwd: Path, view: _RecordingView, *, timeout: float
 ) -> db.StreamResult:
     return db._stream(
-        [sys.executable, "-c", code],
+        # Isolated: no PYTHON* variable or user site of the host changes the child.
+        [sys.executable, "-I", "-c", code],
         cwd=str(cwd),
         env=None,
         timeout=timeout,
@@ -771,7 +833,6 @@ def test_a_closed_stdout_never_aborts_the_build_or_the_start(
     checkout: Path, monkeypatch: pytest.MonkeyPatch, tty: bool
 ) -> None:
     """Validates ``docker_bootstrap.build_and_up`` when stdout's reader went away."""
-    monkeypatch.setenv("TERM", "xterm-256color")
     closed = start_progress.ProgressConsole(file=_ClosedPipe(tty=tty), width=80)
     build_view, wait_view = start_progress.build_view, start_progress.wait_view
     monkeypatch.setattr(db.start_progress, "build_view", lambda: build_view(closed))

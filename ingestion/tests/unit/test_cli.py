@@ -673,9 +673,17 @@ class TestLibraryLogNoise:
         ],
     )
     def test_lifecycle_commands_keep_library_info_off_the_console(
-        self, argv: list[str], target: str, caplog: pytest.LogCaptureFixture
+        self,
+        argv: list[str],
+        target: str,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Validates ``app.cli`` lifecycle commands: library INFO is dropped."""
+        from app.cli import settings
+
+        # The default level: a LOG_LEVEL=DEBUG in the shell or a `.env` keeps them.
+        monkeypatch.setattr(settings, "log_level", "INFO")
         caplog.set_level(logging.INFO)
 
         with (
