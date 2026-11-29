@@ -134,6 +134,28 @@ The entries under Security affect privacy or configuration and come first.
   `optimizer` to open the app, `portopt --help` for the rest) and exits 0 where it used to
   print a usage error (REQ-ING-037). Every command keeps its name and its own help:
   `python -m app.cli daily` and `portopt daily --help` are unchanged.
+- **tests**: a manifest keeps the `portopt` commands and the cockpit in step (REQ-ING-039).
+  `tests/command_parity.toml` lists every user action once, with its `portopt` command,
+  its cockpit view and key, where it runs, the `ActionKind` it applies and, while one
+  side is missing, a gap that names the part of the plan that closes it (or, for barge-in
+  on a live round, a permanent exemption). `tests/test_command_parity.py` reads
+  `ingestion/app/cli.py`, `fund/src/fund/cli.py`, the cockpit and `ActionKind` with `ast`,
+  without importing `app` or `fund`, and fails on:
+  - a command or a cockpit view that no entry lists, or an entry that names one that no
+    longer exists;
+  - an `ActionKind` member that no entry names as its `kind`, or a `kind` that names no
+    member;
+  - a cockpit key that an entry names and that is not bound in that view;
+  - an entry with neither both sides nor a reason, an entry with both sides and still a
+    gap, a command listed twice;
+  - a number of gaps different from `MAX_GAPS` (31 today: the Stack and Data actions and
+    the cockpit-only features). Closing a gap lowers the constant in the same change.
+
+  A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
+  an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
+  the cockpit place when the feature exists on both sides, otherwise a gap that says what is
+  missing. A new key binding that no entry names, and the view a key acts in, are not
+  checked.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
