@@ -120,8 +120,8 @@ The entries under Security affect privacy or configuration and come first.
   - `tests/test_handoff_protocol_in_step.py` reads both modules with `ast` and fails when
     the exit status, file name, nonce variable, protocol version, size cap, request keys
     or action names differ between them.
-  - Nothing calls either module yet: no command, supervisor or cockpit view uses them in
-    this change.
+  - Nothing writes a request yet: no cockpit view calls `fund.tui.handoff`. The `optimizer`
+    command is the only caller of the host half (see below).
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
   Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
   keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
@@ -144,10 +144,32 @@ The entries under Security affect privacy or configuration and come first.
     such as `--help`, or a second argument. The command prints the usage and exits 2.
   - The exit status is 0, or the cockpit's own status after a session, and 1 for any
     failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
-    error, or the fund engine not running (the message names `portopt setup --reconfigure`).
-    Ctrl-C while the stack starts ends it with 130 and one line, not a traceback.
+    error, the fund engine not running (the message names `portopt setup --reconfigure`), or
+    a cockpit request that was refused. Ctrl-C while the stack starts ends it with 130 and
+    one line, not a traceback.
   - A relative `OPTIMIZER_REPO` works: the command reads it against the directory it was
     typed in and makes it absolute before it moves into the checkout.
+- **ingestion**: `optimizer` runs the host command a cockpit asks for and then reopens the
+  cockpit (REQ-ING-043). A cockpit that exits with status 75 has recorded a request
+  (`app.handoff`); `optimizer` runs the matching `portopt` command in the same terminal,
+  with its prompts and output, and opens `fund-tui` again on the view and portfolio the
+  request names. Nothing in the cockpit records a request yet, so a session still ends with
+  the cockpit's own status.
+  - Every cockpit launch is given its own nonce (`docker compose exec -e
+    PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
+    after a cockpit that did not ask for anything. A request that is missing, a symlink,
+    over 4096 bytes, written for another launch or for an action outside the fixed table is
+    not run: `optimizer` prints one line and exits 1. Only the fixed `portopt` arguments of
+    the action run, started without a shell (`app.handoff.run_host_action`).
+  - After a `stop` that succeeded, `optimizer` says the fund engine is stopped and how to
+    start the stack again, exits 0 and does not reopen the cockpit. When the fund engine is
+    not running after any other command, it prints the fund-off lines and exits 1.
+  - A `stop` that was refused because fund commands are still running is offered again with
+    `--force`, on a terminal only. Any answer but yes, end of input, a pipe, or a refusal for
+    another reason leaves everything running and reopens the cockpit.
+  - After any other command the cockpit reopens while the fund engine runs, once the person
+    has pressed Enter on a terminal (end of input carries on). Ctrl-C during the command ends
+    the session with 130 and one line.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
   (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
   `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only

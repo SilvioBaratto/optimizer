@@ -620,6 +620,80 @@ class TestLaunchHelpers:
         )
 
 
+class _RecordedRun:
+    """A stand-in for ``subprocess.run`` that records how it was called."""
+
+    def __init__(self) -> None:
+        self.status = 0
+        self.error: BaseException | None = None
+        self.calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def __call__(
+        self, args: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append((args, kwargs))
+        if self.error is not None:
+            raise self.error
+        return subprocess.CompletedProcess(args, self.status)
+
+
+@pytest.fixture
+def recorded_run(monkeypatch: pytest.MonkeyPatch) -> _RecordedRun:
+    """Replace ``subprocess.run`` so that no command is started."""
+    recorded = _RecordedRun()
+    monkeypatch.setattr(subprocess, "run", recorded)
+    return recorded
+
+
+@pytest.mark.criterion("REQ-ING-043")
+class TestRunHostAction:
+    """A request's fixed argument list runs as a ``portopt`` command in the terminal."""
+
+    @pytest.mark.parametrize("argv", [("start",), ("stop", "--all", "--force")])
+    def test_it_runs_the_stack_cli_module_without_a_shell(
+        self, recorded_run: _RecordedRun, argv: tuple[str, ...]
+    ) -> None:
+        """Validates handoff.run_host_action: the child is this interpreter running
+        `app.cli` with exactly the given arguments, as a list that no shell reads."""
+        handoff.run_host_action(argv)
+
+        ((args, kwargs),) = recorded_run.calls
+        assert args == [sys.executable, "-m", "app.cli", *argv]
+        assert "shell" not in kwargs
+
+    def test_the_child_keeps_the_terminal_and_has_no_time_limit(
+        self, recorded_run: _RecordedRun
+    ) -> None:
+        """Validates handoff.run_host_action: stdin, stdout and stderr are neither
+        redirected nor captured, so a prompt or progress display of the command reaches
+        the person, and no timeout cuts a long migration short."""
+        handoff.run_host_action(("migrate",))
+
+        ((_, kwargs),) = recorded_run.calls
+        assert {"stdin", "stdout", "stderr", "capture_output", "timeout"}.isdisjoint(
+            kwargs
+        )
+
+    @pytest.mark.parametrize("status", [0, 1, 2])
+    def test_it_returns_the_exit_status_of_the_command(
+        self, recorded_run: _RecordedRun, status: int
+    ) -> None:
+        """Validates handoff.run_host_action: the status of the command is returned
+        as it is, whatever it is."""
+        recorded_run.status = status
+
+        assert handoff.run_host_action(("status",)) == status
+
+    def test_ctrl_c_returns_130_without_a_traceback(
+        self, recorded_run: _RecordedRun
+    ) -> None:
+        """Validates handoff.run_host_action: Ctrl-C while the command runs returns the
+        shell's status for an interrupt instead of raising."""
+        recorded_run.error = KeyboardInterrupt()
+
+        assert handoff.run_host_action(("migrate",)) == 130
+
+
 @pytest.mark.criterion("REQ-ING-035")
 def test_importing_the_module_does_not_import_the_stack_cli() -> None:
     """Validates app.handoff's imports: app.cli loads `.env` at import, so the

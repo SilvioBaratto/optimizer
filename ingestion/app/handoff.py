@@ -28,8 +28,10 @@ import logging
 import os
 import secrets
 import stat
+import subprocess
+import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -46,6 +48,10 @@ NONCE_ENV = "PORTOPT_HANDOFF_NONCE"
 PROTOCOL_VERSION = 1
 MAX_REQUEST_BYTES = 4096
 REQUEST_KEYS = ("version", "nonce", "action", "view", "portfolio")
+
+# The shell convention (128 + SIGINT) that `docker_bootstrap.run_interactive` reports
+# on Ctrl-C too, so the supervisor reads one number for "the person interrupted".
+_INTERRUPTED_STATUS = 130
 
 HOST_ACTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
@@ -220,6 +226,29 @@ def host_argv(request: HandoffRequest) -> tuple[str, ...]:
             ``read_request`` never raises it.
     """
     return HOST_ACTIONS[request.action]
+
+
+def run_host_action(argv: Sequence[str]) -> int:
+    """Run ``portopt <argv>`` with this terminal handed to the command.
+
+    The command is this interpreter running ``app.cli``, started without a shell, so
+    ``argv`` is never parsed by one. It reads this process's stdin and writes its
+    stdout and stderr, so a prompt or progress display of ``setup`` or ``migrate``
+    reaches the person, and no timeout cuts a long migration short.
+
+    Args:
+        argv: The arguments after the program name. Callers pass an entry of
+            ``HOST_ACTIONS`` (see ``host_argv``), never text from the request file.
+
+    Returns:
+        The command's exit status, or 130 when the person interrupts with Ctrl-C.
+    """
+    try:
+        return subprocess.run(  # noqa: S603 - fixed argv, this interpreter, no shell
+            [sys.executable, "-m", "app.cli", *argv], check=False
+        ).returncode
+    except KeyboardInterrupt:
+        return _INTERRUPTED_STATUS
 
 
 def _read_and_validate(path: Path, nonce: str) -> HandoffRequest | None:
