@@ -87,6 +87,7 @@ from fund.tui._mixins.flight import _round_flight as _round_flight
 from fund.tui._mixins.flight import _single_flight as _single_flight
 from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.picker import PickerMixin
+from fund.tui._mixins.stack import StackMixin
 from fund.tui.exports import export_path
 from fund.tui.screens import _HELP_TEXT as _HELP_TEXT
 from fund.tui.screens import ConfirmScreen as ConfirmScreen
@@ -144,6 +145,7 @@ class ShellApp(
     AuditMixin,
     AskMixin,
     PickerMixin,
+    StackMixin,
     DbGateMixin,
     App[None],
 ):

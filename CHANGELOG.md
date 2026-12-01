@@ -120,8 +120,9 @@ The entries under Security affect privacy or configuration and come first.
   - `tests/test_handoff_protocol_in_step.py` reads both modules with `ast` and fails when
     the exit status, file name, nonce variable, protocol version, size cap, request keys
     or action names differ between them.
-  - Nothing writes a request yet: no cockpit view calls `fund.tui.handoff`. The `optimizer`
-    command is the only caller of the host half (see below).
+  - No key or view asks for a request yet: only the cockpit's stack actions (below) call
+    `fund.tui.handoff`, and no key is bound to them. The `optimizer` command is the only
+    caller of the host half (see below).
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
   Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
   keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
@@ -153,7 +154,7 @@ The entries under Security affect privacy or configuration and come first.
   cockpit (REQ-ING-043). A cockpit that exits with status 75 has recorded a request
   (`app.handoff`); `optimizer` runs the matching `portopt` command in the same terminal,
   with its prompts and output, and opens `fund-tui` again on the view and portfolio the
-  request names. Nothing in the cockpit records a request yet, so a session still ends with
+  request names. No key in the cockpit records a request yet, so a session still ends with
   the cockpit's own status.
   - Every cockpit launch is given its own nonce (`docker compose exec -e
     PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
@@ -197,6 +198,24 @@ The entries under Security affect privacy or configuration and come first.
   - If Docker cannot say what runs, the stack counts as stopped and the question is asked;
     the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
     line, not a traceback.
+- **fund**: the cockpit can ask `optimizer` to run a stack command (REQ-ING-045, the
+  actions only: no key is bound to them yet, and there is no Stack view). `ShellApp` gains
+  `action_stack_start`, `action_stack_stop`, `action_stack_migrate`, `action_stack_setup` and
+  `action_stack_status`. Each confirms, records a host request (`stack.start`, `stack.stop`
+  or `stack.stop_all`, `stack.migrate`, `stack.setup`, `stack.status`) through
+  `fund.tui.handoff` and exits with status 75, so `optimizer` runs the command in the same
+  terminal and reopens the cockpit on the view and portfolio it was on.
+  - Every action confirms first, because closing the cockpit ends what it is doing. The
+    dialog says the cockpit closes, the command runs in this terminal and the cockpit
+    reopens here (not after a stop), and names a run, an inputs save or an Ask question
+    in flight. A stop is one dialog that offers the fund engine (`portopt stop`) or the
+    whole stack (`portopt stop --all`). While an approval or another gate change is being
+    applied, the actions refuse with a status line and open no dialog.
+  - A cockpit that `optimizer` did not start (no valid nonce, as with `docker compose exec
+    fund fund-tui`) writes nothing, stays open and names the `portopt` command to run in a
+    terminal instead. A request that cannot be written also leaves the cockpit open, with a
+    status line and a log record that holds only the exception class.
+  - The Ask agent has no stack verb: its action table holds only decision verbs.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
   (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
   `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only
