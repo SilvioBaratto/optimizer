@@ -107,8 +107,16 @@ The entries under Security affect privacy or configuration and come first.
     removed is refused too, so a request never runs twice.
   - Each refusal and each failed removal is logged with a fixed reason. The log never holds
     the nonce or a value from the file, which the container writes.
-  - Nothing calls the module yet: no command, supervisor or cockpit view uses it in this
-    change.
+  - The cockpit half is `fund.tui.handoff` (REQ-ING-042), a stdlib-only module that
+    carries the same constants, because the import guards forbid a module shared with
+    `app`. `write_request` accepts only the six fixed action names and writes a temporary
+    file in the exports directory that it renames onto `.handoff-request.json`, owner-only,
+    so the host never reads a partial file and a failed write leaves nothing behind. It
+    writes only when `PORTOPT_HANDOFF_NONCE` holds 32 hex digits, which `optimizer` will
+    set for the cockpit it launches; a cockpit opened any other way raises
+    `HandoffUnavailable`. The request holds no secret.
+  - Nothing calls either module yet: no command, supervisor or cockpit view uses them in
+    this change.
 - **ingestion**: the `optimizer` command is installed with `portopt` as a second console
   script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
   run from the checkout so that the checkout's `.env` is read, then opens the cockpit

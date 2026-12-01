@@ -14,9 +14,9 @@ that was given its nonce, so a file left by an earlier or crashed session cannot
 Each refusal and each failure to remove the file is logged with a fixed reason and
 never with a value taken from the file or the nonce.
 
-The cockpit side lands in a later change as its own module: the import guards keep
-``fund`` and ``app`` apart, so it carries the same constants and a static test will pin
-them equal.
+The cockpit side is ``fund.tui.handoff``. The import guards keep ``fund`` and ``app``
+apart, so that module carries the same constants and a static test pins both sides
+equal.
 """
 
 from __future__ import annotations
