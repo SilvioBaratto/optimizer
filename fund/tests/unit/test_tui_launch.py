@@ -23,11 +23,11 @@ from textual.widgets import ContentSwitcher, ListView
 
 from fund.tui import app as tui_app
 from fund.tui.app import ShellApp, launch, resolve_view
+from fund.tui.handoff import HANDOFF_EXIT_STATUS
 from fund.tui.views import VIEW_SPECS, ShellView
 
 _SIZE = (120, 40)
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
-_HANDOFF_STATUS = 75
 
 
 @pytest.fixture
@@ -102,7 +102,7 @@ async def test_the_default_view_is_posture(shell_env) -> None:
 def test_the_shell_refuses_a_view_it_does_not_have(shell_env, key) -> None:
     """Validates ShellApp(initial_view=...): a key outside the sidebar is refused when
     the shell is built, not when Textual fails to find the view it should show."""
-    with pytest.raises(ValueError, match="initial_view"):
+    with pytest.raises(ValueError, match="is not a view"):
         _make_shell(shell_env, initial_view=key)
 
 
@@ -152,11 +152,16 @@ class _FakePool:
         self.closed += 1
 
 
-def _shell_stand_in(return_code: int | None):
+def _shell_stand_in(return_code: int | None, run_error: Exception | None = None):
     """A ``ShellApp`` replacement that records its construction and returns a status.
 
-    Returns the class and the list its instances append their constructor arguments
-    to, so a test sees what ``launch`` built without starting Textual.
+    Args:
+        return_code: The status the stand-in reports once it has run.
+        run_error: When given, ``run`` raises it, as a crashing shell would.
+
+    Returns:
+        The class and the list its instances append their constructor arguments to,
+        so a test sees what ``launch`` built without starting Textual.
     """
     built: list[dict] = []
 
@@ -172,6 +177,8 @@ def _shell_stand_in(return_code: int | None):
 
         def run(self) -> None:
             """Return at once, as if the user had quit at the first frame."""
+            if run_error is not None:
+                raise run_error
 
     return FakeShell, built
 
@@ -200,7 +207,7 @@ def persistence(monkeypatch):
 
 
 @pytest.mark.criterion("REQ-ING-044")
-@pytest.mark.parametrize("return_code", [None, 0, 1, 3, _HANDOFF_STATUS])
+@pytest.mark.parametrize("return_code", [None, 0, 1, 3, HANDOFF_EXIT_STATUS])
 def test_launch_exits_with_the_status_the_app_returned(
     persistence, monkeypatch, return_code
 ) -> None:
@@ -215,6 +222,22 @@ def test_launch_exits_with_the_status_the_app_returned(
     assert excinfo.value.exit_code == (return_code or 0)
     assert persistence.pool.closed == 1
     assert _opened_on(built) == [(PORTFOLIO_ID, "decisions")]
+
+
+@pytest.mark.criterion("REQ-ING-044")
+def test_launch_closes_the_pool_when_the_shell_crashes(
+    persistence, monkeypatch
+) -> None:
+    """Validates launch(): a shell that raises still releases the persistence pool,
+    and the error reaches the caller instead of being turned into an exit status."""
+    shell, built = _shell_stand_in(0, run_error=RuntimeError("shell crashed"))
+    monkeypatch.setattr(tui_app, "ShellApp", shell)
+
+    with pytest.raises(RuntimeError, match="shell crashed"):
+        launch(PORTFOLIO_ID, "audit")
+
+    assert len(built) == 1
+    assert persistence.pool.closed == 1
 
 
 @pytest.mark.criterion("REQ-ING-044")
@@ -272,10 +295,10 @@ def test_the_command_exits_with_the_status_the_shell_returned(
 ) -> None:
     """Validates main(): the status the shell returned, the reserved hand-off status
     here, is the process exit status, and the pool is closed on the way out."""
-    shell, _built = _shell_stand_in(_HANDOFF_STATUS)
+    shell, _built = _shell_stand_in(HANDOFF_EXIT_STATUS)
     monkeypatch.setattr(tui_app, "ShellApp", shell)
 
-    assert _run_main(monkeypatch, "--view", "audit") == _HANDOFF_STATUS
+    assert _run_main(monkeypatch, "--view", "audit") == HANDOFF_EXIT_STATUS
     assert persistence.pool.closed == 1
 
 

@@ -129,12 +129,9 @@ The entries under Security affect privacy or configuration and come first.
   around it or empty is a usage error (exit status 2) that lists the valid keys, raised
   before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
   the two in either order.
-  - The process now exits with the status the app returned (0 for a plain quit, any other
-    status as it was set), where it used to exit 0 whatever the app returned. The pool is
-    still closed first.
   - `launch` and `resolve_view` are public functions of `fund.tui.app` (`launch` was local
     to `main`), and `ShellApp` takes `initial_view`, refused with `ValueError` when it is
-    not a view key. No cockpit key sets a non-zero status yet.
+    not a view key.
 - **ingestion**: the `optimizer` command is installed with `portopt` as a second console
   script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
   run from the checkout so that the checkout's `.env` is read, then opens the cockpit
@@ -405,6 +402,10 @@ Behaviour changes to know about:
   create `~/.local/bin/optimizer` over the link an older setup made, while the link still
   points at an existing script ("Executable already exists"); the by-hand
   `uv tool install` commands in `README.md` and `ingestion/README.md` carry it too.
+- **fund**: `fund-tui` now exits with the status the app returned (0 for a plain quit, any
+  other status as it was set), where it used to exit 0 whatever the app returned
+  (REQ-ING-044). The persistence pool is still closed first, whatever the app does. No
+  cockpit key sets a non-zero status yet.
 - **fund**: the messages that name a fund command now give the host command:
   `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
   `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where

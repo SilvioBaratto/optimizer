@@ -124,6 +124,15 @@ DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
 
 
+def _require_view_key(value: str) -> str:
+    """Return ``value`` when it is the key of a view, else raise ``ValueError``."""
+    if value not in _VIEW_KEYS:
+        raise ValueError(
+            f"{value!r} is not a view; choose one of {', '.join(_VIEW_KEYS)}"
+        )
+    return value
+
+
 # Each mixin is a plain class holding one section of the shell. Textual merges
 # ``BINDINGS`` and collects ``@on`` handlers only from ``DOMNode`` subclasses,
 # so the class attributes Textual reads are defined on ``ShellApp``.
@@ -265,12 +274,7 @@ class ShellApp(
             ValueError: ``initial_view`` is not the key of a view.
         """
         super().__init__()
-        if initial_view not in _VIEW_KEYS:
-            raise ValueError(
-                f"initial_view must be one of {', '.join(_VIEW_KEYS)}, "
-                f"not {initial_view!r}"
-            )
-        self._initial_view = initial_view
+        self._initial_view = _require_view_key(initial_view)
         self._portfolio_id = portfolio_id
         self._session_factory = session_factory
         self._persistence = persistence
@@ -299,24 +303,7 @@ class ShellApp(
         # Held by a profile / run / stream thread for as long as it lives (see
         # ``_round_flight``).
         self._round_lock = threading.Lock()
-        # Held for the length of one Ask turn: the turns of a scope share one agent
-        # thread, and ``exclusive=True`` only flags an older worker cancelled while its
-        # thread keeps running.
-        self._ask_lock = threading.Lock()
-        # Questions dispatched and not yet finished, and whether a clear is running.
-        # Both are touched on the event loop only, so a question still building its
-        # model, or a clear that has not yet taken the lock, is already counted.
-        self._ask_pending = 0
-        self._ask_clearing = False
-        # Earliest time a failed history load is retried, so a brief outage does not
-        # switch saving off for the whole session and a long one is not hammered.
-        self._ask_history_retry_at = 0.0
-        # Every read, write and delete of the saved conversation runs here, one at a
-        # time and in order, so a slow or stalled database never freezes the screen and
-        # a clear cannot overtake the messages saved before it.
-        self._ask_io = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="ask-history"
-        )
+        self._init_ask_state()
         # Serialises mandate saves: ``exclusive=True`` only flags the older worker
         # cancelled while its thread keeps running, so two ctrl+s presses would
         # otherwise write the same portfolio at once.
@@ -337,6 +324,27 @@ class ShellApp(
         self.last_attention: list[str] = []  # headless-test hook (mirrors last_status)
         self._poll_read_inflight = False
         self._attention_read_inflight = False
+
+    def _init_ask_state(self) -> None:
+        """Set up the locks, counters and executor the Ask turns and history share."""
+        # Held for the length of one Ask turn: the turns of a scope share one agent
+        # thread, and ``exclusive=True`` only flags an older worker cancelled while its
+        # thread keeps running.
+        self._ask_lock = threading.Lock()
+        # Questions dispatched and not yet finished, and whether a clear is running.
+        # Both are touched on the event loop only, so a question still building its
+        # model, or a clear that has not yet taken the lock, is already counted.
+        self._ask_pending = 0
+        self._ask_clearing = False
+        # Earliest time a failed history load is retried, so a brief outage does not
+        # switch saving off for the whole session and a long one is not hammered.
+        self._ask_history_retry_at = 0.0
+        # Every read, write and delete of the saved conversation runs here, one at a
+        # time and in order, so a slow or stalled database never freezes the screen and
+        # a clear cannot overtake the messages saved before it.
+        self._ask_io = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="ask-history"
+        )
 
     # --- layout -------------------------------------------------------------
 
@@ -678,12 +686,10 @@ def resolve_view(value: str | None) -> str:
 
     if value is None:
         return DEFAULT_VIEW
-    if value not in _VIEW_KEYS:
-        raise typer.BadParameter(
-            f"{value!r} is not a view; choose one of {', '.join(_VIEW_KEYS)}",
-            param_hint="--view",
-        )
-    return value
+    try:
+        return _require_view_key(value)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--view") from exc
 
 
 def launch(portfolio_id: uuid.UUID | None, view: str | None) -> None:
