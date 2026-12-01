@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,25 @@ def _payload(**overrides: object) -> dict[str, object]:
     return payload
 
 
+_LOGGER = "app.handoff"
+
+
+def _records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == _LOGGER]
+
+
+def _unlink_error_name() -> str:
+    """Name the exception this platform raises when unlinking a directory."""
+    probe = Path(tempfile.mkdtemp())
+    try:
+        probe.unlink()
+    except OSError as exc:
+        return type(exc).__name__
+    finally:
+        probe.rmdir()
+    raise AssertionError("unlinking a directory succeeded")
+
+
 def _write_text(directory: Path, text: str) -> Path:
     path = directory / handoff.REQUEST_FILENAME
     path.write_text(text, encoding="utf-8")
@@ -56,6 +77,12 @@ def _write_text(directory: Path, text: str) -> Path:
 
 def _write(directory: Path, **overrides: object) -> Path:
     return _write_text(directory, json.dumps(_payload(**overrides)))
+
+
+def _write_sized(directory: Path, size: int) -> Path:
+    """Write a valid request padded with trailing spaces to exactly ``size`` bytes."""
+    text = json.dumps(_payload())
+    return _write_text(directory, text + " " * (size - len(text)))
 
 
 def _assert_refused(directory: Path) -> None:
@@ -188,7 +215,7 @@ class TestReadRequest:
             "null",
             "{not json",
             "",
-            "[" * 4000,
+            pytest.param("[" * handoff.MAX_REQUEST_BYTES, id="unclosed-array-at-cap"),
         ],
     )
     def test_wrong_shapes_are_refused(self, tmp_path: Path, text: str) -> None:
@@ -209,15 +236,21 @@ class TestReadRequest:
     def test_an_oversized_file_is_refused(self, tmp_path: Path) -> None:
         """Validates handoff.MAX_REQUEST_BYTES on a request that is otherwise
         valid."""
-        _write_text(tmp_path, json.dumps(_payload()) + " " * 5000)
+        _write_sized(tmp_path, 2 * handoff.MAX_REQUEST_BYTES)
+
+        _assert_refused(tmp_path)
+
+    def test_a_file_one_byte_over_the_cap_is_refused(self, tmp_path: Path) -> None:
+        """Validates handoff.MAX_REQUEST_BYTES: the first size over the cap is
+        refused although the request is otherwise valid."""
+        _write_sized(tmp_path, handoff.MAX_REQUEST_BYTES + 1)
 
         _assert_refused(tmp_path)
 
     def test_a_file_of_exactly_the_cap_is_read(self, tmp_path: Path) -> None:
-        """Validates handoff.MAX_REQUEST_BYTES: the cap is inclusive, so 4096 bytes
-        are accepted."""
-        text = json.dumps(_payload())
-        _write_text(tmp_path, text + " " * (handoff.MAX_REQUEST_BYTES - len(text)))
+        """Validates handoff.MAX_REQUEST_BYTES: the cap is inclusive, so a file of
+        exactly that size is accepted."""
+        _write_sized(tmp_path, handoff.MAX_REQUEST_BYTES)
 
         assert handoff.read_request(tmp_path, _NONCE) is not None
 
@@ -281,30 +314,242 @@ class TestDiscardRequest:
     """The supervisor can clear a request it will not read."""
 
     def test_the_file_is_removed(self, tmp_path: Path) -> None:
-        """Validates handoff.discard_request(): a pending request is deleted."""
+        """Validates handoff.discard_request(): a pending request is deleted and the
+        call reports that none is left."""
         path = _write(tmp_path)
 
-        handoff.discard_request(tmp_path)
+        assert handoff.discard_request(tmp_path) is True
 
         assert not path.exists()
 
     def test_no_file_is_not_an_error(self, tmp_path: Path) -> None:
         """Validates handoff.discard_request(): clearing an absent request does
-        nothing."""
-        handoff.discard_request(tmp_path)
-        handoff.discard_request(tmp_path / "absent")
+        nothing, reports success and logs nothing."""
+        assert handoff.discard_request(tmp_path) is True
+        assert handoff.discard_request(tmp_path / "absent") is True
+
+    def test_a_file_that_cannot_be_removed_is_reported(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.discard_request(): a directory planted under the request
+        name cannot be unlinked, which is reported as False and logged, not
+        raised."""
+        (tmp_path / handoff.REQUEST_FILENAME).mkdir()
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.discard_request(tmp_path) is False
+
+        assert [r.getMessage() for r in _records(caplog)] == [
+            f"could not remove the cockpit request file ({_unlink_error_name()})"
+        ]
 
 
 @pytest.mark.criterion("REQ-ING-041")
-class TestFixedTables:
-    """The constants and tables the cockpit's own copy is pinned against."""
+class TestARequestThatCannotBeRemoved:
+    """A request whose file stays behind must not be returned for a second run."""
 
-    def test_the_protocol_constants(self) -> None:
-        """Validates the handoff module constants: the values both sides of the
-        channel share."""
-        assert handoff.HANDOFF_EXIT_STATUS == 75
-        assert handoff.REQUEST_FILENAME == ".handoff-request.json"
-        assert handoff.NONCE_ENV == "PORTOPT_HANDOFF_NONCE"
+    def test_a_valid_request_is_refused_when_its_file_cannot_be_removed(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): a valid request is not returned when the
+        unlink fails, because the next call would return it again."""
+        path = _write(tmp_path)
+
+        def refuse(self: Path, *args: object, **kwargs: object) -> None:
+            raise PermissionError(f"leak-canary {self}")
+
+        with (
+            caplog.at_level(logging.DEBUG, logger=_LOGGER),
+            pytest.MonkeyPatch.context() as patch,
+        ):
+            patch.setattr(Path, "unlink", refuse)
+            assert handoff.read_request(tmp_path, _NONCE) is None
+
+        assert path.exists()
+        assert [r.getMessage() for r in _records(caplog)] == [
+            "could not remove the cockpit request file (PermissionError)",
+            "cockpit request refused: the request file could not be removed, "
+            "so it is not run",
+        ]
+        assert "leak-canary" not in caplog.text
+
+
+@pytest.mark.criterion("REQ-ING-041")
+class TestRefusalsAreLogged:
+    """Each refusal leaves one line with a fixed reason and none of the file."""
+
+    @pytest.mark.parametrize(
+        ("overrides", "reason"),
+        [
+            ({"nonce": "e" * 32}, "the request's nonce is not the one issued"),
+            ({"action": "leak-canary-action"}, "the request's action is not in"),
+            ({"version": 2}, "the request's protocol version is not the host's (1)"),
+            ({"view": "leak-canary-view"}, "the request's view is not a cockpit view"),
+            (
+                {"portfolio": "leak-canary-portfolio"},
+                "the request's portfolio is not a canonical UUID or null",
+            ),
+        ],
+        ids=["nonce", "action", "version", "view", "portfolio"],
+    )
+    def test_a_refused_field_is_named_and_never_quoted(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        overrides: dict[str, object],
+        reason: str,
+    ) -> None:
+        """Validates handoff.read_request(): a wrong nonce, action, version, view or
+        portfolio is logged once as a warning that names the field, and the log
+        never holds the expected nonce, the one in the file or any other value from
+        the file."""
+        _write(tmp_path, **overrides)
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.read_request(tmp_path, _NONCE) is None
+
+        (record,) = _records(caplog)
+        assert record.levelno == logging.WARNING
+        assert record.getMessage().startswith("cockpit request refused: ")
+        assert reason in record.getMessage()
+        for secret in (_NONCE, "e" * 32, "leak-canary"):
+            assert secret not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("text", "reason"),
+        [
+            (json.dumps({**_payload(), "argv": ["x"]}), "exactly the expected keys"),
+            ("{not json", "not valid UTF-8 JSON"),
+            ("[]", "exactly the expected keys"),
+        ],
+        ids=["extra-key", "invalid-json", "not-an-object"],
+    )
+    def test_a_malformed_file_is_logged(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        text: str,
+        reason: str,
+    ) -> None:
+        """Validates handoff.read_request(): a file of the wrong shape or that is not
+        JSON is logged with its reason."""
+        _write_text(tmp_path, text)
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.read_request(tmp_path, _NONCE) is None
+
+        (record,) = _records(caplog)
+        assert reason in record.getMessage()
+
+    def test_an_oversized_file_is_logged(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): a file over the cap is logged as too
+        large."""
+        _write_sized(tmp_path, handoff.MAX_REQUEST_BYTES + 1)
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.read_request(tmp_path, _NONCE) is None
+
+        (record,) = _records(caplog)
+        assert "larger than the size cap" in record.getMessage()
+
+    def test_a_directory_under_the_request_name_is_logged_twice(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): a planted directory is refused as not a
+        regular file and its failed removal is logged too, so the channel never goes
+        dead without a trace."""
+        (tmp_path / handoff.REQUEST_FILENAME).mkdir()
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.read_request(tmp_path, _NONCE) is None
+
+        messages = [r.getMessage() for r in _records(caplog)]
+        assert messages == [
+            "cockpit request refused: the request path is not a regular file",
+            f"could not remove the cockpit request file ({_unlink_error_name()})",
+        ]
+
+    def test_an_unreadable_file_is_logged_without_its_error_text(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): an OSError while opening the file is a
+        refusal that names only the exception class, not its message."""
+        _write(tmp_path)
+
+        def deny(*args: object, **kwargs: object) -> int:
+            raise PermissionError("leak-canary")
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(handoff.os, "open", deny)
+                assert handoff.read_request(tmp_path, _NONCE) is None
+
+        (record,) = _records(caplog)
+        assert record.getMessage() == (
+            "cockpit request refused: the request file could not be read "
+            "(PermissionError)"
+        )
+        assert not (tmp_path / handoff.REQUEST_FILENAME).exists()
+
+    def test_a_valid_request_and_a_missing_file_log_nothing(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): the ordinary outcomes, a request that
+        runs and no request at all, are silent."""
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.read_request(tmp_path, _NONCE) is None
+            _write(tmp_path)
+            assert handoff.read_request(tmp_path, _NONCE) is not None
+
+        assert _records(caplog) == []
+
+
+@pytest.mark.criterion("REQ-ING-041")
+class TestTheDescriptorIsAlwaysClosed:
+    """A container that races the supervisor must not leak its descriptors."""
+
+    @pytest.mark.skipif(os.name == "nt", reason="a directory cannot be opened here")
+    def test_a_directory_swapped_in_after_the_check_is_closed(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates handoff.read_request(): when the path passes the lstat check
+        and then opens as a directory, the descriptor is refused and closed rather
+        than left to a failed `os.fdopen`."""
+        _write(tmp_path)
+        opened: list[int] = []
+        closed: list[int] = []
+        real_open, real_close = os.open, os.close
+
+        def open_a_directory(path: object, flags: int, *args: object) -> int:
+            descriptor = real_open(tmp_path, os.O_RDONLY)
+            opened.append(descriptor)
+            return descriptor
+
+        def record_close(descriptor: int) -> None:
+            closed.append(descriptor)
+            real_close(descriptor)
+
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(handoff.os, "open", open_a_directory)
+                patch.setattr(handoff.os, "close", record_close)
+                assert handoff.read_request(tmp_path, _NONCE) is None
+
+        assert len(opened) == 1
+        assert closed == opened
+        (record,) = _records(caplog)
+        assert "not a regular file" in record.getMessage()
+
+
+@pytest.mark.criterion("REQ-ING-041")
+class TestRequestFormat:
+    """The request format and the tables the cockpit's own copy is pinned against."""
+
+    def test_the_request_format_constants(self) -> None:
+        """Validates the handoff request format: version, keys, size cap and view
+        keys."""
         assert handoff.PROTOCOL_VERSION == 1
         assert handoff.MAX_REQUEST_BYTES == 4096
         assert handoff.REQUEST_KEYS == (
@@ -333,6 +578,17 @@ class TestFixedTables:
         with pytest.raises(TypeError):
             handoff.HOST_ACTIONS["stack.rm"] = ("rm",)  # type: ignore[index]
 
+
+class TestChannelHelpers:
+    """The pieces the supervisor and the cockpit launch use around the request."""
+
+    def test_the_channel_constants(self) -> None:
+        """Validates the handoff channel constants: the exit status, file name and
+        nonce variable both sides of the channel share."""
+        assert handoff.HANDOFF_EXIT_STATUS == 75
+        assert handoff.REQUEST_FILENAME == ".handoff-request.json"
+        assert handoff.NONCE_ENV == "PORTOPT_HANDOFF_NONCE"
+
     def test_a_nonce_is_32_hex_digits_and_fresh(self) -> None:
         """Validates handoff.new_nonce(): the format, and that two launches never
         share one."""
@@ -353,7 +609,6 @@ class TestFixedTables:
         )
 
 
-@pytest.mark.criterion("REQ-ING-041")
 def test_importing_the_module_does_not_import_the_stack_cli() -> None:
     """Validates app.handoff's imports: app.cli loads `.env` at import, so the
     supervisor must stay able to pin the checkout before that happens."""

@@ -6,21 +6,24 @@ file bind-mounts, then exits with ``HANDOFF_EXIT_STATUS``. ``optimizer`` reads t
 file here, runs the matching ``portopt`` command and reopens the cockpit.
 
 Everything in the file is untrusted: the container can write any bytes under that name.
-The host therefore runs only an action name from ``HOST_ACTIONS``, each mapped to one
-fixed argv, and never a string, a path or a view taken from the file. A request is
-valid only for the cockpit launch that was given its nonce, so a file left by an
-earlier or crashed session cannot run.
+The host therefore runs only the argv that ``HOST_ACTIONS`` maps an action name to, and
+passes on only a view key from ``VIEW_KEYS`` and a canonical UUID. No other string,
+path or value in the file is ever used. A request is valid only for the cockpit launch
+that was given its nonce, so a file left by an earlier or crashed session cannot run.
 
-This module shares no code with the cockpit side (``fund.tui.handoff``): the import
-guards keep ``fund`` and ``app`` apart, so both carry the same constants and a static
-test pins them equal.
+Each refusal and each failure to remove the file is logged with a fixed reason and
+never with a value taken from the file or the nonce.
+
+The cockpit side lands in a later change as its own module: the import guards keep
+``fund`` and ``app`` apart, so it carries the same constants and a static test will pin
+them equal.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import stat
@@ -31,6 +34,8 @@ from pathlib import Path
 from types import MappingProxyType
 
 from app.setup import lifecycle
+
+logger = logging.getLogger(__name__)
 
 # The BSD `EX_TEMPFAIL`: "ask again later". No stack command or Textual exit returns
 # it, so a cockpit that exits with it can only mean "run my request and reopen me".
@@ -77,6 +82,34 @@ _OPEN_FLAGS = (
     | getattr(os, "O_BINARY", 0)
 )
 
+# What is logged on a refusal. Fixed texts only: the file is written by the container,
+# so quoting any of it would let a request forge log lines, and the nonce is a secret
+# between the supervisor and its own cockpit.
+_NOT_REGULAR = "the request path is not a regular file"
+_TOO_LARGE = "the request file is larger than the size cap"
+_NOT_JSON = "the request is not valid UTF-8 JSON"
+_WRONG_SHAPE = "the request is not a JSON object with exactly the expected keys"
+_WRONG_VERSION = (
+    f"the request's protocol version is not the host's ({PROTOCOL_VERSION})"
+)
+_WRONG_NONCE = "the request's nonce is not the one issued for this launch"
+_WRONG_ACTION = "the request's action is not in the fixed table"
+_WRONG_VIEW = "the request's view is not a cockpit view"
+_WRONG_PORTFOLIO = "the request's portfolio is not a canonical UUID or null"
+_NOT_REMOVED = "the request file could not be removed, so it is not run"
+
+
+class _Refusal(Exception):
+    """A request that must not run.
+
+    Attributes:
+        reason: A fixed text that is safe to log.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
 
 @dataclass(frozen=True)
 class HandoffRequest:
@@ -115,42 +148,61 @@ def exports_directory(repo: Path) -> Path:
     return repo / lifecycle.EXPORTS_DIRNAME
 
 
-def discard_request(directory: Path) -> None:
+def discard_request(directory: Path) -> bool:
     """Remove the request file, if there is one.
 
-    A symlink is removed itself and its target is left alone.
+    A symlink is removed itself and its target is left alone. A failure other than
+    "no such file" is logged and not raised.
 
     Args:
         directory: The exports directory.
+
+    Returns:
+        ``True`` when no request file is left, ``False`` when it could not be removed
+        (for example a directory planted under the request name).
     """
-    # Absent is the usual case. Anything else (a directory under that name) cannot be
-    # run either, and the supervisor has nothing better to do than carry on.
-    with contextlib.suppress(OSError):
+    try:
         (directory / REQUEST_FILENAME).unlink()
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning(
+            "could not remove the cockpit request file (%s)", type(exc).__name__
+        )
+        return False
+    return True
 
 
 def read_request(directory: Path, nonce: str) -> HandoffRequest | None:
     """Consume the cockpit's request file and return it when it is valid.
 
-    The file is removed whatever the outcome, so a refused request cannot be replayed
-    by a later call and a valid one runs at most once.
+    Removal of the file is attempted whatever the outcome, so a refused request cannot
+    be replayed by a later call and a valid one runs at most once. A valid request
+    whose file could not be removed is refused too, because the next call would
+    otherwise return it again. Every refusal is logged with a fixed reason.
 
     Args:
         directory: The exports directory.
         nonce: The nonce issued to the cockpit launch that has just exited.
 
     Returns:
-        The request, or ``None`` when there is no file or it fails any check: not a
-        regular file, not a symlink, at most ``MAX_REQUEST_BYTES``, a JSON object with
+        The request. ``None`` when there is no file, or when the file is not all of: a
+        regular file (not a symlink), at most ``MAX_REQUEST_BYTES``, a JSON object with
         exactly ``REQUEST_KEYS``, version ``PROTOCOL_VERSION``, the given nonce, an
         action of ``HOST_ACTIONS``, a view of ``VIEW_KEYS`` and a canonical UUID or
-        null portfolio. Bad input never raises.
+        null portfolio, and removed afterwards. Bad input never raises.
     """
+    request: HandoffRequest | None = None
     try:
-        payload = _load_payload(directory / REQUEST_FILENAME)
+        request = _read_and_validate(directory / REQUEST_FILENAME, nonce)
+    except _Refusal as refusal:
+        logger.warning("cockpit request refused: %s", refusal.reason)
     finally:
-        discard_request(directory)
-    return _validated(payload, nonce)
+        removed = discard_request(directory)
+    if request is not None and not removed:
+        logger.warning("cockpit request refused: %s", _NOT_REMOVED)
+        return None
+    return request
 
 
 def host_argv(request: HandoffRequest) -> tuple[str, ...]:
@@ -169,43 +221,67 @@ def host_argv(request: HandoffRequest) -> tuple[str, ...]:
     return HOST_ACTIONS[request.action]
 
 
-def _load_payload(path: Path) -> object:
-    try:
-        raw = _read_bytes(path)
-        if raw is None or len(raw) > MAX_REQUEST_BYTES:
-            return None
-        return json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
-        # ValueError covers both bad UTF-8 and bad JSON; a deeply nested list within
-        # the size cap raises RecursionError.
+def _read_and_validate(path: Path, nonce: str) -> HandoffRequest | None:
+    raw = _read_bytes(path)
+    if raw is None:
         return None
+    return _validated(_decode(raw), nonce)
 
 
 def _read_bytes(path: Path) -> bytes | None:
-    if not stat.S_ISREG(path.lstat().st_mode):
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise _Refusal(_NOT_REGULAR)
+        raw = _read_descriptor(os.open(path, _OPEN_FLAGS))
+    except FileNotFoundError:
         return None
-    descriptor = os.open(path, _OPEN_FLAGS)
-    with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            return None
-        return handle.read(MAX_REQUEST_BYTES + 1)
+    except OSError as exc:
+        raise _Refusal(
+            f"the request file could not be read ({type(exc).__name__})"
+        ) from exc
+    if len(raw) > MAX_REQUEST_BYTES:
+        raise _Refusal(_TOO_LARGE)
+    return raw
 
 
-def _validated(payload: object, nonce: str) -> HandoffRequest | None:
+def _read_descriptor(descriptor: int) -> bytes:
+    # The descriptor is closed here, not by `os.fdopen`: a container that swaps a
+    # directory in after the `lstat` makes the open succeed and `fdopen` refuse it,
+    # which would leave the descriptor open. One more byte than the cap is read so an
+    # oversized file is told apart without reading all of it.
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise _Refusal(_NOT_REGULAR)
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            return handle.read(MAX_REQUEST_BYTES + 1)
+    finally:
+        os.close(descriptor)
+
+
+def _decode(raw: bytes) -> object:
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers both bad UTF-8 and bad JSON. RecursionError is kept in case
+        # a deeper parse or a larger cap reaches the interpreter's recursion limit.
+        raise _Refusal(_NOT_JSON) from exc
+
+
+def _validated(payload: object, nonce: str) -> HandoffRequest:
     if not isinstance(payload, dict) or set(payload) != set(REQUEST_KEYS):
-        return None
+        raise _Refusal(_WRONG_SHAPE)
     # `type(...) is int`: `True == 1` and `1.0 == 1` would otherwise pass.
     if type(payload["version"]) is not int or payload["version"] != PROTOCOL_VERSION:
-        return None
+        raise _Refusal(_WRONG_VERSION)
     if not _is_expected_nonce(payload["nonce"], nonce):
-        return None
+        raise _Refusal(_WRONG_NONCE)
     action, view, portfolio = payload["action"], payload["view"], payload["portfolio"]
     if not isinstance(action, str) or action not in HOST_ACTIONS:
-        return None
+        raise _Refusal(_WRONG_ACTION)
     if not isinstance(view, str) or view not in VIEW_KEYS:
-        return None
+        raise _Refusal(_WRONG_VIEW)
     if portfolio is not None and not _is_canonical_uuid(portfolio):
-        return None
+        raise _Refusal(_WRONG_PORTFOLIO)
     return HandoffRequest(action=action, view=view, portfolio=portfolio)
 
 
