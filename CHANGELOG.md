@@ -95,6 +95,20 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
+  will ask `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
+  request file the cockpit writes into the bind-mounted `exports` directory and returns it
+  only when it is a regular file (not a symlink) of at most 4096 bytes, a JSON object with
+  exactly the keys `version`, `nonce`, `action`, `view` and `portfolio`, version 1, the
+  nonce issued for that cockpit launch, an action from a fixed table (each action name maps
+  to one fixed `portopt` argument list), a cockpit view key and a canonical lowercase UUID
+  or null. Anything else is refused and nothing runs.
+  - The file is removed whatever the outcome, and a valid request whose file cannot be
+    removed is refused too, so a request never runs twice.
+  - Each refusal and each failed removal is logged with a fixed reason. The log never holds
+    the nonce or a value from the file, which the container writes.
+  - Nothing calls the module yet: no command, supervisor or cockpit view uses it in this
+    change.
 - **ingestion**: the `optimizer` command is installed with `portopt` as a second console
   script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
   run from the checkout so that the checkout's `.env` is read, then opens the cockpit

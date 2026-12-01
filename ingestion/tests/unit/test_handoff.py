@@ -322,11 +322,16 @@ class TestDiscardRequest:
 
         assert not path.exists()
 
-    def test_no_file_is_not_an_error(self, tmp_path: Path) -> None:
+    def test_no_file_is_not_an_error(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """Validates handoff.discard_request(): clearing an absent request does
         nothing, reports success and logs nothing."""
-        assert handoff.discard_request(tmp_path) is True
-        assert handoff.discard_request(tmp_path / "absent") is True
+        with caplog.at_level(logging.DEBUG, logger=_LOGGER):
+            assert handoff.discard_request(tmp_path) is True
+            assert handoff.discard_request(tmp_path / "absent") is True
+
+        assert _records(caplog) == []
 
     def test_a_file_that_cannot_be_removed_is_reported(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -579,8 +584,9 @@ class TestRequestFormat:
             handoff.HOST_ACTIONS["stack.rm"] = ("rm",)  # type: ignore[index]
 
 
-class TestChannelHelpers:
-    """The pieces the supervisor and the cockpit launch use around the request."""
+@pytest.mark.criterion("REQ-ING-042")
+class TestChannelConstants:
+    """The host half of the constants both sides of the channel are pinned equal on."""
 
     def test_the_channel_constants(self) -> None:
         """Validates the handoff channel constants: the exit status, file name and
@@ -588,6 +594,11 @@ class TestChannelHelpers:
         assert handoff.HANDOFF_EXIT_STATUS == 75
         assert handoff.REQUEST_FILENAME == ".handoff-request.json"
         assert handoff.NONCE_ENV == "PORTOPT_HANDOFF_NONCE"
+
+
+@pytest.mark.criterion("REQ-ING-041")
+class TestLaunchHelpers:
+    """The nonce issued for a launch and the directory its request is read from."""
 
     def test_a_nonce_is_32_hex_digits_and_fresh(self) -> None:
         """Validates handoff.new_nonce(): the format, and that two launches never
@@ -609,6 +620,7 @@ class TestChannelHelpers:
         )
 
 
+@pytest.mark.criterion("REQ-ING-035")
 def test_importing_the_module_does_not_import_the_stack_cli() -> None:
     """Validates app.handoff's imports: app.cli loads `.env` at import, so the
     supervisor must stay able to pin the checkout before that happens."""
