@@ -186,6 +186,17 @@ The entries under Security affect privacy or configuration and come first.
   - Ctrl-C during the command reaches it as well as `optimizer`, which waits for the command
     to finish instead of ending it, so `portopt migrate` can restart the daemons it stopped
     and remove its partial dump; the session then ends with 130 and one line.
+- **ingestion**: `optimizer` asks before it starts a stack that is not running
+  (REQ-ING-046). With no `db` service running, on a terminal, it prints "The stack is not
+  running. Start it now? [Y/n]" and starts only on Enter, `y` or `yes`, in any case. Any other
+  answer, or end of input, starts nothing, prints "optimizer: not started." and exits 1.
+  - With stdin or stdout piped, nobody can answer, so it starts as before and reads no input.
+    A running `db` service means no question, whatever else is stopped, and so does a stack
+    that stops during the session (after a migrate): the question is asked once, before the
+    first start.
+  - If Docker cannot say what runs, the stack counts as stopped and the question is asked;
+    the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
+    line, not a traceback.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
   (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
   `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only

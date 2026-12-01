@@ -57,6 +57,9 @@ _NOT_REMOVABLE_LINE = (
 )
 _INTERRUPTED_LINE = "optimizer: interrupted"
 _NO_INPUT_LINE = "optimizer: no input, carrying on."
+_NOT_STARTED_LINE = "optimizer: not started."
+_START_QUESTION = "The stack is not running. Start it now? [Y/n] "
+_ALL_SERVICES = frozenset({"db", "scheduler", "fund"})
 
 # Writes what the cockpit would leave in the exports directory when it exits; the
 # arguments are that directory and the nonce the supervisor gave this launch.
@@ -144,7 +147,9 @@ class _Collaborators:
         self.start_error: BaseException | None = None
         self.restart_error: BaseException | None = None
         self.on_restart: Callable[[], None] | None = None
-        self.running: set[str] = {"db", "scheduler", "fund"}
+        self.running: set[str] = set(_ALL_SERVICES)
+        self.running_failure: BaseException | None = None
+        self.on_first_start: Callable[[], None] | None = None
         self.drivers: list[str] = []
         self.attach_status = 0
         self.attach_error: BaseException | None = None
@@ -185,6 +190,8 @@ class _Collaborators:
         self.cwd_during_start = Path.cwd()
         if self.start_error is not None:
             raise self.start_error
+        if len(self.start_calls) == 1 and self.on_first_start is not None:
+            self.on_first_start()
         if len(self.start_calls) > 1:
             if self.on_restart is not None:
                 self.on_restart()
@@ -192,9 +199,12 @@ class _Collaborators:
                 raise self.restart_error
 
     def running_services(self, *, repo: Path | None = None) -> set[str]:
-        """Return the services the test declared running."""
+        """Return the services the test declared running, or fail once on cue."""
         self.events.append("running")
         self.running_calls.append(repo)
+        if self.running_failure is not None:
+            failure, self.running_failure = self.running_failure, None
+            raise failure
         return self.running
 
     def fund_drivers(self, *, repo: Path | None = None) -> list[str]:
@@ -272,6 +282,14 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Terminal]:
     return attach
 
 
+@pytest.fixture
+def stopped_stack(fakes: _Collaborators) -> _Collaborators:
+    """``fakes`` with no service running, until ``portopt start`` brings them up."""
+    fakes.running = set()
+    fakes.on_first_start = lambda: fakes.running.update(_ALL_SERVICES)
+    return fakes
+
+
 @pytest.mark.criterion("REQ-ING-035")
 class TestOpeningTheCockpit:
     """``optimizer`` starts the stack and attaches the cockpit in the fund container."""
@@ -306,12 +324,12 @@ class TestOpeningTheCockpit:
         assert repo == fakes.repo
 
     def test_the_stack_starts_before_the_attach(self, fakes: _Collaborators) -> None:
-        """Validates optimizer_cli.main: locate the checkout, start the stack, check
-        the fund engine, then attach, in that order."""
+        """Validates optimizer_cli.main: locate the checkout, see whether the stack
+        runs, start it, check the fund engine, then attach, in that order."""
         optimizer_cli.main([])
 
-        assert fakes.events == ["locate", "start", "running", "attach"]
-        assert fakes.running_calls == [fakes.repo]
+        assert fakes.events == ["locate", "running", "start", "running", "attach"]
+        assert fakes.running_calls == [fakes.repo, fakes.repo]
 
     def test_the_resolved_checkout_is_pinned_for_the_children(
         self, fakes: _Collaborators
@@ -352,7 +370,7 @@ class TestOpeningTheCockpit:
         assert optimizer_cli.main([]) == 0
 
         assert fakes.repo_env_during_start == str(absolute)
-        assert fakes.running_calls == [absolute]
+        assert fakes.running_calls == [absolute, absolute]
         assert fakes.attach_shapes() == [(_ATTACH_ARGS, absolute)]
 
     def test_a_start_that_exits_with_zero_still_opens_the_cockpit(
@@ -364,7 +382,7 @@ class TestOpeningTheCockpit:
 
         assert optimizer_cli.main([]) == 0
 
-        assert fakes.events == ["locate", "start", "running", "attach"]
+        assert fakes.events == ["locate", "running", "start", "running", "attach"]
 
 
 @pytest.mark.criterion("REQ-ING-035")
@@ -453,7 +471,7 @@ class TestRefusals:
 
         assert optimizer_cli.main([]) == 3
 
-        assert fakes.events == ["locate", "start"]
+        assert fakes.events == ["locate", "running", "start"]
 
     def test_an_interrupted_start_is_a_plain_message(
         self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
@@ -466,7 +484,7 @@ class TestRefusals:
         assert optimizer_cli.main([]) == 130
 
         assert capsys.readouterr().err == "optimizer: interrupted\n"
-        assert fakes.events == ["locate", "start"]
+        assert fakes.events == ["locate", "running", "start"]
 
     def test_a_stopped_fund_engine_gets_an_explanation(
         self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
@@ -490,6 +508,138 @@ class TestRefusals:
         assert optimizer_cli.main([]) == 1
 
         assert capsys.readouterr().err == "optimizer: compose is unavailable\n"
+
+
+@pytest.mark.criterion("REQ-ING-046")
+class TestAskBeforeStart:
+    """A stack that is not running is started only once the person agrees."""
+
+    @pytest.mark.parametrize(
+        "answer", ["", "y", "Y", "YES"], ids=["enter", "y", "upper-y", "upper-yes"]
+    )
+    def test_enter_or_a_yes_starts_the_stack_and_opens_the_cockpit(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+        capsys: pytest.CaptureFixture[str],
+        answer: str,
+    ) -> None:
+        """Validates optimizer_cli.main: with no service running, on a terminal, the
+        person is asked, and Enter, `y`, `Y` or `YES` starts the stack and opens the
+        cockpit."""
+        person = terminal(answer)
+
+        assert optimizer_cli.main([]) == 0
+
+        assert _START_QUESTION in person.shown
+        assert stopped_stack.start_calls == [False]
+        assert len(stopped_stack.attach_calls) == 1
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize(
+        "answers",
+        [("n",), ("no",), ("N",), ("maybe",), ()],
+        ids=["n", "no", "upper-n", "unrelated-word", "end-of-input"],
+    )
+    def test_any_other_answer_starts_nothing_and_exits_1(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+        capsys: pytest.CaptureFixture[str],
+        answers: tuple[str, ...],
+    ) -> None:
+        """Validates optimizer_cli.main: `n`, `no`, a word that is not an answer and
+        end of input leave the stack stopped, so nothing starts and no cockpit opens,
+        one line says so and the command returns 1."""
+        terminal(*answers)
+
+        assert optimizer_cli.main([]) == 1
+
+        assert capsys.readouterr().err == f"{_NOT_STARTED_LINE}\n"
+        assert stopped_stack.events == ["locate", "running"]
+
+    def test_ctrl_c_at_the_question_is_a_plain_message(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Validates optimizer_cli.main: Ctrl-C at the question returns 130 with the
+        interrupted line and no traceback, and starts nothing."""
+
+        def interrupted(_prompt: str) -> str:
+            raise KeyboardInterrupt
+
+        terminal()
+        monkeypatch.setattr("builtins.input", interrupted)
+
+        assert optimizer_cli.main([]) == 130
+
+        assert capsys.readouterr().err == f"{_INTERRUPTED_LINE}\n"
+        assert stopped_stack.events == ["locate", "running"]
+
+    def test_off_a_terminal_the_stack_starts_without_asking(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+    ) -> None:
+        """Validates optimizer_cli.main: with input and output piped nobody can be
+        asked, so the stack starts as before and the piped input is left unread."""
+        person = terminal("n", tty=False)
+
+        assert optimizer_cli.main([]) == 0
+
+        assert person.shown == ""
+        assert person.stdin.read() == "n\n"
+        assert stopped_stack.start_calls == [False]
+        assert len(stopped_stack.attach_calls) == 1
+
+    def test_a_running_database_means_no_question(
+        self, fakes: _Collaborators, terminal: Callable[..., _Terminal]
+    ) -> None:
+        """Validates optimizer_cli.main: with the `db` service running the person is
+        not asked, even on a terminal, and the stack starts as before."""
+        person = terminal("n")
+
+        assert optimizer_cli.main([]) == 0
+
+        assert person.shown == ""
+        assert fakes.start_calls == [False]
+
+    def test_an_unanswered_docker_query_counts_as_stopped_and_asks(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+    ) -> None:
+        """Validates optimizer_cli.main: when Docker cannot say what runs, the stack is
+        taken to be stopped, so the person is asked and a yes starts it."""
+        stopped_stack.running_failure = docker_bootstrap.DockerError("no daemon")
+        person = terminal("y")
+
+        assert optimizer_cli.main([]) == 0
+
+        assert _START_QUESTION in person.shown
+        assert stopped_stack.start_calls == [False]
+
+    def test_the_question_is_asked_once_per_session(
+        self,
+        stopped_stack: _Collaborators,
+        terminal: Callable[..., _Terminal],
+    ) -> None:
+        """Validates optimizer_cli.main: a stack that is down again after a cockpit
+        action (a migrate stops the daemons) is started without a second question."""
+        person = terminal("y", "")
+        stopped_stack.on_action = lambda _argv: stopped_stack.running.clear()
+        stopped_stack.on_restart = lambda: stopped_stack.running.update(_ALL_SERVICES)
+        stopped_stack.script_cockpit(
+            (75, _request(action="stack.migrate", view="stack")), (0, None)
+        )
+
+        assert optimizer_cli.main([]) == 0
+
+        assert stopped_stack.start_calls == [False, False]
+        assert person.shown.count(_START_QUESTION) == 1
 
 
 @pytest.mark.criterion("REQ-ING-043")
@@ -925,7 +1075,8 @@ class TestHandoffLoop:
 
         assert capsys.readouterr().err == f"{_INTERRUPTED_LINE}\n"
         assert len(fakes.attach_calls) == 1
-        assert fakes.running_calls == [fakes.repo]
+        # One check before the start and one before the attach; none after the action.
+        assert fakes.running_calls == [fakes.repo, fakes.repo]
 
 
 @pytest.mark.criterion("REQ-ING-041")

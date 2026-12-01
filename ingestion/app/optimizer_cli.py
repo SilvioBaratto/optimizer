@@ -2,7 +2,9 @@
 
 ``optimizer`` brings the stack up exactly as ``portopt start`` does and attaches the
 Textual cockpit (``fund-tui``) running in the fund container, fund-wide or focused on
-one portfolio. Everything else about the stack is a ``portopt`` command.
+one portfolio. Everything else about the stack is a ``portopt`` command. When no stack
+is running and the command runs on a terminal, it asks before it starts one; off a
+terminal it starts as before.
 
 The cockpit cannot run a host command itself. It can record a request in the exports
 directory (``app.handoff``) and exit with ``HANDOFF_EXIT_STATUS``. ``optimizer`` then
@@ -14,8 +16,9 @@ leaves the daemons stopped, so after a migrate that succeeded ``optimizer`` star
 stack again, as it does at launch, before it reopens the cockpit.
 
 Exit codes: 0 or the cockpit's own status after a session, 1 when the stack could
-not be started, the cockpit cannot be reached or a request was refused, 2 for a usage
-error, 130 when the person interrupts the start or a requested command with Ctrl-C.
+not be started or the person declined to start it, the cockpit cannot be reached or a
+request was refused, 2 for a usage error, 130 when the person interrupts the question,
+the start or a requested command with Ctrl-C.
 """
 
 from __future__ import annotations
@@ -44,12 +47,15 @@ _EXIT_USAGE = 2
 _REPO_ENV = "OPTIMIZER_REPO"
 
 _FUND_SERVICE = "fund"
+_DATABASE_SERVICE = "db"
 _EXEC_COMPOSE_ARGS = ("--profile", _FUND_SERVICE, "exec")
 # `docker compose exec` reads its options before the service name.
 _ENV_OPTION = "-e"
 _COCKPIT_PROGRAM = "fund-tui"
 _VIEW_OPTION = "--view"
 _YES_ANSWERS = frozenset({"y", "yes"})
+# Enter alone takes the capitalised default of the `[Y/n]` question.
+_START_ANSWERS = _YES_ANSWERS | frozenset({""})
 
 # Both accepted shapes are spelled out in full. Stripping the hyphens and counting
 # digits would also let `-<32 hex>` through, which fund-tui's parser reads as an
@@ -87,6 +93,8 @@ _NOT_REMOVABLE_LINE = (
 _INTERRUPTED_LINE = "optimizer: interrupted"
 _NO_INPUT_LINE = "optimizer: no input, carrying on."
 _FORCE_PROMPT = "Stop anyway? What is still running is killed mid-flight. [y/N] "
+_START_PROMPT = "The stack is not running. Start it now? [Y/n] "
+_NOT_STARTED_LINE = "optimizer: not started."
 _ENTER_PROMPT = "Press Enter to reopen the cockpit. "
 # Log messages: only a key of the fixed action table and the exit status are formatted
 # in, never a value of the request file, which the container writes.
@@ -211,17 +219,24 @@ def _on_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _ask(prompt: str) -> str | None:
+    """Put a question to the person; return ``None`` at end of input."""
+    try:
+        return input(prompt)
+    except EOFError:
+        # The prompt was written without a newline: end its line before anything else.
+        print()
+        return None
+
+
 def _read_answer(prompt: str) -> str | None:
     """Ask on the terminal; return ``None`` when there is no terminal or no input."""
     if not _on_terminal():
         return None
-    try:
-        return input(prompt)
-    except EOFError:
-        # The prompt was written without a newline: end its line before the message.
-        print()
+    answer = _ask(prompt)
+    if answer is None:
         _report(_NO_INPUT_LINE)
-        return None
+    return answer
 
 
 def _agrees_to_force() -> bool:
@@ -351,10 +366,47 @@ def _cockpit_loop(repo: Path, portfolio_id: str | None) -> int:
         portfolio_id, view = request.portfolio, request.view
 
 
+def _stack_is_down(repo: Path) -> bool:
+    """Say whether the stack is stopped, judged by its database service.
+
+    Every other service waits on the database, so one that runs means a stack the
+    person already started: `portopt start` then only brings up what is missing and
+    needs no question. A Docker error counts as down because the stack cannot be shown
+    to run; the start that follows reports Docker's own failure.
+    """
+    try:
+        return _DATABASE_SERVICE not in docker_bootstrap.running_services(repo=repo)
+    except docker_bootstrap.DockerError:
+        return True
+
+
+def _confirm_start() -> bool:
+    """Ask whether to start the stack; true off a terminal, where nobody can answer."""
+    if not _on_terminal():
+        return True
+    answer = _ask(_START_PROMPT)
+    return answer is not None and answer.strip().lower() in _START_ANSWERS
+
+
+def _launch_stack(repo: Path) -> int | None:
+    """Start the stack, asking first when it is stopped.
+
+    Only the first start of a session goes through here: the start that follows a
+    migrate calls ``_start_stack`` directly, so a session asks at most once.
+
+    Returns:
+        ``None`` when the stack is up; otherwise the status that ends the session.
+    """
+    if _stack_is_down(repo) and not _confirm_start():
+        _report(_NOT_STARTED_LINE)
+        return _EXIT_FAILURE
+    return _start_stack()
+
+
 def _run_session(repo: Path, portfolio_id: str | None) -> int:
     """Start the stack on ``repo``, then run the cockpit; return the exit status."""
     try:
-        failed = _start_stack()
+        failed = _launch_stack(repo)
         if failed is not None:
             return failed
         return _cockpit_loop(repo, portfolio_id)
@@ -379,11 +431,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         0, or the cockpit's own exit status, after a session; 0 also after a requested
-        stop. 1 when no checkout can be found, the stack does not start, the fund
-        engine is not running, a cockpit request is refused or Docker fails; the
-        status `portopt start` exits with, when it fails. 130 when the person
-        interrupts the start or a requested command with Ctrl-C. 2 when the
-        arguments are not one optional portfolio id.
+        stop. 1 when no checkout can be found, the person declines to start a stopped
+        stack, the stack does not start, the fund engine is not running, a cockpit
+        request is refused or Docker fails; the status `portopt start` exits with,
+        when it fails. 130 when the person interrupts the question, the start or a
+        requested command with Ctrl-C. 2 when the arguments are not one optional
+        portfolio id.
     """
     args = sys.argv[1:] if argv is None else list(argv)
     try:
