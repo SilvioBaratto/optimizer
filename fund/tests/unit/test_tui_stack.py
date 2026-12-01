@@ -1,9 +1,10 @@
-"""The cockpit's stack actions: confirm, record the host request, exit with status 75.
+"""The cockpit's stack actions and the Stack view that binds keys to them.
 
-The five actions are called directly: the Stack view that binds keys to them is not
-part of this change. Each runs under Textual's headless pilot over an empty SQLite
-database, in a cockpit launched the way ``optimizer`` launches it (a nonce in the
-environment and the exports directory under ``tmp_path``) unless a test says otherwise.
+Each action confirms, records the host request and exits with status 75. Most tests call
+an action directly; the view tests press its keys. Each runs under Textual's headless
+pilot over an empty SQLite database, in a cockpit launched the way ``optimizer``
+launches it (a nonce in the environment and the exports directory under ``tmp_path``)
+unless a test says otherwise.
 """
 
 from __future__ import annotations
@@ -19,14 +20,15 @@ from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import Button, ContentSwitcher
+from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
+from fund.tui import app as tui_app
 from fund.tui import ask as tui_ask
 from fund.tui import handoff
 from fund.tui._mixins import stack
-from fund.tui.app import ShellApp
+from fund.tui.app import ShellApp, resolve_view
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
-from fund.tui.views import VIEW_SPECS
+from fund.tui.views import VIEW_SPECS, ShellView
 
 _SIZE = (120, 40)
 _NONCE = "0123456789abcdef0123456789abcdef"
@@ -203,7 +205,8 @@ async def test_confirm_writes_the_request_and_exits_75(
 @pytest.mark.criterion("REQ-ING-045")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("view", "portfolio"), [("posture", None), ("audit", PORTFOLIO_ID)]
+    ("view", "portfolio"),
+    [("posture", None), ("audit", PORTFOLIO_ID), ("stack", None)],
 )
 async def test_the_request_names_the_current_view_and_the_focused_portfolio(
     shell_env, exports, view, portfolio
@@ -524,3 +527,221 @@ def test_ask_has_no_stack_or_data_verb() -> None:
     words = set(tui_ask._ACTION_VERBS) | set(tui_ask._ACTION_VERBS.values())
 
     assert not words & {"start", "stop", "migrate", "setup", "status"}
+
+
+# --- the Stack view -------------------------------------------------------------
+
+_STACK_VIEW = "#view-stack"
+_DATABASE_REFUSAL = "database unavailable: connection refused"
+_ENGINE_LINE = "● Fund engine: running (this cockpit is inside it)"
+_LAUNCH_LINES = {
+    True: "● Launched by optimizer",
+    False: "○ Launched directly: use portopt <command> in a terminal",
+}
+_NOT_VISIBLE_LINES = [
+    "The ingestion daemon and the other containers are not visible from this cockpit.",
+    "Press i to run portopt status on the host and see them.",
+]
+_KEY_HINT = "s start · h stop · m migrate · c setup · i status"
+_MAX_COLUMNS = 120
+# (key, the dialog it opens, the command that dialog names)
+_STACK_KEYS = [
+    ("s", ConfirmScreen, "portopt start"),
+    ("h", ScopePickScreen, "portopt stop"),
+    ("m", ConfirmScreen, "portopt migrate"),
+    ("c", ConfirmScreen, "portopt setup --reconfigure"),
+    ("i", ConfirmScreen, "portopt status"),
+]
+
+
+def _screen_lines(app: ShellApp) -> list[str]:
+    """The text the compositor paints, one string per terminal row."""
+    return [strip.text for strip in app.screen._compositor.render_strips()]
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate_text", [None, _DATABASE_REFUSAL])
+@pytest.mark.parametrize("by_optimizer", [True, False])
+async def test_the_view_shows_the_database_and_the_launch_mode(
+    shell_env, monkeypatch, gate_text, by_optimizer
+) -> None:
+    """Validates StackView.refresh_view: a dot and a label for the database (reachable,
+    or the refusal the write gate gives), the fund engine and the launch mode (by
+    optimizer or directly), then the line saying what the cockpit cannot see."""
+    if not by_optimizer:
+        monkeypatch.delenv(handoff.NONCE_ENV)
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        app._db_gate_text = gate_text
+        view = app.query_one(_STACK_VIEW, ShellView)
+        view.refresh_view()
+        await pilot.pause()
+
+        database = (
+            "● Database: reachable"
+            if gate_text is None
+            else f"○ Database: {app._db_write_refusal()}"
+        )
+        lines = view.readout_text.splitlines()
+        assert lines == [
+            database,
+            _ENGINE_LINE,
+            _LAUNCH_LINES[by_optimizer],
+            "",
+            *_NOT_VISIBLE_LINES,
+        ]
+        assert all(len(line) <= _MAX_COLUMNS for line in lines)
+        painted = _screen_lines(app)
+        for fixed in (_ENGINE_LINE, _LAUNCH_LINES[by_optimizer], *_NOT_VISIBLE_LINES):
+            assert any(fixed in row for row in painted), fixed
+        assert any(_KEY_HINT in row for row in painted)
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+async def test_the_database_line_follows_the_gate_on_each_repaint(shell_env) -> None:
+    """Validates StackView.refresh_view: the line is read again on every repaint, so
+    a database that comes back reads reachable and the refusal text does not stay."""
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        view = app.query_one(_STACK_VIEW, ShellView)
+        app._db_gate_text = _DATABASE_REFUSAL
+        view.refresh_view()
+        refused = view.readout_text.splitlines()[0]
+        app._db_gate_text = None
+        view.refresh_view()
+
+        assert refused.startswith("○ Database: database unavailable")
+        assert view.readout_text.splitlines()[0] == "● Database: reachable"
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+async def test_a_refusal_with_brackets_is_painted_literally(shell_env) -> None:
+    """Validates StackView.compose: a database refusal that holds [brackets], as a
+    driver message can, is painted as typed and is not read as markup."""
+    refusal = "connection refused [Errno 111] [/nothing]"
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        app._db_gate_text = refusal
+        app.query_one(_STACK_VIEW, ShellView).refresh_view()
+        await pilot.pause()
+
+        assert any(f"Database: {refusal}" in row for row in _screen_lines(app))
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "label"), [(_SIZE, "Stack"), ((60, 40), "St")])
+async def test_the_sidebar_lists_nine_views_and_the_rail_label_is_st(
+    shell_env, size, label
+) -> None:
+    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the ninth sidebar entry, shown as
+    Stack on a wide terminal and as St on the narrow rail."""
+    app = _make_shell(shell_env)
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        items = list(app.query_one("#sidebar", ListView).query(ListItem))
+
+        assert len(items) == 9
+        assert items[-1].id == "nav-stack"
+        assert str(items[-1].query_one(Label).render()) == label
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "screen_type", "command"), _STACK_KEYS)
+async def test_the_keys_reach_the_actions(
+    shell_env, exports, key, screen_type, command
+) -> None:
+    """Validates StackView.BINDINGS: each of s, h, m, c and i, pressed on the view,
+    opens the confirm of its action, which names the command, and records nothing."""
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await pilot.press(key)
+        await pilot.pause()
+
+        assert type(app.screen) is screen_type
+        assert command in app.screen._prompt
+        assert app.return_code is None
+    assert not _request_file(exports).exists()
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "_screen_type", "command"), _STACK_KEYS)
+async def test_a_key_outside_optimizer_says_why_and_writes_nothing(
+    shell_env, exports, monkeypatch, key, _screen_type, command
+) -> None:
+    """Validates StackView.BINDINGS: in a cockpit optimizer did not start, each key
+    opens no dialog, names the portopt command to run instead and writes no request."""
+    monkeypatch.delenv(handoff.NONCE_ENV)
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await pilot.press(key)
+        await pilot.pause()
+
+        assert not _modal_open(app)
+        assert command in app.last_status
+        assert app.return_code is None
+    assert not _request_file(exports).exists()
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["h", "m"])
+async def test_a_stack_key_pressed_over_an_open_dialog_opens_no_second_one(
+    shell_env, exports, first
+) -> None:
+    """Validates StackView.BINDINGS: with the stop or a confirm dialog open, pressing
+    every stack key again leaves that one dialog on screen and records nothing."""
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await pilot.press(first)
+        await pilot.pause()
+        dialog = app.screen
+        depth = len(app.screen_stack)
+        assert _modal_open(app)
+
+        await pilot.press("s", "h", "m", "c", "i")
+        await pilot.pause()
+
+        assert app.screen is dialog
+        assert len(app.screen_stack) == depth
+        assert app.return_code is None
+    assert not _request_file(exports).exists()
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+async def test_fund_tui_view_stack_opens_the_stack_view(shell_env) -> None:
+    """Validates resolve_view and ShellApp(initial_view="stack"): fund-tui --view stack
+    is accepted, shows the Stack view with focus inside it and its read-out painted."""
+    assert resolve_view("stack") == "stack"
+    app = _make_shell(shell_env, initial_view="stack")
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        view = app.query_one(_STACK_VIEW, ShellView)
+
+        assert app.query_one(ContentSwitcher).current == "view-stack"
+        assert app.focused is not None
+        assert view in app.focused.ancestors_with_self
+        assert view.render_count >= 1
+        assert any("Database:" in row for row in _screen_lines(app))
+
+
+@pytest.mark.criterion("REQ-ING-045")
+def test_the_help_lists_the_stack_keys() -> None:
+    """Validates the help overlay text: it names the Stack view and its five keys."""
+    help_text = tui_app._HELP_TEXT
+
+    assert "Stack" in help_text
+    for words in ("s start", "h stop", "m migrate", "c setup", "i status"):
+        assert words in help_text

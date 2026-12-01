@@ -96,7 +96,7 @@ The entries under Security affect privacy or configuration and come first.
 ### Added
 
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
-  will ask `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
+  asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
   only when it is a regular file (not a symlink) of at most 4096 bytes, a JSON object with
   exactly the keys `version`, `nonce`, `action`, `view` and `portfolio`, version 1, the
@@ -113,20 +113,22 @@ The entries under Security affect privacy or configuration and come first.
     file in the exports directory that it renames onto `.handoff-request.json`, owner-only,
     so the host never reads a partial file and a failed write leaves nothing behind. A
     request over the 4096-byte cap is refused before anything is written. It writes only
-    when `PORTOPT_HANDOFF_NONCE` holds 32 lowercase hex digits, which `optimizer` will set
+    when `PORTOPT_HANDOFF_NONCE` holds 32 lowercase hex digits, which `optimizer` sets
     for the cockpit it launches; a cockpit opened any other way raises
     `HandoffUnavailable`. The request holds no credential: the nonce is a token issued for
     each cockpit launch and is kept out of the logs.
   - `tests/test_handoff_protocol_in_step.py` reads both modules with `ast` and fails when
-    the exit status, file name, nonce variable, protocol version, size cap, request keys
-    or action names differ between them.
-  - No key or view asks for a request yet: only the cockpit's stack actions (below) call
-    `fund.tui.handoff`, and no key is bound to them. The `optimizer` command is the only
-    caller of the host half (see below).
+    the exit status, file name, nonce variable, protocol version, size cap, request keys,
+    action names or view keys (the host's `VIEW_KEYS` against the keys of the cockpit's
+    `VIEW_SPECS`) differ between them, or when the command a stack dialog names differs
+    from the argv the host runs for that action.
+  - Only the cockpit's stack actions (below) call `fund.tui.handoff`, and the keys of the
+    Stack view call them. The `optimizer` command is the only caller of the host half (see
+    below).
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
   Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
   keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
-  `performance`, `ask`, `brief`) and the match is exact: a key in another case, with a space
+  `performance`, `ask`, `brief`, `stack`) and the match is exact: a key in another case, with a space
   around it or empty is a usage error (exit status 2) that lists the valid keys, raised
   before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
   the two in either order.
@@ -198,13 +200,22 @@ The entries under Security affect privacy or configuration and come first.
   - If Docker cannot say what runs, the stack counts as stopped and the question is asked;
     the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
     line, not a traceback.
-- **fund**: the cockpit can ask `optimizer` to run a stack command (REQ-ING-045, the
-  actions only: no key is bound to them yet, and there is no Stack view). `ShellApp` gains
-  `action_stack_start`, `action_stack_stop`, `action_stack_migrate`, `action_stack_setup` and
-  `action_stack_status`. Each confirms, records a host request (`stack.start`, `stack.stop`
-  or `stack.stop_all`, `stack.migrate`, `stack.setup`, `stack.status`) through
-  `fund.tui.handoff` and exits with status 75, so `optimizer` runs the command in the same
-  terminal and reopens the cockpit on the view and portfolio it was on.
+- **fund**: the cockpit can ask `optimizer` to run a stack command, from a new Stack view
+  (REQ-ING-045). Stack is the ninth view of the sidebar (rail label `St`, opened by
+  `fund-tui --view stack`) and binds `s` start, `h` stop, `m` migrate, `c` setup and `i` status to the
+  actions `ShellApp` gains: `action_stack_start`, `action_stack_stop`,
+  `action_stack_migrate`, `action_stack_setup` and `action_stack_status`. Each confirms,
+  records a host request (`stack.start`, `stack.stop` or `stack.stop_all`, `stack.migrate`,
+  `stack.setup`, `stack.status`) through `fund.tui.handoff` and exits with status 75, so
+  `optimizer` runs the command in the same terminal and reopens the cockpit on the view and
+  portfolio it was on.
+  - The view reads out the database (`● Database: reachable`, or `○ Database:` with the
+    refusal text of the write gate), the fund engine and the launch mode (`● Launched by
+    optimizer`, or `○ Launched directly` with the `portopt` command to use in a terminal),
+    and says that the ingestion daemon and the other containers are not visible from the
+    cockpit and that `i` runs `portopt status` on the host. The help overlay lists the keys.
+    While a stack dialog is open the view's keys do not reach the view, so pressing one
+    again opens no second dialog.
   - Every action confirms first, because closing the cockpit ends what it is doing. The
     dialog says the cockpit closes, the command runs in this terminal and the cockpit
     reopens here (not after a stop), and names a run, an inputs save or an Ask question
@@ -257,10 +268,12 @@ The entries under Security affect privacy or configuration and come first.
   - an entry with neither both sides nor a reason, an entry with both sides and still a
     gap or an exemption, a command listed twice, a view that an action places and the
     manifest lists again;
-  - a number of gaps different from `MAX_GAPS` (31 today: the 5 Stack and 13 Data commands
-    that have no cockpit place, `portopt fund nav-mark`, which only the command line has,
-    and the 8 actions and 4 views that only the cockpit has). Closing a gap lowers the
-    constant in the same change.
+  - a number of gaps different from `MAX_GAPS` (26 today: the 13 Data commands that have no
+    cockpit place, `portopt fund nav-mark`, which only the command line has, and the 8
+    actions and 4 views that only the cockpit has). Closing a gap lowers the constant in the
+    same change; the five Stack commands (`setup`, `start`, `stop`, `migrate`, `status`) have
+    their cockpit places, the keys `c`, `s`, `h`, `m` and `i` of the Stack view, so they no
+    longer count.
 
   A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
   an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
@@ -483,8 +496,9 @@ Behaviour changes to know about:
   the commands in the three groups of `portopt --help` (Stack, Data, Fund), writes
   `portopt fund <command>` where it wrote `fund <command>`, and keeps `fund`, `fund-tui` and
   `fund-worker`, which exist only in the fund container, in one section.
-  `tests/test_command_names_in_docs.py` holds the README to that. The cockpit has no Stack
-  or Data screens yet, and the README says so: those actions are `portopt` commands only.
+  `tests/test_command_names_in_docs.py` holds the README to that. The cockpit has a Stack
+  view and no Data screen, and the README says so: running the data jobs is a `portopt`
+  command only.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It

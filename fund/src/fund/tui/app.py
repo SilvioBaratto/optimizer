@@ -149,14 +149,14 @@ class ShellApp(
     DbGateMixin,
     App[None],
 ):
-    """Mission-control shell: a sidebar of six views over one ContentSwitcher.
+    """Mission-control shell: a sidebar of the views over one ContentSwitcher.
 
-    The multi-view frame the redesign lands on — a left nav rail (Posture ·
-    Deliberation · Decisions · Mandate · Audit · Ask) switching a single content
-    pane, under a status header (focused portfolio · mode · run state) and a key
-    hint bar. It lands **fund-wide** (``portfolio_id=None``) and can focus one
-    portfolio; Phase-0 views are placeholders (:class:`~fund.tui.views.ShellView`),
-    filled by later phases.
+    The multi-view frame the redesign lands on — a left nav rail (the
+    :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
+    switching a single content pane, under a status header (focused portfolio ·
+    mode · run state) and a key hint bar. It lands **fund-wide**
+    (``portfolio_id=None``) and can focus one portfolio; Phase-0 views are
+    placeholders (:class:`~fund.tui.views.ShellView`), filled by later phases.
 
     Every collaborator is injected through ``__init__`` (so ``run_test`` drives it
     headlessly over SQLite + ``MemorySaver`` with zero network), except the
@@ -220,6 +220,8 @@ class ShellApp(
     .ask-log-wrap { height: 1fr; border: round $panel; }
     .ask-log { padding: 0 1; }
     .ask-hint { height: 1; color: $accent; }
+    .stack-readout { height: 1fr; padding: 0 1; }
+    .stack-hint { height: 1; color: $accent; }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [

@@ -123,6 +123,7 @@ from fund.tui._views.shell import _ShellContext as _ShellContext
 from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
+from fund.tui._views.stack import StackView
 
 # The shell views in sidebar order: (key, human title). The key is the id
 # fragment for both the sidebar entry (``nav-<key>``) and the view (``view-<key>``).
@@ -135,6 +136,7 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("performance", "Performance"),
     ("ask", "Ask"),
     ("brief", "Daily brief"),
+    ("stack", "Stack"),
 )
 
 # Two-letter nav labels for the collapsed rail, keyed by view key. Leading letters
@@ -149,6 +151,7 @@ RAIL_LABELS: dict[str, str] = {
     "performance": "Pf",
     "ask": "As",
     "brief": "Br",
+    "stack": "St",
 }
 
 
@@ -162,6 +165,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "performance": PerformanceView,
     "ask": AskView,
     "brief": DailyBriefView,
+    "stack": StackView,
 }
 
 
@@ -189,5 +193,6 @@ __all__ = [
     "PerformanceView",
     "PostureView",
     "ShellView",
+    "StackView",
     "build_views",
 ]

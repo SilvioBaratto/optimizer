@@ -74,6 +74,10 @@ class _ShellContext(Protocol):
         """Whether a typed turn must wait (the history is being deleted); says why."""
         ...
 
+    def _db_write_refusal(self) -> str | None:
+        """Why the database refuses writes as of the last poll, or ``None``."""
+        ...
+
 
 # The dataset each polled table last painted, so a repaint can tell a poll of the same
 # data (hold the cursor) from a swap to different data (start at the top). Weak keys let

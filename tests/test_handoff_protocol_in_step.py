@@ -7,11 +7,10 @@ read both files with ``ast``, never import either, and fail when one side change
 value the other does not.
 
 Guarded: the exit status, request file name, nonce variable, protocol version, size
-cap, request keys, and the action names (the keys of the host's ``HOST_ACTIONS`` table
-against the cockpit's ``HOST_ACTION_NAMES``).
-
-Not guarded: the view keys. The cockpit has no view table for the Stack view yet, so
-the view keys are compared once that view is registered.
+cap, request keys, the action names (the keys of the host's ``HOST_ACTIONS`` table
+against the cockpit's ``HOST_ACTION_NAMES``), the view keys (the host's ``VIEW_KEYS``
+against the keys of the cockpit's ``VIEW_SPECS``) and the command text the Stack
+actions show against the host's ``HOST_ACTIONS`` argv.
 """
 
 from __future__ import annotations
@@ -21,11 +20,17 @@ from pathlib import Path
 
 import pytest
 
-from ._ast_values import module_value
+from ._ast_values import assignments, module_value
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _HOST = _REPO_ROOT / "ingestion" / "app" / "handoff.py"
-_COCKPIT = _REPO_ROOT / "fund" / "src" / "fund" / "tui" / "handoff.py"
+_TUI = _REPO_ROOT / "fund" / "src" / "fund" / "tui"
+_COCKPIT = _TUI / "handoff.py"
+_VIEWS = _TUI / "views.py"
+_STACK_ACTIONS = _TUI / "_mixins" / "stack.py"
+
+# What a person types to run a host action, in front of the argv the host runs.
+_PROGRAM = "portopt"
 
 # `MappingProxyType({...})` on the host and `frozenset({...})` on the cockpit side wrap
 # the literal that holds the names.
@@ -78,3 +83,53 @@ def test_the_action_names_are_equal_on_both_sides() -> None:
     assert isinstance(cockpit_names, set)
     assert cockpit_names
     assert set(host_table) == cockpit_names
+
+
+@pytest.mark.criterion("REQ-ING-042")
+def test_the_view_keys_are_equal_on_both_sides() -> None:
+    """Validates app.handoff.VIEW_KEYS and fund.tui.views.VIEW_SPECS: the host accepts
+    exactly the views the cockpit has, so a request names a view that reopens."""
+    host_keys = _literal(_HOST, "VIEW_KEYS")
+    specs = _literal(_VIEWS, "VIEW_SPECS")
+
+    assert isinstance(host_keys, set)
+    assert isinstance(specs, tuple)
+    cockpit_keys = [key for key, _title in specs]
+    assert len(cockpit_keys) == len(set(cockpit_keys))
+    assert host_keys == set(cockpit_keys)
+
+
+def _string_constants(path: Path) -> dict[str, str]:
+    """Map each module-level ``NAME = "text"`` of ``path`` to its text."""
+    found: dict[str, str] = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        for name, value in assignments(node):
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                found[name] = value.value
+    return found
+
+
+def _command_text_by_action() -> dict[str, str]:
+    """Read the ``_COMMANDS`` table of the cockpit's stack actions: host action name to
+    the command text its dialog shows, resolving the constants that name the actions."""
+    names = _string_constants(_STACK_ACTIONS)
+    table = module_value(_STACK_ACTIONS.read_text(encoding="utf-8"), "_COMMANDS")
+    assert isinstance(table, ast.Dict)
+    shown: dict[str, str] = {}
+    for key, value in zip(table.keys, table.values, strict=True):
+        assert isinstance(key, ast.Name), "_COMMANDS keys are the action constants"
+        shown[names[key.id]] = ast.literal_eval(value)
+    return shown
+
+
+@pytest.mark.criterion("REQ-ING-042")
+def test_the_command_text_of_the_stack_actions_is_the_host_argv() -> None:
+    """Validates fund.tui._mixins.stack._COMMANDS and app.handoff.HOST_ACTIONS: the
+    command a dialog names is what the host runs for that action."""
+    host_table = _literal(_HOST, "HOST_ACTIONS")
+
+    assert isinstance(host_table, dict)
+    expected = {
+        action: " ".join((_PROGRAM, *argv)) for action, argv in host_table.items()
+    }
+    assert _command_text_by_action() == expected

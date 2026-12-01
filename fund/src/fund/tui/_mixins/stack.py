@@ -4,7 +4,8 @@ The cockpit runs in the fund container and cannot start, stop, migrate, set up o
 the stack itself. Each action here confirms with the user, records a request through
 :func:`fund.tui.handoff.write_request` and exits with the reserved status, so the host
 ``optimizer`` command runs the matching ``portopt`` command in this terminal and then
-reopens the cockpit on the same view and portfolio. No key is bound to the actions yet.
+reopens the cockpit on the same view and portfolio. The Stack view binds one key to each
+action: ``s`` start, ``h`` stop, ``m`` migrate, ``c`` setup and ``i`` status.
 
 Every action confirms, because closing the cockpit ends whatever it is doing: the
 dialog names a run or an Ask question in flight. A gate-mutating action that holds the
@@ -104,7 +105,7 @@ class StackMixin(ShellHost):
     """Stack actions: confirm, record a host request and exit for ``optimizer``.
 
     Mixed into :class:`~fund.tui.app.ShellApp`. The five ``action_stack_*`` methods
-    are the entry points a Stack view binds keys to.
+    are the actions the keys of the Stack view call.
     """
 
     def stack_in_flight(self) -> str | None:

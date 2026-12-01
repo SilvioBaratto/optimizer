@@ -107,7 +107,7 @@ _RUNS_VALUES = frozenset({"host", "container"})
 # The number of non-empty ``gap`` fields in the manifest. It is exact on purpose: the
 # change that closes a gap lowers it, so progress is recorded and a new gap cannot
 # slip in unnoticed.
-MAX_GAPS = 31
+MAX_GAPS = 26
 
 Entry = dict[str, Any]
 

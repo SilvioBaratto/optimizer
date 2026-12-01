@@ -78,13 +78,15 @@ optimizer       # in a new terminal: start the stack (asks for your passphrase),
 On a fresh machine the installer puts `~/.local/bin` on your PATH for shells started
 afterwards, so run `optimizer` in a new terminal.
 `optimizer` brings the stack up as `portopt start` does and opens the cockpit, a
-terminal app with eight views, inside the fund container; `optimizer <portfolio-uuid>`
+terminal app with nine views, inside the fund container; `optimizer <portfolio-uuid>`
 opens it on one portfolio. It needs the fund engine, which `portopt start` runs only
 when a model backend is configured: without one, `optimizer` says so and exits 1.
 
-The cockpit has no Stack or Data screens yet. Starting, stopping and migrating the
-stack and running the data jobs are `portopt` commands only; `portopt --help` lists
-them in three groups, Stack, Data and Fund.
+The cockpit has a Stack view and no Data screen. Its Stack view starts, stops, migrates,
+sets up and checks the stack by closing the cockpit, running the matching `portopt`
+command in the same terminal and reopening the cockpit; running the data jobs is a
+`portopt` command only. `portopt --help` lists the commands in three groups, Stack, Data
+and Fund.
 
 ---
 
@@ -480,8 +482,8 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with eight views (Posture,
-Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief). Every
+`optimizer` opens the cockpit, a Textual oversight cockpit with nine views (Posture,
+Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief, Stack). Every
 action it takes (approve, reject, freeze, settings edits) lands in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action
 typed in Ask ask for a confirm first. **Ask** answers questions about the fund in plain
@@ -490,9 +492,8 @@ conversation per portfolio, and `/clear` deletes it. Press `?` for the key map.
 
 The cockpit runs inside the fund container, not on the host. Ask calls the configured
 model, and the model keys are mounted into that container only, as Docker secrets, so
-the cockpit runs next to them and no key has to be in your shell. It has no Stack or
-Data screens yet: starting and stopping the stack, migrations and the data jobs are
-`portopt` commands only.
+the cockpit runs next to them and no key has to be in your shell. It has a Stack view
+and no Data screen: the data jobs are `portopt` commands only.
 
 #### Inside the fund container
 
