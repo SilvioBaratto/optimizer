@@ -19,7 +19,7 @@ all side effects:
   agent-stack-free read model — no ``deepagents`` / ``langgraph`` / model at
   module scope. The chat model is built lazily via the injected ``model_factory``
   only when the user acts; the persistence handles (checkpointer + store) are
-  built in ``main``.
+  built in ``launch``.
 
 Every collaborator is injected (``session_factory`` / ``persistence`` /
 ``model_factory``), so ``App.run_test`` can drive the whole cockpit headlessly
@@ -119,6 +119,9 @@ logger = logging.getLogger(__name__)
 
 
 _NARROW_WIDTH = 80  # below this terminal width the sidebar collapses to a rail
+
+DEFAULT_VIEW = "posture"
+_VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
 
 
 # Each mixin is a plain class holding one section of the shell. Textual merges
@@ -238,6 +241,7 @@ class ShellApp(
         fallback_factory: Callable[[], Any] | None = None,
         config: FundConfig = settings,
         poll_interval: float = 2.0,
+        initial_view: str = DEFAULT_VIEW,
     ) -> None:
         """Initialise the shell, optionally focused on one portfolio.
 
@@ -254,8 +258,19 @@ class ShellApp(
                 the model the subagents retry on; ``None`` runs without one.
             config: Application settings; defaults to the process singleton.
             poll_interval: Refresh timer cadence in seconds.
+            initial_view: Key of the view the shell opens on, one of
+                :data:`~fund.tui.views.VIEW_SPECS`; Posture by default.
+
+        Raises:
+            ValueError: ``initial_view`` is not the key of a view.
         """
         super().__init__()
+        if initial_view not in _VIEW_KEYS:
+            raise ValueError(
+                f"initial_view must be one of {', '.join(_VIEW_KEYS)}, "
+                f"not {initial_view!r}"
+            )
+        self._initial_view = initial_view
         self._portfolio_id = portfolio_id
         self._session_factory = session_factory
         self._persistence = persistence
@@ -343,11 +358,12 @@ class ShellApp(
         with Horizontal(id="shell-body", classes="shell-body"):
             yield ListView(
                 *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),
+                initial_index=_VIEW_KEYS.index(self._initial_view),
                 id="sidebar",
                 classes="sidebar",
             )
             with ContentSwitcher(
-                initial="view-posture", id="content", classes="content"
+                initial=f"view-{self._initial_view}", id="content", classes="content"
             ):
                 yield from build_views()
         # Status text embeds exception messages (pydantic's "[type=..., input_..]") that
@@ -644,39 +660,94 @@ class ShellApp(
         return gate or None
 
 
-def main() -> None:
-    """``fund-tui`` entrypoint: build persistence, launch the shell for one run.
+def resolve_view(value: str | None) -> str:
+    """Return the view key ``--view`` names, or the default when it is absent.
 
-    The portfolio id is **optional**: no arg opens the fund-wide shell (Posture
-    landing); ``fund-tui <uuid>`` focuses that portfolio. Needs ``DATABASE_URL``
-    (for the checkpointer/store pool); the chat model stays lazy — only built when
-    the user acts — so a bare launch needs no ``OLLAMA_API_KEY``. The pool is
-    always closed on exit. ``typer`` is imported here (not at module top) to keep
-    ``import fund.tui.app`` light.
+    Args:
+        value: The ``--view`` option as typed, or ``None`` when it was not given.
+            The match is exact: a key in another case, with a space around it or
+            empty is not a view.
+
+    Returns:
+        A key of :data:`~fund.tui.views.VIEW_SPECS`.
+
+    Raises:
+        typer.BadParameter: ``value`` is not a view key; the message lists the keys.
+    """
+    import typer
+
+    if value is None:
+        return DEFAULT_VIEW
+    if value not in _VIEW_KEYS:
+        raise typer.BadParameter(
+            f"{value!r} is not a view; choose one of {', '.join(_VIEW_KEYS)}",
+            param_hint="--view",
+        )
+    return value
+
+
+def launch(portfolio_id: uuid.UUID | None, view: str | None) -> None:
+    """Build persistence, run the shell once and exit with the status it returned.
+
+    The chat model stays lazy, so a bare launch needs no ``OLLAMA_API_KEY``; the
+    persistence pool is closed however the shell ends. The exit status is the one the
+    app returned (0 for a plain quit), so a caller can tell why the cockpit closed.
+
+    Args:
+        portfolio_id: Portfolio to focus, or ``None`` for the fund-wide landing.
+        view: View key to open on, or ``None`` for the default (see
+            :func:`resolve_view`).
+
+    Raises:
+        typer.BadParameter: ``view`` is not a view key; nothing has been built yet.
+        typer.Exit: Always once the shell has ended, carrying the app's status.
+    """
+    import typer
+
+    from fund.agents.model import build_fallback, build_primary
+    from fund.audit import setup_langgraph
+    from fund.database import database_manager, get_session
+
+    initial_view = resolve_view(view)
+    persistence = setup_langgraph(settings)
+    try:
+        app = ShellApp(
+            portfolio_id,
+            session_factory=get_session,
+            persistence=persistence,
+            model_factory=lambda: build_primary(settings),
+            fallback_factory=lambda: build_fallback(settings),
+            initial_view=initial_view,
+        )
+        app.watch_db_breaker(database_manager.breaker)
+        app.run()
+    finally:
+        persistence.pool.close()
+    raise typer.Exit(app.return_code or 0)
+
+
+def main() -> None:
+    """``fund-tui`` entrypoint: ``fund-tui [PORTFOLIO_ID] [--view KEY]``.
+
+    The portfolio id is **optional**: no arg opens the fund-wide shell; ``fund-tui
+    <uuid>`` focuses that portfolio. ``--view`` picks the view the shell opens on
+    (Posture by default). Needs ``DATABASE_URL`` (for the checkpointer/store pool).
+    ``typer`` is imported here (not at module top) to keep ``import fund.tui.app``
+    light.
     """
     import typer
 
     # typer reads the argument spec from the default value, so B008 cannot apply here.
-    def _launch(portfolio_id: uuid.UUID | None = typer.Argument(default=None)) -> None:  # noqa: B008
-        from fund.agents.model import build_fallback, build_primary
-        from fund.audit import setup_langgraph
-        from fund.database import database_manager, get_session
+    def _command(
+        portfolio_id: uuid.UUID | None = typer.Argument(default=None),  # noqa: B008
+        view: str | None = typer.Option(
+            None, "--view", help=f"View to open on: {', '.join(_VIEW_KEYS)}."
+        ),
+    ) -> None:
+        """Open the fund cockpit, optionally on one portfolio and view."""
+        launch(portfolio_id, view)
 
-        persistence = setup_langgraph(settings)
-        try:
-            app = ShellApp(
-                portfolio_id,
-                session_factory=get_session,
-                persistence=persistence,
-                model_factory=lambda: build_primary(settings),
-                fallback_factory=lambda: build_fallback(settings),
-            )
-            app.watch_db_breaker(database_manager.breaker)
-            app.run()
-        finally:
-            persistence.pool.close()
-
-    typer.run(_launch)
+    typer.run(_command)
 
 
 if __name__ == "__main__":

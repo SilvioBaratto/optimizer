@@ -83,6 +83,7 @@ container it is launched directly:
 ```bash
 fund-tui                 # fund-wide landing (Posture)
 fund-tui <portfolio-id>  # focus one portfolio
+fund-tui --view audit    # open on a chosen view (a key of the nav rail)
 ```
 
 It has no Stack or Data screens yet: starting and stopping the stack, migrations and the
