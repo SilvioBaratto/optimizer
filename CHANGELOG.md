@@ -111,10 +111,15 @@ The entries under Security affect privacy or configuration and come first.
     carries the same constants, because the import guards forbid a module shared with
     `app`. `write_request` accepts only the six fixed action names and writes a temporary
     file in the exports directory that it renames onto `.handoff-request.json`, owner-only,
-    so the host never reads a partial file and a failed write leaves nothing behind. It
-    writes only when `PORTOPT_HANDOFF_NONCE` holds 32 hex digits, which `optimizer` will
-    set for the cockpit it launches; a cockpit opened any other way raises
-    `HandoffUnavailable`. The request holds no secret.
+    so the host never reads a partial file and a failed write leaves nothing behind. A
+    request over the 4096-byte cap is refused before anything is written. It writes only
+    when `PORTOPT_HANDOFF_NONCE` holds 32 lowercase hex digits, which `optimizer` will set
+    for the cockpit it launches; a cockpit opened any other way raises
+    `HandoffUnavailable`. The request holds no credential: the nonce is a token issued for
+    each cockpit launch and is kept out of the logs.
+  - `tests/test_handoff_protocol_in_step.py` reads both modules with `ast` and fails when
+    the exit status, file name, nonce variable, protocol version, size cap, request keys
+    or action names differ between them.
   - Nothing calls either module yet: no command, supervisor or cockpit view uses them in
     this change.
 - **ingestion**: the `optimizer` command is installed with `portopt` as a second console

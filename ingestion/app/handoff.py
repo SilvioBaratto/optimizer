@@ -15,8 +15,9 @@ Each refusal and each failure to remove the file is logged with a fixed reason a
 never with a value taken from the file or the nonce.
 
 The cockpit side is ``fund.tui.handoff``. The import guards keep ``fund`` and ``app``
-apart, so that module carries the same constants and a static test pins both sides
-equal.
+apart, so that module repeats the exit status, file name, nonce variable, protocol
+version, size cap, request keys and action names, and
+``tests/test_handoff_protocol_in_step.py`` pins each of them equal on both sides.
 """
 
 from __future__ import annotations

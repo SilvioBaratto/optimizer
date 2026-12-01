@@ -6,10 +6,11 @@ into the exports directory, which the compose file bind-mounts from the host, an
 exits with ``HANDOFF_EXIT_STATUS``. ``optimizer`` validates the file, runs the matching
 ``portopt`` command and reopens the cockpit.
 
-The request carries no secret: the action name selects a fixed host command, the view
-and portfolio say where to reopen, and the nonce proves the cockpit was started by the
-``optimizer`` that reads the file. A cockpit started any other way has no nonce and
-therefore cannot record a request. Stdlib only, so the TUI import stays light.
+The request carries no credential: the action name selects a fixed host command, the
+view and portfolio say where to reopen, and the nonce, a token issued for each launch,
+proves the cockpit was started by the ``optimizer`` that reads the file. The nonce is
+kept out of the logs. A cockpit started any other way has no nonce and therefore cannot
+record a request. Stdlib only, so the TUI import stays light.
 """
 
 from __future__ import annotations
@@ -24,9 +25,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# The constants below repeat the host's in `ingestion/app/handoff.py`: the import
-# guards forbid `fund` and `app` from sharing a module, and a static test pins the two
-# sets equal so that neither side can drift.
+# The constants and action names below repeat the host's in
+# `ingestion/app/handoff.py`: the import guards forbid `fund` and `app` from sharing a
+# module, and `tests/test_handoff_protocol_in_step.py` pins them equal.
 HANDOFF_EXIT_STATUS = 75
 REQUEST_FILENAME = ".handoff-request.json"
 NONCE_ENV = "PORTOPT_HANDOFF_NONCE"

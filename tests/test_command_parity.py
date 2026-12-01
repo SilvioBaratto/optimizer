@@ -37,6 +37,8 @@ from typing import Any
 import pytest
 import tomllib
 
+from ._ast_values import assignments, module_value
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -113,20 +115,6 @@ Entry = dict[str, Any]
 # --- source extractors (ast only, no imports of the code under test) ----------------
 
 
-def _assignments(node: ast.stmt) -> Iterator[tuple[str, ast.expr]]:
-    """Yield ``(name, value)`` for ``NAME = value`` and ``NAME: T = value``."""
-    if isinstance(node, ast.Assign):
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                yield target.id, node.value
-    elif (
-        isinstance(node, ast.AnnAssign)
-        and isinstance(node.target, ast.Name)
-        and node.value is not None
-    ):
-        yield node.target.id, node.value
-
-
 def _text(node: ast.expr | None, constants: dict[str, str]) -> str | None:
     """Resolve a string literal, or a module constant holding one, to its text."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -140,7 +128,7 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
     """Map every module-level ``NAME = "text"`` to its text."""
     found: dict[str, str] = {}
     for node in tree.body:
-        for name, value in _assignments(node):
+        for name, value in assignments(node):
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
                 found[name] = value.value
     return found
@@ -158,7 +146,7 @@ def _typer_variables(tree: ast.Module) -> set[str]:
     return {
         name
         for node in tree.body
-        for name, value in _assignments(node)
+        for name, value in assignments(node)
         if isinstance(value, ast.Call) and _callee(value.func) == _TYPER
     }
 
@@ -288,24 +276,15 @@ def _class_bindings(source: str) -> dict[str, set[str]]:
         if not isinstance(node, ast.ClassDef):
             continue
         for statement in node.body:
-            for name, value in _assignments(statement):
+            for name, value in assignments(statement):
                 if name == _BINDINGS:
                     found[node.name] = _binding_keys(value)
     return found
 
 
-def _module_value(source: str, name: str) -> ast.expr:
-    """Return the value assigned to the module-level ``name``."""
-    for node in ast.parse(source).body:
-        for target, value in _assignments(node):
-            if target == name:
-                return value
-    raise AssertionError(f"{name} is not assigned at module level")
-
-
 def _view_keys(source: str) -> list[str]:
     """Return the view keys of ``VIEW_SPECS``, a sequence of ``(key, title)`` pairs."""
-    value = _module_value(source, _VIEW_SPECS)
+    value = module_value(source, _VIEW_SPECS)
     return [
         key
         for pair in getattr(value, "elts", [])
@@ -315,7 +294,7 @@ def _view_keys(source: str) -> list[str]:
 
 def _view_classes(source: str) -> dict[str, str]:
     """Map each view key to the class named in the ``_VIEW_CLASSES`` dict."""
-    value = _module_value(source, _VIEW_CLASSES)
+    value = module_value(source, _VIEW_CLASSES)
     assert isinstance(value, ast.Dict), f"{_VIEW_CLASSES} is no longer a dict literal"
     return {
         key.value: view.id
@@ -340,7 +319,7 @@ def _action_kinds(source: str) -> set[str]:
             return {
                 value.value
                 for statement in node.body
-                for _, value in _assignments(statement)
+                for _, value in assignments(statement)
                 if isinstance(value, ast.Constant) and isinstance(value.value, str)
             }
     raise AssertionError(f"class {_ACTION_KIND} is not defined at module level")

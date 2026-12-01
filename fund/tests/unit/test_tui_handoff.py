@@ -50,7 +50,7 @@ def test_writes_exactly_the_five_keys_with_the_launch_nonce(
     handoff.write_request(exports, "stack.migrate", "stack", portfolio)
 
     written = json.loads(_request_file(exports).read_text(encoding="utf-8"))
-    assert set(written) == {"version", "nonce", "action", "view", "portfolio"}
+    assert tuple(written) == handoff.REQUEST_KEYS
     assert written == {
         "version": 1,
         "nonce": _NONCE,
@@ -110,16 +110,34 @@ def test_an_unknown_action_is_refused(exports: Path, action: str) -> None:
     assert list(exports.iterdir()) == []
 
 
+def _view_for_request_of(exports: Path, size: int) -> str:
+    """Return a view key that makes the written request exactly ``size`` bytes."""
+    handoff.write_request(exports, "stack.start", "", None)
+    request_file = _request_file(exports)
+    bare = request_file.stat().st_size
+    request_file.unlink()
+    return "v" * (size - bare)
+
+
 @pytest.mark.criterion("REQ-ING-042")
-def test_a_request_the_host_would_refuse_for_size_is_not_written(
-    exports: Path,
-) -> None:
-    """Validates handoff.MAX_REQUEST_BYTES: a request over the size cap raises and
-    writes nothing, instead of leaving a file the host discards."""
-    oversized_view = "v" * handoff.MAX_REQUEST_BYTES
+def test_a_request_of_exactly_the_size_cap_is_written(exports: Path) -> None:
+    """Validates handoff.MAX_REQUEST_BYTES: a request of exactly the cap, which the
+    host still accepts, is written."""
+    view = _view_for_request_of(exports, handoff.MAX_REQUEST_BYTES)
+
+    handoff.write_request(exports, "stack.start", view, None)
+
+    assert _request_file(exports).stat().st_size == handoff.MAX_REQUEST_BYTES
+
+
+@pytest.mark.criterion("REQ-ING-042")
+def test_a_request_one_byte_over_the_size_cap_is_refused(exports: Path) -> None:
+    """Validates handoff.MAX_REQUEST_BYTES: a request one byte over the cap raises
+    and writes nothing, instead of leaving a file the host discards."""
+    view = _view_for_request_of(exports, handoff.MAX_REQUEST_BYTES + 1)
 
     with pytest.raises(ValueError, match="larger"):
-        handoff.write_request(exports, "stack.start", oversized_view, None)
+        handoff.write_request(exports, "stack.start", view, None)
 
     assert list(exports.iterdir()) == []
 
@@ -166,8 +184,8 @@ def test_without_a_nonce_nothing_is_written(
 
 @pytest.mark.criterion("REQ-ING-042")
 def test_a_launch_nonce_is_recognised() -> None:
-    """Validates handoff.launched_by_optimizer(): 32 hex digits in the environment
-    mean optimizer launched this cockpit."""
+    """Validates handoff.launched_by_optimizer(): 32 lowercase hex digits in the
+    environment mean optimizer launched this cockpit."""
     assert handoff.launched_by_optimizer() is True
 
 
@@ -183,9 +201,11 @@ def test_importing_the_module_is_light() -> None:
         "print('ok')"
     )
     result = subprocess.run(  # noqa: S603 — fixed argv, our own interpreter
-        [sys.executable, "-c", code],
+        [sys.executable, "-I", "-c", code],
         capture_output=True,
         text=True,
+        timeout=60,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout
