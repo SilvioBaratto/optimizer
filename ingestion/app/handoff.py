@@ -7,9 +7,12 @@ file here, runs the matching ``portopt`` command and reopens the cockpit.
 
 Everything in the file is untrusted: the container can write any bytes under that name.
 The host therefore runs only the argv that ``HOST_ACTIONS`` maps an action name to, and
-passes on only a view key from ``VIEW_KEYS`` and a canonical UUID. No other string,
-path or value in the file is ever used. A request is valid only for the cockpit launch
-that was given its nonce, so a file left by an earlier or crashed session cannot run.
+passes on only a view key from ``VIEW_KEYS`` and a canonical UUID. The one other argv it
+runs is a stop that was refused because fund commands are still running and that the
+person then agrees, on the terminal, to run again: ``FORCED_HOST_ACTIONS`` holds it for
+each stop action. No other string, path or value in the file is ever used. A request is
+valid only for the cockpit launch that was given its nonce, so a file left by an earlier
+or crashed session cannot run.
 
 Each refusal and each failure to remove the file is logged with a fixed reason and
 never with a value taken from the file or the nonce.
@@ -51,7 +54,10 @@ REQUEST_KEYS = ("version", "nonce", "action", "view", "portfolio")
 
 # The shell convention (128 + SIGINT) that `docker_bootstrap.run_interactive` reports
 # on Ctrl-C too, so the supervisor reads one number for "the person interrupted".
-_INTERRUPTED_STATUS = 130
+INTERRUPTED_STATUS = 130
+# `python -m app.cli`: the stack commands run as this interpreter's module, which needs
+# no `portopt` on PATH and cannot pick up another interpreter.
+_STACK_CLI_MODULE_ARGS = ("-m", "app.cli")
 
 HOST_ACTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
@@ -63,6 +69,25 @@ HOST_ACTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "stack.status": ("status",),
     }
 )
+
+# A stop is refused while a fund run, approval or cockpit still works in the fund
+# container, and `--force` kills it. These entries are what a refused stop runs again
+# as, once the person agrees: each is the entry of the same name in HOST_ACTIONS with
+# `--force` added, kept here so the supervisor never builds an argv itself.
+FORCED_HOST_ACTIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "stack.stop": ("stop", "--force"),
+        "stack.stop_all": ("stop", "--all", "--force"),
+    }
+)
+# The actions that stop the stack are exactly the ones a refusal can be forced for.
+STOP_ACTIONS = frozenset(FORCED_HOST_ACTIONS)
+# `migrate` stops the scheduler and the fund engine and leaves them stopped once it has
+# upgraded the database, so the supervisor starts the stack again after it.
+MIGRATE_ACTION = "stack.migrate"
+# The actions meant to leave the fund engine running: after one of them an engine that
+# is off points at the model backend or at the daemons `migrate` stopped.
+START_ACTIONS = frozenset({"stack.setup", "stack.start", MIGRATE_ACTION})
 
 VIEW_KEYS = frozenset(
     {
@@ -228,6 +253,21 @@ def host_argv(request: HandoffRequest) -> tuple[str, ...]:
     return HOST_ACTIONS[request.action]
 
 
+def forced_host_argv(request: HandoffRequest) -> tuple[str, ...] | None:
+    """Return the ``portopt`` arguments that run a refused stop again with ``--force``.
+
+    Args:
+        request: A request returned by ``read_request``.
+
+    Returns:
+        The entry of ``FORCED_HOST_ACTIONS`` for the request's action, or ``None``
+        when the action has no forced variant, which is every action but a stop.
+        Running it kills the fund processes a stop refused over, so the caller asks
+        the person first.
+    """
+    return FORCED_HOST_ACTIONS.get(request.action)
+
+
 def run_host_action(argv: Sequence[str]) -> int:
     """Run ``portopt <argv>`` with this terminal handed to the command.
 
@@ -236,19 +276,33 @@ def run_host_action(argv: Sequence[str]) -> int:
     stdout and stderr, so a prompt or progress display of ``setup`` or ``migrate``
     reaches the person, and no timeout cuts a long migration short.
 
+    Ctrl-C reaches the command as well as this process, because both are in the
+    terminal's foreground group. The command is waited for until it has finished, never
+    killed: ``portopt migrate`` answers an interrupt by restarting the daemons it
+    stopped and removing its partial dump, and a kill would skip that.
+
     Args:
         argv: The arguments after the program name. Callers pass an entry of
-            ``HOST_ACTIONS`` (see ``host_argv``), never text from the request file.
+            ``HOST_ACTIONS`` (see ``host_argv``) or, for a refused stop the person
+            agreed to force, of ``FORCED_HOST_ACTIONS`` (see ``forced_host_argv``),
+            never text from the request file.
 
     Returns:
-        The command's exit status, or 130 when the person interrupts with Ctrl-C.
+        The command's exit status, or 130 when the person interrupted with Ctrl-C at
+        any time while it ran, whatever status it ended with.
     """
-    try:
-        return subprocess.run(  # noqa: S603 - fixed argv, this interpreter, no shell
-            [sys.executable, "-m", "app.cli", *argv], check=False
-        ).returncode
-    except KeyboardInterrupt:
-        return _INTERRUPTED_STATUS
+    # `subprocess.run` would kill the child 0.25 s after the first interrupt.
+    process = subprocess.Popen(  # noqa: S603 - fixed argv, this interpreter, no shell
+        [sys.executable, *_STACK_CLI_MODULE_ARGS, *argv]
+    )
+    interrupted = False
+    while True:
+        try:
+            status = process.wait()
+        except KeyboardInterrupt:
+            interrupted = True
+            continue
+        return INTERRUPTED_STATUS if interrupted else status
 
 
 def _read_and_validate(path: Path, nonce: str) -> HandoffRequest | None:

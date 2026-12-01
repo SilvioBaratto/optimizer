@@ -159,17 +159,33 @@ The entries under Security affect privacy or configuration and come first.
     PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
     after a cockpit that did not ask for anything. A request that is missing, a symlink,
     over 4096 bytes, written for another launch or for an action outside the fixed table is
-    not run: `optimizer` prints one line and exits 1. Only the fixed `portopt` arguments of
-    the action run, started without a shell (`app.handoff.run_host_action`).
+    not run: `optimizer` prints one line and exits 1. Only fixed `portopt` argument lists
+    run, started without a shell (`app.handoff.run_host_action`): the action's entry of the
+    table, or, for a refused stop the person agreed to force, its entry of
+    `FORCED_HOST_ACTIONS`. Each command run is logged with the action key and the exit
+    status, a forced stop as a warning; nothing from the request file is logged.
   - After a `stop` that succeeded, `optimizer` says the fund engine is stopped and how to
-    start the stack again, exits 0 and does not reopen the cockpit. When the fund engine is
-    not running after any other command, it prints the fund-off lines and exits 1.
+    start the stack again, exits 0 and does not reopen the cockpit.
   - A `stop` that was refused because fund commands are still running is offered again with
-    `--force`, on a terminal only. Any answer but yes, end of input, a pipe, or a refusal for
-    another reason leaves everything running and reopens the cockpit.
+    `--force`, on a terminal only. The forced argument list is a fixed table entry, not a
+    flag the supervisor adds. Any answer but yes, end of input, a pipe, or a refusal for
+    another reason (a failed stop may have stopped part of the stack) runs nothing more and
+    carries on as after any other failed command, below.
+  - `portopt migrate` stops the scheduler and fund daemons and leaves them stopped. After a
+    migrate that succeeded and left the fund engine off, `optimizer` runs the start path
+    before it reopens the cockpit, as it does at launch, so it asks for the passphrase
+    again; a start that fails ends the session with its status. A migrate that found
+    nothing to do leaves the engine running, and a failed migrate is never followed by a
+    start.
   - After any other command the cockpit reopens while the fund engine runs, once the person
-    has pressed Enter on a terminal (end of input carries on). Ctrl-C during the command ends
-    the session with 130 and one line.
+    has pressed Enter on a terminal (end of input carries on). When the engine is not
+    running, `optimizer` exits 1 without reopening: after `setup`, `start` and `migrate` it
+    prints the fund-off lines (configure a backend with `portopt setup --reconfigure`),
+    after any other command (a failed stop, `status`) it says the engine is not running and
+    to run `optimizer` again.
+  - Ctrl-C during the command reaches it as well as `optimizer`, which waits for the command
+    to finish instead of ending it, so `portopt migrate` can restart the daemons it stopped
+    and remove its partial dump; the session then ends with 130 and one line.
 - **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
   (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
   `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only

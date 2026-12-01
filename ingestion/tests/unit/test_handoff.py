@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import os
@@ -620,28 +621,56 @@ class TestLaunchHelpers:
         )
 
 
-class _RecordedRun:
-    """A stand-in for ``subprocess.run`` that records how it was called."""
+class _FakeChild:
+    """A stand-in for a ``Popen`` child: ``wait`` follows a script, and any attempt to
+    end the child early is recorded."""
+
+    def __init__(self, outcomes: list[int | BaseException]) -> None:
+        self._outcomes = outcomes
+        self.waits = 0
+        self.ended_early: list[str] = []
+
+    def wait(self) -> int:
+        """Return the next scripted status, or raise the next scripted interrupt."""
+        self.waits += 1
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def kill(self) -> None:
+        """Record a kill."""
+        self.ended_early.append("kill")
+
+    def terminate(self) -> None:
+        """Record a terminate."""
+        self.ended_early.append("terminate")
+
+    def send_signal(self, signal: int) -> None:
+        """Record a signal sent to the child."""
+        self.ended_early.append(f"signal {signal}")
+
+
+class _RecordedPopen:
+    """A stand-in for ``subprocess.Popen`` that records how it was called."""
 
     def __init__(self) -> None:
-        self.status = 0
-        self.error: BaseException | None = None
+        self.outcomes: list[int | BaseException] = [0]
         self.calls: list[tuple[list[str], dict[str, object]]] = []
+        self.children: list[_FakeChild] = []
 
-    def __call__(
-        self, args: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    def __call__(self, args: list[str], **kwargs: object) -> _FakeChild:
         self.calls.append((args, kwargs))
-        if self.error is not None:
-            raise self.error
-        return subprocess.CompletedProcess(args, self.status)
+        child = _FakeChild(self.outcomes)
+        self.children.append(child)
+        return child
 
 
 @pytest.fixture
-def recorded_run(monkeypatch: pytest.MonkeyPatch) -> _RecordedRun:
-    """Replace ``subprocess.run`` so that no command is started."""
-    recorded = _RecordedRun()
-    monkeypatch.setattr(subprocess, "run", recorded)
+def recorded_popen(monkeypatch: pytest.MonkeyPatch) -> _RecordedPopen:
+    """Replace ``subprocess.Popen`` so that no command is started."""
+    recorded = _RecordedPopen()
+    monkeypatch.setattr(subprocess, "Popen", recorded)
     return recorded
 
 
@@ -651,47 +680,155 @@ class TestRunHostAction:
 
     @pytest.mark.parametrize("argv", [("start",), ("stop", "--all", "--force")])
     def test_it_runs_the_stack_cli_module_without_a_shell(
-        self, recorded_run: _RecordedRun, argv: tuple[str, ...]
+        self, recorded_popen: _RecordedPopen, argv: tuple[str, ...]
     ) -> None:
         """Validates handoff.run_host_action: the child is this interpreter running
         `app.cli` with exactly the given arguments, as a list that no shell reads."""
         handoff.run_host_action(argv)
 
-        ((args, kwargs),) = recorded_run.calls
+        ((args, kwargs),) = recorded_popen.calls
         assert args == [sys.executable, "-m", "app.cli", *argv]
         assert "shell" not in kwargs
 
-    def test_the_child_keeps_the_terminal_and_has_no_time_limit(
-        self, recorded_run: _RecordedRun
-    ) -> None:
+    def test_the_child_keeps_the_terminal(self, recorded_popen: _RecordedPopen) -> None:
         """Validates handoff.run_host_action: stdin, stdout and stderr are neither
         redirected nor captured, so a prompt or progress display of the command reaches
-        the person, and no timeout cuts a long migration short."""
+        the person."""
         handoff.run_host_action(("migrate",))
 
-        ((_, kwargs),) = recorded_run.calls
-        assert {"stdin", "stdout", "stderr", "capture_output", "timeout"}.isdisjoint(
-            kwargs
-        )
+        ((_, kwargs),) = recorded_popen.calls
+        assert {"stdin", "stdout", "stderr"}.isdisjoint(kwargs)
 
     @pytest.mark.parametrize("status", [0, 1, 2])
     def test_it_returns_the_exit_status_of_the_command(
-        self, recorded_run: _RecordedRun, status: int
+        self, recorded_popen: _RecordedPopen, status: int
     ) -> None:
         """Validates handoff.run_host_action: the status of the command is returned
         as it is, whatever it is."""
-        recorded_run.status = status
+        recorded_popen.outcomes = [status]
 
         assert handoff.run_host_action(("status",)) == status
 
-    def test_ctrl_c_returns_130_without_a_traceback(
-        self, recorded_run: _RecordedRun
+    @pytest.mark.parametrize(
+        "child_status", [0, 1, -2], ids=["clean", "failed", "sigint"]
+    )
+    def test_ctrl_c_waits_for_the_child_to_finish_and_returns_130(
+        self, recorded_popen: _RecordedPopen, child_status: int
     ) -> None:
-        """Validates handoff.run_host_action: Ctrl-C while the command runs returns the
-        shell's status for an interrupt instead of raising."""
-        recorded_run.error = KeyboardInterrupt()
+        """Validates handoff.run_host_action: an interrupt makes the supervisor wait
+        again for the command instead of ending it, so that `portopt migrate` can
+        restart the daemons it stopped and remove its partial dump; the result is the
+        shell's status for an interrupt, whatever the command ended with."""
+        recorded_popen.outcomes = [KeyboardInterrupt(), child_status]
 
         assert handoff.run_host_action(("migrate",)) == 130
+
+        (child,) = recorded_popen.children
+        assert child.waits == 2
+        assert child.ended_early == []
+
+    def test_every_further_ctrl_c_is_waited_through_as_well(
+        self, recorded_popen: _RecordedPopen
+    ) -> None:
+        """Validates handoff.run_host_action: a second and third Ctrl-C while the
+        command cleans up do not end it either."""
+        recorded_popen.outcomes = [
+            KeyboardInterrupt(),
+            KeyboardInterrupt(),
+            KeyboardInterrupt(),
+            1,
+        ]
+
+        assert handoff.run_host_action(("migrate",)) == 130
+
+        (child,) = recorded_popen.children
+        assert child.waits == 4
+        assert child.ended_early == []
+
+
+@pytest.mark.criterion("REQ-ING-043")
+class TestForcedHostActions:
+    """A refused stop is run again from a fixed table entry, never from an argv the
+    supervisor builds."""
+
+    @pytest.mark.parametrize(
+        ("action", "forced"),
+        [
+            ("stack.stop", ("stop", "--force")),
+            ("stack.stop_all", ("stop", "--all", "--force")),
+        ],
+    )
+    def test_a_stop_has_a_forced_table_entry(
+        self, action: str, forced: tuple[str, ...]
+    ) -> None:
+        """Validates handoff.forced_host_argv(): each stop action maps to one fixed
+        argv, the entry of the same name in the host table with `--force` added."""
+        request = handoff.HandoffRequest(action=action, view="stack", portfolio=None)
+
+        assert handoff.forced_host_argv(request) == forced
+        assert forced == (*handoff.host_argv(request), "--force")
+
+    @pytest.mark.parametrize(
+        "action",
+        ["stack.start", "stack.migrate", "stack.setup", "stack.status"],
+    )
+    def test_any_other_action_has_no_forced_variant(self, action: str) -> None:
+        """Validates handoff.forced_host_argv(): only a stop can be run again with
+        `--force`; every other action of the table has no forced entry."""
+        request = handoff.HandoffRequest(action=action, view="stack", portfolio=None)
+
+        assert handoff.forced_host_argv(request) is None
+
+    def test_the_forced_table_names_the_stop_actions_and_cannot_be_edited(
+        self,
+    ) -> None:
+        """Validates handoff.FORCED_HOST_ACTIONS and STOP_ACTIONS: the forced entries
+        belong to the two stop actions of the host table, and no caller can add one at
+        run time."""
+        stops = {"stack.stop", "stack.stop_all"}
+        assert set(handoff.FORCED_HOST_ACTIONS) == stops
+        assert stops == handoff.STOP_ACTIONS
+        assert set(handoff.HOST_ACTIONS) >= stops
+        with pytest.raises(TypeError):
+            handoff.FORCED_HOST_ACTIONS["stack.start"] = ("start",)  # type: ignore[index]
+
+
+@pytest.mark.criterion("REQ-ING-043")
+class TestActionGroups:
+    """The groups of actions the supervisor treats alike belong to the fixed table."""
+
+    def test_the_migrate_and_start_groups_are_entries_of_the_host_table(self) -> None:
+        """Validates handoff.MIGRATE_ACTION and START_ACTIONS: the action that is
+        followed by a start, and the three actions that are meant to leave the fund
+        engine running, are names of the host table."""
+        assert handoff.HOST_ACTIONS[handoff.MIGRATE_ACTION] == ("migrate",)
+        started = {"stack.setup", "stack.start", "stack.migrate"}
+        assert started == handoff.START_ACTIONS
+        assert set(handoff.HOST_ACTIONS) >= handoff.START_ACTIONS
+
+
+@pytest.mark.criterion("REQ-ING-043")
+def test_the_real_child_runs_the_stack_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Validates handoff.run_host_action: the interpreter and module it starts really
+    run the stack CLI, so a wrong module path or interpreter cannot pass the tests
+    that stand in for `subprocess.run`."""
+    # The child imports app.cli, which loads a `.env` from the working directory and
+    # reads the person's home: neither may be the real ones.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("OPTIMIZER_REPO", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    # A hung child would otherwise hang the suite; the thread lets the wait end.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        status = pool.submit(handoff.run_host_action, ["--help"]).result(timeout=120)
+
+    assert status == 0
+    assert "Usage" in capfd.readouterr().out
 
 
 @pytest.mark.criterion("REQ-ING-035")

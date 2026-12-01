@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 import typer
@@ -39,6 +41,10 @@ _FUND_OFF_LINES = [
     "optimizer: the fund engine is not running, so there is no cockpit to attach to.",
     "Configure an LLM backend with `portopt setup --reconfigure`, then run "
     "optimizer again.",
+]
+_NOT_RUNNING_LINES = [
+    "optimizer: the fund engine is not running, so the cockpit is not reopened.",
+    "Run `optimizer` again to start the stack.",
 ]
 _STOPPED_LINES = [
     "optimizer: the fund engine is stopped, so the cockpit is not reopened.",
@@ -136,6 +142,8 @@ class _Collaborators:
         self.exports = repo / lifecycle.EXPORTS_DIRNAME
         self.located: Path | None = repo
         self.start_error: BaseException | None = None
+        self.restart_error: BaseException | None = None
+        self.on_restart: Callable[[], None] | None = None
         self.running: set[str] = {"db", "scheduler", "fund"}
         self.drivers: list[str] = []
         self.attach_status = 0
@@ -177,6 +185,11 @@ class _Collaborators:
         self.cwd_during_start = Path.cwd()
         if self.start_error is not None:
             raise self.start_error
+        if len(self.start_calls) > 1:
+            if self.on_restart is not None:
+                self.on_restart()
+            if self.restart_error is not None:
+                raise self.restart_error
 
     def running_services(self, *, repo: Path | None = None) -> set[str]:
         """Return the services the test declared running."""
@@ -214,12 +227,22 @@ class _Collaborators:
         return self.action_statuses.pop(0) if self.action_statuses else 0
 
 
+def _seat_the_person(
+    monkeypatch: pytest.MonkeyPatch, answers: Sequence[str], *, tty: bool
+) -> _Terminal:
+    person = _Terminal(answers, tty)
+    monkeypatch.setattr(sys, "stdin", person.stdin)
+    monkeypatch.setattr(sys, "stdout", person.stdout)
+    return person
+
+
 @pytest.fixture
 def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Collaborators:
     """Replace the stack start, the compose calls and the checkout lookup.
 
     The command is started from a directory that is not the checkout, as when a
-    person types it anywhere on the machine.
+    person types it anywhere on the machine, and with its input and output piped, so
+    that no test can block on a prompt it did not set up.
     """
     # `main` writes the pinned checkout into os.environ and changes the working
     # directory; going through monkeypatch first guarantees both are restored.
@@ -235,6 +258,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Collaborators:
     monkeypatch.setattr(docker_bootstrap, "fund_drivers", fake.fund_drivers)
     monkeypatch.setattr(docker_bootstrap, "run_interactive", fake.run_interactive)
     monkeypatch.setattr(handoff, "run_host_action", fake.run_host_action)
+    _seat_the_person(monkeypatch, (), tty=False)
     return fake
 
 
@@ -243,10 +267,7 @@ def terminal(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Terminal]:
     """Return a function that puts the person at a terminal, or at a pipe."""
 
     def attach(*answers: str, tty: bool = True) -> _Terminal:
-        person = _Terminal(answers, tty)
-        monkeypatch.setattr(sys, "stdin", person.stdin)
-        monkeypatch.setattr(sys, "stdout", person.stdout)
-        return person
+        return _seat_the_person(monkeypatch, answers, tty=tty)
 
     return attach
 
@@ -513,7 +534,7 @@ class TestHandoffLoop:
         fakes.script_cockpit(
             (
                 75,
-                _request(action="stack.migrate", view="stack", portfolio=portfolio),
+                _request(action="stack.status", view="stack", portfolio=portfolio),
             ),
             (0, None),
         )
@@ -521,7 +542,7 @@ class TestHandoffLoop:
         assert optimizer_cli.main([_COMPACT_ID]) == 0
 
         forwarded = () if portfolio is None else (portfolio,)
-        assert fakes.actions == [("migrate",)]
+        assert fakes.actions == [("status",)]
         assert fakes.attach_shapes() == [
             ((*_ATTACH_ARGS, _COMPACT_ID), fakes.repo),
             ((*_ATTACH_ARGS, *forwarded, "--view", "stack"), fakes.repo),
@@ -533,6 +554,101 @@ class TestHandoffLoop:
             "action",
             "attach",
         ]
+
+    @pytest.mark.parametrize(
+        "portfolio", [_CANONICAL_ID, None], ids=["focused", "wide"]
+    )
+    def test_a_migrate_that_stopped_the_engine_starts_the_stack_then_reopens(
+        self, fakes: _Collaborators, portfolio: str | None
+    ) -> None:
+        """Validates optimizer_cli.main: `portopt migrate` leaves the daemons stopped,
+        so after one that succeeded the start path runs, as at launch, and the cockpit
+        reopens on the request's view and portfolio."""
+        fakes.on_action = lambda _argv: fakes.running.discard("fund")
+        fakes.on_restart = lambda: fakes.running.add("fund")
+        fakes.script_cockpit(
+            (
+                75,
+                _request(action="stack.migrate", view="stack", portfolio=portfolio),
+            ),
+            (0, None),
+        )
+
+        assert optimizer_cli.main([]) == 0
+
+        forwarded = () if portfolio is None else (portfolio,)
+        assert fakes.actions == [("migrate",)]
+        assert fakes.start_calls == [False, False]
+        assert [event for event in fakes.events if event != "running"] == [
+            "locate",
+            "start",
+            "attach",
+            "action",
+            "start",
+            "attach",
+        ]
+        assert fakes.attach_shapes()[1] == (
+            (*_ATTACH_ARGS, *forwarded, "--view", "stack"),
+            fakes.repo,
+        )
+
+    def test_a_migrate_that_found_nothing_to_do_does_not_start_the_stack_again(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: a migrate that succeeded and left the fund
+        engine running asks nothing more of the person, so the stack is not started
+        again (its passphrase prompt) and the cockpit reopens."""
+        fakes.script_cockpit((75, _request(action="stack.migrate")), (0, None))
+
+        assert optimizer_cli.main([]) == 0
+
+        assert fakes.actions == [("migrate",)]
+        assert fakes.start_calls == [False]
+        assert len(fakes.attach_calls) == 2
+
+    def test_a_failed_migrate_does_not_start_the_stack(
+        self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Validates optimizer_cli.main: when the migrate failed the database may be
+        half-way, so the stack is not started on it; the person is told the engine is
+        not running and the command exits 1."""
+        fakes.action_statuses = [1]
+        fakes.on_action = lambda _argv: fakes.running.discard("fund")
+        fakes.script_cockpit((75, _request(action="stack.migrate")), (0, None))
+
+        assert optimizer_cli.main([]) == 1
+
+        assert fakes.start_calls == [False]
+        assert capsys.readouterr().err.splitlines() == _FUND_OFF_LINES
+        assert len(fakes.attach_calls) == 1
+
+    def test_a_start_that_fails_after_a_migrate_ends_the_session_with_its_status(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: when the start that follows a migrate fails
+        (it has printed why) its status is returned and the cockpit is not reopened."""
+        fakes.on_action = lambda _argv: fakes.running.discard("fund")
+        fakes.restart_error = typer.Exit(3)
+        fakes.script_cockpit((75, _request(action="stack.migrate")), (0, None))
+
+        assert optimizer_cli.main([]) == 3
+
+        assert fakes.start_calls == [False, False]
+        assert len(fakes.attach_calls) == 1
+
+    def test_a_start_that_leaves_the_engine_off_after_a_migrate_explains_why(
+        self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Validates optimizer_cli.main: a start that succeeds but leaves the fund
+        engine off (no LLM backend) prints the fund-off lines and exits 1."""
+        fakes.on_action = lambda _argv: fakes.running.discard("fund")
+        fakes.script_cockpit((75, _request(action="stack.migrate")), (0, None))
+
+        assert optimizer_cli.main([]) == 1
+
+        assert fakes.start_calls == [False, False]
+        assert capsys.readouterr().err.splitlines() == _FUND_OFF_LINES
+        assert len(fakes.attach_calls) == 1
 
     @pytest.mark.parametrize(
         ("action", "argv"),
@@ -589,6 +705,82 @@ class TestHandoffLoop:
         assert "[y/N]" in person.shown
         assert capsys.readouterr().err.splitlines() == _STOPPED_LINES
         assert len(fakes.attach_calls) == 1
+
+    def test_the_forced_stop_is_the_table_entry_not_a_flag_the_supervisor_adds(
+        self,
+        fakes: _Collaborators,
+        terminal: Callable[..., _Terminal],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Validates optimizer_cli.main: the argv run again after the person agrees is
+        the entry of `handoff.FORCED_HOST_ACTIONS` as it stands, so the supervisor
+        appends nothing to an argv it runs."""
+        monkeypatch.setattr(
+            handoff,
+            "FORCED_HOST_ACTIONS",
+            MappingProxyType({"stack.stop": ("stop", "--from-the-table")}),
+        )
+        terminal("y")
+        fakes.drivers = ["fund run 1234"]
+        fakes.action_statuses = [1, 0]
+        fakes.script_cockpit((75, _request(action="stack.stop")))
+
+        assert optimizer_cli.main([]) == 0
+
+        assert fakes.actions == [("stop",), ("stop", "--from-the-table")]
+
+    def test_each_action_run_is_logged_with_its_key_and_status_only(
+        self, fakes: _Collaborators, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Validates optimizer_cli.main: a command run for the cockpit leaves one log
+        record with the fixed action key and the exit status, and nothing taken from
+        the request, such as the portfolio."""
+        caplog.set_level(logging.INFO, logger="app.optimizer_cli")
+        fakes.action_statuses = [1]
+        fakes.script_cockpit(
+            (
+                75,
+                _request(action="stack.migrate", view="stack", portfolio=_CANONICAL_ID),
+            ),
+            (0, None),
+        )
+
+        assert optimizer_cli.main([]) == 0
+
+        assert [
+            (record.levelname, record.getMessage())
+            for record in caplog.records
+            if record.name == "app.optimizer_cli"
+        ] == [("INFO", "host action stack.migrate exited with status 1")]
+
+    def test_a_forced_stop_leaves_a_warning_in_the_log(
+        self,
+        fakes: _Collaborators,
+        terminal: Callable[..., _Terminal],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Validates optimizer_cli.main: a stop run again with `--force`, which kills
+        what was still running, leaves a warning with the action key and the status
+        next to the record of the refused stop."""
+        caplog.set_level(logging.INFO, logger="app.optimizer_cli")
+        terminal("y")
+        fakes.drivers = ["fund run 1234"]
+        fakes.action_statuses = [1, 0]
+        fakes.script_cockpit((75, _request(action="stack.stop")))
+
+        assert optimizer_cli.main([]) == 0
+
+        assert [
+            (record.levelname, record.getMessage())
+            for record in caplog.records
+            if record.name == "app.optimizer_cli"
+        ] == [
+            ("INFO", "host action stack.stop exited with status 1"),
+            (
+                "WARNING",
+                "host action stack.stop run again with --force exited with status 0",
+            ),
+        ]
 
     @pytest.mark.parametrize(
         ("answers", "tty", "drivers", "offered"),
@@ -655,19 +847,29 @@ class TestHandoffLoop:
         assert len(fakes.attach_calls) == 2
 
     @pytest.mark.parametrize(
-        ("action", "status"), [("stack.setup", 0), ("stack.migrate", 1)]
+        ("action", "status", "lines"),
+        [
+            ("stack.setup", 0, _FUND_OFF_LINES),
+            ("stack.start", 0, _FUND_OFF_LINES),
+            ("stack.migrate", 1, _FUND_OFF_LINES),
+            ("stack.status", 0, _NOT_RUNNING_LINES),
+            ("stack.stop", 1, _NOT_RUNNING_LINES),
+        ],
+        ids=["setup", "start", "failed-migrate", "status", "failed-stop"],
     )
-    def test_no_engine_after_an_action_prints_the_fund_off_lines_and_exits_1(
+    def test_no_engine_after_an_action_prints_the_lines_for_its_cause_and_exits_1(
         self,
         fakes: _Collaborators,
         terminal: Callable[..., _Terminal],
         capsys: pytest.CaptureFixture[str],
         action: str,
         status: int,
+        lines: list[str],
     ) -> None:
-        """Validates optimizer_cli.main: a setup that leaves no LLM backend, or a failed
-        command while the engine is down, prints the fund-off lines and exits 1 with no
-        prompt and no cockpit to reopen."""
+        """Validates optimizer_cli.main: with no fund engine after the command, setup,
+        start and migrate point at the LLM backend, any other action (a failed stop,
+        status) says only that the engine is not running; either way the command exits
+        1 with no prompt and no cockpit to reopen."""
         person = terminal("")
         fakes.action_statuses = [status]
         fakes.on_action = lambda _argv: fakes.running.discard("fund")
@@ -675,7 +877,7 @@ class TestHandoffLoop:
 
         assert optimizer_cli.main([]) == 1
 
-        assert capsys.readouterr().err.splitlines() == _FUND_OFF_LINES
+        assert capsys.readouterr().err.splitlines() == lines
         assert person.shown == ""
         assert len(fakes.attach_calls) == 1
 
