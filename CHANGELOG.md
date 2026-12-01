@@ -156,8 +156,8 @@ The entries under Security affect privacy or configuration and come first.
   cockpit (REQ-ING-043). A cockpit that exits with status 75 has recorded a request
   (`app.handoff`); `optimizer` runs the matching `portopt` command in the same terminal,
   with its prompts and output, and opens `fund-tui` again on the view and portfolio the
-  request names. No key in the cockpit records a request yet, so a session still ends with
-  the cockpit's own status.
+  request names. In the cockpit only the five keys of the Stack view record a request, so
+  any other session still ends with the cockpit's own status.
   - Every cockpit launch is given its own nonce (`docker compose exec -e
     PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
     after a cockpit that did not ask for anything. A request that is missing, a symlink,
@@ -485,8 +485,9 @@ Behaviour changes to know about:
   `uv tool install` commands in `README.md` and `ingestion/README.md` carry it too.
 - **fund**: `fund-tui` now exits with the status the app returned (0 for a plain quit, any
   other status as it was set), where it used to exit 0 whatever the app returned
-  (REQ-ING-044). The persistence pool is still closed first, whatever the app does. No
-  cockpit key sets a non-zero status yet.
+  (REQ-ING-044). The persistence pool is still closed first, whatever the app does. Only
+  the five keys of the Stack view end the cockpit with a non-zero status, 75, which
+  `optimizer` reads as a request.
 - **fund**: the messages that name a fund command now give the host command:
   `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
   `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where

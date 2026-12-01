@@ -84,8 +84,8 @@ when a model backend is configured: without one, `optimizer` says so and exits 1
 
 The cockpit has a Stack view and no Data screen. Its Stack view starts, stops, migrates,
 sets up and checks the stack by closing the cockpit, running the matching `portopt`
-command in the same terminal and reopening the cockpit; running the data jobs is a
-`portopt` command only. `portopt --help` lists the commands in three groups, Stack, Data
+command in the same terminal and reopening the cockpit (not after a stop, which leaves it
+closed); running the data jobs is a `portopt` command only. `portopt --help` lists the commands in three groups, Stack, Data
 and Fund.
 
 ---

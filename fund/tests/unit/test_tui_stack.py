@@ -19,6 +19,8 @@ import pytest
 from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
+from portopt_db.resilience import BreakerConfig, DbCircuitBreaker
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
 from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
@@ -26,6 +28,7 @@ from fund.tui import app as tui_app
 from fund.tui import ask as tui_ask
 from fund.tui import handoff
 from fund.tui._mixins import stack
+from fund.tui._mixins.dbgate import DB_WRITE_ACTIONS
 from fund.tui.app import ShellApp, resolve_view
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
 from fund.tui.views import VIEW_SPECS, ShellView
@@ -544,6 +547,14 @@ _NOT_VISIBLE_LINES = [
 ]
 _KEY_HINT = "s start · h stop · m migrate · c setup · i status"
 _MAX_COLUMNS = 120
+_BREAKER_FAILURES = 2
+_STACK_ACTIONS = (
+    "stack_start",
+    "stack_stop",
+    "stack_migrate",
+    "stack_setup",
+    "stack_status",
+)
 # (key, the dialog it opens, the command that dialog names)
 _STACK_KEYS = [
     ("s", ConfirmScreen, "portopt start"),
@@ -690,6 +701,42 @@ async def test_a_key_outside_optimizer_says_why_and_writes_nothing(
         assert not _modal_open(app)
         assert command in app.last_status
         assert app.return_code is None
+    assert not _request_file(exports).exists()
+
+
+@pytest.mark.criterion("REQ-ING-045")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "screen_type", "command"), _STACK_KEYS)
+async def test_the_keys_work_while_the_database_write_gate_is_shut(
+    shell_env, exports, key, screen_type, command
+) -> None:
+    """Validates StackView.BINDINGS: with the database breaker open, so the write
+    actions are greyed out, each stack key still opens its confirm and the view reads
+    the database as unavailable, since the stack is run when the database is down."""
+    breaker = DbCircuitBreaker(
+        BreakerConfig(failure_threshold=_BREAKER_FAILURES, reset_timeout_s=3600.0)
+    )
+    app = _make_shell(shell_env, initial_view="stack")
+    app.watch_db_breaker(breaker)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        for _ in range(_BREAKER_FAILURES):
+            breaker.record_failure(DisconnectionError("server closed the connection"))
+        app._sync_db_gate()
+        await pilot.pause()
+        view = app.query_one(_STACK_VIEW, ShellView)
+        view.refresh_view()
+
+        assert app._db_gate_text is not None
+        assert {app.check_action(action, ()) for action in DB_WRITE_ACTIONS} == {None}
+        assert {app.check_action(name, ()) for name in _STACK_ACTIONS} == {True}
+        assert view.readout_text.startswith("○ Database: database unavailable")
+
+        await pilot.press(key)
+        await pilot.pause()
+
+        assert type(app.screen) is screen_type
+        assert command in app.screen._prompt
     assert not _request_file(exports).exists()
 
 

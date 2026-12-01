@@ -36,6 +36,9 @@ _STATUS_KEY = "Press i to run portopt status on the host and see them."
 _KEY_HINT = "s start · h stop · m migrate · c setup · i status"
 
 _READOUT_ID = "stack-readout"
+_READOUT_CLASS = "stack-readout"
+_HINT_ID = "stack-hint"
+_HINT_CLASS = "stack-hint"
 
 
 def _database_line(refusal: str | None) -> str:
@@ -98,8 +101,8 @@ class StackView(ShellView):
         """Yield the title, the read-out and the key hint."""
         yield Label(self.view_title, classes="view-title")
         # Literal text: the database refusal can carry brackets that are not markup.
-        yield Static("", id=_READOUT_ID, classes="stack-readout", markup=False)
-        yield Static(_KEY_HINT, id="stack-hint", classes="stack-hint")
+        yield Static("", id=_READOUT_ID, classes=_READOUT_CLASS, markup=False)
+        yield Static(_KEY_HINT, id=_HINT_ID, classes=_HINT_CLASS)
 
     def refresh_view(self) -> None:
         """Repaint the read-out from the database gate and the launch mode."""

@@ -99,7 +99,8 @@ table + drill-down, chart-free) · **Ask** (NL Q&A) · **Daily brief** (per-day 
 markdown export) · **Stack** (the database state and how the cockpit was launched; `s`
 start, `h` stop, `m` migrate, `c` setup, `i` status, each behind a confirm: the cockpit
 closes, `optimizer` runs the matching `portopt` command in the same terminal and
-reopens it, and a cockpit opened any other way says which `portopt` command to run).
+reopens it (not after a stop), and a cockpit opened any other way says which `portopt`
+command to run).
 
 **Ask** classifies each turn `query | action`. A query is answered from `fund.observe`
 reads summarized by a **lazily-built** model on a worker thread (no model ⇒ a status
