@@ -333,7 +333,8 @@ VIEW-SCOPED
   Constraints   x remove instruction
   Performance   ↵ drill into a holding
   Ask           ↵ ask   /clear delete history   shift+tab log, then e export
-  Daily brief   ← / → day   ↵ deliberation   e export   esc sidebar"""
+  Daily brief   ← / → day   ↵ deliberation   e export   esc sidebar
+  Stack         s start   h stop   m migrate   c setup   i status (each asks first)"""
 
 
 class HelpScreen(ModalScreen[None]):

@@ -313,6 +313,7 @@ _VIEW_KEYS = (
     "performance",
     "ask",
     "brief",
+    "stack",
 )
 
 

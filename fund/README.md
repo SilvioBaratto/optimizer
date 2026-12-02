@@ -83,19 +83,24 @@ container it is launched directly:
 ```bash
 fund-tui                 # fund-wide landing (Posture)
 fund-tui <portfolio-id>  # focus one portfolio
+fund-tui --view audit    # open on a view: posture, deliberation, decisions, mandate,
+                         # audit, performance, ask, brief or stack
 ```
 
-It has no Stack or Data screens yet: starting and stopping the stack, migrations and the
-data jobs are `portopt` commands only.
+It has a Stack view and no Data screen: the data jobs are `portopt` commands only.
 
-**Eight views** (sidebar order): **Posture** (roster + fund strip + focused detail,
+**Nine views** (sidebar order): **Posture** (roster + fund strip + focused detail,
 incl. the real NAV tile) · **Deliberation** (run replay + live stream) · **Decisions**
 (cross-portfolio HITL inbox; a rebalance gate lists its four candidates in id order,
 and `a` approves the feasible row you selected behind a confirm naming it) ·
 **Constraints** (run settings + risk limits + saved instructions) · **Audit**
 (filterable decision timeline, CSV export) · **Performance** (metrics strip + holdings
 table + drill-down, chart-free) · **Ask** (NL Q&A) · **Daily brief** (per-day recap,
-markdown export).
+markdown export) · **Stack** (the database state and how the cockpit was launched; `s`
+start, `h` stop, `m` migrate, `c` setup, `i` status, each behind a confirm: the cockpit
+closes, `optimizer` runs the matching `portopt` command in the same terminal and
+reopens it (not after a stop), and a cockpit opened any other way says which `portopt`
+command to run).
 
 **Ask** classifies each turn `query | action`. A query is answered from `fund.observe`
 reads summarized by a **lazily-built** model on a worker thread (no model ⇒ a status

@@ -24,7 +24,8 @@
 #            step in the host process.
 #   kind     the ActionKind value (fund/src/fund/actions.py) the cockpit key applies
 #            through apply_action. Every ActionKind member must be the kind of some
-#            entry. It is "" only for: Stack and Data (no cockpit place yet), read-only
+#            entry. It is "" only for: Stack (its keys hand the command to the host, not
+#            through apply_action), Data (no cockpit place yet), read-only
 #            places, `nav-mark` (no cockpit place yet), `remove-directive` (it only edits
 #            the list the next `mandate_edit` saves) and barge-in (its directive is sent
 #            as `respond`, whose place is fund.respond). `n` has `new_portfolio`; it also
@@ -49,46 +50,46 @@
 [[action]]
 id = "stack.setup"
 portopt = "setup"
-cockpit = ""
+cockpit = "stack:c"
 runs = "host"
 kind = ""
-gap = "no cockpit place; part 2 (Stack view) offers setup (`setup --reconfigure`)"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "stack.start"
 portopt = "start"
-cockpit = ""
+cockpit = "stack:s"
 runs = "host"
 kind = ""
-gap = "no cockpit place; part 2 (Stack view) offers start"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "stack.stop"
 portopt = "stop"
-cockpit = ""
+cockpit = "stack:h"
 runs = "host"
 kind = ""
-gap = "no cockpit place; part 2 (Stack view) offers stop"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "stack.migrate"
 portopt = "migrate"
-cockpit = ""
+cockpit = "stack:m"
 runs = "host"
 kind = ""
-gap = "no cockpit place; part 2 (Stack view) offers migrate"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "stack.status"
 portopt = "status"
-cockpit = ""
+cockpit = "stack:i"
 runs = "host"
 kind = ""
-gap = "no cockpit place; part 2 (Stack view) shows the services"
+gap = ""
 exempt = ""
 
 # --- Data: the 13 ingestion jobs -----------------------------------------------------
