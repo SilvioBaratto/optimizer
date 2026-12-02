@@ -10,6 +10,7 @@ persistence and a fake shell, so no database, model or terminal is involved.
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -28,6 +29,9 @@ from fund.tui.views import VIEW_SPECS, ShellView
 
 _SIZE = (120, 40)
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
+# Typer forces Rich colour when GITHUB_ACTIONS is set, which puts escape codes inside
+# an option name and hides `--view` from a plain substring check in CI only.
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 @pytest.fixture
@@ -313,7 +317,7 @@ def test_an_unknown_view_on_the_command_line_is_a_usage_error(
 
     assert _run_main(monkeypatch, "--view", "nope") == 2
 
-    error = capsys.readouterr().err
+    error = _ANSI_ESCAPE.sub("", capsys.readouterr().err)
     assert "--view" in error
     assert "posture" in error
     assert built == []
