@@ -761,7 +761,7 @@ class TestHandoffLoop:
     ) -> None:
         """Validates optimizer_cli.main: when the migrate failed the database may be
         half-way, so the stack is not started on it; the person is told the engine is
-        not running and the command exits 1."""
+        not running, not that a backend is missing, and the command exits 1."""
         fakes.action_statuses = [1]
         fakes.on_action = lambda _argv: fakes.running.discard("fund")
         fakes.script_cockpit((75, _request(action="stack.migrate")), (0, None))
@@ -769,7 +769,7 @@ class TestHandoffLoop:
         assert optimizer_cli.main([]) == 1
 
         assert fakes.start_calls == [False]
-        assert capsys.readouterr().err.splitlines() == _FUND_OFF_LINES
+        assert capsys.readouterr().err.splitlines() == _NOT_RUNNING_LINES
         assert len(fakes.attach_calls) == 1
 
     def test_a_start_that_fails_after_a_migrate_ends_the_session_with_its_status(
@@ -882,10 +882,11 @@ class TestHandoffLoop:
     def test_each_action_run_is_logged_with_its_key_and_status_only(
         self, fakes: _Collaborators, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Validates optimizer_cli.main: a command run for the cockpit leaves one log
+        """Validates optimizer_cli.main: a command run for the cockpit leaves one debug
         record with the fixed action key and the exit status, and nothing taken from
-        the request, such as the portfolio."""
-        caplog.set_level(logging.INFO, logger="app.optimizer_cli")
+        the request, such as the portfolio. It is not an info record, which a session
+        that configured logging would print above the Enter prompt."""
+        caplog.set_level(logging.DEBUG, logger="app.optimizer_cli")
         fakes.action_statuses = [1]
         fakes.script_cockpit(
             (
@@ -901,7 +902,7 @@ class TestHandoffLoop:
             (record.levelname, record.getMessage())
             for record in caplog.records
             if record.name == "app.optimizer_cli"
-        ] == [("INFO", "host action stack.migrate exited with status 1")]
+        ] == [("DEBUG", "host action stack.migrate exited with status 1")]
 
     def test_a_forced_stop_leaves_a_warning_in_the_log(
         self,
@@ -912,7 +913,7 @@ class TestHandoffLoop:
         """Validates optimizer_cli.main: a stop run again with `--force`, which kills
         what was still running, leaves a warning with the action key and the status
         next to the record of the refused stop."""
-        caplog.set_level(logging.INFO, logger="app.optimizer_cli")
+        caplog.set_level(logging.DEBUG, logger="app.optimizer_cli")
         terminal("y")
         fakes.drivers = ["fund run 1234"]
         fakes.action_statuses = [1, 0]
@@ -925,7 +926,7 @@ class TestHandoffLoop:
             for record in caplog.records
             if record.name == "app.optimizer_cli"
         ] == [
-            ("INFO", "host action stack.stop exited with status 1"),
+            ("DEBUG", "host action stack.stop exited with status 1"),
             (
                 "WARNING",
                 "host action stack.stop run again with --force exited with status 0",
@@ -999,13 +1000,21 @@ class TestHandoffLoop:
     @pytest.mark.parametrize(
         ("action", "status", "lines"),
         [
-            ("stack.setup", 0, _FUND_OFF_LINES),
             ("stack.start", 0, _FUND_OFF_LINES),
-            ("stack.migrate", 1, _FUND_OFF_LINES),
+            ("stack.start", 1, _NOT_RUNNING_LINES),
+            ("stack.migrate", 1, _NOT_RUNNING_LINES),
+            ("stack.setup", 1, _NOT_RUNNING_LINES),
             ("stack.status", 0, _NOT_RUNNING_LINES),
             ("stack.stop", 1, _NOT_RUNNING_LINES),
         ],
-        ids=["setup", "start", "failed-migrate", "status", "failed-stop"],
+        ids=[
+            "start",
+            "failed-start",
+            "failed-migrate",
+            "failed-setup",
+            "status",
+            "failed-stop",
+        ],
     )
     def test_no_engine_after_an_action_prints_the_lines_for_its_cause_and_exits_1(
         self,
@@ -1016,10 +1025,11 @@ class TestHandoffLoop:
         status: int,
         lines: list[str],
     ) -> None:
-        """Validates optimizer_cli.main: with no fund engine after the command, setup,
-        start and migrate point at the LLM backend, any other action (a failed stop,
-        status) says only that the engine is not running; either way the command exits
-        1 with no prompt and no cockpit to reopen."""
+        """Validates optimizer_cli.main: with no fund engine after the command, a start
+        that succeeded points at the LLM backend; a command that failed (start, migrate,
+        setup, stop) or that does not start anything (status) says only that the engine
+        is not running; either way the command exits 1 with no prompt, no second start
+        and no cockpit to reopen."""
         person = terminal("")
         fakes.action_statuses = [status]
         fakes.on_action = lambda _argv: fakes.running.discard("fund")
@@ -1029,6 +1039,85 @@ class TestHandoffLoop:
 
         assert capsys.readouterr().err.splitlines() == lines
         assert person.shown == ""
+        assert fakes.start_calls == [False]
+        assert len(fakes.attach_calls) == 1
+
+    @pytest.mark.parametrize(
+        "portfolio", [_CANONICAL_ID, None], ids=["focused", "wide"]
+    )
+    def test_a_setup_that_succeeded_starts_the_stack_then_reopens(
+        self, fakes: _Collaborators, portfolio: str | None
+    ) -> None:
+        """Validates optimizer_cli.main: `portopt setup --reconfigure` restarts nothing,
+        so after one that succeeded the start path runs even though the engine still
+        runs, and only then does the cockpit reopen on the request's view and
+        portfolio."""
+        fakes.script_cockpit(
+            (
+                75,
+                _request(action="stack.setup", view="stack", portfolio=portfolio),
+            ),
+            (0, None),
+        )
+
+        assert optimizer_cli.main([]) == 0
+
+        forwarded = () if portfolio is None else (portfolio,)
+        assert fakes.actions == [("setup", "--reconfigure")]
+        assert fakes.start_calls == [False, False]
+        assert [event for event in fakes.events if event != "running"] == [
+            "locate",
+            "start",
+            "attach",
+            "action",
+            "start",
+            "attach",
+        ]
+        assert fakes.attach_shapes()[1] == (
+            (*_ATTACH_ARGS, *forwarded, "--view", "stack"),
+            fakes.repo,
+        )
+
+    def test_a_setup_that_leaves_no_llm_backend_prints_the_fund_off_lines(
+        self, fakes: _Collaborators, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Validates optimizer_cli.main: a setup that succeeded whose start leaves the
+        fund engine off (no LLM backend is configured) prints the fund-off lines, exits
+        1 and does not reopen the cockpit on the old configuration."""
+        fakes.on_restart = lambda: fakes.running.discard("fund")
+        fakes.script_cockpit((75, _request(action="stack.setup")), (0, None))
+
+        assert optimizer_cli.main([]) == 1
+
+        assert fakes.start_calls == [False, False]
+        assert capsys.readouterr().err.splitlines() == _FUND_OFF_LINES
+        assert len(fakes.attach_calls) == 1
+
+    def test_a_setup_the_person_aborted_does_not_start_the_stack(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: a setup that exited non-zero (the person
+        aborted it) starts nothing, and the cockpit reopens because the engine runs."""
+        fakes.action_statuses = [1]
+        fakes.script_cockpit((75, _request(action="stack.setup")), (0, None))
+
+        assert optimizer_cli.main([]) == 0
+
+        assert fakes.actions == [("setup", "--reconfigure")]
+        assert fakes.start_calls == [False]
+        assert len(fakes.attach_calls) == 2
+
+    def test_a_start_that_fails_after_a_setup_ends_the_session_with_its_status(
+        self, fakes: _Collaborators
+    ) -> None:
+        """Validates optimizer_cli.main: when the start that follows a setup fails (it
+        has printed why) its status is returned and the cockpit is not reopened."""
+        fakes.restart_error = typer.Exit(3)
+        fakes.script_cockpit((75, _request(action="stack.setup")), (0, None))
+
+        assert optimizer_cli.main([]) == 3
+
+        assert fakes.start_calls == [False, False]
         assert len(fakes.attach_calls) == 1
 
     @pytest.mark.parametrize(

@@ -85,9 +85,13 @@ STOP_ACTIONS = frozenset(FORCED_HOST_ACTIONS)
 # `migrate` stops the scheduler and the fund engine and leaves them stopped once it has
 # upgraded the database, so the supervisor starts the stack again after it.
 MIGRATE_ACTION = "stack.migrate"
+# `setup --reconfigure` writes the new configuration and never restarts anything, so a
+# fund container that keeps running still holds the old provider and secrets until the
+# supervisor starts the stack again.
+SETUP_ACTION = "stack.setup"
 # The actions meant to leave the fund engine running: after one of them an engine that
 # is off points at the model backend or at the daemons `migrate` stopped.
-START_ACTIONS = frozenset({"stack.setup", "stack.start", MIGRATE_ACTION})
+START_ACTIONS = frozenset({SETUP_ACTION, "stack.start", MIGRATE_ACTION})
 
 VIEW_KEYS = frozenset(
     {
@@ -115,8 +119,9 @@ _OPEN_FLAGS = (
 )
 
 # What is logged on a refusal. Fixed texts only: the file is written by the container,
-# so quoting any of it would let a request forge log lines, and the nonce is a secret
-# between the supervisor and its own cockpit.
+# so quoting any of it would let a request forge log lines. The nonce is no secret (it
+# is on the `docker compose exec` command line, visible in `ps`): it only tells a
+# request written for this launch from one that is left over or copied.
 _NOT_REGULAR = "the request path is not a regular file"
 _TOO_LARGE = "the request file is larger than the size cap"
 _NOT_JSON = "the request is not valid UTF-8 JSON"

@@ -12,8 +12,9 @@ runs the matching ``portopt`` command in the person's terminal and opens the coc
 again on the view and portfolio the request names. Each cockpit launch is given a
 fresh nonce and only a request carrying it is run, so a request that is left over,
 written without this launch's nonce or malformed runs nothing. ``portopt migrate``
-leaves the daemons stopped, so after a migrate that succeeded ``optimizer`` starts the
-stack again, as it does at launch, before it reopens the cockpit.
+leaves the daemons stopped and ``portopt setup`` restarts nothing, so after a migrate
+or a setup that succeeded ``optimizer`` starts the stack again, as it does at launch,
+before it reopens the cockpit.
 
 Exit codes: 0 or the cockpit's own status after a session, 1 when the stack could
 not be started or the person declined to start it, the cockpit cannot be reached or a
@@ -265,7 +266,9 @@ def _run_action(action: str, argv: tuple[str, ...], *, forced: bool = False) -> 
     if forced:
         logger.warning(_FORCED_LOG, action, status)
     else:
-        logger.info(_RAN_LOG, action, status)
+        # Debug, not info: `cli.start` configures root logging at INFO in this process,
+        # so an info line would print between the command's output and the Enter prompt.
+        logger.debug(_RAN_LOG, action, status)
     return status
 
 
@@ -278,19 +281,52 @@ def _run_request(repo: Path, request: handoff.HandoffRequest) -> int:
     return status
 
 
+def _start_after_setup(request: handoff.HandoffRequest, status: int) -> int | None:
+    """Start the stack again after a setup that succeeded.
+
+    ``portopt setup --reconfigure`` restarts nothing, so a fund container that is still
+    running holds the old provider and secrets. ``portopt start`` renders the new
+    configuration and recreates the container, or stops it when no LLM backend is
+    configured; it runs whether the engine runs or not. A setup the person aborted
+    changed nothing and starts nothing.
+
+    Returns:
+        ``None`` when nothing failed; otherwise the status of the failed start.
+    """
+    if request.action == handoff.SETUP_ACTION and status == 0:
+        return _start_stack()
+    return None
+
+
+def _advice_for_stopped_engine(
+    request: handoff.HandoffRequest, status: int
+) -> tuple[str, ...]:
+    """Return what to tell the person about a fund engine that is off.
+
+    The LLM backend is the cause only for an action that was meant to leave the engine
+    running and exited 0; after a failure the output above says what went wrong.
+    """
+    if status == 0 and request.action in handoff.START_ACTIONS:
+        return _FUND_STOPPED_LINES
+    return _NOT_RUNNING_LINES
+
+
 def _ensure_engine_runs(
     repo: Path, request: handoff.HandoffRequest, status: int
 ) -> int | None:
     """Check the fund engine runs before the cockpit reopens, starting it if need be.
 
-    A migrate that succeeded has stopped the daemons, so the stack is started again
-    the way the first launch starts it. An engine that is still off is explained by
-    what the action was for: after `setup`, `start` and `migrate` it points at the LLM
-    backend, after anything else (a failed stop, `status`) it is only not running.
+    A setup that succeeded starts the stack so the engine runs on the new
+    configuration. A migrate that succeeded has stopped the daemons, so the stack is
+    started again the way the first launch starts it. An engine that is still off is
+    explained by what the action was for (see ``_advice_for_stopped_engine``).
 
     Returns:
         ``None`` when the engine runs; otherwise the status that ends the session.
     """
+    failed = _start_after_setup(request, status)
+    if failed is not None:
+        return failed
     running = _fund_engine_runs(repo)
     if not running and request.action == handoff.MIGRATE_ACTION and status == 0:
         failed = _start_stack()
@@ -299,10 +335,7 @@ def _ensure_engine_runs(
         running = _fund_engine_runs(repo)
     if running:
         return None
-    advice = _NOT_RUNNING_LINES
-    if request.action in handoff.START_ACTIONS:
-        advice = _FUND_STOPPED_LINES
-    _report(*advice)
+    _report(*_advice_for_stopped_engine(request, status))
     return _EXIT_FAILURE
 
 
@@ -343,7 +376,7 @@ def _cockpit_loop(repo: Path, portfolio_id: str | None) -> int:
         The cockpit's exit status once it ends without a request; 1 when the engine
         is not running or a request was refused; 130 when the person interrupts a
         command; 0 after a stop; the status of `portopt start` when the start that
-        follows a migrate fails.
+        follows a migrate or a setup fails.
     """
     directory = handoff.exports_directory(repo)
     view: str | None = None
