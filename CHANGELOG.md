@@ -162,11 +162,14 @@ The entries under Security affect privacy or configuration and come first.
     PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
     after a cockpit that did not ask for anything. A request that is missing, a symlink,
     over 4096 bytes, written for another launch or for an action outside the fixed table is
-    not run: `optimizer` prints one line and exits 1. Only fixed `portopt` argument lists
+    not run: `optimizer` prints its own line and exits 1, and one logged warning names the
+    reason (a fixed text, never a value from the file). Only fixed `portopt` argument lists
     run, started without a shell (`app.handoff.run_host_action`): the action's entry of the
     table, or, for a refused stop the person agreed to force, its entry of
-    `FORCED_HOST_ACTIONS`. Each command run is logged with the action key and the exit
-    status, a forced stop as a warning; nothing from the request file is logged.
+    `FORCED_HOST_ACTIONS`. Each command run is logged at debug level with the action key and
+    the exit status, so a session that configured logging prints nothing extra before the
+    Enter prompt; a forced stop is logged as a warning. Nothing from the request file is
+    logged.
   - After a `stop` that succeeded, `optimizer` says the fund engine is stopped and how to
     start the stack again, exits 0 and does not reopen the cockpit.
   - A `stop` that was refused because fund commands are still running is offered again with
@@ -180,12 +183,19 @@ The entries under Security affect privacy or configuration and come first.
     again; a start that fails ends the session with its status. A migrate that found
     nothing to do leaves the engine running, and a failed migrate is never followed by a
     start.
+  - `portopt setup --reconfigure` restarts nothing, so the fund container would keep the
+    old provider and secrets. After a setup that succeeded, `optimizer` runs the start path
+    whether the engine runs or not, which renders the new configuration and recreates the
+    fund container, before it reopens the cockpit; a start that fails ends the session with
+    its status. A setup that leaves no LLM backend configured leaves the engine off, and
+    `optimizer` prints the fund-off lines and exits 1 instead of reopening. A setup the
+    person aborted (non-zero status) starts nothing.
   - After any other command the cockpit reopens while the fund engine runs, once the person
     has pressed Enter on a terminal (end of input carries on). When the engine is not
-    running, `optimizer` exits 1 without reopening: after `setup`, `start` and `migrate` it
-    prints the fund-off lines (configure a backend with `portopt setup --reconfigure`),
-    after any other command (a failed stop, `status`) it says the engine is not running and
-    to run `optimizer` again.
+    running, `optimizer` exits 1 without reopening: after a `setup`, `start` or `migrate`
+    that succeeded it prints the fund-off lines (configure a backend with
+    `portopt setup --reconfigure`); after a command that failed, or after any other command
+    (`stop`, `status`), it says the engine is not running and to run `optimizer` again.
   - Ctrl-C during the command reaches it as well as `optimizer`, which waits for the command
     to finish instead of ending it, so `portopt migrate` can restart the daemons it stopped
     and remove its partial dump; the session then ends with 130 and one line.
@@ -486,8 +496,9 @@ Behaviour changes to know about:
 - **fund**: `fund-tui` now exits with the status the app returned (0 for a plain quit, any
   other status as it was set), where it used to exit 0 whatever the app returned
   (REQ-ING-044). The persistence pool is still closed first, whatever the app does. Only
-  the five keys of the Stack view end the cockpit with a non-zero status, 75, which
-  `optimizer` reads as a request.
+  the five keys of the Stack view end the cockpit with status 75, the one status
+  `optimizer` reads as a request; any other status, a crash included, is the session's
+  own.
 - **fund**: the messages that name a fund command now give the host command:
   `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
   `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where
