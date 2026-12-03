@@ -300,6 +300,39 @@ async def test_a_finished_run_shows_when_it_ended_and_a_pending_request_shows_a_
 
 @pytest.mark.criterion("REQ-ING-053")
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finished", "shown"),
+    [
+        pytest.param((True, "completed"), "● completed", id="status-word-only"),
+        pytest.param(
+            (True, "finished; see the rows of its steps"),
+            "● completed: finished; see the rows of its steps",
+            id="message-that-adds-to-completed",
+        ),
+        pytest.param(
+            (False, "exited with status 1"),
+            "○ failed: exited with status 1",
+            id="failed-with-its-message",
+        ),
+        pytest.param((False, "failed"), "○ failed", id="failed-saying-only-failed"),
+    ],
+)
+async def test_a_request_shows_its_message_only_when_it_adds_to_the_status(
+    shell_env, finished: tuple[bool, str], shown: str
+) -> None:
+    """Validates DataView.refresh_view: the stored message follows the status only
+    when it says something the status word does not, so a plain completed request
+    reads ``● completed`` and not ``● completed: completed``."""
+    _seed_request(shell_env, "daily", finished=finished)
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_WIDE) as pilot:
+        await pilot.pause()
+
+        assert _cells(_view(app))["daily"][3] == shown
+
+
+@pytest.mark.criterion("REQ-ING-053")
+@pytest.mark.asyncio
 async def test_a_message_with_brackets_and_controls_is_painted_literally_and_cleaned(
     shell_env, monkeypatch
 ) -> None:

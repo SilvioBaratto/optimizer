@@ -540,8 +540,10 @@ The key leaves a start request that the scheduler's poller picks up within a few
 so it works however the cockpit was started, and it needs the scheduler container
 running: a request nobody takes is failed as expired after
 `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default). A job that already has a
-request pending or running is refused. Both keys write to the database, so they are
-disabled while its circuit breaker is open. Ask has no data-job action.
+request pending or running is refused. A finished `daily` or `refetch-all` reads
+`● completed: finished; see the rows of its steps`, because the two exit 0 whatever their
+steps did; the rows of the steps say how each went. Both keys write to the database, so
+they are disabled while its circuit breaker is open. Ask has no data-job action.
 
 #### Inside the fund container
 

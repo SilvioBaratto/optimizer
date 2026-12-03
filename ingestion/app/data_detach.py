@@ -201,8 +201,8 @@ def _report(
 
 
 def _failure_line(name: str, message: str) -> str:
-    # A child that failed on its own writes `<job>: <text>` and the poller stores it
-    # as it is, so the prefix may already be there.
+    # The poller stores a child's own `<job>: <text>` line as it is (only add-instrument
+    # prints one for a person), so the prefix may already be there.
     if not message:
         return f"{name}: {_NO_MESSAGE}"
     prefix = f"{name}: "

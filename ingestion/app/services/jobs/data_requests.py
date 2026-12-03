@@ -75,6 +75,11 @@ _KILL_REAP_SECONDS = 2.0
 # head of a line is scanned.
 _REDACTION_SCAN_CHARS = 4096
 _COMPLETED_MESSAGE = "completed"
+# `daily` and `refetch-all` run their steps one after the other and exit 0 whatever those
+# steps did, and they own no slot row, so the request row cannot say more than that they
+# ended. The steps' own rows say how each went.
+_COMPOSITE_JOBS = frozenset({"daily", "refetch-all"})
+_STEPS_MESSAGE = "finished; see the rows of its steps"
 _REFUSED_PREFIX = "refused: "
 _STOPPED_MESSAGE = "stopped: the scheduler is shutting down"
 _SEE_SCHEDULER_LOG = "see the scheduler log"
@@ -84,12 +89,12 @@ _START_FAILED_MESSAGE = f"could not start the job; {_SEE_SCHEDULER_LOG}"
 _UNKNOWN_DOMAIN = f"{REQUEST_JOB_PREFIX}unknown"
 _POLLER_DOMAIN = f"{REQUEST_JOB_PREFIX}poller"
 # The CLI has no common format for the reason a job failed. `add-instrument` prefixes
-# the one line it prints for a person with its own name; every other job reports
-# through log records and library output. Only that shape is trusted to be meant for a
-# reader, because a line in any other shape can be whatever the child's code printed.
-_CLI_FAILURE_LINE = re.compile(
-    "(?:" + "|".join(re.escape(name) for name in DATA_JOB_NAMES) + r"): \S"
-)
+# the one line it prints for a person with its own name, and its `AddInstrumentError`
+# texts are written for that person; every other job reports through log records and
+# library output. Only that line is trusted to be meant for a reader, because a line in
+# any other shape, or under another job's name, can be whatever the child's code printed.
+_ADD_INSTRUMENT = "add-instrument"
+_CLI_FAILURE_LINE = re.compile(re.escape(_ADD_INSTRUMENT) + r": \S")
 # What a user must not see (standard 2.15.2) even behind the CLI's prefix: an exception
 # name, a URL or connection string, a host or port, an address or a path.
 _TECHNICAL_DETAIL = re.compile(
@@ -262,7 +267,7 @@ def _settle_stopped_child(
 ) -> None:
     status = child.process.poll()
     if status == 0:
-        queue.finish(request_id, ok=True, message=_COMPLETED_MESSAGE, now=now)
+        queue.finish(request_id, ok=True, message=_success_message(child.name), now=now)
         return
     if status is None or request_id in signalled:
         queue.finish(request_id, ok=False, message=_STOPPED_MESSAGE, now=now)
@@ -304,13 +309,17 @@ def _settle_exited(
     # the reason the child gives for failing.
     child.reader.join(_READER_JOIN_SECONDS)
     if status == 0:
-        _end(tick, request_id, ok=True, message=_COMPLETED_MESSAGE)
+        _end(tick, request_id, ok=True, message=_success_message(child.name))
     else:
         failure = _describe_failure(status, child)
         _end(tick, request_id, ok=False, message=failure.stored)
         _report_failure(request_id, child.name, failure.logged)
     with _lock:
         _children.pop(request_id, None)
+
+
+def _success_message(name: str) -> str:
+    return _STEPS_MESSAGE if name in _COMPOSITE_JOBS else _COMPLETED_MESSAGE
 
 
 def _exit_status_text(status: int) -> str:

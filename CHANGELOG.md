@@ -151,13 +151,19 @@ The entries under Security affect privacy or configuration and come first.
     leave a request `pending` while its child runs. Every output line of a child reaches
     the daemon log at INFO as `data-request <job>: <line>`. While a child lives its row's
     lease is renewed on every tick; when it exits the row is `completed`, or `failed`.
+    A `daily` or `refetch-all` request, which exits 0 whatever its steps did and owns no
+    slot row, stores `finished; see the rows of its steps` as its message instead of
+    `completed` (its status is still `completed`), so that a reader is pointed at the
+    rows of the steps rather than told that everything went well.
     A failed row shows the child's last output line only when it is a message the CLI
-    wrote for a person: a line shaped `<job>: <text>` (as `add-instrument` prints), at
+    wrote for a person, and `add-instrument` is the one job whose CLI does: a line shaped
+    `add-instrument: <text>` (its `AddInstrumentError` texts are written for a reader), at
     most 1000 characters long, with no traceback in the last 20 lines and nothing in it
     that a pattern check takes for an exception name, a URL, a host, a port, an address or
-    a path. The check is a pattern match, not a guarantee: the stored text is the CLI's own
-    line or a generic status line, and a reader shows it as it is. Any other last line (a
-    log record, a library error) stays out of the row, which then reads `exited with status
+    a path. The check is a pattern match, not a guarantee: the stored text is that CLI's
+    own line or a generic status line, and a reader shows it as it is. Any other last line
+    (a log record, a library error, a line under another job's name, which could be
+    anything the child printed) stays out of the row, which then reads `exited with status
     <N>; see the scheduler log`, and goes into the failure's log record instead, with
     credentials masked.
   - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
@@ -230,8 +236,9 @@ The entries under Security affect privacy or configuration and come first.
     stderr and exits 1: the job already has a pending or running request (the line names
     its id); the scheduler failed the request, in which case the line is its own message
     (a refused argument, `A job is already in progress (id=...)` when a scheduler run holds
-    the job's slot, `expired`, or the child's error, printed once and never with the job
-    name twice); the scheduler did not pick the request up within the 15 seconds; or the
+    the job's slot, `expired`, or `exited with status <N>; see the scheduler log` for a
+    child that failed, printed once and never with the job name twice); the scheduler did
+    not pick the request up within the 15 seconds; or the
     database fails. A failure before the request is written prints `<job>: the database is
     not reachable`; one while its outcome is awaited prints ``<job>: the request was
     written but its outcome could not be read; check `portopt status`.``, since the
@@ -286,9 +293,12 @@ The entries under Security affect privacy or configuration and come first.
   Stack, with the rail label `Da`, and `fund-tui --view data` opens the cockpit on it.
   - Each row shows the job, its last run (the status of the job's scheduler slot and when
     it ended), its progress (units done over units expected) and the newest start request
-    with the message stored on it. A status is a dot and a label, never a colour alone.
-    The table is read on a worker thread at each poll tick; a failed read keeps the last
-    rows and says why on a line above the table.
+    with the message stored on it, left off when it only repeats the status word (a plain
+    completed request reads `● completed`, not `● completed: completed`). A finished
+    `daily` or `refetch-all` reads `● completed: finished; see the rows of its steps`. A
+    status is a dot and a label, never a colour alone. The table is read on a worker
+    thread at each poll tick; a failed read keeps the last rows and says why on a line
+    above the table.
   - `l` launches the selected job and `d` adds an instrument, both through
     `apply_action("data_job")`. A job with arguments opens a form first: a blank field is
     left out, so the job's own default or the scheduler's setting applies, and a value the

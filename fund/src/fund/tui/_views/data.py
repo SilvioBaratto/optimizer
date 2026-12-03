@@ -77,12 +77,16 @@ def _progress(row: observe.DataJobRow) -> str:
 def _request(row: observe.DataJobRow) -> str:
     """The newest start request's status, then its stored message as it is.
 
-    The message is the CLI's own result or a generic status line, so nothing is
-    added to it here; only terminal control characters are taken out.
+    The message was written for a person by the scheduler's poller (a refusal, a
+    generic status line, or the one error line ``add-instrument`` prints), so nothing is
+    added to it here; only terminal control characters are taken out. A message that
+    only repeats the status word (``completed`` after ``completed``) is left off.
     """
     text = _status_text(row.request_status)
     message = strip_control(row.request_message)
     if row.request_status is None or not message:
+        return text
+    if message == strip_control(row.request_status):
         return text
     return f"{text}: {message}"
 

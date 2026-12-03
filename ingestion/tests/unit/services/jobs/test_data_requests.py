@@ -51,6 +51,12 @@ _FAILED_COUNTER = "app.metrics.jobs_failed_total"
 _STOPPED = "stopped: the scheduler is shutting down"
 _GENERIC_FAILURE = "exited with status {status}; see the scheduler log"
 _NOT_STARTED = "could not start the job; see the scheduler log"
+_STEPS_MESSAGE = "finished; see the rows of its steps"
+_COMPOSITE_JOBS = frozenset({"daily", "refetch-all"})
+# The one job that has a required argument; the rest take none to start.
+_VALID_ARGS: dict[str, dict[str, object]] = {
+    "add-instrument": {"yahoo_ticker": "VWCE.DE"}
+}
 _WITHHELD = "last output withheld from the row: "
 _POLLER_LABEL = "data_request:poller"
 # Taken when the module loads, so a request made during a test is never older than the
@@ -429,13 +435,53 @@ def test_exit_zero_completes_the_row(
     failed_counter.labels.assert_not_called()
 
 
+@pytest.mark.parametrize("name", sorted(_COMPOSITE_JOBS))
+def test_a_finished_composite_points_at_the_rows_of_its_steps(
+    store: Store, popen: PopenRecorder, name: str
+) -> None:
+    """Validates data_requests._settle_exited: ``daily`` and ``refetch-all`` own no
+    slot row and exit 0 whatever their steps did, so ``completed`` would say more
+    than the request row knows; the row reads ``finished; see the rows of its
+    steps`` while its status stays ``completed``."""
+    request_id = store.submit(name)
+    process = FakeProcess("INFO done\n")
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(0)
+    _tick(_NOW + _TICK)
+
+    record = store.request(request_id)
+    assert (record.status, record.message) == ("completed", _STEPS_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in DATA_JOB_NAMES if name not in _COMPOSITE_JOBS]
+)
+def test_every_other_job_still_stores_completed(
+    store: Store, popen: PopenRecorder, name: str
+) -> None:
+    """Validates data_requests._settle_exited: a job that owns its slot row, or that
+    ran one bounded task, keeps the plain ``completed`` message."""
+    request_id = store.submit(name, _VALID_ARGS.get(name))
+    process = FakeProcess("INFO done\n")
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(0)
+    _tick(_NOW + _TICK)
+
+    record = store.request(request_id)
+    assert (record.status, record.message) == ("completed", "completed")
+
+
 def test_a_failing_child_reports_its_last_stderr_line(
     store: Store, popen: PopenRecorder
 ) -> None:
     """Validates data_requests._describe_failure: the failure message is the last
     non-empty line the child wrote when the CLI wrote it for a person, shaped as
-    ``<job>: <text>``."""
-    request_id = store.submit("fx")
+    ``add-instrument: <text>``."""
+    request_id = store.submit("add-instrument", _VALID_ARGS["add-instrument"])
     process = FakeProcess("INFO x\nadd-instrument: ISIN check digit is wrong\n\n")
     popen.scripted.append(process)
     _tick()
@@ -474,8 +520,8 @@ def test_a_failing_child_is_logged_and_counted(
     with the job name, the request id and the status, and counts as a failure. The
     child's last line is kept on the row and was logged by the reader, so the failure
     record does not repeat it."""
-    request_id = store.submit("fx")
-    process = FakeProcess("fx: the vendor refused the request\n")
+    request_id = store.submit("add-instrument", _VALID_ARGS["add-instrument"])
+    process = FakeProcess("add-instrument: the vendor refused the request\n")
     popen.scripted.append(process)
     caplog.set_level(logging.INFO, logger=data_requests.__name__)
     _tick()
@@ -484,12 +530,12 @@ def test_a_failing_child_is_logged_and_counted(
     _tick(_NOW + _TICK)
 
     (record,) = _warnings(caplog)
-    assert "fx" in record.getMessage()
+    assert "add-instrument" in record.getMessage()
     assert str(request_id) in record.getMessage()
     assert "exited with status 1" in record.getMessage()
     assert "vendor refused" not in record.getMessage()
     assert _WITHHELD not in record.getMessage()
-    failed_counter.labels.assert_called_once_with(domain="data_request:fx")
+    failed_counter.labels.assert_called_once_with(domain="data_request:add-instrument")
     failed_counter.labels.return_value.inc.assert_called_once_with()
 
 
@@ -512,7 +558,7 @@ def test_a_failing_child_is_logged_and_counted(
             id="password-in-a-url",
         ),
         pytest.param(
-            "fx: GET https://api.example.com/v1/series?api_key=SECRET9",
+            "add-instrument: GET https://api.example.com/v1/series?api_key=SECRET9",
             "SECRET9",
             id="cli-shaped-line-carrying-a-url",
         ),
@@ -549,15 +595,18 @@ def test_a_kept_failure_message_still_has_its_credentials_masked(
 ) -> None:
     """Validates data_requests._describe_failure: a line the CLI wrote for a person is
     stored, and a credential it names is masked on the way."""
-    request_id = store.submit("fx")
-    process = FakeProcess("fx: the vendor rejected api_key=SECRET9\n")
+    request_id = store.submit("add-instrument", _VALID_ARGS["add-instrument"])
+    process = FakeProcess("add-instrument: the vendor rejected api_key=SECRET9\n")
     popen.scripted.append(process)
     _tick()
 
     process.exit_with(1)
     _tick(_NOW + _TICK)
 
-    assert store.request(request_id).message == "fx: the vendor rejected api_key=***"
+    assert (
+        store.request(request_id).message
+        == "add-instrument: the vendor rejected api_key=***"
+    )
 
 
 @pytest.mark.parametrize(
@@ -587,24 +636,41 @@ def test_a_kept_failure_message_still_has_its_credentials_masked(
             id="cli-shaped-line-naming-an-exception",
         ),
         pytest.param(
-            "fx: could not reach db:5432\n",
+            "add-instrument: could not reach db:5432\n",
             id="cli-shaped-line-naming-a-host-and-port",
         ),
         pytest.param(
-            "fx: cannot read /var/run/portopt/fx.lock\n",
+            "add-instrument: cannot read /var/run/portopt/fx.lock\n",
             id="cli-shaped-line-naming-a-path",
         ),
         pytest.param(
-            "fx: login as portopt@db refused\n", id="cli-shaped-line-naming-a-login"
+            "add-instrument: login as portopt@db refused\n",
+            id="cli-shaped-line-naming-a-login",
         ),
         pytest.param(
-            "fx: no answer from 10.0.4.17\n", id="cli-shaped-line-naming-an-address"
+            "add-instrument: no answer from 10.0.4.17\n",
+            id="cli-shaped-line-naming-an-address",
         ),
         pytest.param(
-            "fx: the Host did not answer\n", id="cli-shaped-line-naming-a-host"
+            "add-instrument: the Host did not answer\n",
+            id="cli-shaped-line-naming-a-host",
         ),
-        pytest.param("fx:\n", id="prefix-with-no-text"),
-        pytest.param(f"fx: {'x' * 1500}\n", id="line-too-long-to-be-a-message"),
+        pytest.param("add-instrument:\n", id="prefix-with-no-text"),
+        pytest.param(
+            f"add-instrument: {'x' * 1500}\n", id="line-too-long-to-be-a-message"
+        ),
+        pytest.param(
+            "fx: the vendor refused the request\n",
+            id="cli-shaped-line-of-a-job-that-prints-none-on-purpose",
+        ),
+        pytest.param(
+            "fx: could not reach the server on a Windows path C:\\data\\fx.db\n",
+            id="job-prefix-slipping-past-the-deny-list",
+        ),
+        pytest.param(
+            "daily: Authorization: Bearer abc.def.ghi\n",
+            id="job-prefix-with-a-bearer-token",
+        ),
     ],
 )
 def test_technical_output_is_withheld_from_the_row_and_logged(
@@ -678,10 +744,14 @@ def test_every_message_add_instrument_prints_for_a_person_is_kept(message: str) 
 
 
 @pytest.mark.parametrize("name", DATA_JOB_NAMES)
-def test_every_job_name_is_a_trusted_prefix(name: str) -> None:
-    """Validates data_requests._is_cli_failure_message: the prefix is any one of the
-    13 job names."""
-    assert data_requests._is_cli_failure_message(f"{name}: nothing to do", [])
+def test_only_add_instrument_is_a_trusted_prefix(name: str) -> None:
+    """Validates data_requests._is_cli_failure_message: ``add-instrument`` is the one
+    job that prints ``<job>: <text>`` on purpose for a person, so it is the one
+    prefix a last line is kept under; the other 12 report through log records and
+    library output, and a line in their shape can be whatever the child printed."""
+    kept = data_requests._is_cli_failure_message(f"{name}: nothing to do", [])
+
+    assert kept is (name == "add-instrument")
 
 
 def test_a_last_line_with_nothing_printable_falls_back_to_the_status(
@@ -938,12 +1008,12 @@ def test_a_child_that_already_exited_keeps_its_real_outcome_at_shutdown(
     settled through the exit-code path of a tick, so a success stays a success and
     a failure keeps the message the child wrote for a person."""
     done = FakeProcess("INFO done\n")
-    broken = FakeProcess("INFO start\nfx: the vendor refused the request\n")
+    broken = FakeProcess("INFO start\nadd-instrument: the vendor refused the request\n")
     running = FakeProcess()
     popen.scripted.extend([done, broken, running])
-    done_id, broken_id, running_id = (
-        store.submit(name) for name in ("fx", "news", "calendars")
-    )
+    done_id = store.submit("fx")
+    broken_id = store.submit("add-instrument", _VALID_ARGS["add-instrument"])
+    running_id = store.submit("calendars")
     _tick()
     done.exit_with(0)
     broken.exit_with(1)
@@ -953,8 +1023,26 @@ def test_a_child_that_already_exited_keeps_its_real_outcome_at_shutdown(
     assert store.request(done_id).status == "completed"
     broken_record = store.request(broken_id)
     assert broken_record.status == "failed"
-    assert broken_record.message == "fx: the vendor refused the request"
+    assert broken_record.message == "add-instrument: the vendor refused the request"
     assert store.request(running_id).message == _STOPPED
+
+
+@pytest.mark.parametrize("name", sorted(_COMPOSITE_JOBS))
+def test_a_composite_that_exited_before_the_shutdown_points_at_its_steps(
+    store: Store, popen: PopenRecorder, name: str
+) -> None:
+    """Validates terminate_children: the shutdown settles a composite that already
+    exited 0 with the same message a tick gives it, not the plain ``completed``."""
+    finished = FakeProcess("INFO done\n")
+    popen.scripted.append(finished)
+    request_id = store.submit(name)
+    _tick()
+    finished.exit_with(0)
+
+    data_requests.terminate_children(timeout_seconds=0.05)
+
+    record = store.request(request_id)
+    assert (record.status, record.message) == ("completed", _STEPS_MESSAGE)
 
 
 def test_a_child_that_exited_with_technical_output_gets_the_generic_message_at_shutdown(
@@ -1142,10 +1230,10 @@ def test_a_real_child_that_floods_its_pipe_is_read_and_settled(
         "import sys\n"
         "for number in range(4000):\n"
         "    print('line', number, 'x' * 40)\n"
-        "print('fx: the vendor refused the request', file=sys.stderr)\n"
+        "print('add-instrument: the vendor refused the request', file=sys.stderr)\n"
         "sys.exit(3)\n"
     )
-    request_id = store.submit("fx")
+    request_id = store.submit("add-instrument", _VALID_ARGS["add-instrument"])
     record = store.request(request_id)
 
     with store.session() as session:
@@ -1167,4 +1255,4 @@ def test_a_real_child_that_floods_its_pipe_is_read_and_settled(
     assert child.process.returncode == 3
     settled = store.request(request_id)
     assert settled.status == "failed"
-    assert settled.message == "fx: the vendor refused the request"
+    assert settled.message == "add-instrument: the vendor refused the request"

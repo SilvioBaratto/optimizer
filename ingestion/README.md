@@ -143,10 +143,14 @@ Only a few facts matter to an operator:
 - A job with a request already pending or running refuses a second one. A request nobody
   took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120) fails as `expired`, so a
   request made while the scheduler was down never starts long afterwards.
-- A failed request carries the job's own `<job>: <text>` line when the CLI printed one for a
-  person, otherwise `exited with status <N>; see the scheduler log`, or `could not start the
-  job; see the scheduler log`. The scheduler log (`docker compose logs -f scheduler`) has
-  every line the child wrote, as `data-request <job>: <line>`.
+- A failed `add-instrument` request carries the command's own `add-instrument: <text>` line,
+  the one message a data command's CLI prints for a person. Every other failed request
+  reads `exited with status <N>; see the scheduler log`, or `could not start the job; see
+  the scheduler log`. The scheduler log (`docker compose logs -f scheduler`) has every line
+  the child wrote, as `data-request <job>: <line>`.
+- A finished `daily` or `refetch-all` request reads `completed: finished; see the rows of its
+  steps`. The two composites exit 0 whatever their steps did and own no slot row, so the
+  Data view's rows for `fx`, `yfinance`, `fred` and the other steps say how each went.
 - `portopt <job> --detach` prints `<job>: started in the scheduler (request <id>). Follow it
   in the cockpit's Data view.` once the scheduler has started the job. Progress is in the
   Data view and the scheduler log; `portopt status` reports Docker and service health only.
