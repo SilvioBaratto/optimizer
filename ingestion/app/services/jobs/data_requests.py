@@ -24,6 +24,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -70,15 +71,41 @@ CHILD_STOP_TIMEOUT_SECONDS = 10.0
 _TAIL_LINES = 20
 _READER_JOIN_SECONDS = 2.0
 _KILL_REAP_SECONDS = 2.0
-# The redaction patterns can backtrack quadratically on a very long line, and the
-# stored message is cut far below this, so only the head of a line is scanned.
+# The redaction patterns can backtrack quadratically on a very long line, so only the
+# head of a line is scanned.
 _REDACTION_SCAN_CHARS = 4096
 _COMPLETED_MESSAGE = "completed"
 _REFUSED_PREFIX = "refused: "
 _STOPPED_MESSAGE = "stopped: the scheduler is shutting down"
-# Metric label for a request whose job name cannot be trusted; the known names are a
-# fixed set of 13, so the label cardinality stays bounded.
+_SEE_SCHEDULER_LOG = "see the scheduler log"
+_START_FAILED_MESSAGE = f"could not start the job; {_SEE_SCHEDULER_LOG}"
+# Metric labels for what is not one of the 13 jobs: a request whose job name cannot be
+# trusted, and a fault of the poller itself. Fixed values keep the cardinality bounded.
 _UNKNOWN_DOMAIN = f"{REQUEST_JOB_PREFIX}unknown"
+_POLLER_DOMAIN = f"{REQUEST_JOB_PREFIX}poller"
+# The CLI has no common format for the reason a job failed. `add-instrument` prefixes
+# the one line it prints for a person with its own name; every other job reports
+# through log records and library output. Only that shape is trusted to be meant for a
+# reader, because a line in any other shape can be whatever the child's code printed.
+_CLI_FAILURE_LINE = re.compile(
+    "(?:" + "|".join(re.escape(name) for name in DATA_JOB_NAMES) + r"): \S"
+)
+# What a user must not see (standard 2.15.2) even behind the CLI's prefix: an exception
+# name, a URL or connection string, a host or port, an address or a path.
+_TECHNICAL_DETAIL = re.compile(
+    r"""(?x)
+    (?:Error|Exception)\b
+    | ://
+    | @\w
+    | \b\d{1,3}(?:\.\d{1,3}){3}\b
+    | [\w.-]:\d{2,5}\b
+    | (?<![\w/])/[\w.-]+/
+    | (?i:\b(?:localhost|hostname|host|port|dsn|dbname|password|passwd)\b)
+    """
+)
+_TRACEBACK_HEADER = "Traceback (most recent call last)"
+# A message written for a person is a sentence; a longer line is dumped output.
+_MAX_KEPT_CHARS = 1000
 # Without this the child's stdout is block-buffered when it is a pipe, so its stderr
 # lines overtake it: the last line read is then not the last one written, and the
 # daemon log shows the output late.
@@ -97,6 +124,14 @@ class _Child:
     process: subprocess.Popen[str]
     tail: deque[str]
     reader: threading.Thread
+
+
+@dataclass(frozen=True)
+class _FailureText:
+    """What a failed child's row tells the user and what only the log adds to it."""
+
+    stored: str
+    logged: str
 
 
 @dataclass(frozen=True)
@@ -123,7 +158,8 @@ def _utc_now() -> datetime:
 def run_data_request_poller(clock: Callable[[], datetime] = _utc_now) -> None:
     """Run one tick of the data job request poller; the scheduler's registry calls it.
 
-    Never raises: a database fault is logged and the next tick tries again.
+    Never raises: a fault is logged and counted as a failure of the poller, and the
+    next tick tries again.
 
     Args:
         clock: Returns the current UTC time; a test injects its own.
@@ -140,8 +176,10 @@ def run_data_request_poller(clock: Callable[[], datetime] = _utc_now) -> None:
             _claim_and_dispatch(tick)
     except DatabaseUnavailableError as exc:
         logger.warning("data-request poller: tick skipped, %s", exc)
+        _count_failure(_POLLER_DOMAIN)
     except Exception:
         logger.exception("data-request poller: tick failed (non-fatal)")
+        _count_failure(_POLLER_DOMAIN)
 
 
 def terminate_children(timeout_seconds: float = CHILD_STOP_TIMEOUT_SECONDS) -> None:
@@ -152,7 +190,7 @@ def terminate_children(timeout_seconds: float = CHILD_STOP_TIMEOUT_SECONDS) -> N
     starts nothing more. The row of each child is then ended in a session of its
     own, because no later tick will do it: a child that was signalled is failed as
     stopped, one that had already exited keeps its real outcome. A database fault
-    while settling is logged and the rows are left to the orphan reaper.
+    while settling is logged and counted, and the rows are left to the orphan reaper.
 
     Args:
         timeout_seconds: How long the children together may take to exit before the
@@ -207,7 +245,9 @@ def _settle_stopped(
             "data-request poller: could not settle %d request(s) at shutdown: %s",
             len(children),
             exc,
+            exc_info=True,
         )
+        _count_failure(_POLLER_DOMAIN)
     with _lock:
         for request_id, _child in children:
             _children.pop(request_id, None)
@@ -229,8 +269,9 @@ def _settle_stopped_child(
         _report_failure(request_id, child.name, _STOPPED_MESSAGE)
         return
     child.reader.join(_READER_JOIN_SECONDS)
-    queue.finish(request_id, ok=False, message=_failure_message(status, child), now=now)
-    _report_failure(request_id, child.name, f"exited with status {status}")
+    failure = _describe_failure(status, child)
+    queue.finish(request_id, ok=False, message=failure.stored, now=now)
+    _report_failure(request_id, child.name, failure.logged)
 
 
 def _live_children() -> list[tuple[uuid.UUID, _Child]]:
@@ -265,21 +306,55 @@ def _settle_exited(
     if status == 0:
         _end(tick, request_id, ok=True, message=_COMPLETED_MESSAGE)
     else:
-        _end(tick, request_id, ok=False, message=_failure_message(status, child))
-        # The child's own last line is already in the log at INFO from the reader.
-        _report_failure(request_id, child.name, f"exited with status {status}")
+        failure = _describe_failure(status, child)
+        _end(tick, request_id, ok=False, message=failure.stored)
+        _report_failure(request_id, child.name, failure.logged)
     with _lock:
         _children.pop(request_id, None)
 
 
-def _failure_message(status: int, child: _Child) -> str:
-    lines = list(child.tail)
-    # The row is shown in the cockpit, and a child can echo a URL that carries a
-    # credential (an uncaught HTTP error, for one), so the line is redacted first.
-    shown = (
-        _printable(redact_secrets(lines[-1][:_REDACTION_SCAN_CHARS])) if lines else ""
+def _exit_status_text(status: int) -> str:
+    return f"exited with status {status}"
+
+
+def _describe_failure(status: int, child: _Child) -> _FailureText:
+    """Decide what a failed child's row says and what the log keeps for itself.
+
+    The row is shown in the cockpit, so it holds the child's last line only when that
+    is a message the CLI wrote for a person. Any other last line (a log record, an
+    exception, a driver error) is technical detail: the row gets the exit status and a
+    pointer to the log, and the log record of the failure carries the withheld line.
+    A kept line is not logged again, because the reader already logged it at INFO.
+
+    Args:
+        status: The child's non-zero exit status.
+        child: The failed child, whose reader has been joined.
+
+    Returns:
+        The text to store on the row and the detail for the failure's log record.
+    """
+    summary = _exit_status_text(status)
+    tail = list(child.tail)
+    # Redacted first because the line is stored or logged, and a child can echo a URL
+    # that carries a credential (an uncaught HTTP error, for one).
+    last = _printable(redact_secrets(tail[-1][:_REDACTION_SCAN_CHARS])) if tail else ""
+    if _is_cli_failure_message(last, tail):
+        return _FailureText(stored=last, logged=summary)
+    withheld = f"; last output withheld from the row: {last}" if last else ""
+    return _FailureText(
+        stored=f"{summary}; {_SEE_SCHEDULER_LOG}", logged=f"{summary}{withheld}"
     )
-    return shown or f"exited with status {status}"
+
+
+def _is_cli_failure_message(line: str, tail: list[str]) -> bool:
+    # A traceback anywhere in the tail means the last line is the end of one, or follows
+    # one, whatever prefix it carries.
+    return (
+        len(line) <= _MAX_KEPT_CHARS
+        and _CLI_FAILURE_LINE.match(line) is not None
+        and _TECHNICAL_DETAIL.search(line) is None
+        and not any(_TRACEBACK_HEADER in entry for entry in tail)
+    )
 
 
 def _printable(text: str) -> str:
@@ -295,6 +370,8 @@ def _report_failure(
     name: str,
     detail: str,
     level: int = logging.WARNING,
+    *,
+    exc_info: bool = False,
 ) -> None:
     logger.log(
         level,
@@ -302,12 +379,17 @@ def _report_failure(
         name or "unknown",
         request_id,
         detail,
+        exc_info=exc_info,
     )
+    _count_failure(_metric_domain(name))
+
+
+def _count_failure(domain: str) -> None:
     if not settings.enable_metrics:
         return
     from app import metrics
 
-    metrics.jobs_failed_total.labels(domain=_metric_domain(name)).inc()
+    metrics.jobs_failed_total.labels(domain=domain).inc()
 
 
 def _end(tick: _Tick, request_id: uuid.UUID, *, ok: bool, message: str) -> None:
@@ -385,11 +467,16 @@ def _start(tick: _Tick, record: RequestRecord) -> None:
         _end(tick, record.id, ok=False, message=_STOPPED_MESSAGE)
         _report_failure(record.id, record.name, _STOPPED_MESSAGE)
     except Exception as exc:
-        # The row gets the class name only: the exception text can quote paths or
-        # environment details that a cockpit user has no use for. The log keeps it.
-        reason = f"could not start: {type(exc).__name__}"
-        _end(tick, record.id, ok=False, message=reason)
-        _report_failure(record.id, record.name, f"{reason}: {exc}", logging.ERROR)
+        # The exception can quote paths or environment details that a cockpit user has
+        # no use for, so the row says only that the start failed. The log keeps it.
+        _end(tick, record.id, ok=False, message=_START_FAILED_MESSAGE)
+        _report_failure(
+            record.id,
+            record.name,
+            f"could not start: {type(exc).__name__}: {exc}",
+            logging.ERROR,
+            exc_info=True,
+        )
 
 
 def _launch(record: RequestRecord, argv: list[str]) -> None:

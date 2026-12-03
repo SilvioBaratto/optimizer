@@ -145,12 +145,17 @@ The entries under Security affect privacy or configuration and come first.
     slot a scheduler run already holds is failed with the slot's own message, `A job is
     already in progress (id=...)`. The argument list comes from `build_argv`, is passed
     without a shell and with no standard input, and a `Popen` that cannot start fails the
-    request with `could not start: <error class>`.
+    request with `could not start the job; see the scheduler log`.
   - The claim is committed before the child starts, so a crash after the spawn cannot
     leave a request `pending` while its child runs. Every output line of a child reaches
     the daemon log at INFO as `data-request <job>: <line>`. While a child lives its row's
-    lease is renewed on every tick; when it exits the row is `completed`, or `failed` with
-    the child's last output line, or with `exited with status <N>` when it wrote none.
+    lease is renewed on every tick; when it exits the row is `completed`, or `failed`.
+    A failed row shows the child's last output line only when it is a message the CLI
+    wrote for a person: a line shaped `<job>: <text>` (as `add-instrument` prints), with
+    no exception name, URL, host, port, address or path in it and no traceback in the last
+    20 lines. Any other last line (a log record, a library error) stays out of the row,
+    which then reads `exited with status <N>; see the scheduler log`, and goes into the
+    failure's log record instead.
   - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
     picked up in time as `expired`, so a request made while the daemon was down never
     starts long afterwards. `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
@@ -166,13 +171,14 @@ The entries under Security affect privacy or configuration and come first.
     The stop takes up to 10 seconds plus about 2 for each child that has to be killed (16
     seconds with the default 3 children), ahead of the drain, which the 60 second
     `stop_grace_period` of the scheduler service in `docker-compose.yml` covers.
-  - Every failed request is logged at WARNING with the job name and the request id (ERROR
-    when the child could not be started, with the error's own text, which the row does not
-    keep) and counted in `jobs_failed_total` under the label `data_request:<job>`, or
-    `data_request:unknown` for a row with no valid job name. The reason stored from a
-    child's last line has credential query values (`api_key`, `token`, `access_token`) and
-    the password of a `scheme://user:password@` URL masked, and the child runs with
-    `PYTHONUNBUFFERED=1` so that last line is the last thing it wrote.
+  - Every failed request is logged at WARNING with the job name and the request id (ERROR,
+    with the traceback, when the child could not be started) and counted in `jobs_failed_total` under the label `data_request:<job>`,
+    or `data_request:unknown` for a row with no valid job name. A fault of the poller
+    itself, a tick that failed or rows it could not settle at shutdown, is logged with its
+    traceback and counted under `data_request:poller`. Credential query values
+    (`api_key`, `token`, `access_token`) and the password of a `scheme://user:password@`
+    URL are masked in anything stored or logged from a child's last line, and the child
+    runs with `PYTHONUNBUFFERED=1` so that last line is the last thing it wrote.
   - A running request whose lease has run out is failed by the orphan reaper like any
     job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=reclaim` either,
     the outcome of a child that is still alive replaces that failure, and the reaper no

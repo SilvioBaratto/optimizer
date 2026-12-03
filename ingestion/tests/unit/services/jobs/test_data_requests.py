@@ -29,7 +29,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from portopt_db.data_job_requests import RequestRecord
-from portopt_db.data_jobs import request_job_type
+from portopt_db.data_jobs import DATA_JOB_NAMES, request_job_type
 from portopt_db.models import BackgroundJob, BackgroundJobError
 from portopt_db.repositories.jobs import DataJobRequestRepository
 from portopt_db.resilience import DatabaseUnavailableError
@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import settings
 from app.repositories.jobs.background_job_repository import BackgroundJobRepository
 from app.services.jobs import data_requests, scheduler
+from app.services.universe import add_instrument as add_instrument_service
 
 pytestmark = pytest.mark.criterion("REQ-ING-049")
 
@@ -48,6 +49,10 @@ _POPEN = "app.services.jobs.data_requests.subprocess.Popen"
 _REAL_POPEN = subprocess.Popen
 _FAILED_COUNTER = "app.metrics.jobs_failed_total"
 _STOPPED = "stopped: the scheduler is shutting down"
+_GENERIC_FAILURE = "exited with status {status}; see the scheduler log"
+_NOT_STARTED = "could not start the job; see the scheduler log"
+_WITHHELD = "last output withheld from the row: "
+_POLLER_LABEL = "data_request:poller"
 # Taken when the module loads, so a request made during a test is never older than the
 # clock the poller reads, which would expire it before it is claimed.
 _NOW = datetime.now(timezone.utc)
@@ -427,8 +432,9 @@ def test_exit_zero_completes_the_row(
 def test_a_failing_child_reports_its_last_stderr_line(
     store: Store, popen: PopenRecorder
 ) -> None:
-    """Validates run_data_request_poller: the failure message is the last non-empty
-    line the child wrote, which is the reason it gave."""
+    """Validates data_requests._describe_failure: the failure message is the last
+    non-empty line the child wrote when the CLI wrote it for a person, shaped as
+    ``<job>: <text>``."""
     request_id = store.submit("fx")
     process = FakeProcess("INFO x\nadd-instrument: ISIN check digit is wrong\n\n")
     popen.scripted.append(process)
@@ -445,8 +451,8 @@ def test_a_failing_child_reports_its_last_stderr_line(
 def test_a_failing_child_with_no_output_reports_its_status(
     store: Store, popen: PopenRecorder
 ) -> None:
-    """Validates run_data_request_poller: a child that said nothing is reported by
-    its exit status."""
+    """Validates data_requests._describe_failure: a child that said nothing is reported
+    by its exit status, with a pointer to the scheduler log."""
     request_id = store.submit("fx")
     process = FakeProcess("")
     popen.scripted.append(process)
@@ -455,7 +461,7 @@ def test_a_failing_child_with_no_output_reports_its_status(
     process.exit_with(3)
     _tick(_NOW + _TICK)
 
-    assert store.request(request_id).message == "exited with status 3"
+    assert store.request(request_id).message == _GENERIC_FAILURE.format(status=3)
 
 
 def test_a_failing_child_is_logged_and_counted(
@@ -466,7 +472,8 @@ def test_a_failing_child_is_logged_and_counted(
 ) -> None:
     """Validates run_data_request_poller: a non-zero exit reaches the log at WARNING
     with the job name, the request id and the status, and counts as a failure. The
-    child's own last line was logged by the reader, so it is not logged again."""
+    child's last line is kept on the row and was logged by the reader, so the failure
+    record does not repeat it."""
     request_id = store.submit("fx")
     process = FakeProcess("fx: the vendor refused the request\n")
     popen.scripted.append(process)
@@ -481,6 +488,7 @@ def test_a_failing_child_is_logged_and_counted(
     assert str(request_id) in record.getMessage()
     assert "exited with status 1" in record.getMessage()
     assert "vendor refused" not in record.getMessage()
+    assert _WITHHELD not in record.getMessage()
     failed_counter.labels.assert_called_once_with(domain="data_request:fx")
     failed_counter.labels.return_value.inc.assert_called_once_with()
 
@@ -503,13 +511,23 @@ def test_a_failing_child_is_logged_and_counted(
             "hunter2",
             id="password-in-a-url",
         ),
+        pytest.param(
+            "fx: GET https://api.example.com/v1/series?api_key=SECRET9",
+            "SECRET9",
+            id="cli-shaped-line-carrying-a-url",
+        ),
     ],
 )
-def test_a_failure_message_never_stores_a_credential(
-    store: Store, popen: PopenRecorder, last_line: str, leaked: str
+def test_a_failure_never_stores_or_logs_a_credential(
+    store: Store,
+    popen: PopenRecorder,
+    caplog: pytest.LogCaptureFixture,
+    last_line: str,
+    leaked: str,
 ) -> None:
-    """Validates data_requests._failure_message: the child's last line is the stored
-    reason, but a credential it echoes is masked before the row is written."""
+    """Validates data_requests._describe_failure: a last line that echoes a URL is
+    withheld from the row, and the failure record that holds it has the credential
+    masked."""
     request_id = store.submit("fx")
     process = FakeProcess(f"INFO start\n{last_line}\n")
     popen.scripted.append(process)
@@ -519,16 +537,159 @@ def test_a_failure_message_never_stores_a_credential(
     _tick(_NOW + _TICK)
 
     message = store.request(request_id).message
-    assert leaked not in message
-    assert "***" in message
-    assert message.split()[0] == last_line.split()[0]
+    assert message == _GENERIC_FAILURE.format(status=1)
+    (record,) = _warnings(caplog)
+    assert _WITHHELD + last_line.split()[0] in record.getMessage()
+    assert leaked not in record.getMessage()
+    assert "***" in record.getMessage()
+
+
+def test_a_kept_failure_message_still_has_its_credentials_masked(
+    store: Store, popen: PopenRecorder
+) -> None:
+    """Validates data_requests._describe_failure: a line the CLI wrote for a person is
+    stored, and a credential it names is masked on the way."""
+    request_id = store.submit("fx")
+    process = FakeProcess("fx: the vendor rejected api_key=SECRET9\n")
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(1)
+    _tick(_NOW + _TICK)
+
+    assert store.request(request_id).message == "fx: the vendor rejected api_key=***"
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        pytest.param(
+            "INFO start\nTraceback (most recent call last):\n"
+            '  File "/app/cli.py", line 9, in run\nValueError: boom\n',
+            id="traceback-ending-in-an-exception",
+        ),
+        pytest.param(
+            "Traceback (most recent call last):\n"
+            '  File "/app/cli.py", line 9, in run\n'
+            "add-instrument: ISIN check digit is wrong\n",
+            id="cli-shaped-line-after-a-traceback-header",
+        ),
+        pytest.param(
+            "2026-12-03 07:00:01 ERROR app.services.fx step failed\n",
+            id="log-record",
+        ),
+        pytest.param(
+            "vendor: the request was refused\n",
+            id="prefix-that-is-not-a-job-name",
+        ),
+        pytest.param(
+            "add-instrument: sqlalchemy.exc.OperationalError: server closed\n",
+            id="cli-shaped-line-naming-an-exception",
+        ),
+        pytest.param(
+            "fx: could not reach db:5432\n",
+            id="cli-shaped-line-naming-a-host-and-port",
+        ),
+        pytest.param(
+            "fx: cannot read /var/run/portopt/fx.lock\n",
+            id="cli-shaped-line-naming-a-path",
+        ),
+        pytest.param(
+            "fx: login as portopt@db refused\n", id="cli-shaped-line-naming-a-login"
+        ),
+        pytest.param(
+            "fx: no answer from 10.0.4.17\n", id="cli-shaped-line-naming-an-address"
+        ),
+        pytest.param(
+            "fx: the Host did not answer\n", id="cli-shaped-line-naming-a-host"
+        ),
+        pytest.param("fx:\n", id="prefix-with-no-text"),
+        pytest.param(f"fx: {'x' * 1500}\n", id="line-too-long-to-be-a-message"),
+    ],
+)
+def test_technical_output_is_withheld_from_the_row_and_logged(
+    store: Store,
+    popen: PopenRecorder,
+    caplog: pytest.LogCaptureFixture,
+    output: str,
+) -> None:
+    """Validates data_requests._describe_failure: output that is not a message the
+    CLI wrote for a person stays out of the row, which holds the exit status and a
+    pointer to the log, and the failure record carries the withheld last line."""
+    request_id = store.submit("fx")
+    process = FakeProcess(output)
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(1)
+    _tick(_NOW + _TICK)
+
+    record = store.request(request_id)
+    assert (record.status, record.message) == (
+        "failed",
+        _GENERIC_FAILURE.format(status=1),
+    )
+    last_line = output.splitlines()[-1]
+    (logged,) = _warnings(caplog)
+    assert _WITHHELD + last_line[:200] in logged.getMessage()
+
+
+_ISIN = add_instrument_service._clean_isin
+_CLASSIFICATION = add_instrument_service._validated_classification
+_EXCHANGE = add_instrument_service._resolve_exchange
+
+
+def _raised_message(call: Callable[[], object]) -> str:
+    with pytest.raises(add_instrument_service.AddInstrumentError) as raised:
+        call()
+    return str(raised.value)
+
+
+def _unknown_exchange_message() -> str:
+    exchanges = MagicMock()
+    exchanges.get_exchange_by_name.return_value = None
+    return _raised_message(lambda: _EXCHANGE(exchanges, None, "Nowhere"))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(_raised_message(lambda: _ISIN("US12")), id="invalid-isin"),
+        pytest.param(
+            _raised_message(lambda: _CLASSIFICATION("ETF", None, None, None)),
+            id="etf-without-an-asset-class",
+        ),
+        pytest.param(
+            _raised_message(lambda: _CLASSIFICATION("EQUITY", "nope", None, None)),
+            id="unknown-asset-class",
+        ),
+        pytest.param(
+            _raised_message(lambda: _EXCHANGE(MagicMock(), None, None)),
+            id="no-exchange-from-yahoo",
+        ),
+        pytest.param(_unknown_exchange_message(), id="exchange-not-in-the-universe"),
+    ],
+)
+def test_every_message_add_instrument_prints_for_a_person_is_kept(message: str) -> None:
+    """Validates data_requests._is_cli_failure_message against the failures
+    ``add-instrument`` really reports: each is long or punctuated enough to trip a
+    filter that is too eager, and each must reach the row."""
+    assert data_requests._is_cli_failure_message(f"add-instrument: {message}", [])
+
+
+@pytest.mark.parametrize("name", DATA_JOB_NAMES)
+def test_every_job_name_is_a_trusted_prefix(name: str) -> None:
+    """Validates data_requests._is_cli_failure_message: the prefix is any one of the
+    13 job names."""
+    assert data_requests._is_cli_failure_message(f"{name}: nothing to do", [])
 
 
 def test_a_last_line_with_nothing_printable_falls_back_to_the_status(
-    store: Store, popen: PopenRecorder
+    store: Store, popen: PopenRecorder, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Validates data_requests._failure_message: a last line that holds only
-    non-printable characters says nothing, so the exit status is stored instead."""
+    """Validates data_requests._describe_failure: a last line that holds only
+    non-printable characters says nothing, so the row gets the exit status and the
+    failure record has no output to add."""
     request_id = store.submit("fx")
     process = FakeProcess("INFO start\n\x00\x01\n")
     popen.scripted.append(process)
@@ -537,7 +698,9 @@ def test_a_last_line_with_nothing_printable_falls_back_to_the_status(
     process.exit_with(4)
     _tick(_NOW + _TICK)
 
-    assert store.request(request_id).message == "exited with status 4"
+    assert store.request(request_id).message == _GENERIC_FAILURE.format(status=4)
+    (logged,) = _warnings(caplog)
+    assert _WITHHELD not in logged.getMessage()
 
 
 def test_the_child_output_is_logged_line_by_line(
@@ -632,9 +795,10 @@ def test_popen_oserror_fails_the_row(
     caplog: pytest.LogCaptureFixture,
     failed_counter: MagicMock,
 ) -> None:
-    """Validates run_data_request_poller: an interpreter that cannot start fails the
-    row with the error class only, while the log keeps the error's own text at ERROR
-    with the job name and the request id, and the failure is counted."""
+    """Validates data_requests._start: an interpreter that cannot start fails the row
+    with a pointer to the log and no error detail, while the log keeps the error's
+    class, text and traceback at ERROR with the job name and the request id, and the
+    failure is counted."""
     request_id = store.submit("fx")
     popen.error = FileNotFoundError("/no/such/python")
 
@@ -642,12 +806,13 @@ def test_popen_oserror_fails_the_row(
 
     record = store.request(request_id)
     assert record.status == "failed"
-    assert record.message == "could not start: FileNotFoundError"
+    assert record.message == _NOT_STARTED
     (logged,) = _warnings(caplog)
     assert logged.levelno == logging.ERROR
     assert "fx" in logged.getMessage()
     assert str(request_id) in logged.getMessage()
-    assert "/no/such/python" in logged.getMessage()
+    assert "FileNotFoundError: /no/such/python" in logged.getMessage()
+    assert logged.exc_info is not None
     failed_counter.labels.assert_called_once_with(domain="data_request:fx")
     failed_counter.labels.return_value.inc.assert_called_once_with()
 
@@ -662,8 +827,8 @@ def test_any_error_from_popen_ends_the_row_not_the_tick(
     second_id = store.submit("news")
     popen.error = ValueError("embedded null byte")
     _tick()
-    assert store.request(first_id).message == "could not start: ValueError"
-    assert store.request(second_id).message == "could not start: ValueError"
+    assert store.request(first_id).message == _NOT_STARTED
+    assert store.request(second_id).message == _NOT_STARTED
     assert [r.levelno for r in _warnings(caplog)] == [logging.ERROR, logging.ERROR]
 
 
@@ -689,7 +854,7 @@ def test_a_reader_that_cannot_start_kills_the_child_and_fails_the_row(
 
     _tick()
 
-    assert store.request(request_id).message == "could not start: RuntimeError"
+    assert store.request(request_id).message == _NOT_STARTED
     assert process.signals == ["kill"]
     assert data_requests._children == {}
 
@@ -697,11 +862,16 @@ def test_a_reader_that_cannot_start_kills_the_child_and_fails_the_row(
 @pytest.mark.parametrize(
     "fault", [RuntimeError("database is down"), DatabaseUnavailableError("open")]
 )
-def test_a_database_fault_ends_the_tick_without_raising(
-    popen: PopenRecorder, monkeypatch: pytest.MonkeyPatch, fault: Exception
+def test_a_failed_tick_does_not_raise_and_is_logged_and_counted(
+    popen: PopenRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failed_counter: MagicMock,
+    fault: Exception,
 ) -> None:
     """Validates run_data_request_poller: the registry's function never raises, so
-    a transient database fault is logged and the next tick tries again."""
+    a fault is logged, counted as a failure of the poller under one fixed label, and
+    the next tick tries again; an unexpected fault keeps its traceback."""
     monkeypatch.setattr(
         data_requests.database_manager, "get_session", MagicMock(side_effect=fault)
     )
@@ -709,6 +879,12 @@ def test_a_database_fault_ends_the_tick_without_raising(
     data_requests.run_data_request_poller()
 
     assert popen.calls == []
+    (logged,) = _warnings(caplog)
+    assert (logged.exc_info is not None) == (
+        not isinstance(fault, DatabaseUnavailableError)
+    )
+    failed_counter.labels.assert_called_once_with(domain=_POLLER_LABEL)
+    failed_counter.labels.return_value.inc.assert_called_once_with()
 
 
 def test_terminate_children_sends_sigterm_then_kills(
@@ -760,7 +936,7 @@ def test_a_child_that_already_exited_keeps_its_real_outcome_at_shutdown(
 ) -> None:
     """Validates terminate_children: a child that finished before the shutdown is
     settled through the exit-code path of a tick, so a success stays a success and
-    a failure keeps the reason the child gave."""
+    a failure keeps the message the child wrote for a person."""
     done = FakeProcess("INFO done\n")
     broken = FakeProcess("INFO start\nfx: the vendor refused the request\n")
     running = FakeProcess()
@@ -781,14 +957,39 @@ def test_a_child_that_already_exited_keeps_its_real_outcome_at_shutdown(
     assert store.request(running_id).message == _STOPPED
 
 
-def test_a_database_fault_while_settling_at_shutdown_does_not_raise(
+def test_a_child_that_exited_with_technical_output_gets_the_generic_message_at_shutdown(
+    store: Store, popen: PopenRecorder, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates terminate_children: the shutdown settles an exited child by the same
+    rule as a tick, so output that is not a message for a person stays out of the
+    row and is logged in the failure record."""
+    broken = FakeProcess("INFO start\nValueError: boom\n")
+    popen.scripted.append(broken)
+    request_id = store.submit("fx")
+    _tick()
+    broken.exit_with(1)
+
+    data_requests.terminate_children(timeout_seconds=0.05)
+
+    record = store.request(request_id)
+    assert (record.status, record.message) == (
+        "failed",
+        _GENERIC_FAILURE.format(status=1),
+    )
+    (logged,) = _warnings(caplog)
+    assert _WITHHELD + "ValueError: boom" in logged.getMessage()
+
+
+def test_a_database_fault_while_settling_at_shutdown_is_logged_and_counted(
     store: Store,
     popen: PopenRecorder,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    failed_counter: MagicMock,
 ) -> None:
-    """Validates terminate_children: the daemon is exiting, so a database fault while
-    settling the rows is a WARNING and the rows are left to the orphan reaper."""
+    """Validates terminate_children: the daemon is exiting, so a fault while settling
+    the rows does not raise; it is a WARNING with its traceback, counted as a failure
+    of the poller, and the rows are left to the orphan reaper."""
     request_id = store.submit("fx")
     process = FakeProcess()
     popen.scripted.append(process)
@@ -805,6 +1006,9 @@ def test_a_database_fault_while_settling_at_shutdown_does_not_raise(
     (record,) = _warnings(caplog)
     assert record.levelno == logging.WARNING
     assert "database is down" in record.getMessage()
+    assert record.exc_info is not None
+    failed_counter.labels.assert_called_once_with(domain=_POLLER_LABEL)
+    failed_counter.labels.return_value.inc.assert_called_once_with()
     assert store.request(request_id).status == "running"
     assert data_requests._children == {}
 
