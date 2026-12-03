@@ -451,8 +451,10 @@ for the scheduler's poller, waits briefly for the poller to take it and prints
 one line (`<job>: started in the scheduler (request <id>). Follow it in the cockpit's
 Data view.`). Progress is in the cockpit's Data view and in the scheduler log; `portopt
 status` reports Docker and service health, not a job's progress. A job that already has
-a request pending or running is refused, and a request the scheduler never picks up
-fails as expired after `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default).
+a request pending or running is refused. Only the scheduler's poller expires a request
+nobody took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default), so with the
+scheduler stopped the request stays pending and the job refuses a new one until the
+scheduler runs again.
 
 Running the same work in the container directly behaves as before and never forwards:
 
@@ -538,12 +540,15 @@ value the job refuses stays on the form with the reason; then a confirm names th
 and says that it runs in the background, in the scheduler, while the cockpit stays open.
 The key leaves a start request that the scheduler's poller picks up within a few seconds,
 so it works however the cockpit was started, and it needs the scheduler container
-running: a request nobody takes is failed as expired after
-`SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default). A job that already has a
-request pending or running is refused. A finished `daily` or `refetch-all` reads
-`● completed: finished; see the rows of its steps`, because the two exit 0 whatever their
-steps did; the rows of the steps say how each went. Both keys write to the database, so
-they are disabled while its circuit breaker is open. Ask has no data-job action.
+running: only the poller expires a request nobody took within
+`SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default), so with the scheduler stopped
+(a stack brought up with `--profile fund` alone) the row stays pending, the view shows it
+pending, and the job refuses a new request until the scheduler runs and expires it. A job
+that already has a request pending or running is refused. A finished `daily` or
+`refetch-all` reads `● completed: finished; see the rows of its steps`, because the two
+exit 0 whatever their steps did; the rows of the steps say how each went. Both keys write
+to the database, so they are disabled while its circuit breaker is open. Ask has no
+data-job action.
 
 #### Inside the fund container
 
@@ -608,7 +613,10 @@ portopt fund mandate set <portfolio_id> --clear-eligible   # back to unrestricte
 `portopt add-instrument` runs in the scheduler container like the other data commands, so
 the scheduler has to be running. `portopt start` always starts it; a stack brought up by
 hand with `docker compose --profile fund up -d` has none, and the command exits 1 saying
-so. The cockpit's Data view adds an instrument with `d`, through the same container.
+so. `PORTOPT_RUN_LOCAL=1 portopt add-instrument ...` runs it in the host process instead,
+against the database `DATABASE_URL` names (`localhost:54320` by default), with no
+scheduler container. The cockpit's Data view adds an instrument with `d`, through the
+scheduler container.
 
 The same field is on the cockpit's Constraints view ("eligible tickers", comma-separated,
 saved with `ctrl+s`). A ticker with no priced instrument yet is accepted with a

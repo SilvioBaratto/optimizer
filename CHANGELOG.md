@@ -97,12 +97,16 @@ The entries under Security affect privacy or configuration and come first.
 
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
-  job slot its scheduler step claims, the arguments it takes and whether it may run
-  detached.
+  job slot its scheduler step claims, the arguments it takes and whether the CLI command
+  takes `--detach` (`DataJob.detachable`; nothing reads it at run time, and
+  `tests/test_data_jobs_in_step.py` holds it to the command's options).
   - `validate_args` checks a request against its entry and returns it normalised: types,
     ranges, patterns, choice lists and the cross-argument rules of `daily-events` and
-    `add-instrument`. Text with a control, format, surrogate or separator character is
-    refused rather than cleaned. `workers` has no default, so the daemon setting
+    `add-instrument`. Text with a control, format, surrogate, line-separator or
+    paragraph-separator character is refused rather than cleaned (a space is allowed).
+    `is_hidden_character` and `TEXT_MAX_LENGTH` are that rule and the 100-character limit
+    of free text, which the request repository also uses for the requester label it
+    stores. `workers` has no default, so the daemon setting
     `YFINANCE_FETCH_WORKERS` applies unless the requester sets it.
   - `build_argv` turns a validated request into the command line that follows
     `python -m app.cli`, with no shell involved, and `slot_for` names the job slot a run
@@ -126,8 +130,9 @@ The entries under Security affect privacy or configuration and come first.
   - `claim_next` fails the requests nobody took within a maximum age (message starting
     `expired`), then claims the oldest remaining one with an `UPDATE` guarded on
     `status = 'pending'`, so two claimers never get the same request. `heartbeat` and
-    `finish` act only on request rows; `finish` cuts the message at 300 characters and
-    replaces control characters.
+    `finish` act only on request rows; `finish` cuts the message at 300 characters,
+    replaces each control, format, surrogate, line-separator or paragraph-separator
+    character with a space and writes the outcome whatever status the row has.
   - `get` and `latest_by_name` return `RequestRecord`. A damaged row reads back with an
     empty `name` instead of raising, for the poller to refuse.
   - `RequestRecord`, `RequestAlreadyActiveError` and the `DataJobRequestPort` protocol
@@ -168,7 +173,10 @@ The entries under Security affect privacy or configuration and come first.
     credentials masked.
   - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
     picked up in time as `expired`, so a request made while the daemon was down never
-    starts long afterwards. `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
+    starts long afterwards. Only the poller expires a request: with the scheduler stopped,
+    as on a stack brought up with `--profile fund` alone, the row stays `pending`, the Data
+    view shows it pending and the job refuses a new request until the scheduler runs again.
+    `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
     children alive at once; a further request stays `pending` until a place is free or it
     expires. Keep both well below `SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS`. The three
     settings are listed in `ingestion/.env.example`.
@@ -217,7 +225,8 @@ The entries under Security affect privacy or configuration and come first.
     host no longer reach the job.
   - `portopt add-instrument` is forwarded too, so it needs the scheduler container, which
     `portopt start` always brings up. A stack started by hand with `docker compose --profile
-    fund up -d` has none, and the command exits 1 there with the stopped-scheduler message.
+    fund up -d` has none, and the command exits 1 there with the stopped-scheduler message;
+    `PORTOPT_RUN_LOCAL=1` runs it in the host process against `DATABASE_URL` instead.
   - With no checkout to be found, the scheduler stopped or Docker unusable, the command
     prints a short message on stderr and exits 1; for a stopped scheduler the message ends
     with ``Run `portopt start` to start it.`` Ctrl-C exits 130.

@@ -110,7 +110,9 @@ and never marks it delisted. An ETF needs an explicit `--asset-class`.
 Unlike the step commands it claims no job slot, like `daily-events --backfill`. It runs in
 the scheduler container like every data command, so `portopt add-instrument` needs the
 scheduler running (`portopt start` always starts it; a stack brought up by hand with
-`docker compose --profile fund up -d` has none), and it has no `--detach`. The host
+`docker compose --profile fund up -d` has none; setting `PORTOPT_RUN_LOCAL=1` on the command
+runs it in the host process against the database `DATABASE_URL` names, `localhost:54320` by
+default, with no scheduler container), and it has no `--detach`. The host
 `portopt` shim runs a non-editable snapshot of `app/`, so a new command or entry point
 appears there only after
 `uv tool install --reinstall --force --from ./ingestion portopt` (`--force` lets uv replace an
@@ -140,9 +142,11 @@ Only a few facts matter to an operator:
   process with no shell and no standard input. The job claims its own slot and writes its
   own progress, as a manual run does. At most `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (3)
   children run at once.
-- A job with a request already pending or running refuses a second one. A request nobody
-  took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120) fails as `expired`, so a
-  request made while the scheduler was down never starts long afterwards.
+- A job with a request already pending or running refuses a second one. The poller fails a
+  request nobody took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120) as `expired`,
+  so a request made while the scheduler was down never starts long afterwards. Only the
+  poller expires: with the scheduler stopped the row stays `pending` and the job refuses a
+  new request until the scheduler runs again.
 - A failed `add-instrument` request carries the command's own `add-instrument: <text>` line,
   the one message a data command's CLI prints for a person. Every other failed request
   reads `exited with status <N>; see the scheduler log`, or `could not start the job; see
