@@ -1,0 +1,459 @@
+"""``fund.tui.workspace``: the panel and the grid host that replace ``ContentSwitcher``.
+
+The workspace composes every view once and only shows or hides it, so a view keeps its
+state and its ``view-<key>`` id however the panels are rearranged. The host app here
+uses stub views so no database, session or poll loop is involved.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.widgets import Button, Input
+
+from fund.tui._views.shell import ShellView
+from fund.tui.workspace import (
+    LEGACY_KEYS,
+    SLOT_COUNT,
+    Arrangement,
+    LayoutSpec,
+    Panel,
+    Workspace,
+)
+
+_SIZE = (200, 50)
+_KEYS = ("posture", "deliberation", "decisions", "mandate")
+
+
+class _StubView(ShellView):
+    """A view with one focusable control, enough to drive focus-follows-active."""
+
+    def compose(self) -> ComposeResult:
+        yield Input(id=f"input-{self.view_key}")
+
+
+class _Host(App[None]):
+    def __init__(self, keys: Iterable[str] = _KEYS, initial: str | None = None) -> None:
+        super().__init__()
+        self._keys = tuple(keys)
+        self._initial = initial or self._keys[0]
+        self.changes = 0
+        self.activations: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        views = [
+            _StubView(key, key.title(), id=f"view-{key}", classes="stub")
+            for key in self._keys
+        ]
+        yield Workspace(views, initial=self._initial, id="content")
+
+    def on_workspace_changed(self, _message: Workspace.Changed) -> None:
+        self.changes += 1
+
+    def on_panel_activated(self, message: Panel.Activated) -> None:
+        self.activations.append(message.panel.key)
+
+    @property
+    def workspace(self) -> Workspace:
+        return self.query_one("#content", Workspace)
+
+
+def _is_hidden(workspace: Workspace, key: str) -> bool:
+    return workspace.query_one(f"#panel-{key}", Panel).display is False
+
+
+def _fit(workspace: Workspace, arrangement: Arrangement) -> Arrangement:
+    return workspace.set_arrangement(arrangement, width=_SIZE[0], height=_SIZE[1])
+
+
+@pytest.mark.asyncio
+async def test_show_makes_one_panel_visible_and_hides_the_rest() -> None:
+    app = _Host(keys=("a", "b", "c"))
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        workspace.show("b")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("b",)
+        assert _is_hidden(workspace, "a")
+        assert _is_hidden(workspace, "c")
+        assert workspace.view("b").display is True
+        assert workspace.query_one("#panel-b", Panel).view is workspace.view("b")
+        assert workspace.view("b").id == "view-b"
+
+
+@pytest.mark.asyncio
+async def test_four_arrangement_places_slots_in_a_two_by_two_grid() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        effective = _fit(workspace, Arrangement.FOUR)
+        # Keys that were not filled in are shown out of registry order, so the slot
+        # order, not the order the panels were composed in, decides the geometry.
+        workspace.show("brief", slot=1)
+        workspace.show("ask", slot=2)
+        workspace.show("audit", slot=3)
+        await pilot.pause()
+
+        assert effective is Arrangement.FOUR
+        assert workspace.visible_keys() == ("posture", "brief", "ask", "audit")
+        top_left, top_right, bottom_left, bottom_right = (
+            workspace.query_one(f"#panel-{key}", Panel).region
+            for key in workspace.visible_keys()
+        )
+        assert top_left.x < top_right.x
+        assert top_left.y == top_right.y
+        assert bottom_left.x == top_left.x
+        assert bottom_left.y > top_left.y
+        assert bottom_right.x == top_right.x
+        assert bottom_right.y == bottom_left.y
+        assert all(
+            region.width > 0 and region.height > 0
+            for region in (top_left, top_right, bottom_left, bottom_right)
+        )
+
+
+@pytest.mark.asyncio
+async def test_side_by_side_and_stacked_split_the_area() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        left, right = (
+            workspace.query_one(f"#panel-{key}", Panel).region
+            for key in workspace.visible_keys()
+        )
+        assert left.x < right.x
+        assert left.y == right.y
+
+        _fit(workspace, Arrangement.STACKED)
+        await pilot.pause()
+        top, bottom = (
+            workspace.query_one(f"#panel-{key}", Panel).region
+            for key in workspace.visible_keys()
+        )
+        assert top.y < bottom.y
+        assert top.x == bottom.x
+
+
+@pytest.mark.asyncio
+async def test_hidden_panels_keep_their_view_state() -> None:
+    app = _Host(keys=("a", "b"))
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        original = workspace.view("a")
+        original.remembered = "typed text"  # type: ignore[attr-defined]
+
+        workspace.show("b")
+        await pilot.pause()
+        workspace.show("a")
+        await pilot.pause()
+
+        assert workspace.view("a") is original
+        assert original.remembered == "typed text"  # type: ignore[attr-defined]
+        assert original.id == "view-a"
+        assert original.is_attached
+
+
+@pytest.mark.asyncio
+async def test_closing_the_last_visible_panel_is_refused() -> None:
+    app = _Host(keys=("a", "b"))
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+
+        assert workspace.hide("a") is False
+        assert workspace.visible_keys() == ("a",)
+        assert workspace.hide("b") is False
+
+
+@pytest.mark.asyncio
+async def test_hide_removes_a_panel_when_another_remains() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        before = workspace.visible_keys()
+        assert len(before) == 2
+
+        assert workspace.hide(before[1]) is True
+        await pilot.pause()
+
+        assert workspace.visible_keys() == (before[0],)
+        assert _is_hidden(workspace, before[1])
+
+
+@pytest.mark.asyncio
+async def test_active_key_follows_focus_and_click() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        assert workspace.visible_keys() == ("posture", "deliberation")
+        assert workspace.active_key == "posture"
+
+        app.query_one("#input-deliberation", Input).focus()
+        await pilot.pause()
+        assert workspace.active_key == "deliberation"
+
+        app.query_one("#input-posture", Input).focus()
+        await pilot.pause()
+        assert workspace.active_key == "posture"
+
+        await pilot.click("#panel-deliberation #panel-title")
+        await pilot.pause()
+        assert workspace.active_key == "deliberation"
+        assert app.activations[-1] == "deliberation"
+
+
+@pytest.mark.asyncio
+async def test_title_bar_buttons_never_take_focus() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        app.query_one("#input-posture", Input).focus()
+        await pilot.pause()
+
+        buttons = list(workspace.query(Button))
+        assert {button.id for button in buttons} == {"panel-link", "panel-close"}
+        assert all(button.can_focus is False for button in buttons)
+
+        await pilot.click("#panel-posture #panel-link")
+        await pilot.pause()
+        assert app.focused is app.query_one("#input-posture", Input)
+
+
+@pytest.mark.asyncio
+async def test_show_of_a_visible_function_activates_its_panel_instead_of_duplicating() -> (  # noqa: E501
+    None
+):
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        workspace.show("deliberation", slot=1)
+        await pilot.pause()
+        workspace.activate("posture")
+        changes_before = app.changes
+
+        panel = workspace.show("deliberation")
+        await pilot.pause()
+
+        assert panel is workspace.query_one("#panel-deliberation", Panel)
+        assert workspace.visible_keys() == ("posture", "deliberation")
+        assert workspace.active_key == "deliberation"
+        assert app.changes == changes_before
+
+
+@pytest.mark.asyncio
+async def test_show_takes_the_active_slot_and_hides_the_previous_panel() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        first, second = workspace.visible_keys()
+        workspace.activate(second)
+
+        workspace.show("mandate")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == (first, "mandate")
+        assert _is_hidden(workspace, second)
+        assert workspace.active_key == "mandate"
+
+
+@pytest.mark.asyncio
+async def test_show_of_a_remembered_hidden_function_swaps_slots() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.FOUR)
+        await pilot.pause()
+        four = workspace.visible_keys()
+        _fit(workspace, Arrangement.ONE)
+        await pilot.pause()
+
+        workspace.show(four[2])
+        _fit(workspace, Arrangement.FOUR)
+        await pilot.pause()
+
+        assert workspace.visible_keys() == (four[2], four[1], four[0], four[3])
+
+
+@pytest.mark.asyncio
+async def test_show_and_activate_reject_unknown_and_hidden_keys() -> None:
+    app = _Host(keys=("a", "b"))
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+
+        with pytest.raises(ValueError, match="nope"):
+            workspace.show("nope")
+        with pytest.raises(ValueError, match="nope"):
+            workspace.view("nope")
+        with pytest.raises(ValueError, match="nope"):
+            workspace.activate("nope")
+        with pytest.raises(ValueError, match="'b'"):
+            workspace.activate("b")
+        with pytest.raises(ValueError, match="slot"):
+            workspace.show("b", slot=1)
+
+
+@pytest.mark.asyncio
+async def test_widening_fills_missing_slots_with_unused_legacy_keys() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="ask")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.FOUR)
+        await pilot.pause()
+
+        assert workspace.visible_keys() == (
+            "ask",
+            "posture",
+            "deliberation",
+            "decisions",
+        )
+
+
+@pytest.mark.asyncio
+async def test_narrowing_keeps_the_hidden_slots_for_widening() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.FOUR)
+        workspace.show("audit", slot=3)
+        await pilot.pause()
+        full = workspace.visible_keys()
+
+        effective = workspace.set_arrangement(Arrangement.FOUR, width=100, height=30)
+        await pilot.pause()
+        assert effective in (Arrangement.SIDE_BY_SIDE, Arrangement.STACKED)
+        assert workspace.visible_keys() == full[: SLOT_COUNT[effective]]
+        assert workspace.snapshot().arrangement is Arrangement.FOUR
+        assert len(workspace.snapshot().slots) == SLOT_COUNT[Arrangement.FOUR]
+
+        _fit(workspace, Arrangement.FOUR)
+        await pilot.pause()
+        assert workspace.visible_keys() == full
+
+
+@pytest.mark.asyncio
+async def test_snapshot_and_apply_round_trip() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        workspace.show("audit", slot=1)
+        await pilot.pause()
+        keys = workspace.visible_keys()
+        snapshot = workspace.snapshot()
+
+        workspace.apply(snapshot)
+        await pilot.pause()
+
+        assert workspace.visible_keys() == keys
+        assert workspace.snapshot() == snapshot
+        assert snapshot.arrangement is Arrangement.SIDE_BY_SIDE
+        assert snapshot.slots == keys
+        assert snapshot.linked == (True, True)
+        assert snapshot.ticker is None
+        assert snapshot.name == "last"
+        assert workspace.snapshot("risk desk").name == "risk desk"
+
+
+@pytest.mark.asyncio
+async def test_apply_restores_a_stored_layout_and_link_flags() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        layout = LayoutSpec(
+            "risk desk",
+            Arrangement.FOUR,
+            ("ask", "audit", "brief", "performance"),
+            (True, False, True, False),
+            None,
+        )
+
+        workspace.apply(layout)
+        await pilot.pause()
+
+        assert workspace.visible_keys() == layout.slots
+        assert workspace.snapshot().linked == layout.linked
+        assert workspace.query_one("#panel-audit", Panel).linked is False
+
+
+@pytest.mark.asyncio
+async def test_apply_rejects_a_key_the_workspace_does_not_host() -> None:
+    app = _Host(keys=("a", "b"))
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        unhosted = LayoutSpec("x", Arrangement.ONE, ("zzz",), (True,), None)
+
+        with pytest.raises(ValueError, match="zzz"):
+            workspace.apply(unhosted)
+        assert workspace.visible_keys() == ("a",)
+
+
+@pytest.mark.asyncio
+async def test_link_toggle_flips_the_flag_and_posts_changed() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        panel = workspace.query_one("#panel-posture", Panel)
+        changes_before = app.changes
+        assert panel.linked is True
+
+        await pilot.click("#panel-posture #panel-link")
+        await pilot.pause()
+
+        assert panel.linked is False
+        assert workspace.snapshot().linked == (False,)
+        assert app.changes == changes_before + 1
+
+
+@pytest.mark.asyncio
+async def test_close_button_hides_a_panel_and_refuses_the_last_one() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        first, second = workspace.visible_keys()
+
+        await pilot.click(f"#panel-{second} #panel-close")
+        await pilot.pause()
+        assert workspace.visible_keys() == (first,)
+
+        await pilot.click(f"#panel-{first} #panel-close")
+        await pilot.pause()
+        assert workspace.visible_keys() == (first,)
+
+
+@pytest.mark.asyncio
+async def test_changed_is_posted_for_visible_set_and_arrangement_changes_only() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        baseline = app.changes
+
+        workspace.show("mandate")
+        await pilot.pause()
+        assert app.changes == baseline + 1
+
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        assert app.changes == baseline + 2
+
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        assert app.changes == baseline + 2

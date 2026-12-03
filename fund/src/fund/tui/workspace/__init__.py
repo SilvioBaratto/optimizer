@@ -1,6 +1,7 @@
 """The cockpit workspace: panels that each host one registered function.
 
-Re-exports the function registry, the layout model and the layout store. Keep this
+Re-exports the function registry, the layout model, the layout store, and the panel and
+workspace widgets that draw the layout. Keep this
 package import-light: no ``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at
 module scope.
 """
@@ -17,6 +18,7 @@ from fund.tui.workspace.layout import (
     layout_from_record,
     layout_to_record,
 )
+from fund.tui.workspace.panel import Panel
 from fund.tui.workspace.registry import (
     FUNCTIONS,
     GROUPS,
@@ -28,6 +30,7 @@ from fund.tui.workspace.registry import (
     get_function,
 )
 from fund.tui.workspace.store import LayoutStore
+from fund.tui.workspace.workspace import Workspace
 
 __all__ = [
     "DEFAULT_LAYOUT",
@@ -40,6 +43,8 @@ __all__ = [
     "FunctionSpec",
     "LayoutSpec",
     "LayoutStore",
+    "Panel",
+    "Workspace",
     "clean_label",
     "find_function",
     "fit_arrangement",
