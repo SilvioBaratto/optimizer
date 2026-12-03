@@ -57,6 +57,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import STATE_PAUSED, STATE_STOPPED
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
+from portopt_db.data_jobs import REQUEST_JOB_PREFIX
 from portopt_db.repositories.universe.universe_repository import UniverseRepository
 from portopt_db.resilience import DatabaseUnavailableError
 
@@ -1004,7 +1005,10 @@ def _emit_reap_metrics(reaped: list[dict[str, Any]]) -> None:
 
     for entry in reaped:
         domain = entry["job_type"]
-        metrics.jobs_in_progress.labels(domain=domain).dec()
+        # A start request is not run by a job service, so nothing incremented the
+        # gauge for it and a decrement would push its series below zero.
+        if not domain.startswith(REQUEST_JOB_PREFIX):
+            metrics.jobs_in_progress.labels(domain=domain).dec()
         metrics.jobs_failed_total.labels(domain=domain).inc()
 
 

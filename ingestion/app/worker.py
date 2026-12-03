@@ -187,7 +187,7 @@ def _wait_for_shutdown_or_scheduler_death(scheduler: SupervisedScheduler) -> boo
 
 
 def _stop_new_work(scheduler: object) -> None:
-    """Pause the scheduler's triggers and stop the children the request poller started.
+    """Pause the scheduler's triggers, then stop the poller's children and settle them.
 
     The children are not APScheduler jobs, so the drain that follows would not wait
     for them and they would outlive the daemon. A failure in one step must not skip
@@ -210,7 +210,10 @@ def _drain_and_shutdown(scheduler: object, drain_timeout_seconds: int) -> bool:
     → exit, with a time-bounded drain and a forced-exit fallback so a stuck
     worker cannot hang forever.
 
-    ``scheduler.pause()`` stops new triggers from firing (no new claims), then
+    ``scheduler.pause()`` stops new triggers from firing (no new claims). The
+    children of the data job request poller are then stopped and their requests
+    settled (``terminate_children``: ``CHILD_STOP_TIMEOUT_SECONDS``, 10 s, for them
+    to exit and about 2 s more for each one that has to be killed), before
     ``scheduler.shutdown(wait=True)`` blocks until running jobs finish. That call
     has no timeout of its own, so it runs in a helper thread we join with a
     deadline. Returns ``True`` if in-flight work drained cleanly, ``False`` if

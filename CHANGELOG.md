@@ -159,9 +159,24 @@ The entries under Security affect privacy or configuration and come first.
     settings are listed in `ingestion/.env.example`.
   - On SIGTERM the daemon sends SIGTERM to the children, kills those still alive after
     10 seconds and then drains the scheduler as before; it claims no further request once
-    it has begun. A running request whose lease has run out is failed by the orphan
-    reaper like any job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=
-    reclaim` either, and the outcome of a child that is still alive replaces that failure.
+    it has begun. No tick follows the shutdown, so it also settles the rows of those
+    children before it drains: a child it stopped is failed with `stopped: the scheduler
+    is shutting down`, and one that had already exited keeps its real outcome. A database
+    fault at that moment is logged as a WARNING and leaves the rows to the orphan reaper.
+    The stop takes up to 10 seconds plus about 2 for each child that has to be killed (16
+    seconds with the default 3 children), ahead of the drain, which the 60 second
+    `stop_grace_period` of the scheduler service in `docker-compose.yml` covers.
+  - Every failed request is logged at WARNING with the job name and the request id (ERROR
+    when the child could not be started, with the error's own text, which the row does not
+    keep) and counted in `jobs_failed_total` under the label `data_request:<job>`, or
+    `data_request:unknown` for a row with no valid job name. The reason stored from a
+    child's last line has credential query values (`api_key`, `token`, `access_token`) and
+    the password of a `scheme://user:password@` URL masked, and the child runs with
+    `PYTHONUNBUFFERED=1` so that last line is the last thing it wrote.
+  - A running request whose lease has run out is failed by the orphan reaper like any
+    job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=reclaim` either,
+    the outcome of a child that is still alive replaces that failure, and the reaper no
+    longer decrements `jobs_in_progress` for such a row, which never incremented it.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it

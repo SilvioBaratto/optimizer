@@ -241,9 +241,13 @@ class Settings(BaseSettings):
             "On SIGTERM the daemon stops claiming new jobs and waits up to this "
             "many seconds for in-flight steps to finish before a forced exit. "
             "Abandoned work is safe to re-run (fetch writes are idempotent "
-            "upserts). Size the container stop_grace_period / "
-            "terminationGracePeriodSeconds above this value so Docker/K8s does "
-            "not SIGKILL mid-drain; raise both to drain long fetches cleanly."
+            "upserts). Before the drain it stops the child processes of the data "
+            "job requests, which takes up to 10 seconds plus about 2 more for each "
+            "child that has to be killed (the default 3 children: 16 seconds at "
+            "most). Size the container stop_grace_period / "
+            "terminationGracePeriodSeconds above this value plus that budget so "
+            "Docker/K8s does not SIGKILL mid-drain; raise both to drain long "
+            "fetches cleanly."
         ),
     )
 

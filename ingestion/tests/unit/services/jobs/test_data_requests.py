@@ -10,9 +10,12 @@ these tests drive hostile rows through the real repository on a SQLite file, wit
 from __future__ import annotations
 
 import io
+import logging
 import signal
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -20,6 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -39,6 +43,11 @@ from app.services.jobs import data_requests, scheduler
 pytestmark = pytest.mark.criterion("REQ-ING-049")
 
 _POPEN = "app.services.jobs.data_requests.subprocess.Popen"
+# The real class, kept before any test replaces it: the one test that runs an actual
+# child puts it back.
+_REAL_POPEN = subprocess.Popen
+_FAILED_COUNTER = "app.metrics.jobs_failed_total"
+_STOPPED = "stopped: the scheduler is shutting down"
 # Taken when the module loads, so a request made during a test is never older than the
 # clock the poller reads, which would expire it before it is claimed.
 _NOW = datetime.now(timezone.utc)
@@ -50,11 +59,18 @@ _OVER_THE_SIZE_LIMIT = "x" * 5000
 class FakeProcess:
     """A child whose exit, output and signal handling the test scripts."""
 
-    def __init__(self, output: str = "", *, ignores_sigterm: bool = False) -> None:
+    def __init__(
+        self,
+        output: str = "",
+        *,
+        ignores_sigterm: bool = False,
+        on_terminate: Callable[[], None] | None = None,
+    ) -> None:
         self.stdout = io.StringIO(output)
         self.returncode: int | None = None
         self.signals: list[str] = []
         self._ignores_sigterm = ignores_sigterm
+        self._on_terminate = on_terminate
 
     def exit_with(self, status: int) -> None:
         self.returncode = status
@@ -64,6 +80,8 @@ class FakeProcess:
 
     def terminate(self) -> None:
         self.signals.append("terminate")
+        if self._on_terminate is not None:
+            self._on_terminate()
         if not self._ignores_sigterm:
             self.returncode = -signal.SIGTERM
 
@@ -84,7 +102,7 @@ class PopenRecorder:
     scripted: list[FakeProcess] = field(default_factory=list)
     calls: list[tuple[list[str], dict[str, Any]]] = field(default_factory=list)
     on_start: Callable[[], None] | None = None
-    error: OSError | None = None
+    error: Exception | None = None
 
     def __call__(self, argv: list[str], **kwargs: Any) -> FakeProcess:
         self.calls.append((argv, kwargs))
@@ -182,6 +200,19 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Store]:
     engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _no_real_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail a test that reaches ``subprocess.Popen`` without scripting it.
+
+    ``popen`` replaces this guard, and so does the one test that runs a real child.
+    """
+
+    def _refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a test started a real child process")
+
+    monkeypatch.setattr(_POPEN, _refuse)
+
+
 @pytest.fixture
 def popen(monkeypatch: pytest.MonkeyPatch) -> PopenRecorder:
     recorder = PopenRecorder()
@@ -189,15 +220,27 @@ def popen(monkeypatch: pytest.MonkeyPatch) -> PopenRecorder:
     return recorder
 
 
+@pytest.fixture
+def failed_counter(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """The ``jobs_failed_total`` counter, replaced so a test reads what was counted."""
+    counter = MagicMock()
+    monkeypatch.setattr(settings, "enable_metrics", True)
+    monkeypatch.setattr(_FAILED_COUNTER, counter)
+    return counter
+
+
 def _tick(when: datetime = _NOW) -> None:
     data_requests.run_data_request_poller(clock=lambda: when)
 
 
 def test_a_pending_request_spawns_the_fixed_argv(
-    store: Store, popen: PopenRecorder
+    store: Store, popen: PopenRecorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Validates run_data_request_poller: a claimed request starts as one fixed
-    ``python -m app.cli`` argv with no shell, and its row turns running."""
+    ``python -m app.cli`` argv with no shell, and its row turns running. The child
+    keeps the daemon's environment and writes unbuffered, so its last line is the
+    last thing it wrote."""
+    monkeypatch.setenv("DATA_REQUEST_TEST_SENTINEL", "inherited")
     request_id = store.submit(
         "yfinance", {"mode": "full", "period": "5y", "workers": 4}
     )
@@ -222,6 +265,8 @@ def test_a_pending_request_spawns_the_fixed_argv(
     assert kwargs["stdin"] == subprocess.DEVNULL
     assert kwargs["stdout"] == subprocess.PIPE
     assert kwargs["stderr"] == subprocess.STDOUT
+    assert kwargs["env"]["PYTHONUNBUFFERED"] == "1"
+    assert kwargs["env"]["DATA_REQUEST_TEST_SENTINEL"] == "inherited"
     assert store.request(request_id).status == "running"
 
 
@@ -304,8 +349,67 @@ def test_a_hostile_row_never_spawns(
     assert popen.calls == []
 
 
-def test_exit_zero_completes_the_row(store: Store, popen: PopenRecorder) -> None:
-    """Validates run_data_request_poller: a child that exits 0 completes its row."""
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.usefixtures("popen")
+def test_a_refused_request_is_logged_and_counted(
+    store: Store, caplog: pytest.LogCaptureFixture, failed_counter: MagicMock
+) -> None:
+    """Validates run_data_request_poller: a refusal is a failed outcome, so it
+    reaches the log at WARNING with the job name and the request id, and counts as a
+    failure of that job."""
+    busy_id = store.insert_row("yfinance_fetch", None, status="running")
+    request_id = store.submit("yfinance", {})
+    caplog.set_level(logging.INFO, logger=data_requests.__name__)
+
+    _tick()
+
+    (record,) = _warnings(caplog)
+    assert record.levelno == logging.WARNING
+    assert "yfinance" in record.getMessage()
+    assert str(request_id) in record.getMessage()
+    assert str(busy_id) in record.getMessage()
+    failed_counter.labels.assert_called_once_with(domain="data_request:yfinance")
+    failed_counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("popen")
+def test_a_damaged_request_is_counted_under_the_unknown_label(
+    store: Store, caplog: pytest.LogCaptureFixture, failed_counter: MagicMock
+) -> None:
+    """Validates run_data_request_poller: a row whose name cannot be trusted is
+    counted under a fixed label, so a hostile name cannot add metric series."""
+    request_id = store.insert_row(request_job_type("fx"), ["not", "an", "object"])
+
+    _tick()
+
+    (record,) = _warnings(caplog)
+    assert str(request_id) in record.getMessage()
+    failed_counter.labels.assert_called_once_with(domain="data_request:unknown")
+
+
+@pytest.mark.usefixtures("popen")
+def test_a_failure_is_not_counted_when_metrics_are_off(
+    store: Store, monkeypatch: pytest.MonkeyPatch, failed_counter: MagicMock
+) -> None:
+    """Validates data_requests._report_failure: ENABLE_METRICS=false switches the
+    counter off, and the failure still reaches the row."""
+    monkeypatch.setattr(settings, "enable_metrics", False)
+    request_id = store.insert_row(request_job_type("fx"), None)
+
+    _tick()
+
+    assert store.request(request_id).status == "failed"
+    failed_counter.labels.assert_not_called()
+
+
+def test_exit_zero_completes_the_row(
+    store: Store, popen: PopenRecorder, failed_counter: MagicMock
+) -> None:
+    """Validates run_data_request_poller: a child that exits 0 completes its row and
+    counts as no failure."""
     request_id = store.submit("fx")
     process = FakeProcess("INFO done\n")
     popen.scripted.append(process)
@@ -317,6 +421,7 @@ def test_exit_zero_completes_the_row(store: Store, popen: PopenRecorder) -> None
     record = store.request(request_id)
     assert (record.status, record.message) == ("completed", "completed")
     assert record.finished_at is not None
+    failed_counter.labels.assert_not_called()
 
 
 def test_a_failing_child_reports_its_last_stderr_line(
@@ -353,6 +458,88 @@ def test_a_failing_child_with_no_output_reports_its_status(
     assert store.request(request_id).message == "exited with status 3"
 
 
+def test_a_failing_child_is_logged_and_counted(
+    store: Store,
+    popen: PopenRecorder,
+    caplog: pytest.LogCaptureFixture,
+    failed_counter: MagicMock,
+) -> None:
+    """Validates run_data_request_poller: a non-zero exit reaches the log at WARNING
+    with the job name, the request id and the status, and counts as a failure. The
+    child's own last line was logged by the reader, so it is not logged again."""
+    request_id = store.submit("fx")
+    process = FakeProcess("fx: the vendor refused the request\n")
+    popen.scripted.append(process)
+    caplog.set_level(logging.INFO, logger=data_requests.__name__)
+    _tick()
+
+    process.exit_with(1)
+    _tick(_NOW + _TICK)
+
+    (record,) = _warnings(caplog)
+    assert "fx" in record.getMessage()
+    assert str(request_id) in record.getMessage()
+    assert "exited with status 1" in record.getMessage()
+    assert "vendor refused" not in record.getMessage()
+    failed_counter.labels.assert_called_once_with(domain="data_request:fx")
+    failed_counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("last_line", "leaked"),
+    [
+        pytest.param(
+            "ConnectionError: GET https://api.example.com/v1/series?api_key=SECRET9&id=1",
+            "SECRET9",
+            id="api-key-in-a-query",
+        ),
+        pytest.param(
+            "HTTPError: https://api.example.com/v1?access_token=TOKEN-XYZ failed",
+            "TOKEN-XYZ",
+            id="access-token-in-a-query",
+        ),
+        pytest.param(
+            "OperationalError: postgresql://portopt:hunter2@db:5432/optimizer_db",
+            "hunter2",
+            id="password-in-a-url",
+        ),
+    ],
+)
+def test_a_failure_message_never_stores_a_credential(
+    store: Store, popen: PopenRecorder, last_line: str, leaked: str
+) -> None:
+    """Validates data_requests._failure_message: the child's last line is the stored
+    reason, but a credential it echoes is masked before the row is written."""
+    request_id = store.submit("fx")
+    process = FakeProcess(f"INFO start\n{last_line}\n")
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(1)
+    _tick(_NOW + _TICK)
+
+    message = store.request(request_id).message
+    assert leaked not in message
+    assert "***" in message
+    assert message.split()[0] == last_line.split()[0]
+
+
+def test_a_last_line_with_nothing_printable_falls_back_to_the_status(
+    store: Store, popen: PopenRecorder
+) -> None:
+    """Validates data_requests._failure_message: a last line that holds only
+    non-printable characters says nothing, so the exit status is stored instead."""
+    request_id = store.submit("fx")
+    process = FakeProcess("INFO start\n\x00\x01\n")
+    popen.scripted.append(process)
+    _tick()
+
+    process.exit_with(4)
+    _tick(_NOW + _TICK)
+
+    assert store.request(request_id).message == "exited with status 4"
+
+
 def test_the_child_output_is_logged_line_by_line(
     store: Store, popen: PopenRecorder, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -371,9 +558,8 @@ def test_the_child_output_is_logged_line_by_line(
     assert messages == ["data-request fx: first", "data-request fx: second"]
 
 
-def test_a_running_child_gets_a_heartbeat_each_tick(
-    store: Store, popen: PopenRecorder
-) -> None:
+@pytest.mark.usefixtures("popen")
+def test_a_running_child_gets_a_heartbeat_each_tick(store: Store) -> None:
     """Validates run_data_request_poller: a live child renews its row's lease on
     every tick, so the orphan reaper leaves it alone."""
     request_id = store.submit("fx")
@@ -440,9 +626,15 @@ def test_a_day_old_request_is_expired_never_started(
     assert popen.calls == []
 
 
-def test_popen_oserror_fails_the_row(store: Store, popen: PopenRecorder) -> None:
+def test_popen_oserror_fails_the_row(
+    store: Store,
+    popen: PopenRecorder,
+    caplog: pytest.LogCaptureFixture,
+    failed_counter: MagicMock,
+) -> None:
     """Validates run_data_request_poller: an interpreter that cannot start fails the
-    row with the error class, and the poller carries on."""
+    row with the error class only, while the log keeps the error's own text at ERROR
+    with the job name and the request id, and the failure is counted."""
     request_id = store.submit("fx")
     popen.error = FileNotFoundError("/no/such/python")
 
@@ -451,16 +643,62 @@ def test_popen_oserror_fails_the_row(store: Store, popen: PopenRecorder) -> None
     record = store.request(request_id)
     assert record.status == "failed"
     assert record.message == "could not start: FileNotFoundError"
+    (logged,) = _warnings(caplog)
+    assert logged.levelno == logging.ERROR
+    assert "fx" in logged.getMessage()
+    assert str(request_id) in logged.getMessage()
+    assert "/no/such/python" in logged.getMessage()
+    failed_counter.labels.assert_called_once_with(domain="data_request:fx")
+    failed_counter.labels.return_value.inc.assert_called_once_with()
+
+
+def test_any_error_from_popen_ends_the_row_not_the_tick(
+    store: Store, popen: PopenRecorder, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates run_data_request_poller: an error that is not an OSError must not
+    leave a row committed as running with no child, nor abort the tick for the
+    requests behind it."""
+    first_id = store.submit("fx")
+    second_id = store.submit("news")
+    popen.error = ValueError("embedded null byte")
+    _tick()
+    assert store.request(first_id).message == "could not start: ValueError"
+    assert store.request(second_id).message == "could not start: ValueError"
+    assert [r.levelno for r in _warnings(caplog)] == [logging.ERROR, logging.ERROR]
+
+
+def test_a_reader_that_cannot_start_kills_the_child_and_fails_the_row(
+    store: Store, popen: PopenRecorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates data_requests._launch: a child whose output nobody can read would
+    block on a full pipe, so it is killed, the row is failed and nothing is
+    registered for a later tick to wait on."""
+
+    class _CannotStart(threading.Thread):
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    request_id = store.submit("fx")
+    process = FakeProcess()
+    popen.scripted.append(process)
+    monkeypatch.setattr(
+        data_requests,
+        "threading",
+        SimpleNamespace(Thread=_CannotStart, Lock=threading.Lock),
+    )
+
+    _tick()
+
+    assert store.request(request_id).message == "could not start: RuntimeError"
+    assert process.signals == ["kill"]
+    assert data_requests._children == {}
 
 
 @pytest.mark.parametrize(
     "fault", [RuntimeError("database is down"), DatabaseUnavailableError("open")]
 )
 def test_a_database_fault_ends_the_tick_without_raising(
-    store: Store,
-    popen: PopenRecorder,
-    monkeypatch: pytest.MonkeyPatch,
-    fault: Exception,
+    popen: PopenRecorder, monkeypatch: pytest.MonkeyPatch, fault: Exception
 ) -> None:
     """Validates run_data_request_poller: the registry's function never raises, so
     a transient database fault is logged and the next tick tries again."""
@@ -491,6 +729,86 @@ def test_terminate_children_sends_sigterm_then_kills(
     assert stubborn.signals == ["terminate", "kill"]
 
 
+def test_terminate_children_settles_each_row_after_the_children_have_exited(
+    store: Store, popen: PopenRecorder, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Validates terminate_children: no tick follows the shutdown, so the rows of
+    the children it stops are failed as stopped once they have exited, not left
+    running with a lease that looks alive."""
+    seen_at_sigterm: list[str] = []
+    ids: list[uuid.UUID] = []
+    polite = FakeProcess(
+        on_terminate=lambda: seen_at_sigterm.append(store.request(ids[0]).status)
+    )
+    stubborn = FakeProcess(ignores_sigterm=True)
+    popen.scripted.extend([polite, stubborn])
+    ids.extend([store.submit("fx"), store.submit("news")])
+    _tick()
+
+    data_requests.terminate_children(timeout_seconds=0.05)
+
+    assert seen_at_sigterm == ["running"]
+    for request_id in ids:
+        record = store.request(request_id)
+        assert (record.status, record.message) == ("failed", _STOPPED)
+    assert len(_warnings(caplog)) == 2
+    assert data_requests._children == {}
+
+
+def test_a_child_that_already_exited_keeps_its_real_outcome_at_shutdown(
+    store: Store, popen: PopenRecorder
+) -> None:
+    """Validates terminate_children: a child that finished before the shutdown is
+    settled through the exit-code path of a tick, so a success stays a success and
+    a failure keeps the reason the child gave."""
+    done = FakeProcess("INFO done\n")
+    broken = FakeProcess("INFO start\nfx: the vendor refused the request\n")
+    running = FakeProcess()
+    popen.scripted.extend([done, broken, running])
+    done_id, broken_id, running_id = (
+        store.submit(name) for name in ("fx", "news", "calendars")
+    )
+    _tick()
+    done.exit_with(0)
+    broken.exit_with(1)
+
+    data_requests.terminate_children(timeout_seconds=0.05)
+
+    assert store.request(done_id).status == "completed"
+    broken_record = store.request(broken_id)
+    assert broken_record.status == "failed"
+    assert broken_record.message == "fx: the vendor refused the request"
+    assert store.request(running_id).message == _STOPPED
+
+
+def test_a_database_fault_while_settling_at_shutdown_does_not_raise(
+    store: Store,
+    popen: PopenRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Validates terminate_children: the daemon is exiting, so a database fault while
+    settling the rows is a WARNING and the rows are left to the orphan reaper."""
+    request_id = store.submit("fx")
+    process = FakeProcess()
+    popen.scripted.append(process)
+    _tick()
+    monkeypatch.setattr(
+        data_requests.database_manager,
+        "get_session",
+        MagicMock(side_effect=RuntimeError("database is down")),
+    )
+
+    data_requests.terminate_children(timeout_seconds=0.05)
+
+    assert process.signals == ["terminate"]
+    (record,) = _warnings(caplog)
+    assert record.levelno == logging.WARNING
+    assert "database is down" in record.getMessage()
+    assert store.request(request_id).status == "running"
+    assert data_requests._children == {}
+
+
 def test_nothing_is_claimed_once_terminate_children_has_run(
     store: Store, popen: PopenRecorder
 ) -> None:
@@ -506,10 +824,14 @@ def test_nothing_is_claimed_once_terminate_children_has_run(
 
 
 def test_a_request_claimed_as_shutdown_begins_is_failed_not_started(
-    store: Store, popen: PopenRecorder, monkeypatch: pytest.MonkeyPatch
+    store: Store,
+    popen: PopenRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_counter: MagicMock,
 ) -> None:
     """Validates run_data_request_poller: a tick that claimed a request just before
-    terminate_children ran must not start a child nobody will terminate."""
+    terminate_children ran must not start a child nobody will terminate, and counts
+    the request as failed."""
     request_id = store.submit("fx")
     claim = DataJobRequestRepository.claim_next
 
@@ -524,16 +846,16 @@ def test_a_request_claimed_as_shutdown_begins_is_failed_not_started(
 
     record = store.request(request_id)
     assert record.status == "failed"
-    assert record.message.startswith("stopped")
+    assert record.message == _STOPPED
     assert popen.calls == []
+    failed_counter.labels.assert_called_once_with(domain="data_request:fx")
 
 
-def test_a_stale_running_request_is_reaped_by_the_orphan_reaper(
-    store: Store, popen: PopenRecorder
-) -> None:
-    """Validates the reaper interplay: a running request whose heartbeat is older
-    than the lease is failed as an orphan, and no reclaim dispatcher re-runs it, so
-    the row stays failed until a real child outcome overwrites it."""
+def test_a_stale_running_request_is_reaped_by_the_orphan_reaper(store: Store) -> None:
+    """Validates BackgroundJobRepository.reap_orphans and scheduler._reclaim_dispatchable:
+    a running request whose heartbeat is older than the lease is failed as an orphan,
+    and no reclaim dispatcher re-runs it, so the row stays failed until a real child
+    outcome overwrites it."""
     stale = datetime.now(timezone.utc) - timedelta(hours=1)
     request_id = store.insert_row(
         request_job_type("fx"),
@@ -594,8 +916,8 @@ def test_a_job_with_no_slot_starts_whatever_slots_are_busy(
 
 @pytest.mark.parametrize("stream", [None, io.StringIO("never read\n")])
 def test_a_reader_whose_pipe_is_gone_ends_quietly(stream: io.StringIO | None) -> None:
-    """Validates the output reader: a pipe that is missing or closed under it ends the
-    reader without an exception in a daemon thread."""
+    """Validates data_requests._pump: a pipe that is missing or closed under the
+    reader ends it without an exception in a daemon thread."""
     if stream is not None:
         stream.close()
     tail: deque[str] = deque()
@@ -603,3 +925,42 @@ def test_a_reader_whose_pipe_is_gone_ends_quietly(stream: io.StringIO | None) ->
     data_requests._pump("fx", stream, tail)
 
     assert not tail
+
+
+def test_a_real_child_that_floods_its_pipe_is_read_and_settled(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates data_requests._launch and _settle_children against a real process:
+    a child that writes far more than a pipe holds and then fails is not blocked by
+    an unread pipe, its reader ends, and its last line becomes the row's message."""
+    monkeypatch.setattr(_POPEN, _REAL_POPEN)
+    flood = (
+        "import sys\n"
+        "for number in range(4000):\n"
+        "    print('line', number, 'x' * 40)\n"
+        "print('fx: the vendor refused the request', file=sys.stderr)\n"
+        "sys.exit(3)\n"
+    )
+    request_id = store.submit("fx")
+    record = store.request(request_id)
+
+    with store.session() as session:
+        tick = data_requests._Tick(
+            session=session,
+            queue=DataJobRequestRepository(session),
+            jobs=BackgroundJobRepository(session),
+            now=_NOW,
+        )
+        data_requests._launch(record, [sys.executable, "-c", flood])
+        child = data_requests._children[request_id]
+        deadline = time.monotonic() + 30
+        while data_requests._children and time.monotonic() < deadline:
+            data_requests._settle_children(tick)
+            time.sleep(0.05)
+
+    assert data_requests._children == {}
+    assert not child.reader.is_alive()
+    assert child.process.returncode == 3
+    settled = store.request(request_id)
+    assert settled.status == "failed"
+    assert settled.message == "fx: the vendor refused the request"
