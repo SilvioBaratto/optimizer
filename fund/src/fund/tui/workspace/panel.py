@@ -166,9 +166,12 @@ class Panel(Vertical):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Turn a title-bar button press into a link toggle or a close request."""
-        event.stop()
+        # Only the title-bar buttons are consumed here: a button inside the hosted view
+        # must still reach the app's handlers, as it did under the ContentSwitcher.
         if event.button is self._link_button:
+            event.stop()
             self.linked = not self._linked
             self.post_message(self.LinkToggled(self))
         elif event.button is self._close_button:
+            event.stop()
             self.post_message(self.CloseRequested(self))

@@ -230,9 +230,7 @@ async def test_title_bar_buttons_never_take_focus() -> None:
 
 
 @pytest.mark.asyncio
-async def test_show_of_a_visible_function_activates_its_panel_instead_of_duplicating() -> (  # noqa: E501
-    None
-):
+async def test_show_of_a_visible_function_activates_its_panel() -> None:
     app = _Host()
     async with app.run_test(size=_SIZE) as pilot:
         workspace = app.workspace
