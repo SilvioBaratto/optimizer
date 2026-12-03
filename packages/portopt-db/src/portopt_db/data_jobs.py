@@ -8,14 +8,19 @@ it, and both build the child's command line with :func:`build_argv`, so a reques
 checked once, by the same code, on each side of the database.
 
 The module imports only the standard library: ``portopt_db`` must not import
-``app`` or ``optimizer``, so the table repeats the CLI's names, choices and
-patterns and ``tests/test_data_jobs_in_step.py`` pins every repeat to its source.
+``app`` or ``optimizer``, so the table repeats what the CLI defines.
+``tests/test_data_jobs_in_step.py`` pins the command names, the option keys and
+flags, the fetch modes, the three classification choice lists, the yfinance period
+pattern and the job slot strings to their sources. It does not pin the defaults, the
+bounds of ``workers``, or the ticker, ISIN and date-range patterns and text lengths,
+which are this module's own limits on what a request may carry.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -41,17 +46,22 @@ BACKFILL_PATTERN = r"^\d{4}-\d{2}-\d{2}:\d{4}-\d{2}-\d{2}$"
 
 _FIXED_INCOME = "fixed_income"
 _DAILY_EVENTS = "daily-events"
+_ADD_INSTRUMENT = "add-instrument"
 _TEXT_MIN_LENGTH = 1
 _TEXT_MAX_LENGTH = 100
 _WORKERS_MIN = 1
 _WORKERS_MAX = 16
-_DEFAULT_WORKERS = 4
 _DEFAULT_PERIOD = "5y"
+_PERIOD_MAX_LENGTH = 16
 _NEGATED_PREFIX = "--no-"
 _END_OF_OPTIONS = "--"
+_ECHO_LIMIT = 40
 
-# Line and paragraph separators are not category Cc but split a log line all the same.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+# Control, format (bidi overrides, zero-width), surrogate, line-separator and
+# paragraph-separator characters: invisible in a status line or a log, they can
+# reorder or split what a person reads, and a lone surrogate cannot be encoded for
+# the spawn call.
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 ArgKind = Literal["choice", "int", "bool", "text"]
 
@@ -76,7 +86,8 @@ class ArgSpec:
         minimum: Lower bound of an ``int``, or of a ``text`` length in characters.
         maximum: Upper bound of an ``int``, or of a ``text`` length in characters.
         pattern: Regular expression a ``text`` value must match in full, or ``""``
-            for none.
+            for none; a ``text`` option without one is sent as one ``--flag=value``
+            token.
         negatable: For a ``bool``, whether the CLI also has a ``--no-`` form, so
             ``False`` is sent as that form instead of being left out.
         required: Whether a request must carry a value, default or not.
@@ -130,14 +141,16 @@ _PERIOD = ArgSpec(
     kind="text",
     label="Period",
     default=_DEFAULT_PERIOD,
+    maximum=_PERIOD_MAX_LENGTH,
     pattern=PERIOD_PATTERN,
 )
+# No default: the CLI's own is the daemon setting YFINANCE_FETCH_WORKERS, and a
+# value sent here would override the operator's.
 _WORKERS = ArgSpec(
     key="workers",
     flag="--workers",
     kind="int",
     label="Workers",
-    default=_DEFAULT_WORKERS,
     minimum=_WORKERS_MIN,
     maximum=_WORKERS_MAX,
 )
@@ -295,7 +308,7 @@ DATA_JOBS: tuple[DataJob, ...] = (
         detachable=True,
     ),
     DataJob(
-        name="add-instrument",
+        name=_ADD_INSTRUMENT,
         slot=None,
         description=(
             "Add one instrument by hand, fetch 5 years of its prices and ETF data, "
@@ -335,6 +348,23 @@ def request_job_type(name: str) -> str:
     return f"{REQUEST_JOB_PREFIX}{name}"
 
 
+def _shown(value: object) -> str:
+    """Quote caller text for a message, cut so a huge value cannot flood a log."""
+    text = str(value)
+    if len(text) > _ECHO_LIMIT:
+        text = text[:_ECHO_LIMIT] + "..."
+    return repr(text)
+
+
+def _require_mapping(args: object) -> Mapping[str, object]:
+    # A row read back from the database is not guaranteed to hold an object.
+    if not isinstance(args, Mapping):
+        raise DataJobError(
+            "The request arguments must be a mapping of names to values."
+        )
+    return args
+
+
 def get_job(name: str) -> DataJob:
     """Return the data job called ``name``.
 
@@ -345,12 +375,12 @@ def get_job(name: str) -> DataJob:
         The matching table entry.
 
     Raises:
-        DataJobError: If ``name`` is not one of the 13 data commands.
+        DataJobError: If ``name`` is not text or not one of the 13 data commands. The
+            message quotes at most 40 characters of ``name``.
     """
-    try:
-        return _JOBS_BY_NAME[name]
-    except KeyError:
-        raise DataJobError(f"{name!r} is not a data job.") from None
+    if not isinstance(name, str) or name not in _JOBS_BY_NAME:
+        raise DataJobError(f"{_shown(name)} is not a data job.")
+    return _JOBS_BY_NAME[name]
 
 
 def slot_for(name: str, args: Mapping[str, object]) -> str | None:
@@ -366,12 +396,14 @@ def slot_for(name: str, args: Mapping[str, object]) -> str | None:
         ``add-instrument`` and a ``daily-events`` run with ``backfill``.
 
     Raises:
-        DataJobError: If ``name`` is not one of the 13 data commands.
+        DataJobError: If ``name`` is not one of the 13 data commands, or ``args`` is
+            not a mapping.
     """
     job = get_job(name)
+    arguments = _require_mapping(args)
     # A backfill spans hundreds of sessions, so the CLI skips the single-day run's
     # slot and heartbeat for it.
-    if job.name == _DAILY_EVENTS and args.get("backfill"):
+    if job.name == _DAILY_EVENTS and arguments.get(_BACKFILL.key):
         return None
     return job.slot
 
@@ -419,10 +451,10 @@ def _check_bool(spec: ArgSpec, value: object) -> bool:
 def _check_text(spec: ArgSpec, value: object) -> str:
     if not isinstance(value, str):
         raise _refusal(spec, "must be text.")
-    if _CONTROL_CHARACTERS.search(value):
-        raise _refusal(spec, "must not contain control characters.")
     if not _within_bounds(spec, len(value)):
         raise _refusal(spec, f"must be {_bounds_text(spec)} characters long.")
+    if any(unicodedata.category(char) in _HIDDEN_CATEGORIES for char in value):
+        raise _refusal(spec, "must not contain control or invisible characters.")
     # ASCII mode keeps \d to 0-9: a command line never carries other digits.
     if spec.pattern and not re.fullmatch(spec.pattern, value, re.ASCII):
         raise _refusal(spec, "is not in the expected format.")
@@ -449,7 +481,7 @@ def _checked_value(spec: ArgSpec, raw: Mapping[str, object]) -> object | None:
 
 
 def _fixed_income_only(args: Mapping[str, object]) -> None:
-    if args.get("asset_class") == _FIXED_INCOME:
+    if args.get(_ASSET_CLASS.key) == _FIXED_INCOME:
         return
     for spec in (_FI_SUBCLASS, _DURATION_BUCKET):
         if spec.key in args:
@@ -457,7 +489,7 @@ def _fixed_income_only(args: Mapping[str, object]) -> None:
 
 
 def _force_needs_backfill(args: Mapping[str, object]) -> None:
-    if args.get("force") and _BACKFILL.key not in args:
+    if args.get(_FORCE.key) and _BACKFILL.key not in args:
         raise _refusal(_FORCE, "applies only to a date range.")
 
 
@@ -477,7 +509,7 @@ def _backfill_is_a_real_range(args: Mapping[str, object]) -> None:
 
 _CROSS_RULES: Mapping[str, tuple[Callable[[Mapping[str, object]], None], ...]] = {
     _DAILY_EVENTS: (_backfill_is_a_real_range, _force_needs_backfill),
-    "add-instrument": (_fixed_income_only,),
+    _ADD_INSTRUMENT: (_fixed_income_only,),
 }
 
 
@@ -485,8 +517,10 @@ def validate_args(name: str, raw: Mapping[str, object]) -> dict[str, object]:
     """Check a request against the job's table entry and normalise it.
 
     A key that is missing or ``None`` takes the argument's default; one that has
-    neither is left out. Text is never cleaned: a value with a control character is
-    refused. Booleans and integers are told apart, so ``True`` is not a count.
+    neither (``workers``, the optional ``add-instrument`` fields) is left out. Text
+    is never cleaned: a value with a control, format, surrogate or separator
+    character is refused. Booleans and integers are told apart, so ``True`` is not a
+    count.
 
     Args:
         name: A CLI command name from ``DATA_JOB_NAMES``.
@@ -497,18 +531,20 @@ def validate_args(name: str, raw: Mapping[str, object]) -> dict[str, object]:
         values, safe to store as JSON and to hand to :func:`build_argv`.
 
     Raises:
-        DataJobError: If ``name`` is not a data job, ``raw`` has a key the job does
-            not take, a value has the wrong type, range or shape, a required
-            argument is missing, or an argument is set without the one it needs.
+        DataJobError: If ``name`` is not a data job, ``raw`` is not a mapping or has
+            a key the job does not take, a value has the wrong type, range or shape,
+            a required argument is missing, or an argument is set without the one it
+            needs. A message quotes at most 40 characters of caller text.
     """
     job = get_job(name)
+    arguments = _require_mapping(raw)
     allowed = {spec.key for spec in job.args}
-    unknown = sorted(str(key) for key in raw if key not in allowed)
+    unknown = sorted(str(key) for key in arguments if key not in allowed)
     if unknown:
-        raise DataJobError(f"{job.name} takes no argument {unknown[0]!r}.")
+        raise DataJobError(f"{job.name} takes no argument {_shown(unknown[0])}.")
     args: dict[str, object] = {}
     for spec in job.args:
-        value = _checked_value(spec, raw)
+        value = _checked_value(spec, arguments)
         if value is not None:
             args[spec.key] = value
     for rule in _CROSS_RULES.get(job.name, ()):
@@ -517,21 +553,26 @@ def validate_args(name: str, raw: Mapping[str, object]) -> dict[str, object]:
 
 
 def _option_tokens(spec: ArgSpec, value: object) -> list[str]:
-    if spec.kind != "bool":
-        return [spec.flag, str(value)]
-    if spec.negatable:
-        negated = _NEGATED_PREFIX + spec.flag.removeprefix("--")
-        return [spec.flag if value else negated]
-    return [spec.flag] if value else []
+    if spec.kind == "bool":
+        if spec.negatable:
+            negated = _NEGATED_PREFIX + spec.flag.removeprefix("--")
+            return [spec.flag if value else negated]
+        return [spec.flag] if value else []
+    # Free text has no pattern to keep a leading dash out, so one token ties the value
+    # to its option and no value can be read as another option.
+    if spec.kind == "text" and not spec.pattern:
+        return [f"{spec.flag}={value}"]
+    return [spec.flag, str(value)]
 
 
 def build_argv(name: str, args: Mapping[str, object]) -> list[str]:
     """Build the command line that follows ``python -m app.cli`` for a request.
 
     The request is validated first, so a mapping that validation refuses never
-    reaches a command line, and a key it leaves out is sent with its default. The
-    positional argument goes last, after ``--``, so a value can never be read as an
-    option.
+    reaches a command line. A key that is left out is sent with its default, and one
+    with no default (``workers``) is not sent, so the child's own setting applies. A
+    free-text option is one ``--flag=value`` token and the positional argument goes
+    last, after ``--``, so no value can be read as an option.
 
     Args:
         name: A CLI command name from ``DATA_JOB_NAMES``.

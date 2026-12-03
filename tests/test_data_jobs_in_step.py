@@ -1,11 +1,15 @@
 """Guard: the data job table repeats what the ingestion CLI defines, and stays equal.
 
 ``portopt_db.data_jobs`` cannot import ``app`` (the import guards keep the two apart),
-so it repeats the CLI's command names, option flags, fetch modes, the three
-classification choice lists and the yfinance period pattern. The tests below read the
-table and its sources with ``ast``, never import either, and fail when one side changes
-a value the other does not: a rename in the CLI would otherwise surface only when a
-cockpit request reaches the child process and is refused there.
+so it repeats the CLI's command names, option keys and flags, fetch modes, the three
+classification choice lists, the yfinance period pattern and the job type each
+scheduler step claims. The tests below read the table and its sources with ``ast``,
+never import either, and fail when one side changes a value the other does not: a
+rename in the CLI would otherwise surface only when a cockpit request reaches the
+child process and is refused there.
+
+Defaults, the bounds of ``workers`` and the table's own limits on text (the ticker,
+ISIN and date-range patterns, lengths) are not pinned: the CLI has no counterpart.
 """
 
 from __future__ import annotations
@@ -19,17 +23,18 @@ from ._ast_values import assignments, module_value
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TABLE = _REPO_ROOT / "packages" / "portopt-db" / "src" / "portopt_db" / "data_jobs.py"
-_CLI = _REPO_ROOT / "ingestion" / "app" / "cli.py"
-_ENUMS = (
-    _REPO_ROOT / "ingestion" / "app" / "services" / "universe" / "builder" / "enums.py"
-)
-_YFINANCE_DATA = (
-    _REPO_ROOT / "ingestion" / "app" / "schemas" / "market_data" / "yfinance_data.py"
-)
+_INGESTION_APP = _REPO_ROOT / "ingestion" / "app"
+_CLI = _INGESTION_APP / "cli.py"
+_ENUMS = _INGESTION_APP / "services" / "universe" / "builder" / "enums.py"
+_YFINANCE_DATA = _INGESTION_APP / "schemas" / "market_data" / "yfinance_data.py"
+_SCHEDULER = _INGESTION_APP / "services" / "jobs" / "scheduler.py"
 
 _DATA_PANEL = "_DATA_PANEL"
 _TABLE_ENTRY = "DataJob"
 _ARG_ENTRY = "ArgSpec"
+_SCHEDULER_MODULE = "app.services.jobs.scheduler"
+_JOB_SERVICE = "BackgroundJobService"
+_STEP_RUNNER = "_run_step"
 
 
 def _source(path: Path) -> str:
@@ -75,10 +80,21 @@ def _is_call_of(node: ast.expr, name: str) -> bool:
     )
 
 
+def _table_entries() -> tuple[list[ast.Call], dict[str, str]]:
+    """Return the ``DataJob(...)`` calls of the table and its string constants."""
+    jobs = module_value(_source(_TABLE), "DATA_JOBS")
+    assert isinstance(jobs, ast.Tuple)
+    entries: list[ast.Call] = []
+    for entry in jobs.elts:
+        assert isinstance(entry, ast.Call) and _is_call_of(entry, _TABLE_ENTRY)
+        entries.append(entry)
+    return entries, _string_constants(ast.parse(_source(_TABLE)))
+
+
 def _table_options() -> dict[str, list[tuple[str, str]]]:
     """Map each job name of the table to its ``(key, flag)`` pairs, in table order."""
     tree = ast.parse(_source(_TABLE))
-    constants = _string_constants(tree)
+    entries, constants = _table_entries()
     specs: dict[str, tuple[str, str]] = {}
     for node in tree.body:
         for name, value in assignments(node):
@@ -86,19 +102,27 @@ def _table_options() -> dict[str, list[tuple[str, str]]]:
                 key = _text(_keyword(value, "key"), constants)
                 flag = _text(_keyword(value, "flag"), constants)
                 specs[name] = (key, flag)
-    jobs = module_value(_source(_TABLE), "DATA_JOBS")
-    assert isinstance(jobs, ast.Tuple)
     options: dict[str, list[tuple[str, str]]] = {}
-    for entry in jobs.elts:
-        assert isinstance(entry, ast.Call) and _is_call_of(entry, _TABLE_ENTRY)
+    for entry in entries:
         args = _keyword(entry, "args")
         assert isinstance(args, ast.Tuple)
         job_name = _text(_keyword(entry, "name"), constants)
-        options[job_name] = [specs[_text_of_name(arg)] for arg in args.elts]
+        options[job_name] = [specs[_name_of(arg)] for arg in args.elts]
     return options
 
 
-def _text_of_name(node: ast.expr) -> str:
+def _table_slots() -> dict[str, str | None]:
+    """Map each job name of the table to the job slot it declares."""
+    entries, constants = _table_entries()
+    return {
+        _text(_keyword(entry, "name"), constants): ast.literal_eval(
+            _keyword(entry, "slot")
+        )
+        for entry in entries
+    }
+
+
+def _name_of(node: ast.expr) -> str:
     assert isinstance(node, ast.Name), ast.dump(node)
     return node.id
 
@@ -190,9 +214,9 @@ def test_the_argument_keys_and_flags_are_the_cli_options() -> None:
     assert _table_options() == cli
 
 
-def _enum_values(class_name: str) -> tuple[str, ...]:
-    """Return the member values of the enum ``class_name`` in the builder's enums."""
-    tree = ast.parse(_source(_ENUMS))
+def _class_values(path: Path, class_name: str) -> tuple[str, ...]:
+    """Return the member values of the enum ``class_name`` defined in ``path``."""
+    tree = ast.parse(_source(path))
     enum = next(
         node
         for node in tree.body
@@ -207,41 +231,24 @@ def _enum_values(class_name: str) -> tuple[str, ...]:
 
 @pytest.mark.criterion("REQ-ING-047")
 @pytest.mark.parametrize(
-    ("constant", "enum"),
+    ("constant", "path", "enum"),
     [
-        ("ASSET_CLASSES", "AssetClass"),
-        ("FI_SUBCLASSES", "FiSubclass"),
-        ("DURATION_BUCKETS", "DurationBucket"),
+        pytest.param("ASSET_CLASSES", _ENUMS, "AssetClass", id="asset-class"),
+        pytest.param("FI_SUBCLASSES", _ENUMS, "FiSubclass", id="fi-subclass"),
+        pytest.param("DURATION_BUCKETS", _ENUMS, "DurationBucket", id="duration"),
+        pytest.param("FETCH_MODES", _CLI, "FetchMode", id="fetch-mode"),
     ],
 )
-def test_the_choice_lists_equal_the_ingestion_enums(constant: str, enum: str) -> None:
-    """Validates portopt_db.data_jobs.ASSET_CLASSES, FI_SUBCLASSES and
-    DURATION_BUCKETS: each list holds the member values of the ingestion enum the
-    CLI checks the option against, so a form offers what the command accepts."""
-    values = _enum_values(enum)
+def test_the_choice_lists_equal_the_ingestion_enums(
+    constant: str, path: Path, enum: str
+) -> None:
+    """Validates portopt_db.data_jobs.ASSET_CLASSES, FI_SUBCLASSES, DURATION_BUCKETS
+    and FETCH_MODES: each list holds the member values of the ingestion enum the CLI
+    checks the option against, so a form offers what the command accepts."""
+    values = _class_values(path, enum)
 
     assert values
     assert _table_literal(constant) == values
-
-
-@pytest.mark.criterion("REQ-ING-047")
-def test_the_fetch_modes_are_the_cli_modes() -> None:
-    """Validates portopt_db.data_jobs.FETCH_MODES: the list holds the member values of
-    the CLI's `FetchMode`, the type of `yfinance --mode`."""
-    cli = ast.parse(_source(_CLI))
-    mode = next(
-        node
-        for node in cli.body
-        if isinstance(node, ast.ClassDef) and node.name == "FetchMode"
-    )
-    values = tuple(
-        ast.literal_eval(value)
-        for statement in mode.body
-        for _name, value in assignments(statement)
-    )
-
-    assert values
-    assert _table_literal("FETCH_MODES") == values
 
 
 @pytest.mark.criterion("REQ-ING-047")
@@ -254,3 +261,62 @@ def test_the_period_pattern_is_the_ingestion_pattern() -> None:
 
     assert ingestion
     assert _table_literal("PERIOD_PATTERN") == ingestion
+
+
+def _scheduler_job_types(tree: ast.Module) -> dict[str, str]:
+    """Map each module-level job service of the scheduler to its ``job_type``."""
+    found: dict[str, str] = {}
+    for node in tree.body:
+        for name, value in assignments(node):
+            if isinstance(value, ast.Call) and _is_call_of(value, _JOB_SERVICE):
+                found[name] = ast.literal_eval(_keyword(value, "job_type"))
+    return found
+
+
+def _scheduler_step_services(tree: ast.Module) -> dict[str, str]:
+    """Map each ``run_*_step`` function to the job service its ``_run_step`` uses."""
+    found: dict[str, str] = {}
+    for node in tree.body:
+        if not (
+            isinstance(node, ast.FunctionDef)
+            and node.name.startswith("run_")
+            and node.name.endswith("_step")
+        ):
+            continue
+        runs = [
+            call
+            for call in ast.walk(node)
+            if isinstance(call, ast.Call) and _is_call_of(call, _STEP_RUNNER)
+        ]
+        assert len(runs) == 1, f"{node.name} must call {_STEP_RUNNER} once"
+        found[node.name] = _name_of(runs[0].args[1])
+    return found
+
+
+def _imported_steps(function: ast.FunctionDef) -> list[str]:
+    """List the ``run_*_step`` names a command imports from the scheduler module."""
+    return [
+        alias.name
+        for node in ast.walk(function)
+        if isinstance(node, ast.ImportFrom) and node.module == _SCHEDULER_MODULE
+        for alias in node.names
+        if alias.name.endswith("_step")
+    ]
+
+
+@pytest.mark.criterion("REQ-ING-047")
+def test_the_slots_are_the_job_types_the_steps_claim() -> None:
+    """Validates portopt_db.data_jobs.DataJob.slot: for each command that claims a
+    job slot, the table's slot equals the `job_type` of the job service the
+    command's scheduler step runs under, so a request row and the scheduler's own run
+    contend for the same slot."""
+    scheduler = ast.parse(_source(_SCHEDULER))
+    job_types = _scheduler_job_types(scheduler)
+    services = _scheduler_step_services(scheduler)
+    slotted = {name: slot for name, slot in _table_slots().items() if slot}
+    steps = {name: _imported_steps(function) for name, function in _cli_data_commands()}
+
+    assert slotted
+    for name, slot in slotted.items():
+        assert len(steps[name]) == 1, f"{name} must import exactly one step"
+        assert job_types[services[steps[name][0]]] == slot, name
