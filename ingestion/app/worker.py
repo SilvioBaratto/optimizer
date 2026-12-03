@@ -37,6 +37,7 @@ from prometheus_client import start_http_server
 
 from app.config import settings
 from app.database import close_db, database_manager, init_db
+from app.services.jobs.data_requests import terminate_children
 from app.services.jobs.scheduler import SupervisedScheduler, create_scheduler
 from app.setup.terms import require_yahoo_terms
 from app.utils.log_redaction import install_secret_redaction
@@ -185,6 +186,23 @@ def _wait_for_shutdown_or_scheduler_death(scheduler: SupervisedScheduler) -> boo
     return False
 
 
+def _stop_new_work(scheduler: object) -> None:
+    """Pause the scheduler's triggers and stop the children the request poller started.
+
+    The children are not APScheduler jobs, so the drain that follows would not wait
+    for them and they would outlive the daemon. A failure in one step must not skip
+    the other, or the drain would not start at all.
+    """
+    try:
+        scheduler.pause()  # type: ignore[attr-defined]
+    except Exception as exc:
+        logger.warning("scheduler.pause() failed during shutdown: %s", exc)
+    try:
+        terminate_children()
+    except Exception as exc:
+        logger.warning("terminate_children() failed during shutdown: %s", exc)
+
+
 def _drain_and_shutdown(scheduler: object, drain_timeout_seconds: int) -> bool:
     """Stop claiming new jobs, then drain in-flight work within a time bound.
 
@@ -199,10 +217,7 @@ def _drain_and_shutdown(scheduler: object, drain_timeout_seconds: int) -> bool:
     the deadline elapsed first (the caller then force-exits). Abandoned work is
     safe to re-run — every fetch write is an idempotent upsert (§5.4).
     """
-    try:
-        scheduler.pause()  # type: ignore[attr-defined]
-    except Exception as exc:
-        logger.warning("scheduler.pause() failed during shutdown: %s", exc)
+    _stop_new_work(scheduler)
 
     drained = threading.Event()
 

@@ -114,7 +114,8 @@ The entries under Security affect privacy or configuration and come first.
 - **portopt-db**: a request to start a data job is one `background_jobs` row of job type
   `data_request:<name>`, kept by `DataJobRequestRepository` in
   `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer only: nothing
-  submits or claims a request yet.
+  submits a request yet, and the ingestion scheduler claims them (see the **ingestion**
+  entry for the poller that follows).
   - `submit` validates the request and refuses a second pending or running request for
     the same job with `RequestAlreadyActiveError`, which carries the existing id and
     status. The insert runs in a SAVEPOINT, so losing a race on the active-slot unique
@@ -132,6 +133,35 @@ The entries under Security affect privacy or configuration and come first.
     live in the stdlib-only `portopt_db.data_job_requests`, so the cockpit can type
     against the queue without importing SQLAlchemy.
     `tests/test_data_job_request_port.py` holds the repository to the port's signatures.
+- **ingestion**: the scheduler now serves start requests for the data jobs (REQ-ING-049).
+  A new interval job, `data_request_poller`, in `app.services.jobs.data_requests` looks
+  for a request every `SCHEDULER_DATA_REQUEST_POLL_SECONDS` seconds (default 5, from 1 to
+  60) and starts the job as a child process, `python -m app.cli <job> ...`, so the job
+  claims its own slot and writes its own progress as a manual run does. Nothing creates a
+  request yet.
+  - A claimed request is checked again before anything starts, because the row is not
+    trusted. A damaged row, a name or argument that `validate_args` refuses and a stored
+    request over 4096 bytes are failed with a message that starts `refused`. A job whose
+    slot a scheduler run already holds is failed with the slot's own message, `A job is
+    already in progress (id=...)`. The argument list comes from `build_argv`, is passed
+    without a shell and with no standard input, and a `Popen` that cannot start fails the
+    request with `could not start: <error class>`.
+  - The claim is committed before the child starts, so a crash after the spawn cannot
+    leave a request `pending` while its child runs. Every output line of a child reaches
+    the daemon log at INFO as `data-request <job>: <line>`. While a child lives its row's
+    lease is renewed on every tick; when it exits the row is `completed`, or `failed` with
+    the child's last output line, or with `exited with status <N>` when it wrote none.
+  - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
+    picked up in time as `expired`, so a request made while the daemon was down never
+    starts long afterwards. `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
+    children alive at once; a further request stays `pending` until a place is free or it
+    expires. Keep both well below `SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS`. The three
+    settings are listed in `ingestion/.env.example`.
+  - On SIGTERM the daemon sends SIGTERM to the children, kills those still alive after
+    10 seconds and then drains the scheduler as before; it claims no further request once
+    it has begun. A running request whose lease has run out is failed by the orphan
+    reaper like any job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=
+    reclaim` either, and the outcome of a child that is still alive replaces that failure.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it

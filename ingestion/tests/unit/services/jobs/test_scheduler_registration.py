@@ -1,6 +1,6 @@
 """Scheduler registration tests.
 
-Asserts ``create_scheduler()`` registers exactly the 7 expected job ids with
+Asserts ``create_scheduler()`` registers exactly the 8 expected job ids with
 the expected trigger types, without starting the scheduler or invoking any
 registered function (no live fetch).  The DB engine is mocked non-None and the
 SQLAlchemy jobstore is swapped for an in-memory one so no real database is
@@ -25,7 +25,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
-from app.config import Settings
+from app.config import Settings, settings
 from app.services.jobs.scheduler import create_scheduler
 
 _DM = "app.services.jobs.scheduler.database_manager"
@@ -40,7 +40,7 @@ _CRON_JOBS = {
     "fred_monthly",
     "weekly_market_wide",
 }
-_INTERVAL_JOBS = {"orphan_reaper"}
+_INTERVAL_JOBS = {"orphan_reaper", "data_request_poller"}
 _ALL_JOBS = _CRON_JOBS | _INTERVAL_JOBS
 
 
@@ -77,6 +77,29 @@ class TestSchedulerRegistration:
         for job in scheduler.get_jobs():
             if job.id in _INTERVAL_JOBS:
                 assert isinstance(job.trigger, IntervalTrigger)
+
+    def test_when_created_then_the_poller_ticks_once_at_a_time_on_its_own_interval(
+        self,
+    ) -> None:
+        """Two overlapping ticks would claim and start requests twice, so the
+        poller must never be allowed a second instance."""
+        scheduler = _build_scheduler()
+        # APScheduler fills the defaults in when the job reaches the store.
+        scheduler.start(paused=True)
+        try:
+            job = scheduler.get_job("data_request_poller")
+        finally:
+            scheduler.shutdown(wait=False)
+
+        assert job is not None
+        assert job.max_instances == 1
+        assert job.coalesce is True
+        assert job.trigger.interval == timedelta(
+            seconds=settings.scheduler_data_request_poll_seconds
+        )
+        assert job.misfire_grace_time == (
+            settings.scheduler_misfire_grace_time_seconds // 4
+        )
 
     def test_when_created_then_scheduler_not_started(self) -> None:
         scheduler = _build_scheduler()

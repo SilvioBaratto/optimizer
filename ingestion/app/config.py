@@ -200,6 +200,39 @@ class Settings(BaseSettings):
             return normalized
         return v
 
+    scheduler_data_request_poll_seconds: int = Field(
+        default=5,
+        ge=1,
+        le=60,
+        alias="SCHEDULER_DATA_REQUEST_POLL_SECONDS",
+        description=(
+            "How often the scheduler looks for a request to start a data job, and "
+            "how often it renews the lease of the children it started. Keep it well "
+            "below SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS, or the orphan reaper "
+            "fails a running request whose child is alive."
+        ),
+    )
+    scheduler_data_request_max_age_seconds: int = Field(
+        default=120,
+        ge=1,
+        alias="SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS",
+        description=(
+            "A request nobody picked up within this many seconds is failed as "
+            "expired, so a request made while the daemon was down never starts "
+            "long after the person asked. Keep it below "
+            "SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS."
+        ),
+    )
+    scheduler_data_request_max_children: int = Field(
+        default=3,
+        ge=1,
+        alias="SCHEDULER_DATA_REQUEST_MAX_CHILDREN",
+        description=(
+            "How many data jobs the scheduler runs at once as child processes. A "
+            "request that arrives while this many are alive waits, and expires if "
+            "it waits longer than SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS."
+        ),
+    )
     scheduler_shutdown_drain_timeout_seconds: int = Field(
         default=30,
         ge=1,

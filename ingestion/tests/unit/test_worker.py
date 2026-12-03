@@ -44,6 +44,7 @@ def _patched(*, real_wait: bool = False, **overrides):
         serve = enter(patch.object(worker_module, "start_http_server"))
         init = enter(patch.object(worker_module, "init_db"))
         close = enter(patch.object(worker_module, "close_db"))
+        terminate = enter(patch.object(worker_module, "terminate_children"))
         reconcile = enter(patch.object(worker_module, "_reconcile_orphans"))
         signals = enter(patch.object(worker_module, "_install_signal_handlers"))
         enter(patch.object(worker_module, "create_scheduler", return_value=scheduler))
@@ -66,6 +67,7 @@ def _patched(*, real_wait: bool = False, **overrides):
             close=close,
             reconcile=reconcile,
             signals=signals,
+            terminate=terminate,
             scheduler=scheduler,
         )
 
@@ -399,6 +401,42 @@ class TestGracefulShutdown:
 
         assert order == ["pause", "shutdown"]  # stop claiming, then drain
         scheduler.shutdown.assert_called_once_with(wait=True)
+        m.close.assert_called_once()
+        fx.assert_not_called()
+
+    @pytest.mark.criterion("REQ-ING-049")
+    def test_terminates_the_request_children_between_the_pause_and_the_drain(
+        self,
+    ) -> None:
+        """Validates _drain_and_shutdown: the children the poller started are not
+        scheduler jobs, so the drain does not wait for them and they would outlive
+        the daemon unless they are stopped first."""
+        scheduler = MagicMock()
+        order: list[str] = []
+        scheduler.pause.side_effect = lambda: order.append("pause")
+        scheduler.shutdown.side_effect = lambda **_k: order.append("shutdown")
+
+        with (
+            _patched(scheduler=scheduler) as m,
+            patch.object(worker_module, "_force_exit"),
+        ):
+            m.terminate.side_effect = lambda: order.append("terminate_children")
+            worker_module.main()
+
+        assert order == ["pause", "terminate_children", "shutdown"]
+
+    @pytest.mark.criterion("REQ-ING-049")
+    def test_a_failing_terminate_children_does_not_stop_the_drain(self) -> None:
+        """Validates _drain_and_shutdown: a fault while stopping the children must
+        not leave the scheduler's own jobs undrained."""
+        with (
+            _patched() as m,
+            patch.object(worker_module, "_force_exit") as fx,
+        ):
+            m.terminate.side_effect = RuntimeError("cannot signal")
+            worker_module.main()
+
+        m.scheduler.shutdown.assert_called_once_with(wait=True)
         m.close.assert_called_once()
         fx.assert_not_called()
 
