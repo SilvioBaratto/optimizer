@@ -111,11 +111,11 @@ def test_no_subagent_sets_interrupt_on() -> None:
         assert "interrupt_on" not in sub
 
 
-def test_executor_subagent_binds_no_tools() -> None:
-    # The executor proposes; the PM commits via place_orders. It owns no tool from
-    # the frozen eight.
+def test_executor_subagent_binds_only_the_read_only_get_candidates_tool() -> None:
+    # The executor proposes; the PM commits via place_orders. Its one tool reads the
+    # stored candidate set, so it never depends on weights retyped in a brief.
     sub = _build("executor", fallback=_FALLBACK)
-    assert sub["tools"] == []
+    assert [t.name for t in sub["tools"]] == ["get_candidates"]
 
 
 # --- fallback middleware on critical roles only --------------------------------

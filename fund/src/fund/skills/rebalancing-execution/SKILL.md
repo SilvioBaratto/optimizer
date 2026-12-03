@@ -24,11 +24,13 @@ each current→candidate delta into a description under the drift band. Never re
 and never choose a candidate.
 
 ## Procedure
-1. Take the candidates' weights, the portfolio's `current_holdings` (the
-   orchestrator reads them with `get_portfolio_history`) and the drift band (L1) (the
-   portfolio's L1 drift threshold) from the orchestrator's task instructions. You bind
-   no tool, so if any is missing ask the orchestrator — never infer a holding or
-   invent a weight or a band.
+1. Read every candidate's weights with `get_candidates()`, exactly as stored: it
+   takes no arguments, and when it reports no set, ask the orchestrator to run the
+   allocator. Take the portfolio's `current_holdings` (the orchestrator reads them
+   with `get_portfolio_history`) and the drift band (L1) (the portfolio's L1 drift
+   threshold) from the orchestrator's task instructions; if either is missing ask the
+   orchestrator — never infer a holding or invent a weight or a band. A weight in the
+   task instructions is not the stored one, so ignore it.
 2. For each feasible candidate, in id order, compute drift = L1 sum of
    |current - candidate| and state factually whether it is under the drift band you
    were handed (a move inside the band trades little for its cost). With no holdings

@@ -35,7 +35,8 @@ The bound closures also carry the load-bearing invariant into the audit trail:
 * ``compute_candidates`` judges each of its four candidates with the live check
   ``risk_check`` applies and appends one ``agent_decision`` (allocator,
   ``compute_candidates``) holding the whole set; ``risk_check`` and ``backtest``
-  judge one named candidate of that set and record nothing; the PM-level
+  judge one named candidate of that set and record nothing, and so does the
+  executor's ``get_candidates``, which reads the whole set back; the PM-level
   ``place_orders`` places only the candidate the user chose at the gate (see
   :mod:`fund.agents.graph_candidates`), refused without that choice, and appends the
   executor's execution decision + HITL outcome. No tool can record a choice.
@@ -91,9 +92,10 @@ if TYPE_CHECKING:
 # economist reads the market/macro panels and the regime statistics (D-regime), the
 # allocator owns the critical path, the risk agent owns the blocking gate, and the
 # PM commits orders (``place_orders`` is a top-level PM tool behind the HITL gate —
-# the executor *proposes*, the PM *commits*). The profiler's ``save_profile`` is
-# built separately (not one of these), so ``profiler``/``executor`` bind no tool
-# from this set.
+# the executor *proposes*, the PM *commits*). The executor's one tool reads the
+# stored candidate set, so the weights never travel between agents as retyped text.
+# The profiler's ``save_profile`` is built separately (not one of these), so
+# ``profiler`` binds no tool from this set.
 TOOLS_BY_AGENT: dict[str, tuple[str, ...]] = {
     "orchestrator": ("place_orders", "get_portfolio_history"),
     "profiler": (),
@@ -110,7 +112,7 @@ TOOLS_BY_AGENT: dict[str, tuple[str, ...]] = {
         "compute_candidates",
     ),
     "risk": ("risk_check", "backtest"),
-    "executor": (),
+    "executor": ("get_candidates",),
 }
 
 
@@ -586,6 +588,14 @@ def _no_candidate_weights(candidate_id: str) -> ToolResult:
     )
 
 
+@tool_envelope
+@_serialised
+def _get_candidates_impl(ctx: RunContext) -> ToolResult:
+    from fund import observe
+
+    return _tools.get_candidates(observe.candidate_set(ctx.session, ctx.run_id))
+
+
 def _check_weights_against_constraint_set(
     ctx: RunContext, weights: dict[str, float]
 ) -> ToolResult:
@@ -1033,6 +1043,27 @@ def _bind_risk_check(ctx: RunContext) -> BaseTool:
     return risk_check
 
 
+def _bind_get_candidates(ctx: RunContext) -> BaseTool:
+    from langchain_core.tools import tool
+
+    @tool
+    def get_candidates() -> ToolResult:
+        """Read the run's latest stored candidate set: the weights the allocator's
+        ``compute_candidates`` computed, exactly as stored. Takes no arguments: it
+        reads this run's set, so you cannot name another run or type a weight.
+        Returns the ``{ok, data}`` envelope with ``asof``, the whole ``universe``,
+        ``n_observations``, ``missing`` and the four ``candidates`` in id order (hrp,
+        mean_risk, min_risk, risk_parity), each with its ``feasible`` flag, its
+        full-precision ``weights`` (a name at 0.0 stays listed; a candidate that
+        breached keeps whatever weights it has), ``metrics``, ``constraint_check``
+        and ``breaches``. Carry every weight through unchanged: you never choose a
+        candidate. When the run has no set it fails, saying the allocator must run
+        ``compute_candidates`` first."""
+        return _get_candidates_impl(ctx)
+
+    return get_candidates
+
+
 def _bind_backtest(ctx: RunContext) -> BaseTool:
     from langchain_core.tools import tool
 
@@ -1222,6 +1253,7 @@ _BUILDERS: dict[str, Any] = {
     "compute_candidates": _bind_compute_candidates,
     "risk_check": _bind_risk_check,
     "backtest": _bind_backtest,
+    "get_candidates": _bind_get_candidates,
     "place_orders": _bind_place_orders,
     "get_portfolio_history": _bind_get_portfolio_history,
 }
@@ -1237,7 +1269,7 @@ def bind_toolset(role: str, ctx: RunContext) -> list[BaseTool]:
     Returns:
         The role's tools as langchain ``BaseTool`` closures whose args schema
         omits ``session`` (and every other bound-context field). An empty list for
-        roles that bind no tool from the frozen eight (``profiler``, ``executor``).
+        the one role that binds no tool from this set (``profiler``).
 
     Raises:
         KeyError: If ``role`` is not a known role.

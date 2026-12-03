@@ -93,6 +93,17 @@ The entries under Security affect privacy or configuration and come first.
   endpoint, `markdown-it-py` 4.3.0 and `mdit-py-plugins` 0.7.0 carry security releases (unused
   here), and `wcmatch` 12.0.4 keeps the fix for the ReDoS in 11.x.
 
+### Fixed
+
+- **fund**: the executor now reads the run's candidate weights itself with a read-only
+  `get_candidates` tool, instead of receiving them retyped in the orchestrator's brief. A
+  garbled copy made the executor report transcription defects and the orchestrator send the
+  allocator back for a re-report that could not recover the original universe; the re-run
+  replaced a 32-name candidate set with a 12-name one and the run ended incomplete at its
+  step limit. The tool takes no argument, so the model can name neither another run nor a
+  weight, and it records nothing and picks nothing. What a paper ticket places is unchanged:
+  only the candidate the user names at the gate reaches it, with the weights of the stored set.
+
 ### Added
 
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a

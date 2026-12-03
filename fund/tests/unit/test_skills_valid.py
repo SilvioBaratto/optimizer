@@ -39,12 +39,13 @@ _BUILTINS = frozenset(
     }
 )
 
-# The 11 real @tools; kept in sync with fund.tools.__all__ by a test below.
+# The real @tools; kept in sync with fund.tools.__all__ by a test below.
 # ``get_recent_events`` / ``get_portfolio_history`` are the Phase-4 history tools
 # (economist / orchestrator) — available but not mandated by any skill prompt, so
 # they are absent from ``_EXPECTED_TOOLS``.
 _REAL_TOOLS = frozenset(
     {
+        "get_candidates",
         "get_prices",
         "get_macro_series",
         "get_recent_events",
@@ -72,7 +73,7 @@ _EXPECTED_TOOLS: dict[str, frozenset[str]] = {
     ),
     "optimization-objective-map": frozenset({"compute_candidates"}),
     "risk-limits-check": frozenset({"risk_check", "backtest"}),
-    "rebalancing-execution": frozenset({"place_orders"}),
+    "rebalancing-execution": frozenset({"get_candidates", "place_orders"}),
 }
 
 _SKILL_DIRS = sorted(d.name for d in _SKILLS_DIR.iterdir() if d.is_dir())
@@ -582,14 +583,33 @@ def test_skills_name_the_band_the_way_the_run_instruction_does():
 
 
 def test_executor_is_told_where_current_holdings_come_from():
-    # The executor binds no tools, so the drift test needs the holdings relayed: the
-    # PM reads them (get_portfolio_history) and both skills must say so.
+    # The executor's one tool reads the candidate set, not the holdings, so the drift
+    # test needs the holdings relayed: the PM reads them (get_portfolio_history) and
+    # both skills must say so.
     orchestration = _read("fund-orchestration", "SKILL.md")
     rebalancing = _read("rebalancing-execution", "SKILL.md")
 
     for body in (orchestration, rebalancing):
         assert "current_holdings" in body
         assert "get_portfolio_history" in body
+
+
+def test_executor_weights_come_from_get_candidates_never_from_a_brief():
+    # The orchestrator's brief once carried the weights as retyped text and a garbled
+    # copy ended a run. Every place that describes the executor's inputs says it
+    # reads the stored set itself.
+    orchestration = " ".join(_read("fund-orchestration", "SKILL.md").split())
+    reference = _read("fund-orchestration", "reference.md")
+    rebalancing = " ".join(_read("rebalancing-execution", "SKILL.md").split())
+    executor_row = next(r for r in reference.splitlines() if "| executor |" in r)
+
+    assert "`get_candidates`" in orchestration
+    assert "never copy a weight into a brief" in orchestration
+    assert "binds no tool" not in orchestration
+    assert "get_candidates" in executor_row
+    assert "none" not in executor_row.lower()
+    assert "`get_candidates()`" in rebalancing
+    assert "You bind no tool" not in rebalancing
 
 
 # The allocator's system prompt is read on every run, the skill only on demand, so

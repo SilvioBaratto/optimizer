@@ -9,6 +9,7 @@ infeasible beside the others; universe-level failures stay tool errors.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 from collections.abc import Callable
 from typing import Any
@@ -53,6 +54,7 @@ from fund.tools.candidates import (
     apply_constraint_check,
     compute_candidates,
     constraint_check_from,
+    get_candidates,
     recheck_candidates,
 )
 from fund.tools.optimize import ReturnsPanel, optimize_portfolio
@@ -608,6 +610,109 @@ def test_a_candidate_without_weights_passes_a_recheck_unchanged() -> None:
     assert apply_constraint_check(unsolved, _PASSING) is unsolved
     assert rechecked.candidates[0] == unsolved
     assert asked == [_SPLIT, _SPLIT, _SPLIT]
+
+
+# --- reading a stored set back for the executor (no database) -------------------
+
+_READ_BACK_UNIVERSE = ("AAA", "BBB", "CCC", "DDD")
+# Weights a rounded or retyped copy would not reproduce: 0.1 + 0.2 is not 0.3 in
+# binary, 1/3 never terminates, and CCC is an explicit zero that must stay listed.
+_PRECISE_WEIGHTS = {"AAA": 0.1 + 0.2, "BBB": 1.0 / 3.0, "CCC": 0.0, "DDD": 2.0 / 7.0}
+_READ_BACK_FIELDS = {
+    "candidate_id",
+    "label",
+    "feasible",
+    "weights",
+    "metrics",
+    "constraint_check",
+    "breaches",
+}
+
+
+def _read_back_set() -> CandidateSet:
+    """A stored set holding every kind of candidate the executor can be handed.
+
+    ``hrp`` solved and passed, ``mean_risk`` solved but breached the cap (so it is
+    infeasible yet keeps its weights), ``min_risk`` produced no weights, and
+    ``risk_parity`` solved with other full-precision weights.
+    """
+    breached = _solved(
+        "mean_risk",
+        breaches=(_OVER_CAP,),
+        check=ConstraintCheck(passed=False, violations=(_OVER_CAP,)),
+    )
+    return CandidateSet(
+        asof=ASOF,
+        universe=_READ_BACK_UNIVERSE,
+        missing=("EEE",),
+        n_observations=90,
+        periods_per_year=365,
+        candidates=(
+            _solved("hrp").model_copy(update={"weights": _PRECISE_WEIGHTS}),
+            breached.model_copy(update={"weights": {"AAA": 0.7, "BBB": 0.3}}),
+            _unsolved("min_risk"),
+            _solved("risk_parity").model_copy(
+                update={"weights": {"AAA": 0.25, "BBB": 0.25, "CCC": 0.25, "DDD": 0.25}}
+            ),
+        ),
+    )
+
+
+def test_get_candidates_returns_every_stored_weight_exactly_in_id_order() -> None:
+    """Validates fund.tools.candidates.get_candidates: the executor reads the stored
+    set itself, so a weight is never retyped on the way to it."""
+    stored = _read_back_set()
+
+    result = get_candidates(stored)
+
+    assert result["ok"] is True
+    data = result["data"]
+    assert [c["candidate_id"] for c in data["candidates"]] == list(CANDIDATE_IDS)
+    for returned, original in zip(data["candidates"], stored.candidates, strict=True):
+        assert returned["weights"] == dict(original.weights)
+    assert data["candidates"][0]["weights"]["CCC"] == 0.0
+
+
+def test_get_candidates_names_the_whole_universe_and_the_panel() -> None:
+    """Validates fund.tools.candidates.get_candidates: every fitted ticker comes back,
+    not just the names a brief happened to mention."""
+    data = get_candidates(_read_back_set())["data"]
+
+    assert data["asof"] == ASOF.isoformat()
+    assert data["universe"] == list(_READ_BACK_UNIVERSE)
+    assert data["n_observations"] == 90
+    assert data["missing"] == ["EEE"]
+
+
+def test_get_candidates_keeps_an_infeasible_candidate_with_what_it_has() -> None:
+    """Validates fund.tools.candidates.get_candidates: a candidate that breached keeps
+    its weights and breaches, and one that solved nothing keeps no weights."""
+    breached, unsolved = get_candidates(_read_back_set())["data"]["candidates"][1:3]
+
+    assert breached["feasible"] is False
+    assert breached["weights"] == {"AAA": 0.7, "BBB": 0.3}
+    assert breached["breaches"] == [_OVER_CAP]
+    assert unsolved["feasible"] is False
+    assert unsolved["weights"] == {}
+    assert unsolved["metrics"] is None
+
+
+def test_get_candidates_shows_the_fields_the_user_reviews_and_no_settings() -> None:
+    """Validates fund.tools.candidates.get_candidates: the settings stay in the audited
+    set, as at the gate, and the result survives JSON unchanged."""
+    data = get_candidates(_read_back_set())["data"]
+
+    assert all(set(c) == _READ_BACK_FIELDS for c in data["candidates"])
+    assert json.loads(json.dumps(data)) == data
+
+
+def test_get_candidates_without_a_stored_set_asks_for_compute_candidates() -> None:
+    """Validates fund.tools.candidates.get_candidates: with no set there is nothing to
+    carry through, and the refusal names the step that makes one."""
+    result = get_candidates(None)
+
+    assert result["ok"] is False
+    assert "compute_candidates" in result["error"]
 
 
 # --- the per-method core over a hand-built panel (no database) -----------------

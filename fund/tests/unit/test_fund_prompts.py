@@ -282,8 +282,8 @@ def test_executor_prompt_describes_paper_orders_semantics():
 
 
 def test_pm_prompt_hands_the_executor_the_current_holdings():
-    # The executor binds no tool, so the PM is the only agent that can read the
-    # current holdings and it must pass them on with the target weights.
+    # The executor's one tool reads the candidate set, not the holdings, so the PM is
+    # the only agent that can read the current holdings and it must pass them on.
     assert "get_portfolio_history" in PM_SYSTEM_PROMPT
     assert "current_holdings" in PM_SYSTEM_PROMPT
 
@@ -291,12 +291,36 @@ def test_pm_prompt_hands_the_executor_the_current_holdings():
 def test_executor_prompt_takes_the_current_holdings_from_the_pm():
     lower = EXECUTOR_SYSTEM_PROMPT.lower()
     assert "current_holdings" in lower
-    assert "no tool" in lower
+    assert "orchestrator" in lower
+
+
+def test_executor_prompt_reads_the_candidate_weights_with_get_candidates():
+    flat = " ".join(EXECUTOR_SYSTEM_PROMPT.lower().split())
+    assert "`get_candidates`" in flat
+    assert "bind no tool" not in flat
+    assert "task instructions carry the candidates" not in flat
+    # The one tool is read-only and carries the weights through unchanged.
+    assert "read-only" in flat
+    assert "unchanged" in flat
+
+
+def test_executor_prompt_asks_for_the_allocator_when_there_is_no_stored_set():
+    flat = " ".join(EXECUTOR_SYSTEM_PROMPT.lower().split())
+    assert "`get_candidates` returns no set" in flat
+    assert "run the allocator" in flat
+
+
+def test_pm_prompt_never_copies_a_weight_into_a_brief():
+    flat = " ".join(PM_SYSTEM_PROMPT.lower().split())
+    assert "never copy a weight into a brief" in flat
+    assert "get_candidates" in flat
+    assert "with the candidates' weights" not in flat
+    assert "it binds no tool" not in flat
 
 
 def test_pm_prompt_hands_the_executor_the_no_trade_band():
     # The band is the mandate's drift threshold, stated in the run instruction; the
-    # executor has no tool to look it up, so the PM must relay it.
+    # executor's one tool does not return it, so the PM must relay it.
     flat = " ".join(PM_SYSTEM_PROMPT.lower().split())
     assert "no-trade band" in flat
     assert "run instruction" in flat

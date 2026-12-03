@@ -293,10 +293,14 @@ def test_every_bound_tool_is_a_basetool_omitting_session(db_session) -> None:
             assert "session" not in tool.args
 
 
-def test_empty_roles_bind_no_tools(db_session) -> None:
+def test_profiler_binds_no_tool_from_the_set(db_session) -> None:
     ctx = _make_context(db_session)
     assert bind_toolset("profiler", ctx) == []
-    assert bind_toolset("executor", ctx) == []
+
+
+def test_executor_binds_exactly_the_read_only_get_candidates_tool(db_session) -> None:
+    ctx = _make_context(db_session)
+    assert [t.name for t in bind_toolset("executor", ctx)] == ["get_candidates"]
 
 
 def test_unknown_role_raises_key_error(db_session) -> None:
@@ -664,6 +668,157 @@ def test_list_universe_belongs_to_the_allocator_alone() -> None:
     assert "list_universe" in TOOLS_BY_AGENT["allocator"]
     others = [r for r, names in TOOLS_BY_AGENT.items() if "list_universe" in names]
     assert others == ["allocator"]
+
+
+# --- get_candidates: the executor reads the stored set, nobody retypes it -----------
+
+_WIDE_UNIVERSE_SIZE = 32
+
+
+def _wide_weights(n_names: int) -> dict[str, float]:
+    """Full-precision weights over ``n_names`` tickers, none of them round."""
+    raw = [1.0 / (rank + 3) for rank in range(n_names)]
+    total = sum(raw)
+    return {f"T{rank:02d}": value / total for rank, value in enumerate(raw)}
+
+
+def _get_candidates_tool(ctx: RunContext) -> BaseTool:
+    return _find(bind_toolset("executor", ctx), "get_candidates")
+
+
+def _run_decisions(db_session, run_id: uuid.UUID) -> list[AgentDecision]:
+    return list(
+        db_session.execute(select(AgentDecision).where(AgentDecision.run_id == run_id))
+        .scalars()
+        .all()
+    )
+
+
+def test_get_candidates_belongs_to_the_executor_alone() -> None:
+    assert TOOLS_BY_AGENT["executor"] == ("get_candidates",)
+    others = [r for r, names in TOOLS_BY_AGENT.items() if "get_candidates" in names]
+    assert others == ["executor"]
+
+
+def test_get_candidates_returns_a_wide_stored_set_exactly(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl: the 32-name set of the
+    incident comes back whole and unrounded, never as a retyped part of it."""
+    ctx = _make_context(db_session)
+    weights = _wide_weights(_WIDE_UNIVERSE_SIZE)
+    _audit_candidate(ctx, weights)
+
+    result = _get_candidates_tool(ctx).invoke({})
+
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["universe"] == sorted(weights)
+    assert [c["candidate_id"] for c in data["candidates"]] == list(CANDIDATE_IDS)
+    (mean_risk,) = [c for c in data["candidates"] if c["candidate_id"] == MEAN_RISK]
+    assert mean_risk["weights"] == weights
+    assert mean_risk["feasible"] is True
+
+
+def test_get_candidates_returns_what_the_allocators_tool_computed(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl: the executor sees the
+    candidates the allocator's ``compute_candidates`` stored, weight for weight."""
+    _seed_year_panel(db_session)
+    ctx = _make_context(db_session, store=_store_with_cs(_constraint_set()))
+    computed = _find(bind_toolset("allocator", ctx), "compute_candidates").invoke(
+        {"universe": _UNIVERSE}
+    )
+
+    result = _get_candidates_tool(ctx).invoke({})
+
+    assert computed["ok"] is True
+    assert result["ok"] is True
+    assert result["data"]["universe"] == computed["data"]["universe"]
+    for read, original in zip(
+        result["data"]["candidates"], computed["data"]["candidates"], strict=True
+    ):
+        assert read["weights"] == original["weights"]
+        assert read["feasible"] == original["feasible"]
+
+
+def test_get_candidates_follows_the_latest_candidate_set(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl: a recomputed set
+    supersedes the first, so the executor never describes a stale one."""
+    ctx = _make_context(db_session)
+    _audit_candidate(ctx, _wide_weights(_WIDE_UNIVERSE_SIZE))
+    _audit_candidate(ctx, _WEIGHTS)
+
+    data = _get_candidates_tool(ctx).invoke({})["data"]
+
+    assert data["universe"] == sorted(_WEIGHTS)
+
+
+def test_get_candidates_errs_when_no_candidate_set_was_computed(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl."""
+    ctx = _make_context(db_session)
+
+    result = _get_candidates_tool(ctx).invoke({})
+
+    assert result["ok"] is False
+    assert "compute_candidates" in result["error"]
+
+
+def test_get_candidates_takes_no_argument_the_model_could_choose(db_session) -> None:
+    ctx = _make_context(db_session)
+    _audit_candidate(ctx, _WEIGHTS)
+    tool = _get_candidates_tool(ctx)
+
+    assert tool.args == {}
+    # A model that names another run or retypes weights anyway changes nothing.
+    assert tool.invoke(
+        {"run_id": str(uuid.uuid4()), "weights": {"ZZZ": 1.0}}
+    ) == tool.invoke({})
+
+
+def test_get_candidates_is_read_only(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl: reading the set records
+    no decision and picks no candidate, so only the user's choice reaches a ticket."""
+    ctx = _make_context(db_session)
+    _audit_candidate(ctx, _WEIGHTS)
+    before = len(_run_decisions(db_session, ctx.run_id))
+
+    _get_candidates_tool(ctx).invoke({})
+
+    assert before > 0
+    assert len(_run_decisions(db_session, ctx.run_id)) == before
+    assert AgentRunRepository(db_session).latest_selected_weights(ctx.run_id) == {}
+
+
+def test_get_candidates_records_nothing_without_a_set(db_session) -> None:
+    ctx = _make_context(db_session)
+
+    _get_candidates_tool(ctx).invoke({})
+
+    assert _run_decisions(db_session, ctx.run_id) == []
+
+
+def test_get_candidates_shows_the_fields_the_gate_shows(db_session) -> None:
+    """Validates fund.agents.toolsets._get_candidates_impl: the executor describes
+    each candidate in the terms the user later reviews at ``place_orders``."""
+    ctx = _make_context(db_session)
+    _audit_candidate(ctx, _WEIGHTS)
+
+    data = _get_candidates_tool(ctx).invoke({})["data"]
+
+    assert all(
+        set(candidate) == toolsets_module._GATE_CANDIDATE_FIELDS
+        for candidate in data["candidates"]
+    )
+
+
+def test_get_candidates_description_says_it_takes_nothing_and_picks_nothing(
+    db_session,
+) -> None:
+    ctx = _make_context(db_session)
+
+    description = " ".join(_get_candidates_tool(ctx).description.split())
+
+    assert "Takes no arguments" in description
+    assert "you never choose a candidate" in description
+    assert "compute_candidates" in description
 
 
 _DOCUMENTED_CALL = re.compile(r"`([a-z_]+)\(([^`)]*)\)`")
