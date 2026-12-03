@@ -42,7 +42,7 @@ _JOB = "fx"
 _ID_LENGTH = 8
 _STARTED = (
     "{name}: started in the scheduler (request {short}). "
-    "Follow it with `portopt status` or the Data view.\n"
+    "Follow it in the cockpit's Data view.\n"
 )
 _NOT_PICKED_UP = (
     "{name}: the scheduler did not pick the request up within {seconds} s. "

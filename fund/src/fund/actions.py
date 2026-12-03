@@ -309,9 +309,12 @@ def apply_action(
         asof: Decision bar for a ``profile`` / ``run`` drive; a ``run`` defaults to
             the newest bar with a stored close after it (``default_decision_bar``).
         base_currency: Reporting currency override for the ``profile`` drive.
-        target: The field or guardrail the action touched (edit/override).
+        target: The field or guardrail the action touched (edit/override), or the
+            name of the ingestion job a ``data_job`` requests.
         prev_value: Prior value recorded on the audit row (edit/override).
-        new_value: New value recorded on the audit row (edit/override).
+        new_value: New value recorded on the audit row (edit/override); for a
+            ``data_job`` the job's arguments, ``None`` when it takes none. The audit
+            row keeps them as checked, next to the request id.
         actor: Who acted; defaults to ``"human"``.
         source: Provenance recorded on the audit row.
         override_flag: ⚑ a guardrail edited past its MiFID band.
@@ -340,9 +343,11 @@ def apply_action(
             ``portfolio_id`` for ``profile`` / ``run``); or the approve of a
             rebalance gate names no candidate, an unknown or infeasible one, or one
             the current mandate refuses, the run has no candidate set, or a
-            candidate is named where none belongs. Nothing is committed: every
-            refusal but the mandate re-check comes before the audit row, and for that
-            one the caller's rollback drops the audit row already appended.
+            candidate is named where none belongs; or a ``data_job`` names no
+            ingestion job, its arguments are refused, or a request for that job is
+            already pending or running. Nothing is committed: every refusal but the
+            mandate re-check comes before the audit row, and for that one the
+            caller's rollback drops the audit row already appended.
         LookupError: ``run_id`` names no run (propagated from ``resume_run``).
         RuntimeError: ``run`` on a portfolio with no active ``ConstraintSet``
             (propagated from ``run_fund`` — profile it first); or ``approve`` /

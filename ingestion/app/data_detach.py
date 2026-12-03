@@ -54,7 +54,7 @@ _NO_MESSAGE = "the request failed; see the scheduler log"
 _DATABASE_DOWN = "the database is not reachable"
 _STARTED_LINE = (
     "{name}: started in the scheduler (request {short}). "
-    "Follow it with `portopt status` or the Data view."
+    "Follow it in the cockpit's Data view."
 )
 _ALREADY_ACTIVE_LINE = "{name}: a request is already {status} (id {short})"
 _OUTCOME_UNREADABLE_LINE = (

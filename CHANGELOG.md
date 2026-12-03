@@ -240,6 +240,25 @@ The entries under Security affect privacy or configuration and come first.
     driver's first message line (it can name the host and port) and cannot be suppressed
     here: swallowing the fault inside the session would tell the circuit breaker the call
     succeeded. An ordinary refusal adds no engine record.
+  - The line printed when the job started now points to the cockpit's Data view, not to
+    `portopt status`, which reports Docker and service health and never a job's progress.
+- **fund**: the cockpit's request to run an ingestion data job, and the read model its
+  Data view will show (REQ-ING-052, REQ-ING-053). Nothing in the cockpit calls them yet.
+  - `apply_action("data_job", target=<job name>, new_value=<arguments>)` checks the
+    arguments with `portopt_db.data_jobs.validate_args`, queues one pending
+    `data_request:<name>` row through `DataJobRequestRepository`, appends one audit row
+    (job name, checked arguments, request id; no portfolio and no run) and returns the
+    request id in `ActionResult.detail`. An argument the user left out stays out: a
+    `yfinance` run with no `workers` takes the scheduler's own `YFINANCE_FETCH_WORKERS`.
+    An unknown job, a refused argument or a request that is already pending or running
+    raises `ValueError` and writes neither row. The action never commits, and a repeated
+    idempotency key returns the first result without a second request.
+  - `fund.observe.data_jobs_summary` returns one `DataJobRow` per data job, in the CLI's
+    order: the progress of the job's scheduler slot (status, units done and expected,
+    finish time) and the status and stored message of its newest request. The composite
+    jobs (`daily`, `refetch-all`, `add-instrument`) claim no slot and carry no progress.
+    The slot is read by the new `FundJobRepository.latest_progress`, which gives the
+    newest `background_jobs` row of each job type it is asked about and writes nothing.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
