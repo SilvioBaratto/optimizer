@@ -20,15 +20,19 @@ from fund.tui.workspace.registry import LEGACY_KEYS
 
 __all__ = [
     "DEFAULT_LAYOUT",
+    "NAME_CHARS",
     "SLOT_COUNT",
     "Arrangement",
     "LayoutSpec",
+    "clean_label",
     "fit_arrangement",
     "layout_from_record",
     "layout_to_record",
 ]
 
-_NAME_CHARS = 40
+# The same bound applies wherever a layout name is accepted, so it is shared with the
+# store, which names its keys after the layout.
+NAME_CHARS = 40
 _TICKER_CHARS = 24
 _FALLBACK_NAME = "layout"
 
@@ -162,11 +166,11 @@ def layout_from_record(record: object, known_keys: frozenset[str]) -> LayoutSpec
         return None
     count = SLOT_COUNT[arrangement]
     return LayoutSpec(
-        name=_clean_text(record.get("name"), _NAME_CHARS) or _FALLBACK_NAME,
+        name=clean_label(record.get("name"), NAME_CHARS) or _FALLBACK_NAME,
         arrangement=arrangement,
         slots=_repair_slots(raw_slots, count, known_keys),
         linked=_repair_linked(record.get("linked"), count),
-        ticker=_clean_text(record.get("ticker"), _TICKER_CHARS) or None,
+        ticker=clean_label(record.get("ticker"), _TICKER_CHARS) or None,
     )
 
 
@@ -179,7 +183,18 @@ def _parse_arrangement(value: object) -> Arrangement | None:
         return None
 
 
-def _clean_text(value: object, limit: int) -> str:
+def clean_label(value: object, limit: int) -> str:
+    """Make untrusted text safe for use as a one-line label.
+
+    Args:
+        value: The text to clean; anything that is not a string counts as empty.
+        limit: The most characters to keep.
+
+    Returns:
+        The text without control characters, with every run of whitespace (line feeds
+        and tabs included) collapsed to one space, and cut to ``limit`` characters.
+        Empty when nothing printable is left.
+    """
     if not isinstance(value, str):
         return ""
     # Line feeds and tabs survive strip_control; splitting on whitespace also removes
