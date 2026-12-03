@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +24,7 @@ from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
 from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
+from fund.agents import ask_agent
 from fund.tui import app as tui_app
 from fund.tui import ask as tui_ask
 from fund.tui import handoff
@@ -525,11 +526,20 @@ async def test_a_nonce_lost_after_the_confirm_is_reported_as_not_launched(
 
 @pytest.mark.criterion("REQ-ING-045")
 def test_ask_has_no_stack_or_data_verb() -> None:
-    """Validates fund.tui.ask: no verb the Ask agent turns into an action is a stack
-    command, so a typed sentence can never start, stop or migrate the stack."""
+    """Validates fund.tui.ask and fund.agents.ask_agent: no verb the Ask agent turns
+    into an action is a stack command, and neither its tools nor its prompt offer a
+    data job, so a typed sentence can never start, stop or migrate the stack or start
+    an ingestion job."""
     words = set(tui_ask._ACTION_VERBS) | set(tui_ask._ACTION_VERBS.values())
+    tools = ask_agent.build_ask_tools(
+        session_factory=nullcontext, saver=None, focus=None
+    )
+    offered = [f"{tool.name} {tool.description}" for tool in tools]
+    offered.append(ask_agent.ask_system_prompt(None))
 
     assert not words & {"start", "stop", "migrate", "setup", "status"}
+    assert "data_job" not in words
+    assert not [text for text in offered if "data_job" in text]
 
 
 # --- the Stack view -------------------------------------------------------------

@@ -126,7 +126,7 @@ id = "data.yfinance"
 portopt = "yfinance"
 cockpit = ""
 runs = "container"
-kind = ""
+kind = "data_job"
 gap = "no cockpit place; part 3 (Data view) starts it with a form for --mode, --period, --workers"
 exempt = ""
 

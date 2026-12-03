@@ -1,6 +1,6 @@
 """Which handler ``apply_action`` runs for each action, with exactly which arguments.
 
-Validates the dispatch of ``fund/src/fund/actions.py`` (``apply_action``): the twelve
+Validates the dispatch of ``fund/src/fund/actions.py`` (``apply_action``): the thirteen
 action strings it accepts, the private ``_apply_*`` function each one reaches and the
 exact arguments it receives (defaults included), that the handler's result is
 returned as it is, that a repeated idempotency key is replayed before the action is
@@ -156,6 +156,15 @@ HANDLER_KEYWORDS: dict[str, tuple[str, ...]] = {
         "rationale",
         "config",
     ),
+    "_apply_data_job": (
+        "session",
+        "target",
+        "new_value",
+        "actor",
+        "source",
+        "idempotency_key",
+        "rationale",
+    ),
     "_apply_run": (
         "session",
         "portfolio_id",
@@ -187,6 +196,7 @@ DISPATCH: list[tuple[str, str, tuple[Any, ...], dict[str, Any]]] = [
     ("new_portfolio", "_apply_new_portfolio", (), {}),
     ("profile", "_apply_profile", (), {}),
     ("run", "_apply_run", (), {}),
+    ("data_job", "_apply_data_job", (), {}),
 ]
 _DEFAULTS: dict[str, Any] = {
     "run_id": None,
