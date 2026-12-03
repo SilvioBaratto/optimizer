@@ -130,8 +130,13 @@ class DataJobRequestPort(Protocol):
     ) -> None:
         """Record how a request ended.
 
-        The message is cut at 300 characters and each control character becomes a
-        space. An id that is not a request is left as it is.
+        The message is cut at 300 characters, and each control, format, surrogate,
+        line-separator or paragraph-separator character in it becomes a space (a
+        visible space is kept). It is stored as the result of a completed request and
+        as the error of a failed one. The outcome is written whatever status the
+        request has, so a child's real result replaces a verdict the orphan reaper
+        reached first. An id that is not a request, or that belongs to a row of the
+        scheduler's own job types, is left as it is.
 
         Args:
             request_id: The request's id.

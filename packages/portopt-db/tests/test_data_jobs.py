@@ -8,9 +8,11 @@ from portopt_db.data_jobs import (
     DATA_JOB_NAMES,
     DATA_JOBS,
     REQUEST_JOB_PREFIX,
+    TEXT_MAX_LENGTH,
     DataJobError,
     build_argv,
     get_job,
+    is_hidden_character,
     request_job_type,
     slot_for,
     validate_args,
@@ -392,6 +394,44 @@ def test_validate_refuses_hidden_characters_in_free_text(
 
     with pytest.raises(DataJobError, match=_HIDDEN_CHARACTERS_REFUSAL):
         validate_args("add-instrument", raw)
+
+
+@pytest.mark.criterion("REQ-ING-047")
+@pytest.mark.parametrize(
+    "character", list(_HIDDEN_CHARACTERS.values()), ids=list(_HIDDEN_CHARACTERS)
+)
+def test_is_hidden_character_names_what_validate_refuses(character: str) -> None:
+    """Validates portopt_db.data_jobs.is_hidden_character: the one rule that the
+    validator and the request repository share says a control, format, surrogate,
+    line-separator or paragraph-separator character is hidden."""
+    assert is_hidden_character(character)
+
+
+@pytest.mark.criterion("REQ-ING-047")
+@pytest.mark.parametrize(
+    "character", ["a", "7", " ", chr(0xE9), chr(0x4E2D), chr(0x00A0), "-"]
+)
+def test_is_hidden_character_lets_visible_text_and_spaces_through(
+    character: str,
+) -> None:
+    """Validates portopt_db.data_jobs.is_hidden_character: letters, digits, accented
+    and non-Latin text, the space and the no-break space (a space separator, not a
+    line or paragraph one) are not hidden."""
+    assert not is_hidden_character(character)
+
+
+@pytest.mark.criterion("REQ-ING-047")
+def test_the_text_limit_is_the_one_the_free_text_arguments_have() -> None:
+    """Validates portopt_db.data_jobs.TEXT_MAX_LENGTH: ``name`` and ``exchange`` stop
+    at it, so the request repository can cut its requester label at the same length."""
+    assert TEXT_MAX_LENGTH == 100
+    request = {"yahoo_ticker": "AAPL", "name": "x" * TEXT_MAX_LENGTH}
+    assert validate_args("add-instrument", request)["name"] == "x" * TEXT_MAX_LENGTH
+    with pytest.raises(DataJobError, match="characters long"):
+        validate_args(
+            "add-instrument",
+            {"yahoo_ticker": "AAPL", "name": "x" * (TEXT_MAX_LENGTH + 1)},
+        )
 
 
 @pytest.mark.criterion("REQ-ING-047")

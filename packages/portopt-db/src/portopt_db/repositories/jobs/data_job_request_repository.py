@@ -14,7 +14,6 @@ whose value types it re-exports, and never commits; the caller owns the transact
 
 from __future__ import annotations
 
-import unicodedata
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -27,6 +26,8 @@ from portopt_db.data_job_requests import RequestAlreadyActiveError, RequestRecor
 from portopt_db.data_jobs import (
     DATA_JOB_NAMES,
     REQUEST_JOB_PREFIX,
+    TEXT_MAX_LENGTH,
+    is_hidden_character,
     request_job_type,
     validate_args,
 )
@@ -40,7 +41,7 @@ _FAILED = "failed"
 _ACTIVE_STATUSES = (_PENDING, _RUNNING)
 
 MESSAGE_LIMIT = 300
-_REQUESTER_LIMIT = 100
+_REQUESTER_LIMIT = TEXT_MAX_LENGTH
 
 # Keys of the stored payload. The writer and the reader of a row are different code
 # paths; a typo on one side would read every row back as damaged.
@@ -48,11 +49,6 @@ _NAME_KEY = "name"
 _ARGS_KEY = "args"
 _REQUESTED_BY_KEY = "requested_by"
 _MESSAGE_KEY = "message"
-
-# Control, format (bidi overrides, zero-width), surrogate, line-separator and
-# paragraph-separator characters: invisible in a status line, they can reorder or
-# split what a person reads, and a lone surrogate cannot be encoded for the driver.
-_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 # Rows are written with UPDATE statements, so an object the session already holds
 # would otherwise be returned with the attributes it had before the write.
@@ -69,10 +65,7 @@ def _as_utc(value: datetime) -> datetime:
 def _cleaned(text: object, limit: int) -> str:
     # Cut before scanning so a huge value costs no more than a short one.
     shown = str(text)[:limit]
-    return "".join(
-        " " if unicodedata.category(char) in _HIDDEN_CATEGORIES else char
-        for char in shown
-    )
+    return "".join(" " if is_hidden_character(char) else char for char in shown)
 
 
 def _is_request_row() -> ColumnElement[bool]:
@@ -228,11 +221,12 @@ class DataJobRequestRepository(RepositoryBase):
     ) -> None:
         """Record how a request ended.
 
-        The message is cut at 300 characters and each control character becomes a
-        space. It is stored as ``result`` for a completed request and as ``error``
-        for a failed one. The outcome is written whatever the row's status, so a
-        child's real result replaces an orphan verdict the reaper reached first. A
-        row of the scheduler's own job types is left as it is.
+        The message is cut at 300 characters, and each control, format, surrogate,
+        line-separator or paragraph-separator character in it becomes a space. It is
+        stored as ``result`` for a completed request and as ``error`` for a failed
+        one. The outcome is written whatever the row's status, so a child's real
+        result replaces an orphan verdict the reaper reached first. A row of the
+        scheduler's own job types is left as it is.
 
         Args:
             request_id: The request's id.

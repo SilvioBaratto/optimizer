@@ -460,6 +460,51 @@ def test_finish_cuts_and_cleans_the_message(db_session) -> None:
     assert all(char.isprintable() for char in record.message)
 
 
+_HIDDEN = {
+    "control": "\x00",
+    "next-line": chr(0x85),
+    "format": chr(0x202E),
+    "zero-width": chr(0x200B),
+    "surrogate": chr(0xD800),
+    "line-separator": chr(0x2028),
+    "paragraph-separator": chr(0x2029),
+}
+
+
+@pytest.mark.criterion("REQ-ING-048")
+@pytest.mark.parametrize("character", list(_HIDDEN.values()), ids=list(_HIDDEN))
+def test_finish_replaces_invisible_characters_with_a_space(
+    db_session, character: str
+) -> None:
+    """Validates DataJobRequestRepository.finish: a control, format, surrogate, line
+    or paragraph separator character becomes a space, so a message cannot reorder or
+    split what a person reads, and a visible space is kept."""
+    repo = DataJobRequestRepository(db_session)
+    request_id = repo.submit("fx", {}, requested_by="cockpit")
+
+    repo.finish(request_id, ok=True, message=f"a{character}b c", now=_now())
+
+    record = repo.get(request_id)
+    assert record is not None
+    assert record.message == "a b c"
+
+
+@pytest.mark.criterion("REQ-ING-048")
+@pytest.mark.parametrize("character", list(_HIDDEN.values()), ids=list(_HIDDEN))
+def test_submit_cleans_and_cuts_the_requester_label(db_session, character: str) -> None:
+    """Validates DataJobRequestRepository.submit: the requester label is cut at 100
+    characters, the length the free-text arguments of ``portopt_db.data_jobs`` have,
+    and each invisible character in it becomes a space."""
+    repo = DataJobRequestRepository(db_session)
+
+    request_id = repo.submit("fx", {}, requested_by=f"co{character}ckpit" + "x" * 200)
+
+    record = repo.get(request_id)
+    assert record is not None
+    assert record.requested_by.startswith("co ckpit")
+    assert len(record.requested_by) == 100
+
+
 @pytest.mark.criterion("REQ-ING-048")
 def test_get_returns_none_for_an_unknown_id(db_session) -> None:
     """Validates DataJobRequestRepository.get: an id with no row reads as None."""

@@ -2,7 +2,7 @@
 
 Each :class:`DataJob` mirrors one ``Data`` command of the ingestion CLI
 (``python -m app.cli <name>``): the job slot its scheduler step claims, the
-arguments it takes and whether it may run detached. The cockpit renders its forms
+arguments it takes and whether it takes ``--detach``. The cockpit renders its forms
 from this table, the scheduler's request poller validates a stored request against
 it, and both build the child's command line with :func:`build_argv`, so a request is
 checked once, by the same code, on each side of the database.
@@ -48,7 +48,8 @@ _FIXED_INCOME = "fixed_income"
 _DAILY_EVENTS = "daily-events"
 _ADD_INSTRUMENT = "add-instrument"
 _TEXT_MIN_LENGTH = 1
-_TEXT_MAX_LENGTH = 100
+# Public because the request repository cuts its requester label at the same length.
+TEXT_MAX_LENGTH = 100
 _WORKERS_MIN = 1
 _WORKERS_MAX = 16
 _DEFAULT_PERIOD = "5y"
@@ -64,6 +65,23 @@ _ECHO_LIMIT = 40
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 ArgKind = Literal["choice", "int", "bool", "text"]
+
+
+def is_hidden_character(char: str) -> bool:
+    """Say whether a character is invisible or reorders what a person reads.
+
+    The one rule for request text: the validator refuses such a character in free
+    text, and the request repository replaces it with a space in the labels it stores.
+
+    Args:
+        char: A single character.
+
+    Returns:
+        ``True`` for a control, format (bidi override, zero-width), surrogate, line
+        separator or paragraph separator character. A space, including the no-break
+        space (a space separator), is not hidden.
+    """
+    return unicodedata.category(char) in _HIDDEN_CATEGORIES
 
 
 class DataJobError(ValueError):
@@ -116,8 +134,10 @@ class DataJob:
             for a command that claims none of its own.
         description: One line saying what the command does, for a form.
         args: The arguments it takes, in the order the CLI documents them.
-        detachable: Whether it may run in a child process the cockpit does not wait
-            for.
+        detachable: Whether the CLI command takes the ``--detach`` option. Nothing
+            reads it at run time; ``tests/test_data_jobs_in_step.py`` holds it to the
+            options the command declares. ``add-instrument`` has none, though the
+            cockpit starts it in the background all the same.
     """
 
     name: str
@@ -210,7 +230,7 @@ _EXCHANGE = ArgSpec(
     kind="text",
     label="Exchange",
     minimum=_TEXT_MIN_LENGTH,
-    maximum=_TEXT_MAX_LENGTH,
+    maximum=TEXT_MAX_LENGTH,
 )
 _NAME = ArgSpec(
     key="name",
@@ -218,7 +238,7 @@ _NAME = ArgSpec(
     kind="text",
     label="Name",
     minimum=_TEXT_MIN_LENGTH,
-    maximum=_TEXT_MAX_LENGTH,
+    maximum=TEXT_MAX_LENGTH,
 )
 _PIN = ArgSpec(key="pin", flag="--pin", kind="bool", label="Pin", default=False)
 
@@ -453,7 +473,7 @@ def _check_text(spec: ArgSpec, value: object) -> str:
         raise _refusal(spec, "must be text.")
     if not _within_bounds(spec, len(value)):
         raise _refusal(spec, f"must be {_bounds_text(spec)} characters long.")
-    if any(unicodedata.category(char) in _HIDDEN_CATEGORIES for char in value):
+    if any(is_hidden_character(char) for char in value):
         raise _refusal(spec, "must not contain control or invisible characters.")
     # ASCII mode keeps \d to 0-9: a command line never carries other digits.
     if spec.pattern and not re.fullmatch(spec.pattern, value, re.ASCII):
@@ -518,9 +538,9 @@ def validate_args(name: str, raw: Mapping[str, object]) -> dict[str, object]:
 
     A key that is missing or ``None`` takes the argument's default; one that has
     neither (``workers``, the optional ``add-instrument`` fields) is left out. Text
-    is never cleaned: a value with a control, format, surrogate or separator
-    character is refused. Booleans and integers are told apart, so ``True`` is not a
-    count.
+    is never cleaned: a value with a control, format, surrogate, line-separator or
+    paragraph-separator character is refused (a space is allowed). Booleans and
+    integers are told apart, so ``True`` is not a count.
 
     Args:
         name: A CLI command name from ``DATA_JOB_NAMES``.

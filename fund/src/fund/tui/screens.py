@@ -324,6 +324,7 @@ ADD_INSTRUMENT_JOB = "add-instrument"
 
 _INPUT_ID_PREFIX = "data-arg-"
 _FORM_ERROR_ID = "data-form-error"
+_FORM_SUBMIT_ID = "data-form-submit"
 _WHOLE_NUMBER = re.compile(r"-?[0-9]+")
 _TRUE_WORDS = frozenset({"true", "yes", "y", "1", "on"})
 _FALSE_WORDS = frozenset({"false", "no", "n", "0", "off"})
@@ -500,12 +501,12 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
                 )
             yield Static("", id=_FORM_ERROR_ID, classes="data-form-error", markup=False)
             with Horizontal(classes="data-form-actions"):
-                yield Button("Continue", variant="primary", id="data-form-submit")
+                yield Button("Continue", variant="primary", id=_FORM_SUBMIT_ID)
                 yield Button("Cancel", id="data-form-cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Continue submits the fields; any other button cancels."""
-        if event.button.id == "data-form-submit":
+        if event.button.id == _FORM_SUBMIT_ID:
             self._submit()
         else:
             self.dismiss(None)
