@@ -18,18 +18,18 @@
 #            machine (it needs docker, the terminal and the passphrase prompt, so the
 #            cockpit reaches it through a hand-off). "container" is a stack container:
 #            the fund container for `fund ...`, the scheduler container for the data
-#            jobs. For the 13 jobs this is the TARGET state: the documented way to run
-#            one is `docker compose exec scheduler python -m app.cli <job>`, and part 3
-#            makes `portopt <job>` a pass-through to it; today `portopt <job>` runs the
-#            step in the host process.
+#            jobs. A job always runs in the scheduler container: `portopt <job>` typed
+#            on the host forwards to it (`app.cli:main` does that; `python -m app.cli
+#            <job>` never forwards), and the cockpit's Data view queues a request the
+#            scheduler picks up.
 #   kind     the ActionKind value (fund/src/fund/actions.py) the cockpit key applies
 #            through apply_action. Every ActionKind member must be the kind of some
 #            entry. It is "" only for: Stack (its keys hand the command to the host, not
-#            through apply_action), Data (no cockpit place yet), read-only
-#            places, `nav-mark` (no cockpit place yet), `remove-directive` (it only edits
-#            the list the next `mandate_edit` saves) and barge-in (its directive is sent
-#            as `respond`, whose place is fund.respond). `n` has `new_portfolio`; it also
-#            runs `profile`, whose place is fund.profile.
+#            through apply_action), read-only places, `nav-mark` (no cockpit place yet),
+#            `remove-directive` (it only edits the list the next `mandate_edit` saves)
+#            and barge-in (its directive is sent as `respond`, whose place is
+#            fund.respond). `n` has `new_portfolio`; it also runs `profile`, whose
+#            place is fund.profile.
 #   gap      what is missing today and which later part closes it; "" when both the
 #            command and the cockpit place exist. An entry with both sides and a gap
 #            fails: remove the gap and lower MAX_GAPS.
@@ -97,118 +97,118 @@ exempt = ""
 [[action]]
 id = "data.daily"
 portopt = "daily"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.refetch-all"
 portopt = "refetch-all"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.universe"
 portopt = "universe"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.yfinance"
 portopt = "yfinance"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
 kind = "data_job"
-gap = "no cockpit place; part 3 (Data view) starts it with a form for --mode, --period, --workers"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.fx"
 portopt = "fx"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.fred"
 portopt = "fred"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it with a form for --incremental"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.news"
 portopt = "news"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.market-structure"
 portopt = "market-structure"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.calendars"
 portopt = "calendars"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.market-summary"
 portopt = "market-summary"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.options"
 portopt = "options"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it in the background"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.daily-events"
 portopt = "daily-events"
-cockpit = ""
+cockpit = "data:l"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) starts it with a form for --backfill and --force"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 [[action]]
 id = "data.add-instrument"
 portopt = "add-instrument"
-cockpit = ""
+cockpit = "data:d"
 runs = "container"
-kind = ""
-gap = "no cockpit place; part 3 (Data view) adds an 'Add instrument' form (no job slot)"
+kind = "data_job"
+gap = ""
 exempt = ""
 
 # --- Fund: commands that exist on both sides -----------------------------------------

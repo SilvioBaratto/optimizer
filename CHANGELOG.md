@@ -113,10 +113,10 @@ The entries under Security affect privacy or configuration and come first.
     period pattern or job slots differ between them.
 - **portopt-db**: a request to start a data job is one `background_jobs` row of job type
   `data_request:<name>`, kept by `DataJobRequestRepository` in
-  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer: the only
-  requester so far is `portopt <job> --detach` (see the **ingestion** entry on `--detach`),
-  and the ingestion scheduler claims the requests (see the **ingestion** entry for the
-  poller).
+  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer. A request comes
+  from `portopt <job> --detach` (see the **ingestion** entry on `--detach`) or from the
+  cockpit's Data view (see the **fund** entries), and the ingestion scheduler claims the
+  requests (see the **ingestion** entry for the poller).
   - `submit` validates the request and refuses a second pending or running request for
     the same job with `RequestAlreadyActiveError`, which carries the existing id and
     status. The insert runs in a SAVEPOINT, so losing a race on the active-slot unique
@@ -138,8 +138,8 @@ The entries under Security affect privacy or configuration and come first.
   A new interval job, `data_request_poller`, in `app.services.jobs.data_requests` looks
   for a request every `SCHEDULER_DATA_REQUEST_POLL_SECONDS` seconds (default 5, from 1 to
   60) and starts the job as a child process, `python -m app.cli <job> ...`, so the job
-  claims its own slot and writes its own progress as a manual run does. Only `portopt
-  <job> --detach` creates a request so far.
+  claims its own slot and writes its own progress as a manual run does. A request comes
+  from `portopt <job> --detach` or from the cockpit's Data view.
   - A claimed request is checked again before anything starts, because the row is not
     trusted. A damaged row, a name or argument that `validate_args` refuses and a stored
     request over 4096 bytes are failed with a message that starts `refused`. A job whose
@@ -152,11 +152,14 @@ The entries under Security affect privacy or configuration and come first.
     the daemon log at INFO as `data-request <job>: <line>`. While a child lives its row's
     lease is renewed on every tick; when it exits the row is `completed`, or `failed`.
     A failed row shows the child's last output line only when it is a message the CLI
-    wrote for a person: a line shaped `<job>: <text>` (as `add-instrument` prints), with
-    no exception name, URL, host, port, address or path in it and no traceback in the last
-    20 lines. Any other last line (a log record, a library error) stays out of the row,
-    which then reads `exited with status <N>; see the scheduler log`, and goes into the
-    failure's log record instead.
+    wrote for a person: a line shaped `<job>: <text>` (as `add-instrument` prints), at
+    most 1000 characters long, with no traceback in the last 20 lines and nothing in it
+    that a pattern check takes for an exception name, a URL, a host, a port, an address or
+    a path. The check is a pattern match, not a guarantee: the stored text is the CLI's own
+    line or a generic status line, and a reader shows it as it is. Any other last line (a
+    log record, a library error) stays out of the row, which then reads `exited with status
+    <N>; see the scheduler log`, and goes into the failure's log record instead, with
+    credentials masked.
   - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
     picked up in time as `expired`, so a request made while the daemon was down never
     starts long afterwards. `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
@@ -164,14 +167,16 @@ The entries under Security affect privacy or configuration and come first.
     expires. Keep both well below `SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS`. The three
     settings are listed in `ingestion/.env.example`.
   - On SIGTERM the daemon sends SIGTERM to the children, kills those still alive after
-    10 seconds and then drains the scheduler as before; it claims no further request once
-    it has begun. No tick follows the shutdown, so it also settles the rows of those
+    `CHILD_STOP_TIMEOUT_SECONDS` and then drains the scheduler as before; it claims no
+    further request once it has begun. No tick follows the shutdown, so it also settles the rows of those
     children before it drains: a child it stopped is failed with `stopped: the scheduler
     is shutting down`, and one that had already exited keeps its real outcome. A database
     fault at that moment is logged as a WARNING and leaves the rows to the orphan reaper.
-    The stop takes up to 10 seconds plus about 2 for each child that has to be killed (16
-    seconds with the default 3 children), ahead of the drain, which the 60 second
-    `stop_grace_period` of the scheduler service in `docker-compose.yml` covers.
+    The stop takes up to `CHILD_STOP_TIMEOUT_SECONDS` plus `_KILL_REAP_SECONDS` for each
+    child that has to be killed, ahead of the drain. The `stop_grace_period` of the
+    scheduler service in `docker-compose.yml` must stay above the drain timeout plus that
+    sum for as many children as `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` allows; the comment
+    above it works the sum out for the defaults.
   - Every failed request is logged at WARNING with the job name and the request id (ERROR,
     with the traceback, when the child could not be started) and counted in `jobs_failed_total` under the label `data_request:<job>`,
     or `data_request:unknown` for a row with no valid job name. A fault of the poller
@@ -193,11 +198,20 @@ The entries under Security affect privacy or configuration and come first.
   returns the command's exit status. A terminal is allocated only when both stdin and
   stdout are terminals, so piped output carries no carriage returns.
   - The console entry of `portopt` is now `app.cli:main` instead of the Typer instance
-    `app.cli:app`, so a host install needs a reinstall to pick it up. `portopt <job>
-    --help` is still answered on the host. `-h` also stays on the host, where Typer
-    refuses it as an unknown option. Every other command runs as before.
-    `python -m app.cli <job>`, which the scheduler's request poller and `scheduler/*.sh`
-    use, calls `app` directly and never forwards.
+    `app.cli:app`, and only `app.cli:main` forwards. A host install needs a reinstall to
+    pick it up (`uv tool install --reinstall-package portopt ...`: the version number is
+    unchanged, so uv otherwise reuses its cached build); an install made before keeps its
+    old entry script and still runs every job in the host process. `portopt <job> --help`
+    is still answered on the host. `-h` also stays on the host, where Typer refuses it as
+    an unknown option. Every other command runs as before. `python -m app.cli <job>`,
+    which the scheduler's request poller and `scheduler/*.sh` use, calls `app` directly
+    and never forwards.
+  - A forwarded run takes its environment from the scheduler container, not from the
+    host shell: `YFINANCE_FETCH_WORKERS`, `LOG_LEVEL` and the other variables set on the
+    host no longer reach the job.
+  - `portopt add-instrument` is forwarded too, so it needs the scheduler container, which
+    `portopt start` always brings up. A stack started by hand with `docker compose --profile
+    fund up -d` has none, and the command exits 1 there with the stopped-scheduler message.
   - With no checkout to be found, the scheduler stopped or Docker unusable, the command
     prints a short message on stderr and exits 1; for a stopped scheduler the message ends
     with ``Run `portopt start` to start it.`` Ctrl-C exits 130.
@@ -243,7 +257,8 @@ The entries under Security affect privacy or configuration and come first.
   - The line printed when the job started now points to the cockpit's Data view, not to
     `portopt status`, which reports Docker and service health and never a job's progress.
 - **fund**: the cockpit's request to run an ingestion data job, and the read model its
-  Data view will show (REQ-ING-052, REQ-ING-053). Nothing in the cockpit calls them yet.
+  Data view shows (REQ-ING-052, REQ-ING-053). The Data view's keys call the action, and
+  its table is read through `data_jobs_summary` (see the entry on the view below).
   - `apply_action("data_job", target=<job name>, new_value=<arguments>)` checks the
     arguments with `portopt_db.data_jobs.validate_args`, queues one pending
     `data_request:<name>` row through `DataJobRequestRepository`, appends one audit row
@@ -259,6 +274,37 @@ The entries under Security affect privacy or configuration and come first.
     jobs (`daily`, `refetch-all`, `add-instrument`) claim no slot and carry no progress.
     The slot is read by the new `FundJobRepository.latest_progress`, which gives the
     newest `background_jobs` row of each job type it is asked about and writes nothing.
+- **fund**: the cockpit has a Data view that lists the 13 ingestion jobs and starts one in
+  the background (REQ-ING-053). It is the tenth sidebar entry, between Daily brief and
+  Stack, with the rail label `Da`, and `fund-tui --view data` opens the cockpit on it.
+  - Each row shows the job, its last run (the status of the job's scheduler slot and when
+    it ended), its progress (units done over units expected) and the newest start request
+    with the message stored on it. A status is a dot and a label, never a colour alone.
+    The table is read on a worker thread at each poll tick; a failed read keeps the last
+    rows and says why on a line above the table.
+  - `l` launches the selected job and `d` adds an instrument, both through
+    `apply_action("data_job")`. A job with arguments opens a form first: a blank field is
+    left out, so the job's own default or the scheduler's setting applies, and a value the
+    job refuses keeps the form open with the reason shown under the fields. A confirm
+    follows. It names the command, as `portopt <job> ...`, and says that the job runs in
+    the background, in the scheduler, while the cockpit stays open; for `daily`,
+    `refetch-all` and `yfinance` it adds that a first full run can take many hours. A job
+    that already has a request pending or running is refused with that message on the
+    status line.
+  - Both keys write to the database, so they are write actions: while the database
+    breaker is open they are disabled and refuse with the gate's reason, and they refuse
+    while another action holds the action lock. They hand nothing to the host and close
+    nothing, so they work however the cockpit was started.
+  - The Ask agent has no data-job verb, so a start request can only come from these keys
+    or from `portopt <job> --detach`.
+  - `app.handoff.VIEW_KEYS`, the view keys the host accepts in a cockpit request, lists
+    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every key of the
+    sidebar.
+- **docs**: `README.md`, `CLAUDE.md`, `fund/README.md`, `ingestion/README.md` and
+  `packages/portopt-db/README.md` describe the data jobs as they run now: `portopt <job>`
+  in the scheduler container, `--detach`, the Data view and its keys, the eight scheduled
+  jobs with `data_request_poller`, the request channel, `PORTOPT_RUN_LOCAL`, and the
+  scheduler container that `portopt add-instrument` now needs.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
@@ -292,7 +338,7 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
   Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
   keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
-  `performance`, `ask`, `brief`, `stack`) and the match is exact: a key in another case, with a space
+  `performance`, `ask`, `brief`, `data`, `stack`) and the match is exact: a key in another case, with a space
   around it or empty is a usage error (exit status 2) that lists the valid keys, raised
   before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
   the two in either order.
@@ -442,12 +488,12 @@ The entries under Security affect privacy or configuration and come first.
   - an entry with neither both sides nor a reason, an entry with both sides and still a
     gap or an exemption, a command listed twice, a view that an action places and the
     manifest lists again;
-  - a number of gaps different from `MAX_GAPS` (26 today: the 13 Data commands that have no
-    cockpit place, `portopt fund nav-mark`, which only the command line has, and the 8
-    actions and 4 views that only the cockpit has). Closing a gap lowers the constant in the
-    same change; the five Stack commands (`setup`, `start`, `stop`, `migrate`, `status`) have
-    their cockpit places, the keys `c`, `s`, `h`, `m` and `i` of the Stack view, so they no
-    longer count.
+  - a number of gaps different from `MAX_GAPS` (13 today: `portopt fund nav-mark`, which
+    only the command line has, and the 8 actions and 4 views that only the cockpit has).
+    Closing a gap lowers the constant in the same change; the five Stack commands (`setup`,
+    `start`, `stop`, `migrate`, `status`) have their cockpit places, the keys `c`, `s`, `h`,
+    `m` and `i` of the Stack view, and the 13 Data commands have the keys `l` and `d` of the
+    Data view (`kind = "data_job"`), so none of them counts.
 
   A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
   an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
@@ -672,9 +718,7 @@ Behaviour changes to know about:
   the commands in the three groups of `portopt --help` (Stack, Data, Fund), writes
   `portopt fund <command>` where it wrote `fund <command>`, and keeps `fund`, `fund-tui` and
   `fund-worker`, which exist only in the fund container, in one section.
-  `tests/test_command_names_in_docs.py` holds the README to that. The cockpit has a Stack
-  view and no Data screen, and the README says so: running the data jobs is a `portopt`
-  command only.
+  `tests/test_command_names_in_docs.py` holds the README to that.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It

@@ -13,7 +13,11 @@ The package is versioned with the rest of the workspace and resolved through
 `[tool.uv.sources]`, so a consumer always builds against the checkout it sits in. What a
 consumer may rely on is the surface it imports: the models, the repositories, `RepositoryBase`,
 `DatabaseManager`, `portopt_db.ports` (the `PriceReader`, `FxRateReader` and `UniverseReader`
-protocols and the frozen dataclasses they return) and `portopt_db.resilience` (the `CircuitBreaker` protocol, `DbCircuitBreaker`,
+protocols and the frozen dataclasses they return), `portopt_db.data_jobs` (the table of the
+13 ingestion data jobs, `validate_args`, `build_argv` and `slot_for`; standard library only),
+`portopt_db.data_job_requests` (the stdlib-only `DataJobRequestPort`, `RequestRecord` and
+`RequestAlreadyActiveError`), `DataJobRequestRepository` (the queue of data job start
+requests over `background_jobs`) and `portopt_db.resilience` (the `CircuitBreaker` protocol, `DbCircuitBreaker`,
 `BreakerConfig`, `DatabaseUnavailableError`, `BreakerState`, `ProbeTicket`,
 `is_connectivity_failure`, the breaker defaults, the validator and the environment parsers
 `parse_failure_threshold` and `parse_reset_timeout`) and `portopt_db.migration_state` (whether
