@@ -4,7 +4,8 @@ The 13 ingestion commands (``daily``, ``yfinance``, ``fx``, ...) need the databa
 coordinates, the secrets and the job slots that only the scheduler container holds.
 Typed on the host, ``portopt <job> <args>`` runs ``python -m app.cli <job> <args>``
 there in the foreground and hands back its exit status, the way ``portopt fund``
-reaches the fund container.
+reaches the fund container. A command typed with ``--detach`` is not forwarded: the
+host leaves a start request for the scheduler's poller instead (``app.data_detach``).
 
 Exit codes: the command's own status after it ran, 1 when it could not be run (no
 checkout, the scheduler stopped, Docker unusable), 130 on Ctrl-C.
@@ -24,8 +25,9 @@ from app.setup import docker_bootstrap, path_install
 RUN_LOCAL_ENV = "PORTOPT_RUN_LOCAL"
 
 _RUN_LOCAL_VALUES = frozenset({"1", "true", "yes"})
-# Answered on the host: help is Typer's own, and `--detach` is the host's option for
-# handing the run to the scheduler instead of following it.
+# Kept on the host: `--help` is Typer's own, `-h` is no option of the app and Typer
+# refuses it with a usage error that needs no Docker, and `--detach` hands the run to
+# the scheduler through a request row instead of following it in the container.
 _HOST_OPTIONS = frozenset({"--help", "-h", "--detach"})
 
 _EXIT_FAILURE = 1

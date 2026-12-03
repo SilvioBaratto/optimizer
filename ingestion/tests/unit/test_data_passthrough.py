@@ -15,8 +15,6 @@ from portopt_db.data_jobs import DATA_JOB_NAMES
 from app import cli, data_passthrough
 from app.setup import docker_bootstrap, path_install
 
-yaml = pytest.importorskip("yaml")
-
 # unit -> tests -> ingestion -> repo root (docker-compose.yml owner).
 _COMPOSE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
 _EXEC_PREFIX = ("--profile", "ingestion", "exec")
@@ -35,6 +33,7 @@ class _Collaborators:
         self.status = 0
         self.running_error: BaseException | None = None
         self.events: list[str] = []
+        self.running_repos: list[Path | None] = []
         self.exec_calls: list[tuple[tuple[str, ...], Path | None, bool]] = []
 
     def locate_repo(self) -> Path | None:
@@ -45,6 +44,7 @@ class _Collaborators:
     def running_services(self, *, repo: Path | None = None) -> set[str]:
         """Return the services the test declared running, or fail on cue."""
         self.events.append("running")
+        self.running_repos.append(repo)
         if self.running_error is not None:
             raise self.running_error
         return self.running
@@ -108,14 +108,15 @@ class TestShouldForward:
             ["fund", "run"],
             [],
         ],
-        ids=["help", "short-help", "detach", "stack-command", "fund", "no-command"],
+        ids=["help", "short-h", "detach", "stack-command", "fund", "no-command"],
     )
     def test_it_does_not_forward_help_detach_or_other_commands(
         self, argv: list[str]
     ) -> None:
-        """Validates data_passthrough.should_forward: help is answered on the host,
-        `--detach` is the host's own option, and a stack or fund command is not a
-        data job."""
+        """Validates data_passthrough.should_forward: `--help` and `-h` (which Typer
+        refuses as an unknown option) stay on the host, `--detach` is the host's own
+        option that hands the run to the scheduler, and a stack or fund command is not
+        a data job."""
         assert not data_passthrough.should_forward(argv, {})
 
     @pytest.mark.parametrize("value", ["1", "true", "YES", "True", "yes"])
@@ -186,10 +187,11 @@ class TestRunDataJob:
         self, fakes: _Collaborators
     ) -> None:
         """Validates data_passthrough.run_data_job: the checkout is located, then the
-        running services are read, then the command runs."""
+        running services are read from that checkout, then the command runs."""
         _run([_JOB])
 
         assert fakes.events == ["locate", "running", "exec"]
+        assert fakes.running_repos == [fakes.repo]
 
 
 @pytest.mark.criterion("REQ-ING-050")
@@ -359,6 +361,7 @@ def test_the_compose_scheduler_sets_run_local() -> None:
     """Validates docker-compose.yml: the scheduler service sets the variable to a
     value that makes the container's own `portopt <job>` run the step in-process
     instead of looking for Docker."""
+    yaml = pytest.importorskip("yaml")
     document = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))
 
     value = document["services"]["scheduler"]["environment"][_RUN_LOCAL]

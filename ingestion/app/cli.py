@@ -51,6 +51,7 @@ import typer
 from typer.models import CommandInfo
 
 from app.config import settings
+from app.data_detach import request_detached
 from app.database import init_db
 from app.setup import terms
 from app.utils.log_redaction import install_secret_redaction
@@ -58,6 +59,8 @@ from app.utils.log_redaction import install_secret_redaction
 logger = logging.getLogger(__name__)
 
 _OPEN_THE_APP = "Open the app: optimizer"
+_DETACH_HELP = "Start the job in the scheduler and return."
+_TYPED_ON_THE_COMMAND_LINE = "COMMANDLINE"
 
 app = typer.Typer(
     add_completion=False,
@@ -165,18 +168,26 @@ def _exit(ok: bool) -> NoReturn:
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def daily() -> None:
+def daily(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Run the full daily pipeline: fx, yfinance, fred, news, digest."""
     _boot()
+    if detach:
+        _exit(request_detached("daily", {}))
     from app.services.jobs.scheduler import run_daily_pipeline
 
     run_daily_pipeline()
 
 
 @app.command(name="refetch-all", rich_help_panel=_DATA_PANEL)
-def refetch_all() -> None:
+def refetch_all(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Full rebuild: universe, then yfinance (5y), then FRED."""
     _boot()
+    if detach:
+        _exit(request_detached("refetch-all", {}))
     from app.services.jobs.scheduler import (
         run_fred_step,
         run_universe_build,
@@ -189,16 +200,39 @@ def refetch_all() -> None:
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def universe() -> None:
+def universe(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Rebuild the instrument universe from the yfinance Screener (exchanges + instruments)."""
     _boot()
+    if detach:
+        _exit(request_detached("universe", {}))
     from app.services.jobs.scheduler import run_universe_step
 
     _exit(run_universe_step())
 
 
+def _yfinance_request(
+    ctx: typer.Context, mode: FetchMode, period: str, workers: int
+) -> dict[str, object]:
+    """Build the request ``yfinance --detach`` sends.
+
+    ``workers`` joins it only when it was typed: the option's own default is this
+    host's ``YFINANCE_FETCH_WORKERS``, which must not override the scheduler
+    container's.
+    """
+    request: dict[str, object] = {"mode": mode.value, "period": period}
+    source = ctx.get_parameter_source("workers")
+    # Typer ships its own copy of click, whose ParameterSource is not the one
+    # `click.core` exports, so an identity check against the latter never matches.
+    if source is not None and source.name == _TYPED_ON_THE_COMMAND_LINE:
+        request["workers"] = workers
+    return request
+
+
 @app.command(rich_help_panel=_DATA_PANEL)
 def yfinance(
+    ctx: typer.Context,
     mode: FetchMode = typer.Option(
         FetchMode.INCREMENTAL,
         help="'incremental' fetches only what is missing; 'full' re-downloads.",
@@ -217,18 +251,27 @@ def yfinance(
         max=16,
         help="Parallel fetch workers. 1 uses the serial path.",
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Fetch prices, fundamentals, holders, and news for every instrument."""
     _boot()
+    if detach:
+        _exit(
+            request_detached("yfinance", _yfinance_request(ctx, mode, period, workers))
+        )
     from app.services.jobs.scheduler import run_yfinance_step
 
     _exit(run_yfinance_step(mode=mode.value, period=period, workers=workers))
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def fx() -> None:
+def fx(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch daily FX rates for the universe's currencies into fx_rates."""
     _boot()
+    if detach:
+        _exit(request_detached("fx", {}))
     from app.services.jobs.scheduler import run_fx_step
 
     _exit(run_fx_step())
@@ -243,54 +286,77 @@ def fred(
             "up restated values) instead of the full history."
         ),
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Fetch FRED economic series into fred_observations."""
     _boot()
+    if detach:
+        _exit(request_detached("fred", {"incremental": incremental}))
     from app.services.jobs.scheduler import run_fred_step
 
     _exit(run_fred_step(incremental=incremental))
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def news() -> None:
+def news(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch macro news articles into macro_news."""
     _boot()
+    if detach:
+        _exit(request_detached("news", {}))
     from app.services.jobs.scheduler import run_news_step
 
     _exit(run_news_step())
 
 
 @app.command(name="market-structure", rich_help_panel=_DATA_PANEL)
-def market_structure() -> None:
+def market_structure(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch sector/industry rollups across regions into sector_* tables."""
     _boot()
+    if detach:
+        _exit(request_detached("market-structure", {}))
     from app.services.jobs.scheduler import run_market_structure_step
 
     _exit(run_market_structure_step())
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def calendars() -> None:
+def calendars(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch market-wide earnings/IPO/splits/economic calendars."""
     _boot()
+    if detach:
+        _exit(request_detached("calendars", {}))
     from app.services.jobs.scheduler import run_calendars_step
 
     _exit(run_calendars_step())
 
 
 @app.command(name="market-summary", rich_help_panel=_DATA_PANEL)
-def market_summary() -> None:
+def market_summary(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch regional market summaries into market_summaries."""
     _boot()
+    if detach:
+        _exit(request_detached("market-summary", {}))
     from app.services.jobs.scheduler import run_market_summary_step
 
     _exit(run_market_summary_step())
 
 
 @app.command(rich_help_panel=_DATA_PANEL)
-def options() -> None:
+def options(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch full option chains into options_chain (own staleness gate)."""
     _boot()
+    if detach:
+        _exit(request_detached("options", {}))
     from app.services.jobs.scheduler import run_options_step
 
     _exit(run_options_step())
@@ -322,9 +388,15 @@ def daily_events(
         "--force",
         help=f"Allow a backfill wider than {_BACKFILL_SESSION_CAP} trading sessions.",
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Build the global daily digest (market_journal) for today, or a range."""
     _boot()
+    if detach:
+        request: dict[str, object] = {}
+        if backfill is not None:
+            request = {"backfill": backfill, "force": force}
+        _exit(request_detached("daily-events", request))
     if backfill is None:
         from app.services.jobs.scheduler import run_daily_events_step
 

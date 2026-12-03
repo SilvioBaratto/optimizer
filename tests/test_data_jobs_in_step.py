@@ -1,12 +1,12 @@
 """Guard: the data job table repeats what the ingestion CLI defines, and stays equal.
 
 ``portopt_db.data_jobs`` cannot import ``app`` (the import guards keep the two apart),
-so it repeats the CLI's command names, option keys and flags, fetch modes, the three
-classification choice lists, the yfinance period pattern and the job type each
-scheduler step claims. The tests below read the table and its sources with ``ast``,
-never import either, and fail when one side changes a value the other does not: a
-rename in the CLI would otherwise surface only when a cockpit request reaches the
-child process and is refused there.
+so it repeats the CLI's command names, option keys and flags, which commands take
+``--detach``, fetch modes, the three classification choice lists, the yfinance period
+pattern and the job type each scheduler step claims. The tests below read the table
+and its sources with ``ast``, never import either, and fail when one side changes a
+value the other does not: a rename in the CLI would otherwise surface only when a
+cockpit request reaches the child process and is refused there.
 
 Defaults, the bounds of ``workers`` and the table's own limits on text (the ticker,
 ISIN and date-range patterns, lengths) are not pinned: the CLI has no counterpart.
@@ -35,6 +35,10 @@ _ARG_ENTRY = "ArgSpec"
 _SCHEDULER_MODULE = "app.services.jobs.scheduler"
 _JOB_SERVICE = "BackgroundJobService"
 _STEP_RUNNER = "_run_step"
+_ADD_INSTRUMENT = "add-instrument"
+_DETACH_FLAG = "--detach"
+_DETACH_OPTION = ("detach", _DETACH_FLAG)
+_NEGATED_PREFIX = "--no-"
 
 
 def _source(path: Path) -> str:
@@ -91,24 +95,54 @@ def _table_entries() -> tuple[list[ast.Call], dict[str, str]]:
     return entries, _string_constants(ast.parse(_source(_TABLE)))
 
 
-def _table_options() -> dict[str, list[tuple[str, str]]]:
-    """Map each job name of the table to its ``(key, flag)`` pairs, in table order."""
+def _optional_keyword(call: ast.Call, name: str) -> ast.expr | None:
+    """Return the value passed to the keyword ``name`` of ``call``, or ``None``."""
+    for keyword in call.keywords:
+        if keyword.arg == name:
+            return keyword.value
+    return None
+
+
+def _job_args() -> dict[str, list[tuple[str, str, bool]]]:
+    """Map each job name of the table to its ``(key, flag, negatable)`` triples."""
     tree = ast.parse(_source(_TABLE))
     entries, constants = _table_entries()
-    specs: dict[str, tuple[str, str]] = {}
+    specs: dict[str, tuple[str, str, bool]] = {}
     for node in tree.body:
         for name, value in assignments(node):
             if isinstance(value, ast.Call) and _is_call_of(value, _ARG_ENTRY):
-                key = _text(_keyword(value, "key"), constants)
-                flag = _text(_keyword(value, "flag"), constants)
-                specs[name] = (key, flag)
-    options: dict[str, list[tuple[str, str]]] = {}
+                negatable = _optional_keyword(value, "negatable")
+                specs[name] = (
+                    _text(_keyword(value, "key"), constants),
+                    _text(_keyword(value, "flag"), constants),
+                    negatable is not None and ast.literal_eval(negatable),
+                )
+    options: dict[str, list[tuple[str, str, bool]]] = {}
     for entry in entries:
         args = _keyword(entry, "args")
         assert isinstance(args, ast.Tuple)
         job_name = _text(_keyword(entry, "name"), constants)
         options[job_name] = [specs[_name_of(arg)] for arg in args.elts]
     return options
+
+
+def _table_options() -> dict[str, list[tuple[str, str]]]:
+    """Map each job name of the table to its ``(key, flag)`` pairs, in table order."""
+    return {
+        job_name: [(key, flag) for key, flag, _negatable in specs]
+        for job_name, specs in _job_args().items()
+    }
+
+
+def _table_detachable() -> dict[str, bool]:
+    """Map each job name of the table to whether it may run detached."""
+    entries, constants = _table_entries()
+    return {
+        _text(_keyword(entry, "name"), constants): ast.literal_eval(
+            _keyword(entry, "detachable")
+        )
+        for entry in entries
+    }
 
 
 def _table_slots() -> dict[str, str | None]:
@@ -172,36 +206,95 @@ def test_the_job_names_are_the_data_panel_commands() -> None:
     assert tuple(_table_options()) == cli_names
 
 
-def _long_option(parameter: str, call: ast.Call) -> str:
-    """Return the long option Typer builds for ``parameter`` from its ``Option`` call.
-
-    That is the first ``--x`` string the call names (the part before ``/``), else
-    ``--<parameter>`` with dashes for underscores."""
-    declared = [
+def _declared_options(call: ast.Call) -> list[str]:
+    """Return the ``--x`` strings an ``Option`` call names, any ``/`` unsplit."""
+    return [
         argument.value
         for argument in call.args
         if isinstance(argument, ast.Constant)
         and isinstance(argument.value, str)
         and argument.value.startswith("--")
     ]
+
+
+def _long_option(parameter: str, call: ast.Call) -> str:
+    """Return the long option Typer builds for ``parameter`` from its ``Option`` call.
+
+    That is the first ``--x`` string the call names (the part before ``/``), else
+    ``--<parameter>`` with dashes for underscores."""
+    declared = _declared_options(call)
     if declared:
         return declared[0].split("/")[0]
     return "--" + parameter.replace("_", "-")
 
 
-def _cli_options(function: ast.FunctionDef) -> list[tuple[str, str]]:
-    """List ``(parameter, flag)`` of a command, with ``""`` for the positional."""
-    found: list[tuple[str, str]] = []
-    for parameter, default in zip(
-        function.args.args, function.args.defaults, strict=True
-    ):
+def _typer_parameters(function: ast.FunctionDef) -> list[tuple[ast.arg, ast.Call]]:
+    """List the parameters of a command that Typer reads from a default.
+
+    A parameter with no default, such as ``ctx: typer.Context``, is Typer's own
+    injection and carries no option or argument."""
+    arguments = function.args.args
+    parameters = arguments[len(arguments) - len(function.args.defaults) :]
+    found: list[tuple[ast.arg, ast.Call]] = []
+    for parameter, default in zip(parameters, function.args.defaults, strict=True):
         assert isinstance(default, ast.Call)
         assert isinstance(default.func, ast.Attribute)
-        if default.func.attr == "Argument":
-            found.append((parameter.arg, ""))
-        else:
-            found.append((parameter.arg, _long_option(parameter.arg, default)))
+        found.append((parameter, default))
     return found
+
+
+def _is_positional(call: ast.Call) -> bool:
+    assert isinstance(call.func, ast.Attribute)
+    return call.func.attr == "Argument"
+
+
+def _cli_options(function: ast.FunctionDef) -> list[tuple[str, str]]:
+    """List ``(parameter, flag)`` of a command, with ``""`` for the positional."""
+    return [
+        (
+            parameter.arg,
+            "" if _is_positional(call) else _long_option(parameter.arg, call),
+        )
+        for parameter, call in _typer_parameters(function)
+    ]
+
+
+def _option_names(parameter: ast.arg, call: ast.Call) -> set[str]:
+    """Return every long option Typer builds for ``parameter`` from its ``Option`` call.
+
+    Each name the call declares, with both sides of a ``--x/--no-x`` pair; when it
+    declares none, ``--<parameter>``, and for a ``bool`` the ``--no-`` form as well."""
+    declared = _declared_options(call)
+    if declared:
+        return {name for item in declared for name in item.split("/")}
+    flag = "--" + parameter.arg.replace("_", "-")
+    annotation = parameter.annotation
+    if isinstance(annotation, ast.Name) and annotation.id == "bool":
+        return {flag, _NEGATED_PREFIX + flag.removeprefix("--")}
+    return {flag}
+
+
+def _cli_flags(function: ast.FunctionDef) -> tuple[set[str], set[str]]:
+    """Return the long options and the positional parameter names of a command."""
+    flags: set[str] = set()
+    positionals: set[str] = set()
+    for parameter, call in _typer_parameters(function):
+        if _is_positional(call):
+            positionals.add(parameter.arg)
+        else:
+            flags |= _option_names(parameter, call)
+    return flags, positionals
+
+
+def _table_flags(specs: list[tuple[str, str, bool]]) -> set[str]:
+    """Return the options a job's ``ArgSpec`` entries make the CLI accept."""
+    flags: set[str] = set()
+    for _key, flag, negatable in specs:
+        if flag:
+            flags.add(flag)
+        if flag and negatable:
+            flags.add(_NEGATED_PREFIX + flag.removeprefix("--"))
+    return flags
 
 
 @pytest.mark.criterion("REQ-ING-047")
@@ -209,9 +302,37 @@ def test_the_argument_keys_and_flags_are_the_cli_options() -> None:
     """Validates portopt_db.data_jobs.ArgSpec: each job takes the parameters of its
     CLI command under the same names and the same long options, so a built argv is
     one the command accepts."""
-    cli = {name: _cli_options(function) for name, function in _cli_data_commands()}
+    cli = {
+        name: [pair for pair in _cli_options(function) if pair != _DETACH_OPTION]
+        for name, function in _cli_data_commands()
+    }
 
     assert _table_options() == cli
+
+
+@pytest.mark.criterion("REQ-ING-051")
+def test_each_job_commands_flags_equal_its_arg_spec() -> None:
+    """Validates portopt_db.data_jobs.ArgSpec and DataJob.detachable: the long
+    options a data command declares are exactly those of its arguments (with the
+    ``--no-`` form of a negatable one) plus ``--detach`` when the job may run
+    detached, and its positional parameter has the key of the table's positional.
+    ``add-instrument`` has no ``--detach``."""
+    specs = _job_args()
+    detachable = _table_detachable()
+    commands = dict(_cli_data_commands())
+
+    assert tuple(commands) == tuple(specs)
+    assert {name for name, allowed in detachable.items() if not allowed} == {
+        _ADD_INSTRUMENT
+    }
+    for name, function in commands.items():
+        flags, positionals = _cli_flags(function)
+        expected = _table_flags(specs[name])
+        if detachable[name]:
+            expected.add(_DETACH_FLAG)
+        assert flags == expected, name
+        assert positionals == {key for key, flag, _ in specs[name] if not flag}, name
+    assert _DETACH_FLAG not in _cli_flags(commands[_ADD_INSTRUMENT])[0]
 
 
 def _class_values(path: Path, class_name: str) -> tuple[str, ...]:

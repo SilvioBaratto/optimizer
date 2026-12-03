@@ -113,9 +113,10 @@ The entries under Security affect privacy or configuration and come first.
     period pattern or job slots differ between them.
 - **portopt-db**: a request to start a data job is one `background_jobs` row of job type
   `data_request:<name>`, kept by `DataJobRequestRepository` in
-  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer only: nothing
-  submits a request yet, and the ingestion scheduler claims them (see the **ingestion**
-  entry for the poller that follows).
+  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer: the only
+  requester so far is `portopt <job> --detach` (see the **ingestion** entry on `--detach`),
+  and the ingestion scheduler claims the requests (see the **ingestion** entry for the
+  poller).
   - `submit` validates the request and refuses a second pending or running request for
     the same job with `RequestAlreadyActiveError`, which carries the existing id and
     status. The insert runs in a SAVEPOINT, so losing a race on the active-slot unique
@@ -137,8 +138,8 @@ The entries under Security affect privacy or configuration and come first.
   A new interval job, `data_request_poller`, in `app.services.jobs.data_requests` looks
   for a request every `SCHEDULER_DATA_REQUEST_POLL_SECONDS` seconds (default 5, from 1 to
   60) and starts the job as a child process, `python -m app.cli <job> ...`, so the job
-  claims its own slot and writes its own progress as a manual run does. Nothing creates a
-  request yet.
+  claims its own slot and writes its own progress as a manual run does. Only `portopt
+  <job> --detach` creates a request so far.
   - A claimed request is checked again before anything starts, because the row is not
     trusted. A damaged row, a name or argument that `validate_args` refuses and a stored
     request over 4096 bytes are failed with a message that starts `refused`. A job whose
@@ -193,9 +194,10 @@ The entries under Security affect privacy or configuration and come first.
   stdout are terminals, so piped output carries no carriage returns.
   - The console entry of `portopt` is now `app.cli:main` instead of the Typer instance
     `app.cli:app`, so a host install needs a reinstall to pick it up. `portopt <job>
-    --help` and `-h` are still answered on the host, and every other command runs as
-    before. `python -m app.cli <job>`, which the scheduler's request poller and
-    `scheduler/*.sh` use, calls `app` directly and never forwards.
+    --help` is still answered on the host, and so is `-h`, which is not an option of the
+    app and which Typer refuses with a usage error that needs no Docker. Every other
+    command runs as before. `python -m app.cli <job>`, which the scheduler's request
+    poller and `scheduler/*.sh` use, calls `app` directly and never forwards.
   - With no checkout to be found, the scheduler stopped or Docker unusable, the command
     prints a short message on stderr and exits 1; for a stopped scheduler the message ends
     with ``Run `portopt start` to start it.`` Ctrl-C exits 130.
@@ -203,6 +205,31 @@ The entries under Security affect privacy or configuration and come first.
     the step in the current process instead of forwarding it. The `scheduler` service of
     `docker-compose.yml` sets it to `1`, so the same command typed inside the container
     runs the step itself and does not look for Docker.
+- **ingestion**: the 12 job commands, every data command but `add-instrument`, take
+  `--detach`: `portopt <job> --detach` asks the scheduler to run the job and returns
+  instead of following it (REQ-ING-051). The host writes one start request through
+  `DataJobRequestRepository` (`app.data_detach.request_detached`), waits up to 15 seconds
+  for the scheduler's poller to take it and prints one line. `add-instrument` has no
+  `--detach`: it claims no job slot and takes seconds, so there is nothing to detach.
+  - `<job>: started in the scheduler (request <id>)` goes to stdout, with exit status 0,
+    once the request is `running` or `completed`. Every other outcome prints one line on
+    stderr and exits 1: the job already has a pending or running request (the line names
+    its id); the scheduler failed the request, in which case the line is its own message
+    (a refused argument, `A job is already in progress (id=...)` when a scheduler run holds
+    the job's slot, `expired`, or the child's error); the scheduler did not pick the request
+    up within the 15 seconds; or the database cannot be reached, which is all the line
+    says.
+  - A request that the wait leaves `pending` stays in the table and the poller expires it
+    when it is older than `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS`, so a scheduler that was
+    down never starts it long afterwards. Until then a new request for the same job is
+    refused as already pending.
+  - `yfinance --detach` sends `--workers` only when it was typed, so the host's own
+    `YFINANCE_FETCH_WORKERS` never overrides the scheduler container's. `daily-events
+    --detach` sends `--backfill` and `--force` together, and `--force` alone is dropped as
+    it is on a local run. The option's own checks (a malformed `--period`, `--workers`
+    out of range) still run first, and the request is validated again before it is stored.
+  - Each refusal or failure is also logged at WARNING with the job name and the request id,
+    including the database error that the line shown leaves out.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
