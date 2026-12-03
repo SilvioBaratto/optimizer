@@ -114,6 +114,10 @@ services:
       # and 52 s and then about once a minute, and it starts by itself once the
       # database reaches head.
       PORTOPT_AUTO_MIGRATE: "${PORTOPT_AUTO_MIGRATE:-false}"
+      # On the host, `portopt <job>` execs the job into this container; typed inside
+      # it, the same command must run the step itself, because there is no Docker
+      # here to forward it to.
+      PORTOPT_RUN_LOCAL: "1"
     # Secrets are mounted read-only at /run/secrets/<name>; app.config reads them
     # (see PORTOPT_SECRETS_DIR). `portopt start` renders ./secrets/<name> from the
     # encrypted store before `docker compose up`; the files are git-ignored.

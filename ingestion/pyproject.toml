@@ -74,9 +74,10 @@ test = [
 ]
 
 # The ingestion daemon ships the unified `portopt` CLI (setup wizard + manual
-# ingestion triggers). `app.cli:app` is the callable Typer instance.
+# ingestion triggers). `app.cli:main` forwards a data command to the scheduler
+# container and otherwise runs the Typer instance `app.cli:app`.
 [project.scripts]
-portopt = "app.cli:app"
+portopt = "app.cli:main"
 optimizer = "app.optimizer_cli:main"
 
 # Resolve portopt-db from the workspace (local path), not PyPI.

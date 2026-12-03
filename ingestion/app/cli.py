@@ -964,5 +964,28 @@ def _order_commands_by_panel() -> None:
 _order_commands_by_panel()
 
 
+def main() -> None:
+    """Console entry point of ``portopt``.
+
+    A data command typed on the host runs in the scheduler container, which holds
+    the database and the secrets; everything else, and any command under
+    ``PORTOPT_RUN_LOCAL``, runs the Typer app in this process. ``python -m app.cli``
+    calls ``app`` directly and so never forwards: it is how the container and the
+    ``scheduler/*.sh`` wrappers run a step.
+    """
+    from app import data_passthrough
+
+    argv = sys.argv[1:]
+    if data_passthrough.should_forward(argv, os.environ):
+        raise SystemExit(
+            data_passthrough.run_data_job(
+                argv,
+                stdin_is_tty=sys.stdin.isatty(),
+                stdout_is_tty=sys.stdout.isatty(),
+            )
+        )
+    app()
+
+
 if __name__ == "__main__":
     app()

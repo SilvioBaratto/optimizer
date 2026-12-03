@@ -183,6 +183,26 @@ The entries under Security affect privacy or configuration and come first.
     job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=reclaim` either,
     the outcome of a child that is still alive replaces that failure, and the reaper no
     longer decrements `jobs_in_progress` for such a row, which never incremented it.
+- **ingestion**: the 13 data commands (`daily`, `refetch-all`, `yfinance`, `universe`,
+  `fx`, `fred`, `news`, `market-structure`, `calendars`, `market-summary`, `options`,
+  `add-instrument` and `daily-events`) now run in the scheduler container when typed as
+  `portopt <job>` on the host, the way `portopt fund <command>` runs in the fund
+  container (REQ-ING-050). `app.data_passthrough` runs `python -m app.cli <job> ...` there
+  with `docker compose exec`, in the foreground, hands the arguments over untouched and
+  returns the command's exit status. A terminal is allocated only when both stdin and
+  stdout are terminals, so piped output carries no carriage returns.
+  - The console entry of `portopt` is now `app.cli:main` instead of the Typer instance
+    `app.cli:app`, so a host install needs a reinstall to pick it up. `portopt <job>
+    --help` and `-h` are still answered on the host, and every other command runs as
+    before. `python -m app.cli <job>`, which the scheduler's request poller and
+    `scheduler/*.sh` use, calls `app` directly and never forwards.
+  - With no checkout to be found, the scheduler stopped or Docker unusable, the command
+    prints a short message on stderr and exits 1; for a stopped scheduler the message ends
+    with ``Run `portopt start` to start it.`` Ctrl-C exits 130.
+  - `PORTOPT_RUN_LOCAL` set to `1`, `true` or `yes` (any case) makes `portopt <job>` run
+    the step in the current process instead of forwarding it. The `scheduler` service of
+    `docker-compose.yml` sets it to `1`, so the same command typed inside the container
+    runs the step itself and does not look for Docker.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
