@@ -218,6 +218,7 @@ def test_a_lost_race_leaves_the_session_usable(db_session, monkeypatch) -> None:
         repo.submit("fx", {}, requested_by="cli")
 
     assert len(lookups) == 2
+    assert refused.value.__suppress_context__
     assert refused.value.existing_id == first
     assert refused.value.status == "pending"
     assert db_session.scalar(select(func.count()).select_from(BackgroundJob)) == 1
@@ -361,6 +362,49 @@ def test_heartbeat_renews_a_running_row_only(db_session) -> None:
     repo.finish(request_id, ok=True, message="done", now=later)
     repo.heartbeat(request_id, now=later + timedelta(seconds=30))
     assert _utc(_row(db_session, request_id).last_heartbeat_at) == later
+
+
+def _scheduler_row(session: Session, **values) -> BackgroundJob:
+    row = BackgroundJob(job_type="fx_fetch", status="running", **values)
+    session.add(row)
+    session.flush()
+    return row
+
+
+@pytest.mark.criterion("REQ-ING-048")
+def test_heartbeat_leaves_a_row_of_the_schedulers_own_job_types_alone(
+    db_session,
+) -> None:
+    """Validates DataJobRequestRepository.heartbeat: the id of a row that is not a
+    request is never written through, whatever its status."""
+    earlier = _now() - timedelta(minutes=5)
+    row = _scheduler_row(db_session, last_heartbeat_at=earlier)
+
+    DataJobRequestRepository(db_session).heartbeat(row.id, now=_now())
+
+    assert _utc(_row(db_session, row.id).last_heartbeat_at) == earlier
+
+
+@pytest.mark.criterion("REQ-ING-048")
+@pytest.mark.parametrize("ok", [True, False])
+def test_finish_leaves_a_row_of_the_schedulers_own_job_types_alone(
+    db_session, ok: bool
+) -> None:
+    """Validates DataJobRequestRepository.finish: the id of a row that is not a
+    request is never written through, so a stray id cannot close a scheduler slot."""
+    row = _scheduler_row(db_session)
+
+    DataJobRequestRepository(db_session).finish(
+        row.id, ok=ok, message="done", now=_now()
+    )
+
+    untouched = _row(db_session, row.id)
+    assert (untouched.status, untouched.result, untouched.error) == (
+        "running",
+        None,
+        None,
+    )
+    assert untouched.finished_at is None
 
 
 @pytest.mark.criterion("REQ-ING-048")

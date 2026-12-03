@@ -95,6 +95,43 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
+  person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
+  job slot its scheduler step claims, the arguments it takes and whether it may run
+  detached.
+  - `validate_args` checks a request against its entry and returns it normalised: types,
+    ranges, patterns, choice lists and the cross-argument rules of `daily-events` and
+    `add-instrument`. Text with a control, format, surrogate or separator character is
+    refused rather than cleaned. `workers` has no default, so the daemon setting
+    `YFINANCE_FETCH_WORKERS` applies unless the requester sets it.
+  - `build_argv` turns a validated request into the command line that follows
+    `python -m app.cli`, with no shell involved, and `slot_for` names the job slot a run
+    claims.
+  - The module imports only the standard library, because `portopt_db` must not import
+    `app`. `tests/test_data_jobs_in_step.py` reads it and the ingestion CLI with `ast`
+    and fails when the command names, option keys and flags, fetch modes, choice lists,
+    period pattern or job slots differ between them.
+- **portopt-db**: a request to start a data job is one `background_jobs` row of job type
+  `data_request:<name>`, kept by `DataJobRequestRepository` in
+  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer only: nothing
+  submits or claims a request yet.
+  - `submit` validates the request and refuses a second pending or running request for
+    the same job with `RequestAlreadyActiveError`, which carries the existing id and
+    status. The insert runs in a SAVEPOINT, so losing a race on the active-slot unique
+    index leaves the caller's session usable. The row is stamped with a heartbeat when it
+    is inserted, because the ingestion orphan reaper fails any pending or running row
+    without a fresh one.
+  - `claim_next` fails the requests nobody took within a maximum age (message starting
+    `expired`), then claims the oldest remaining one with an `UPDATE` guarded on
+    `status = 'pending'`, so two claimers never get the same request. `heartbeat` and
+    `finish` act only on request rows; `finish` cuts the message at 300 characters and
+    replaces control characters.
+  - `get` and `latest_by_name` return `RequestRecord`. A damaged row reads back with an
+    empty `name` instead of raising, for the poller to refuse.
+  - `RequestRecord`, `RequestAlreadyActiveError` and the `DataJobRequestPort` protocol
+    live in the stdlib-only `portopt_db.data_job_requests`, so the cockpit can type
+    against the queue without importing SQLAlchemy.
+    `tests/test_data_job_request_port.py` holds the repository to the port's signatures.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it
