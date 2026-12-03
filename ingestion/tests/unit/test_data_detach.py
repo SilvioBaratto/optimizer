@@ -11,27 +11,33 @@ SQLite engine that drops whatever the code under test did not commit, which is w
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from click.testing import Result
+from portopt_db.config import DbConfig
 from portopt_db.data_job_requests import RequestRecord
 from portopt_db.data_jobs import DATA_JOB_NAMES
-from portopt_db.engine import summarize_db_error
+from portopt_db.engine import DatabaseManager, summarize_db_error
 from portopt_db.models import BackgroundJob, BackgroundJobError
 from portopt_db.repositories.jobs import DataJobRequestRepository
 from portopt_db.resilience import DatabaseUnavailableError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from typer.testing import CliRunner
 
 from app import cli, data_detach
+from app import database as app_database
 from app.services.jobs import scheduler
 
 pytestmark = pytest.mark.criterion("REQ-ING-051")
@@ -635,10 +641,12 @@ _DETACH_REQUESTS: dict[str, tuple[list[str], dict[str, object] | None]] = {
 
 @pytest.fixture
 def fake_request(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Replace the request channel and the boot, so a command reaches only its option."""
+    """Replace the request channel and both boots, so a command reaches only its option."""
     fake = MagicMock(return_value=True)
     monkeypatch.setattr(cli, "request_detached", fake)
     monkeypatch.setattr(cli, "_boot", lambda: None)
+    monkeypatch.setattr(cli, "_boot_detach_logging", lambda: None)
+    monkeypatch.setattr(cli, "init_db", lambda: None)
     return fake
 
 
@@ -804,3 +812,211 @@ def test_a_command_without_detach_still_runs_its_step(
     assert result.exit_code == 0
     steps["run_fx_step"].assert_called_once_with()
     fake_request.assert_not_called()
+
+
+# --- what --detach prints at the default settings ----------------------------------
+
+_STARTED_LINE = re.compile(
+    r"fx: started in the scheduler \(request [0-9a-f]{8}\)\. "
+    r"Follow it in the cockpit's Data view\.\n"
+)
+_WARNING_RECORD = re.compile(
+    r"\S+ \S+ - app\.data_detach - WARNING - "
+    r"data request fx (was not written: database fault|"
+    r"\(request [0-9a-f-]{36}\) was written but its outcome could not be read)\n"
+)
+_DRIVER_TEXT = "unable to open database file"
+_ENGINE_SESSION_LABEL = "Database connection error"
+_INIT_FAILURE = "Database initialization failed"
+_INIT_NOTE = "Initializing database system..."
+
+
+@dataclass(frozen=True)
+class _SqliteConfig(DbConfig):
+    """``DbConfig`` whose connect args SQLite accepts (psycopg2 keys are not)."""
+
+    def connect_args(self) -> dict[str, object]:
+        return {}
+
+
+@pytest.fixture
+def console(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[str]], Result]:
+    """Return a runner of ``portopt`` commands that lets them log as in a terminal.
+
+    pytest puts its own handlers on the root logger for the length of a test, and
+    ``logging.basicConfig`` does nothing while the root has one, so the command's
+    records would never reach the stream the runner captures. The returned function
+    takes those handlers off for one invocation. LOG_LEVEL is pinned to its default so
+    a shell's value cannot change what is asserted.
+    """
+    monkeypatch.setattr(cli.settings, "log_level", "INFO")
+
+    def invoke(argv: list[str]) -> Result:
+        root = logging.getLogger()
+        handlers, level = root.handlers[:], root.level
+        root.handlers = []
+        try:
+            return runner.invoke(cli.app, argv)
+        finally:
+            root.handlers = handlers
+            root.setLevel(level)
+
+    return invoke
+
+
+def _use_database(monkeypatch: pytest.MonkeyPatch, url: str) -> DatabaseManager:
+    """Make a real manager on ``url`` the one the CLI boots and opens sessions on."""
+    manager = DatabaseManager(_SqliteConfig(url=url))
+    monkeypatch.setattr(app_database, "database_manager", manager)
+    monkeypatch.setattr(data_detach, "database_manager", manager)
+    return manager
+
+
+@pytest.fixture
+def migrated_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Store]:
+    """A real ``DatabaseManager`` on a SQLite file that holds the request table.
+
+    The manager is the CLI's, so ``init_db`` and the sessions behave as they do
+    against PostgreSQL, logs included. The returned store plays the poller.
+    """
+    url = f"sqlite:///{tmp_path / 'requests.sqlite'}"
+    engine = create_engine(url)
+    for model in (BackgroundJob, BackgroundJobError):
+        model.__table__.create(engine)  # type: ignore[attr-defined]
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE alembic_version (version_num TEXT)"))
+    manager = _use_database(monkeypatch, url)
+    yield Store(sessions=sessionmaker(bind=engine))
+    manager.close()
+    engine.dispose()
+
+
+@pytest.fixture
+def unreachable_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[DatabaseManager]:
+    """A real ``DatabaseManager`` whose database file cannot be opened."""
+    url = f"sqlite:///{tmp_path / 'no-such-directory' / 'requests.sqlite'}"
+    manager = _use_database(monkeypatch, url)
+    yield manager
+    manager.close()
+
+
+def _record_and_line(result: Result) -> tuple[str, str]:
+    """Split stderr into the command's WARNING record and its one printed line."""
+    lines = result.stderr.splitlines(keepends=True)
+    assert len(lines) == 2, result.stderr
+    record, line = lines
+    return record, line
+
+
+def _scheduler_claims(monkeypatch: pytest.MonkeyPatch, store: Store) -> None:
+    """Make the command's request wait for a poller that claims it at the first poll."""
+    real = data_detach.request_detached
+    poller = Poller(_claims(store))
+    monkeypatch.setattr(
+        cli, "request_detached", lambda name, args: real(name, args, sleep=poller)
+    )
+
+
+@pytest.mark.criterion("REQ-ING-051")
+def test_a_started_detach_prints_its_one_line_and_nothing_else(
+    console: Callable[[list[str]], Result],
+    migrated_database: Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates cli.fx --detach: at the default settings a started request prints
+    the one started line on stdout and nothing on stderr, although the boot
+    initialises a real database that logs at INFO."""
+    _scheduler_claims(monkeypatch, migrated_database)
+
+    result = console(["fx", "--detach"])
+
+    assert result.exit_code == 0, result.output
+    assert _STARTED_LINE.fullmatch(result.stdout)
+    assert result.stderr == ""
+
+
+@pytest.mark.criterion("REQ-ING-051")
+@pytest.mark.parametrize(
+    "development", [True, False], ids=["development", "production"]
+)
+def test_an_unreachable_database_prints_one_line_without_driver_text(
+    console: Callable[[list[str]], Result],
+    unreachable_database: DatabaseManager,
+    monkeypatch: pytest.MonkeyPatch,
+    development: bool,
+) -> None:
+    """Validates cli.fx --detach: with the database unreachable, in development
+    (where the boot tolerates the fault) and in production (where it raises), stderr
+    holds the command's one WARNING record and its one ``not reachable`` line, with no
+    driver text, no traceback and none of the boot's own failure records."""
+    monkeypatch.setattr(
+        app_database, "settings", SimpleNamespace(is_development=development)
+    )
+
+    result = console(["fx", "--detach"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    record, line = _record_and_line(result)
+    assert _WARNING_RECORD.fullmatch(record)
+    assert line == _UNREACHABLE.format(name="fx")
+    for forbidden in (_DRIVER_TEXT, "Traceback", _INIT_FAILURE, "no-such-directory"):
+        assert forbidden not in result.stderr
+
+
+@pytest.mark.criterion("REQ-ING-051")
+def test_the_engines_session_error_stays_off_the_terminal(
+    console: Callable[[list[str]], Result],
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates cli.fx --detach: the engine's ERROR record for a fault inside a
+    session, which carries the driver's first message line, is not printed; the
+    command's own WARNING record and line are."""
+    monkeypatch.setattr(cli, "init_db", lambda: None)
+    store.fail_call(2, OperationalError("SELECT 1", {}, Exception(_CONNECTION_DETAIL)))
+
+    result = console(["fx", "--detach"])
+
+    assert result.exit_code == 1
+    record, line = _record_and_line(result)
+    assert _WARNING_RECORD.fullmatch(record)
+    assert line == _OUTCOME_UNREADABLE.format(name="fx")
+    assert _CONNECTION_DETAIL not in result.stderr
+
+
+@pytest.mark.criterion("REQ-ING-051")
+def test_debug_logging_keeps_the_boots_own_records(
+    console: Callable[[list[str]], Result],
+    migrated_database: Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validates cli.fx --detach under LOG_LEVEL=DEBUG: the level set to diagnose
+    keeps the database layer's records on the terminal."""
+    monkeypatch.setattr(cli.settings, "log_level", "DEBUG")
+    _scheduler_claims(monkeypatch, migrated_database)
+
+    result = console(["fx", "--detach"])
+
+    assert result.exit_code == 0, result.output
+    assert _INIT_NOTE in result.stderr
+
+
+@pytest.mark.criterion("REQ-ING-051")
+def test_detach_never_takes_the_full_boot(
+    fake_request: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validates cli.fx --detach: the request path configures its own quiet logging
+    and does not run the boot of a local run, which would configure yfinance and
+    log at INFO."""
+    boot = MagicMock()
+    monkeypatch.setattr(cli, "_boot", boot)
+
+    result = runner.invoke(cli.app, ["fx", "--detach"])
+
+    assert result.exit_code == 0, result.output
+    boot.assert_not_called()

@@ -9,14 +9,18 @@ it has started: the job's progress is in the scheduler's log.
 What reaches the terminal: the one line this module prints (stdout when the job
 started, stderr otherwise) and, because the CLI sends its logs to stderr, one WARNING
 record of this module that names the job, and the request id when one exists. This
-module's own records carry no driver text above DEBUG. A real database fault raised
-inside a session also brings the engine's own ERROR record to the terminal, and that
-record carries the driver's first message line, which can name the host and port. This
-module cannot suppress it: swallowing the fault inside the session would tell the
-circuit breaker the call succeeded. An ordinary refusal (an argument the job table
-rejects, a job that already has a request) is settled inside the session so the engine
-never logs it as a session error. The stored message of a failed request, the status
-of a blocking request and the driver's text go to this module's DEBUG records.
+module's own records carry no driver text above DEBUG. The engine's records do: its
+session ERROR record, its failure to initialise and the boot's own notes carry the
+driver's first message line, which can name the host and port. The ``--detach``
+branch of :mod:`app.cli` therefore logs at WARNING and holds ``app.database`` and
+``portopt_db.engine`` at CRITICAL, and a failure to initialise ends in
+:func:`report_database_unreachable`. Raising a logger's level swallows no exception,
+so the circuit breaker still sees every fault; ``LOG_LEVEL=DEBUG`` keeps every record.
+An ordinary refusal (an argument the job table rejects, a job that already has a
+request) is settled inside the session, because the engine treats anything that
+leaves it as a session error, and a refusal is the request's own answer. The stored
+message of a failed request, the status of a blocking request and the driver's text
+go to this module's DEBUG records.
 
 A pending row that the wait leaves behind stays: the poller expires it once it is too
 old, so a request made while the scheduler was down never starts long afterwards.
@@ -120,7 +124,7 @@ def request_detached(
     except DataJobError as exc:
         return _refused_as_invalid(name, exc)
     except _DATABASE_FAULTS as exc:
-        return _not_written(name, exc)
+        return report_database_unreachable(name, exc)
     try:
         record = _await_verdict(request_id, wait_seconds, poll_seconds, sleep)
     except _DATABASE_FAULTS as exc:
@@ -225,7 +229,21 @@ def _refused_as_invalid(name: str, error: DataJobError) -> bool:
     return _complain(f"{name}: {error}")
 
 
-def _not_written(name: str, error: Exception) -> bool:
+def report_database_unreachable(name: str, error: Exception) -> bool:
+    """Report that a request could not be written because the database is unreachable.
+
+    Prints the one fixed line on stderr and logs one WARNING record that names the
+    job; the fault's own text, which can name the host and port, goes to DEBUG only.
+
+    Args:
+        name: The data job's CLI name.
+        error: The fault that stopped the request, from the connection, the schema
+            check or the first write.
+
+    Returns:
+        Always ``False``, the value ``request_detached`` returns for a request that did
+        not start.
+    """
     logger.warning("data request %s was not written: database fault", name)
     logger.debug("data request %s: database fault: %s", name, error)
     return _complain(f"{name}: {_DATABASE_DOWN}")

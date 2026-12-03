@@ -249,11 +249,18 @@ The entries under Security affect privacy or configuration and come first.
   - On the terminal, next to that line, a refusal or failure also shows one WARNING record
     (the CLI logs to stderr) that names the job, and the request id when one exists. The
     command's own records carry no driver text above DEBUG, where the stored message of a
-    failed request, the status of a blocking request and the driver's text go. A real
-    database fault also shows the database engine's own ERROR record, which carries the
-    driver's first message line (it can name the host and port) and cannot be suppressed
-    here: swallowing the fault inside the session would tell the circuit breaker the call
-    succeeded. An ordinary refusal adds no engine record.
+    failed request, the status of a blocking request and the driver's text go.
+  - `--detach` boots quietly in all 12 commands (one shared helper, `_detach_or_boot`,
+    replaces the 12 copies of the branch): the console logs at WARNING, and the
+    `app.database` and `portopt_db.engine` loggers are held at CRITICAL, so the boot's
+    INFO notes, the engine's own ERROR record for a fault inside a session (it carries the
+    driver's first message line, which can name the host and port) and the failure to
+    initialise the database stay off the terminal. A logger's level hides a record
+    without swallowing the exception behind it, so the circuit breaker still sees every
+    fault. A database that cannot be initialised, in development (which tolerates it) as
+    in production (which raises), ends in the one `<job>: the database is not reachable`
+    line, with no driver text and no traceback. `LOG_LEVEL=DEBUG` keeps every record. An
+    ordinary refusal adds no engine record.
   - The line printed when the job started now points to the cockpit's Data view, not to
     `portopt status`, which reports Docker and service health and never a job's progress.
 - **fund**: the cockpit's request to run an ingestion data job, and the read model its

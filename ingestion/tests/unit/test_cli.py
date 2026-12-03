@@ -758,6 +758,14 @@ class TestLibraryLogNoise:
         assert conftest._LIFECYCLE_QUIETED_LOGGERS == _LIBRARY_LOGGERS
 
     @pytest.mark.criterion("REQ-ING-034")
+    def test_the_suite_restores_every_logger_a_detach_run_quiets(self) -> None:
+        """Validates ``app.cli._DETACH_QUIET_LOGGERS`` against the unit conftest's copy."""
+        from app.cli import _DETACH_QUIET_LOGGERS
+        from tests.unit import conftest
+
+        assert conftest._DETACH_QUIETED_LOGGERS == _DETACH_QUIET_LOGGERS
+
+    @pytest.mark.criterion("REQ-ING-034")
     @pytest.mark.parametrize(
         ("argv", "target"),
         [
