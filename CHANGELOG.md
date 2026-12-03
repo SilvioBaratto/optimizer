@@ -194,10 +194,10 @@ The entries under Security affect privacy or configuration and come first.
   stdout are terminals, so piped output carries no carriage returns.
   - The console entry of `portopt` is now `app.cli:main` instead of the Typer instance
     `app.cli:app`, so a host install needs a reinstall to pick it up. `portopt <job>
-    --help` is still answered on the host, and so is `-h`, which is not an option of the
-    app and which Typer refuses with a usage error that needs no Docker. Every other
-    command runs as before. `python -m app.cli <job>`, which the scheduler's request
-    poller and `scheduler/*.sh` use, calls `app` directly and never forwards.
+    --help` is still answered on the host. `-h` also stays on the host, where Typer
+    refuses it as an unknown option. Every other command runs as before.
+    `python -m app.cli <job>`, which the scheduler's request poller and `scheduler/*.sh`
+    use, calls `app` directly and never forwards.
   - With no checkout to be found, the scheduler stopped or Docker unusable, the command
     prints a short message on stderr and exits 1; for a stopped scheduler the message ends
     with ``Run `portopt start` to start it.`` Ctrl-C exits 130.
@@ -216,9 +216,13 @@ The entries under Security affect privacy or configuration and come first.
     stderr and exits 1: the job already has a pending or running request (the line names
     its id); the scheduler failed the request, in which case the line is its own message
     (a refused argument, `A job is already in progress (id=...)` when a scheduler run holds
-    the job's slot, `expired`, or the child's error); the scheduler did not pick the request
-    up within the 15 seconds; or the database cannot be reached, which is all the line
-    says.
+    the job's slot, `expired`, or the child's error, printed once and never with the job
+    name twice); the scheduler did not pick the request up within the 15 seconds; or the
+    database fails. A failure before the request is written prints `<job>: the database is
+    not reachable`; one while its outcome is awaited prints ``<job>: the request was
+    written but its outcome could not be read; check `portopt status`.``, since the
+    scheduler may still start the job. A dropped or unmigrated database (a driver
+    `ProgrammingError` or `InterfaceError`) gets those two lines too, never a traceback.
   - A request that the wait leaves `pending` stays in the table and the poller expires it
     when it is older than `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS`, so a scheduler that was
     down never starts it long afterwards. Until then a new request for the same job is
@@ -228,8 +232,12 @@ The entries under Security affect privacy or configuration and come first.
     --detach` sends `--backfill` and `--force` together, and `--force` alone is dropped as
     it is on a local run. The option's own checks (a malformed `--period`, `--workers`
     out of range) still run first, and the request is validated again before it is stored.
-  - Each refusal or failure is also logged at WARNING with the job name and the request id,
-    including the database error that the line shown leaves out.
+  - On the terminal, next to that line, a refusal or failure also shows one WARNING record
+    (the CLI logs to stderr) that names the job and the request id and holds no driver text.
+    A database fault inside a session adds the database engine's own ERROR record; an
+    ordinary refusal does not, because it is settled inside the session. The stored message
+    of a failed request, the status of a blocking request and the driver's text are logged at
+    DEBUG only.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it

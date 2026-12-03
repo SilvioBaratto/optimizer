@@ -21,11 +21,12 @@ from unittest.mock import MagicMock
 import pytest
 from portopt_db.data_job_requests import RequestRecord
 from portopt_db.data_jobs import DATA_JOB_NAMES
+from portopt_db.engine import summarize_db_error
 from portopt_db.models import BackgroundJob, BackgroundJobError
 from portopt_db.repositories.jobs import DataJobRequestRepository
 from portopt_db.resilience import DatabaseUnavailableError
 from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from typer.testing import CliRunner
@@ -36,6 +37,7 @@ from app.services.jobs import scheduler
 pytestmark = pytest.mark.criterion("REQ-ING-051")
 
 _LOGGER = "app.data_detach"
+_ENGINE_LOGGER = "portopt_db.engine"
 _JOB = "fx"
 _ID_LENGTH = 8
 _STARTED = (
@@ -47,6 +49,10 @@ _NOT_PICKED_UP = (
     "Is it running? Check `portopt status`.\n"
 )
 _UNREACHABLE = "{name}: the database is not reachable\n"
+_OUTCOME_UNREADABLE = (
+    "{name}: the request was written but its outcome could not be read; "
+    "check `portopt status`.\n"
+)
 _NO_MESSAGE = "the request failed; see the scheduler log"
 _SLOT_TAKEN = "A job is already in progress (id=abc)"
 _EXPIRED = "expired: the scheduler did not pick this request up within 120 s"
@@ -55,11 +61,22 @@ _DEFAULT_POLL_SECONDS = 1.0
 _DEFAULT_WAIT_SECONDS = 15
 _CONNECTION_DETAIL = 'connection to server at "10.1.2.3", port 5432 failed'
 _CIRCUIT_DETAIL = "the database circuit breaker is open"
+_MISSING_TABLE_DETAIL = 'relation "background_jobs" does not exist'
+_CLOSED_DETAIL = "connection already closed"
+_CHILD_LINE = "daily-events: Invalid --backfill range"
+_MODE_REFUSAL = "Mode must be one of: incremental, full."
 _DAILY_EVENTS_RANGE = "2026-01-01:2026-01-31"
 
 
 def _short(request_id: uuid.UUID) -> str:
     return str(request_id)[:_ID_LENGTH]
+
+
+def _raising(error: Exception) -> Callable[..., None]:
+    def raise_it(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    return raise_it
 
 
 @dataclass
@@ -72,21 +89,36 @@ class Store:
 
     @contextmanager
     def get_session(self) -> Iterator[Session]:
-        """Open a session the way ``database_manager`` does: no commit on exit."""
+        """Open a session the way ``database_manager`` does: no commit on exit.
+
+        Like the engine, it refuses an open breaker before any session exists and
+        without a log, and logs at ERROR whatever exception leaves the body, which
+        is the record a person sees on the terminal next to the command's own line.
+        """
         self.calls += 1
-        if self.calls in self.faults:
-            raise self.faults[self.calls]
+        error = self.faults.get(self.calls)
+        if isinstance(error, DatabaseUnavailableError):
+            raise error
         session = self.sessions()
+        if error is not None:
+            session.execute = _raising(error)  # type: ignore[method-assign]
         try:
             yield session
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(_ENGINE_LOGGER).error(
+                "Database error: %s", summarize_db_error(exc)
+            )
             session.rollback()
             raise
         finally:
             session.close()
 
     def fail_call(self, number: int, error: Exception) -> None:
-        """Make the ``number``-th use of ``get_session`` raise ``error``."""
+        """Make the ``number``-th use of ``get_session`` fail with ``error``.
+
+        An open breaker is raised on entry; any other error is raised by the first
+        statement the caller runs in the session.
+        """
         self.faults[number] = error
 
     def submit(self, name: str) -> uuid.UUID:
@@ -192,10 +224,23 @@ def _expires(store: Store) -> Callable[[], None]:
     return move
 
 
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
 def _only_warning(caplog: pytest.LogCaptureFixture) -> str:
-    records = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(records) == 1, [r.getMessage() for r in records]
+    records = _warnings(caplog)
+    assert len(records) == 1, [(r.name, r.getMessage()) for r in records]
+    assert records[0].name == _LOGGER
     return records[0].getMessage()
+
+
+def _debug_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == _LOGGER and r.levelno == logging.DEBUG
+    ]
 
 
 def test_a_started_request_prints_started_and_returns_true(
@@ -255,10 +300,11 @@ def test_a_refused_request_prints_the_poller_message_and_returns_false(
 ) -> None:
     """Validates data_detach.request_detached: a request the poller fails is
     reported on stderr with the stored message as it stands, the call returns False
-    and a WARNING names the job and the request id."""
+    and one WARNING names the job and the request id while the message itself is
+    logged at DEBUG only."""
     poller = Poller(_claims_and_finishes(store, ok=False, message=_SLOT_TAKEN))
 
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+    with caplog.at_level(logging.DEBUG):
         started = data_detach.request_detached("yfinance", {}, sleep=poller)
 
     captured = capsys.readouterr()
@@ -269,6 +315,33 @@ def test_a_refused_request_prints_the_poller_message_and_returns_false(
     warning = _only_warning(caplog)
     assert "yfinance" in warning
     assert str(request.id) in warning
+    assert _SLOT_TAKEN not in warning
+    assert any(_SLOT_TAKEN in message for message in _debug_messages(caplog))
+
+
+@pytest.mark.parametrize(
+    ("job", "stored", "printed"),
+    [
+        ("daily-events", _CHILD_LINE, _CHILD_LINE),
+        ("fx", "fxrates is down", "fx: fxrates is down"),
+    ],
+    ids=["child-line-already-prefixed", "name-only-starts-the-text"],
+)
+def test_a_failed_message_is_prefixed_with_the_job_only_once(
+    store: Store,
+    capsys: pytest.CaptureFixture[str],
+    job: str,
+    stored: str,
+    printed: str,
+) -> None:
+    """Validates data_detach.request_detached: the child's own ``<job>: <text>`` line
+    is printed as stored, so the job name is not doubled, while a message that only
+    begins with the job's letters still gets the prefix."""
+    poller = Poller(_claims_and_finishes(store, ok=False, message=stored))
+
+    assert data_detach.request_detached(job, {}, sleep=poller) is False
+
+    assert capsys.readouterr().err == f"{printed}\n"
 
 
 def test_a_request_the_poller_expired_prints_the_expiry_message(
@@ -362,8 +435,9 @@ def test_no_verdict_within_the_wait_returns_false_and_names_the_scheduler(
     assert str(request.id) in _only_warning(caplog)
 
 
+@pytest.mark.usefixtures("store")
 def test_the_default_wait_is_fifteen_seconds(
-    store: Store, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Validates data_detach.request_detached: with no wait given the call polls for
     15 seconds before it gives up, and says so."""
@@ -395,10 +469,11 @@ def test_a_bad_argument_is_refused_before_anything_is_written(
 ) -> None:
     """Validates data_detach.request_detached: an argument the job table refuses is
     reported with the table's own message, nothing is written, there is no wait and
-    a WARNING records the refusal."""
+    one WARNING records the refusal without repeating that message, which goes to
+    DEBUG."""
     poller = Poller()
 
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+    with caplog.at_level(logging.DEBUG):
         started = data_detach.request_detached(
             "yfinance", {"mode": "sideways"}, sleep=poller
         )
@@ -406,68 +481,133 @@ def test_a_bad_argument_is_refused_before_anything_is_written(
     captured = capsys.readouterr()
     assert started is False
     assert captured.out == ""
-    assert captured.err == "yfinance: Mode must be one of: incremental, full.\n"
+    assert captured.err == f"yfinance: {_MODE_REFUSAL}\n"
     assert store.requests() == []
     assert poller.sleeps == []
-    assert "yfinance" in _only_warning(caplog)
+    warning = _only_warning(caplog)
+    assert "yfinance" in warning
+    assert _MODE_REFUSAL not in warning
+    assert any(_MODE_REFUSAL in message for message in _debug_messages(caplog))
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("job", "args", "occupied", "detail"),
     [
-        pytest.param(DatabaseUnavailableError(_CIRCUIT_DETAIL), id="breaker-open"),
-        pytest.param(
-            OperationalError("SELECT 1", {}, Exception(_CONNECTION_DETAIL)),
-            id="operational-error",
-        ),
+        (_JOB, {}, True, "pending"),
+        ("yfinance", {"mode": "sideways"}, False, _MODE_REFUSAL),
     ],
+    ids=["already-active", "invalid-argument"],
 )
-class TestUnreachableDatabase:
-    """A database that cannot be reached is one fixed line, with the detail logged."""
+def test_a_refusal_never_reaches_the_engines_session_error_log(
+    store: Store,
+    caplog: pytest.LogCaptureFixture,
+    job: str,
+    args: dict[str, object],
+    occupied: bool,
+    detail: str,
+) -> None:
+    """Validates data_detach.request_detached: a refusal is settled inside the
+    session, so the engine logs nothing and the only record at WARNING or above is
+    the command's own, which holds no detail. Left to escape the session, the refusal
+    would add an ERROR line to the terminal next to the printed one."""
+    if occupied:
+        store.submit(job)
 
-    def test_it_is_reported_when_the_request_is_written(
+    with caplog.at_level(logging.DEBUG):
+        data_detach.request_detached(job, args, sleep=Poller())
+
+    assert [record.name for record in _warnings(caplog)] == [_LOGGER]
+    assert [r for r in caplog.records if r.name == _ENGINE_LOGGER] == []
+    assert detail not in _only_warning(caplog)
+    assert any(detail in message for message in _debug_messages(caplog))
+
+
+_DATABASE_FAULTS = [
+    pytest.param(DatabaseUnavailableError(_CIRCUIT_DETAIL), id="breaker-open"),
+    pytest.param(
+        OperationalError("SELECT 1", {}, Exception(_CONNECTION_DETAIL)),
+        id="operational-error",
+    ),
+    pytest.param(
+        ProgrammingError("SELECT 1", {}, Exception(_MISSING_TABLE_DETAIL)),
+        id="programming-error",
+    ),
+    pytest.param(
+        InterfaceError("SELECT 1", {}, Exception(_CLOSED_DETAIL)),
+        id="interface-error",
+    ),
+]
+
+
+def _assert_fault_logged_once(
+    caplog: pytest.LogCaptureFixture, error: Exception
+) -> str:
+    """Check the records a database fault leaves and return the command's WARNING.
+
+    The engine adds one ERROR of its own for a fault inside a session (never for an
+    open breaker); the command adds one WARNING without the driver's text and keeps
+    that text at DEBUG.
+    """
+    engine_records = 0 if isinstance(error, DatabaseUnavailableError) else 1
+    names = sorted(record.name for record in _warnings(caplog))
+    assert names == sorted([_LOGGER] + [_ENGINE_LOGGER] * engine_records)
+    warning = next(r for r in _warnings(caplog) if r.name == _LOGGER).getMessage()
+    driver_text = str(getattr(error, "orig", error))
+    assert driver_text not in warning
+    assert any(driver_text in message for message in _debug_messages(caplog))
+    return warning
+
+
+@pytest.mark.parametrize("error", _DATABASE_FAULTS)
+class TestDatabaseFaults:
+    """A database fault is one fixed line, with the driver's text kept off the terminal."""
+
+    def test_it_is_reported_when_the_request_is_not_written(
         self,
         store: Store,
         capsys: pytest.CaptureFixture[str],
         caplog: pytest.LogCaptureFixture,
         error: Exception,
     ) -> None:
-        """Validates data_detach.request_detached: a database failure while the
+        """Validates data_detach.request_detached: a database fault before the
         request is written prints the fixed line without the driver's text, returns
-        False and logs the detail at WARNING for the operator."""
+        False, writes nothing and logs one WARNING of its own, the text going to
+        DEBUG."""
         store.fail_call(1, error)
 
-        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        with caplog.at_level(logging.DEBUG):
             started = data_detach.request_detached(_JOB, {}, sleep=Poller())
 
         captured = capsys.readouterr()
         assert started is False
         assert captured.out == ""
         assert captured.err == _UNREACHABLE.format(name=_JOB)
-        assert str(error) in _only_warning(caplog)
+        _assert_fault_logged_once(caplog, error)
+        assert store.requests() == []
 
-    def test_it_is_reported_while_the_verdict_is_awaited(
+    def test_it_is_reported_apart_when_the_outcome_cannot_be_read(
         self,
         store: Store,
         capsys: pytest.CaptureFixture[str],
         caplog: pytest.LogCaptureFixture,
         error: Exception,
     ) -> None:
-        """Validates data_detach.request_detached: a database failure on a poll,
-        after the request was written, prints the same fixed line, returns False and
-        logs the detail together with the request id."""
-        store.fail_call(3, error)
+        """Validates data_detach.request_detached: a database fault on a poll, after
+        the request was written, prints the line that says the request exists and its
+        outcome is unknown, returns False, leaves the row pending and names the
+        request id in its one WARNING."""
+        store.fail_call(2, error)
 
-        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        with caplog.at_level(logging.DEBUG):
             started = data_detach.request_detached(_JOB, {}, sleep=Poller())
 
         captured = capsys.readouterr()
         request = store.only_request()
         assert started is False
-        assert captured.err == _UNREACHABLE.format(name=_JOB)
-        warning = _only_warning(caplog)
-        assert str(error) in warning
-        assert str(request.id) in warning
+        assert captured.out == ""
+        assert captured.err == _OUTCOME_UNREADABLE.format(name=_JOB)
+        assert request.status == "pending"
+        assert str(request.id) in _assert_fault_logged_once(caplog, error)
 
 
 # --- the --detach option of the twelve job commands --------------------------------
@@ -518,8 +658,9 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
 
 
 def test_the_requests_table_covers_every_data_job() -> None:
-    """Validates cli.app: the table above names each of the 13 data jobs, so a job
-    added to the CLI cannot escape the detach tests."""
+    """Validates portopt_db.data_jobs.DATA_JOB_NAMES: the table above lists each of
+    the 13 data jobs in the job table's order, so a job added to that table cannot
+    escape the detach tests."""
     assert tuple(_DETACH_REQUESTS) == DATA_JOB_NAMES
 
 

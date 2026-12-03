@@ -3,8 +3,18 @@
 The command runs on the host, which cannot start a child process in the scheduler
 container. It leaves a start request, one ``background_jobs`` row of job type
 ``data_request:<job>``, and waits briefly for the poller in the scheduler
-(:mod:`app.services.jobs.data_requests`) to claim it. The person gets one line and the
-process ends; the job's own progress is read with ``portopt status``.
+(:mod:`app.services.jobs.data_requests`) to claim it. It does not follow the job once
+it has started: the job's progress is in the scheduler's log.
+
+What reaches the terminal: the one line this module prints (stdout when the job
+started, stderr otherwise) and, because the CLI sends its logs to stderr, one WARNING
+record that names the job and the request id and holds no driver text. A database
+fault raised inside a session adds the engine's own ERROR record, which this module
+cannot suppress without hiding the fault from the circuit breaker. An ordinary refusal
+(an argument the job table rejects, a job that already has a request) is settled
+inside the session so the engine never logs it as a session error. The stored message
+of a failed request, the status of a blocking request and any driver text go to the
+log at DEBUG only.
 
 A pending row that the wait leaves behind stays: the poller expires it once it is too
 old, so a request made while the scheduler was down never starts long afterwards.
@@ -22,7 +32,7 @@ from portopt_db.data_job_requests import RequestAlreadyActiveError, RequestRecor
 from portopt_db.data_jobs import DataJobError
 from portopt_db.repositories.jobs import DataJobRequestRepository
 from portopt_db.resilience import DatabaseUnavailableError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
 
 from app.database import database_manager
 
@@ -45,13 +55,24 @@ _STARTED_LINE = (
     "Follow it with `portopt status` or the Data view."
 )
 _ALREADY_ACTIVE_LINE = "{name}: a request is already {status} (id {short})"
+_OUTCOME_UNREADABLE_LINE = (
+    "{name}: the request was written but its outcome could not be read; "
+    "check `portopt status`."
+)
 _NOT_PICKED_UP_LINE = (
     "{name}: the scheduler did not pick the request up within {seconds:g} s. "
     "Is it running? Check `portopt status`."
 )
 
-# A driver's text for these names a host and a port, so it goes to the log only.
-_UNREACHABLE = (DatabaseUnavailableError, OperationalError)
+# A driver's text for these names a host and a port, so it is logged at DEBUG only.
+# A dropped or unmigrated database raises the last two instead of OperationalError.
+_DATABASE_FAULTS = (
+    DatabaseUnavailableError,
+    OperationalError,
+    ProgrammingError,
+    InterfaceError,
+)
+_REFUSALS = (DataJobError, RequestAlreadyActiveError)
 
 
 def request_detached(
@@ -68,8 +89,9 @@ def request_detached(
     ``poll_seconds`` until its status leaves ``pending`` or the wait is used up. Each
     read is a session of its own, so no connection is held while waiting. One line
     is printed: on stdout when the job started, on stderr otherwise. A refusal or a
-    failure is also logged at WARNING with the job name and the request id, for
-    the operator; the line shown holds nothing beyond the job's own message.
+    failure is also logged at WARNING with the job name and the request id; the line
+    shown holds nothing beyond the job's own message, and the detail behind it is
+    logged at DEBUG.
 
     Args:
         name: The data job's CLI name.
@@ -81,8 +103,8 @@ def request_detached(
 
     Returns:
         ``True`` when the request reached ``running`` or ``completed``; ``False`` when
-        it was refused, failed, was not picked up in time or the database could not
-        be reached.
+        it was refused, failed, was not picked up in time, or the database could not
+        be reached before or after the request was written.
 
     Raises:
         ValueError: If ``poll_seconds`` is not positive.
@@ -94,24 +116,32 @@ def request_detached(
     except RequestAlreadyActiveError as exc:
         return _refused_as_active(name, exc)
     except DataJobError as exc:
-        logger.warning("data request %s refused: %s", name, exc)
-        return _complain(f"{name}: {exc}")
-    except _UNREACHABLE as exc:
-        return _database_down(name, None, exc)
+        return _refused_as_invalid(name, exc)
+    except _DATABASE_FAULTS as exc:
+        return _not_written(name, exc)
     try:
         record = _await_verdict(request_id, wait_seconds, poll_seconds, sleep)
-    except _UNREACHABLE as exc:
-        return _database_down(name, request_id, exc)
+    except _DATABASE_FAULTS as exc:
+        return _outcome_unreadable(name, request_id, exc)
     return _report(name, request_id, record, wait_seconds)
 
 
 def _submit(name: str, args: Mapping[str, object]) -> uuid.UUID:
+    """Write and commit the request, or raise the refusal once the session is closed."""
+    refusal: DataJobError | RequestAlreadyActiveError
     with database_manager.get_session() as session:
-        request_id = DataJobRequestRepository(session).submit(
-            name, args, requested_by=_REQUESTER
-        )
-        session.commit()
-    return request_id
+        try:
+            request_id = DataJobRequestRepository(session).submit(
+                name, args, requested_by=_REQUESTER
+            )
+            session.commit()
+        except _REFUSALS as exc:
+            # The engine logs and counts as a failure anything that leaves the block,
+            # and a refusal is the request's own answer, not a session error.
+            refusal = exc
+        else:
+            return request_id
+    raise refusal
 
 
 def _read(request_id: uuid.UUID) -> RequestRecord | None:
@@ -147,10 +177,14 @@ def _report(
         print(_STARTED_LINE.format(name=name, short=_short(request_id)))
         return True
     if record is not None and record.status == _FAILED:
-        logger.warning(
-            "data request %s failed (request %s): %s", name, request_id, record.message
+        logger.warning("data request %s failed (request %s)", name, request_id)
+        logger.debug(
+            "data request %s (request %s) failed with: %s",
+            name,
+            request_id,
+            record.message,
         )
-        return _complain(f"{name}: {record.message or _NO_MESSAGE}")
+        return _complain(_failure_line(name, record.message))
     logger.warning(
         "data request %s (request %s) was not picked up within %g s",
         name,
@@ -160,13 +194,22 @@ def _report(
     return _complain(_NOT_PICKED_UP_LINE.format(name=name, seconds=wait_seconds))
 
 
+def _failure_line(name: str, message: str) -> str:
+    # A child that failed on its own writes `<job>: <text>` and the poller stores it
+    # as it is, so the prefix may already be there.
+    if not message:
+        return f"{name}: {_NO_MESSAGE}"
+    prefix = f"{name}: "
+    return message if message.startswith(prefix) else prefix + message
+
+
 def _refused_as_active(name: str, error: RequestAlreadyActiveError) -> bool:
     logger.warning(
-        "data request %s refused: a request is already %s (request %s)",
+        "data request %s refused: a request is already active (request %s)",
         name,
-        error.status,
         error.existing_id,
     )
+    logger.debug("data request %s: the active request is %s", name, error.status)
     return _complain(
         _ALREADY_ACTIVE_LINE.format(
             name=name, status=error.status, short=_short(error.existing_id)
@@ -174,14 +217,28 @@ def _refused_as_active(name: str, error: RequestAlreadyActiveError) -> bool:
     )
 
 
-def _database_down(name: str, request_id: uuid.UUID | None, error: Exception) -> bool:
-    logger.warning(
-        "data request %s (request %s): the database was not reachable: %s",
-        name,
-        request_id or "not written",
-        error,
-    )
+def _refused_as_invalid(name: str, error: DataJobError) -> bool:
+    logger.warning("data request %s refused: its arguments were not accepted", name)
+    logger.debug("data request %s refused with: %s", name, error)
+    return _complain(f"{name}: {error}")
+
+
+def _not_written(name: str, error: Exception) -> bool:
+    logger.warning("data request %s was not written: database fault", name)
+    logger.debug("data request %s: database fault: %s", name, error)
     return _complain(f"{name}: {_DATABASE_DOWN}")
+
+
+def _outcome_unreadable(name: str, request_id: uuid.UUID, error: Exception) -> bool:
+    logger.warning(
+        "data request %s (request %s) was written but its outcome could not be read",
+        name,
+        request_id,
+    )
+    logger.debug(
+        "data request %s (request %s): database fault: %s", name, request_id, error
+    )
+    return _complain(_OUTCOME_UNREADABLE_LINE.format(name=name))
 
 
 def _complain(line: str) -> bool:
