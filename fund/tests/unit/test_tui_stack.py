@@ -658,17 +658,17 @@ async def test_a_refusal_with_brackets_is_painted_literally(shell_env) -> None:
 @pytest.mark.criterion("REQ-ING-045")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("size", "label"), [(_SIZE, "Stack"), ((60, 40), "St")])
-async def test_the_sidebar_lists_nine_views_and_the_rail_label_is_st(
+async def test_the_sidebar_lists_ten_views_and_the_rail_label_is_st(
     shell_env, size, label
 ) -> None:
-    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the ninth sidebar entry, shown as
-    Stack on a wide terminal and as St on the narrow rail."""
+    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the tenth and last sidebar entry,
+    shown as Stack on a wide terminal and as St on the narrow rail."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
         items = list(app.query_one("#sidebar", ListView).query(ListItem))
 
-        assert len(items) == 9
+        assert len(items) == 10
         assert items[-1].id == "nav-stack"
         assert str(items[-1].query_one(Label).render()) == label
 
