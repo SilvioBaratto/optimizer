@@ -65,7 +65,24 @@ _MISSING_TABLE_DETAIL = 'relation "background_jobs" does not exist'
 _CLOSED_DETAIL = "connection already closed"
 _CHILD_LINE = "daily-events: Invalid --backfill range"
 _MODE_REFUSAL = "Mode must be one of: incremental, full."
+_BAD_MODE_ARGS = {"mode": "sideways"}
 _DAILY_EVENTS_RANGE = "2026-01-01:2026-01-31"
+
+_FAULT_CASES = [
+    pytest.param(DatabaseUnavailableError(_CIRCUIT_DETAIL), id="breaker-open"),
+    pytest.param(
+        OperationalError("SELECT 1", {}, Exception(_CONNECTION_DETAIL)),
+        id="operational-error",
+    ),
+    pytest.param(
+        ProgrammingError("SELECT 1", {}, Exception(_MISSING_TABLE_DETAIL)),
+        id="programming-error",
+    ),
+    pytest.param(
+        InterfaceError("SELECT 1", {}, Exception(_CLOSED_DETAIL)),
+        id="interface-error",
+    ),
+]
 
 
 def _short(request_id: uuid.UUID) -> str:
@@ -97,7 +114,9 @@ class Store:
         """
         self.calls += 1
         error = self.faults.get(self.calls)
-        if isinstance(error, DatabaseUnavailableError):
+        # The None test is explicit so the narrowing survives a pyright run that
+        # cannot resolve the error class (no project venv).
+        if error is not None and isinstance(error, DatabaseUnavailableError):
             raise error
         session = self.sessions()
         if error is not None:
@@ -474,9 +493,7 @@ def test_a_bad_argument_is_refused_before_anything_is_written(
     poller = Poller()
 
     with caplog.at_level(logging.DEBUG):
-        started = data_detach.request_detached(
-            "yfinance", {"mode": "sideways"}, sleep=poller
-        )
+        started = data_detach.request_detached("yfinance", _BAD_MODE_ARGS, sleep=poller)
 
     captured = capsys.readouterr()
     assert started is False
@@ -494,7 +511,7 @@ def test_a_bad_argument_is_refused_before_anything_is_written(
     ("job", "args", "occupied", "detail"),
     [
         (_JOB, {}, True, "pending"),
-        ("yfinance", {"mode": "sideways"}, False, _MODE_REFUSAL),
+        ("yfinance", _BAD_MODE_ARGS, False, _MODE_REFUSAL),
     ],
     ids=["already-active", "invalid-argument"],
 )
@@ -522,23 +539,6 @@ def test_a_refusal_never_reaches_the_engines_session_error_log(
     assert any(detail in message for message in _debug_messages(caplog))
 
 
-_DATABASE_FAULTS = [
-    pytest.param(DatabaseUnavailableError(_CIRCUIT_DETAIL), id="breaker-open"),
-    pytest.param(
-        OperationalError("SELECT 1", {}, Exception(_CONNECTION_DETAIL)),
-        id="operational-error",
-    ),
-    pytest.param(
-        ProgrammingError("SELECT 1", {}, Exception(_MISSING_TABLE_DETAIL)),
-        id="programming-error",
-    ),
-    pytest.param(
-        InterfaceError("SELECT 1", {}, Exception(_CLOSED_DETAIL)),
-        id="interface-error",
-    ),
-]
-
-
 def _assert_fault_logged_once(
     caplog: pytest.LogCaptureFixture, error: Exception
 ) -> str:
@@ -558,7 +558,7 @@ def _assert_fault_logged_once(
     return warning
 
 
-@pytest.mark.parametrize("error", _DATABASE_FAULTS)
+@pytest.mark.parametrize("error", _FAULT_CASES)
 class TestDatabaseFaults:
     """A database fault is one fixed line, with the driver's text kept off the terminal."""
 

@@ -233,11 +233,13 @@ The entries under Security affect privacy or configuration and come first.
     it is on a local run. The option's own checks (a malformed `--period`, `--workers`
     out of range) still run first, and the request is validated again before it is stored.
   - On the terminal, next to that line, a refusal or failure also shows one WARNING record
-    (the CLI logs to stderr) that names the job and the request id and holds no driver text.
-    A database fault inside a session adds the database engine's own ERROR record; an
-    ordinary refusal does not, because it is settled inside the session. The stored message
-    of a failed request, the status of a blocking request and the driver's text are logged at
-    DEBUG only.
+    (the CLI logs to stderr) that names the job, and the request id when one exists. The
+    command's own records carry no driver text above DEBUG, where the stored message of a
+    failed request, the status of a blocking request and the driver's text go. A real
+    database fault also shows the database engine's own ERROR record, which carries the
+    driver's first message line (it can name the host and port) and cannot be suppressed
+    here: swallowing the fault inside the session would tell the circuit breaker the call
+    succeeded. An ordinary refusal adds no engine record.
 - **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
   asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
   request file the cockpit writes into the bind-mounted `exports` directory and returns it

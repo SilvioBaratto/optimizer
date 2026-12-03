@@ -8,13 +8,15 @@ it has started: the job's progress is in the scheduler's log.
 
 What reaches the terminal: the one line this module prints (stdout when the job
 started, stderr otherwise) and, because the CLI sends its logs to stderr, one WARNING
-record that names the job and the request id and holds no driver text. A database
-fault raised inside a session adds the engine's own ERROR record, which this module
-cannot suppress without hiding the fault from the circuit breaker. An ordinary refusal
-(an argument the job table rejects, a job that already has a request) is settled
-inside the session so the engine never logs it as a session error. The stored message
-of a failed request, the status of a blocking request and any driver text go to the
-log at DEBUG only.
+record of this module that names the job, and the request id when one exists. This
+module's own records carry no driver text above DEBUG. A real database fault raised
+inside a session also brings the engine's own ERROR record to the terminal, and that
+record carries the driver's first message line, which can name the host and port. This
+module cannot suppress it: swallowing the fault inside the session would tell the
+circuit breaker the call succeeded. An ordinary refusal (an argument the job table
+rejects, a job that already has a request) is settled inside the session so the engine
+never logs it as a session error. The stored message of a failed request, the status
+of a blocking request and the driver's text go to this module's DEBUG records.
 
 A pending row that the wait leaves behind stays: the poller expires it once it is too
 old, so a request made while the scheduler was down never starts long afterwards.
@@ -89,9 +91,9 @@ def request_detached(
     ``poll_seconds`` until its status leaves ``pending`` or the wait is used up. Each
     read is a session of its own, so no connection is held while waiting. One line
     is printed: on stdout when the job started, on stderr otherwise. A refusal or a
-    failure is also logged at WARNING with the job name and the request id; the line
-    shown holds nothing beyond the job's own message, and the detail behind it is
-    logged at DEBUG.
+    failure is also logged at WARNING with the job name, and the request id when one
+    exists; the line shown holds nothing beyond the job's own message, and the detail
+    behind it is logged at DEBUG.
 
     Args:
         name: The data job's CLI name.
