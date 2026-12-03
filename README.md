@@ -78,15 +78,18 @@ optimizer       # in a new terminal: start the stack (asks for your passphrase),
 On a fresh machine the installer puts `~/.local/bin` on your PATH for shells started
 afterwards, so run `optimizer` in a new terminal.
 `optimizer` brings the stack up as `portopt start` does and opens the cockpit, a
-terminal app with nine views, inside the fund container; `optimizer <portfolio-uuid>`
+terminal app with ten views, inside the fund container; `optimizer <portfolio-uuid>`
 opens it on one portfolio. It needs the fund engine, which `portopt start` runs only
 when a model backend is configured: without one, `optimizer` says so and exits 1.
 
-The cockpit has a Stack view and no Data screen. Its Stack view starts, stops, migrates,
-sets up and checks the stack by closing the cockpit, running the matching `portopt`
-command in the same terminal and reopening the cockpit while the fund engine runs (not
-after a stop, which leaves it closed); running the data jobs is a `portopt` command
-only. `portopt --help` lists the commands in three groups, Stack, Data and Fund.
+The cockpit's Stack view starts, stops, migrates, sets up and checks the stack by closing
+the cockpit, running the matching `portopt` command in the same terminal and reopening
+the cockpit while the fund engine runs (not after a stop, which leaves it closed). Its
+Data view lists the ingestion jobs with their last run and progress and starts one in the
+background, with the cockpit still open. The same jobs are `portopt` commands:
+`portopt <job>` runs the job in the scheduler container, and `portopt <job> --detach`
+starts it there and returns. `portopt --help` lists the commands in three groups, Stack,
+Data and Fund.
 
 ---
 
@@ -294,7 +297,12 @@ portopt migrate   # back up the database (verified pg_dump), then apply pending 
 
 **Upgrading.** After you pull a new version, re-run the installer (`install.sh` or
 `install.ps1`, or `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout): it reinstalls
-the `portopt` and `optimizer` commands from the new code. Then `portopt start` checks
+the `portopt` and `optimizer` commands from the new code. This matters for the data jobs:
+`portopt <job>` forwards to the scheduler container only through the entry `app.cli:main`,
+and an install made before that change keeps running them in the host process. To reinstall
+by hand from a checkout: `uv tool install --force --reinstall-package portopt --from ./ingestion portopt`
+(the version number does not change between pulls, so without `--reinstall-package` uv
+can reuse its cached build). Then `portopt start` checks
 the database before it rebuilds or starts anything. If the new code brings migrations the
 database has not run yet and the database already holds data, the start stops and
 says which revision the database is at and how far behind it is, because some
@@ -406,7 +414,7 @@ It refuses to start (exit status 2) until Yahoo's terms are acknowledged: set th
 variable only once you have read them, or let `portopt setup` record it for
 `portopt start`.
 
-It schedules seven jobs with APScheduler in-process (a `SQLAlchemyJobStore`):
+It schedules eight jobs with APScheduler in-process (a `SQLAlchemyJobStore`):
 
 | Job | Cadence |
 |---|---|
@@ -417,21 +425,51 @@ It schedules seven jobs with APScheduler in-process (a `SQLAlchemyJobStore`):
 | `weekly_market_wide` | Saturday 04:00 |
 | `fred_monthly` | 1st of month 08:00 |
 | `orphan_reaper` | on an interval |
+| `data_request_poller` | on an interval, every 5 s by default |
 
 `universe_build` runs **before** `weekly_refetch` (a stale universe caps
 yfinance). `daily_pipeline` additionally builds the universe itself when
 `instruments` has no active rows (a fresh install), so prices do not wait for the
 first Saturday. The reaper is a pure **heartbeat lease**: it fails any active
 (`pending`/`running`) job whose `last_heartbeat_at` is NULL or older than the
-lease TTL — so **run exactly one daemon per database**.
+lease TTL — so **run exactly one daemon per database**. The poller starts the jobs that
+`--detach` and the cockpit's Data view ask for (below).
 
-Trigger the same work manually (same job-slot / heartbeat path):
+Trigger the same work manually (same job-slot / heartbeat path). The data commands run
+in the scheduler container, so `portopt <job>` typed on the host runs them there, in the
+foreground, streams their output and hands back their exit status:
+
+```bash
+portopt daily
+portopt refetch-all
+portopt yfinance --mode full --period 5y
+portopt yfinance --mode full --period 5y --detach   # start it in the scheduler and return
+```
+
+`--detach` is on every data command except `add-instrument`. It writes one start request
+for the scheduler's poller, waits briefly for the poller to take it and prints
+one line (`<job>: started in the scheduler (request <id>). Follow it in the cockpit's
+Data view.`). Progress is in the cockpit's Data view and in the scheduler log; `portopt
+status` reports Docker and service health, not a job's progress. A job that already has
+a request pending or running is refused. Only the scheduler's poller expires a request
+nobody took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default), so with the
+scheduler stopped the request stays pending and the job refuses a new one until the
+scheduler runs again.
+
+Running the same work in the container directly behaves as before and never forwards:
 
 ```bash
 docker compose exec scheduler python -m app.cli daily
 docker compose exec scheduler python -m app.cli refetch-all
 docker compose exec scheduler python -m app.cli yfinance --mode full --period 5y
 ```
+
+`PORTOPT_RUN_LOCAL=1` (set on the `scheduler` service in `docker-compose.yml`) makes
+`portopt <job>` run the step in the current process, so the command typed inside the
+container does not look for Docker. A forwarded run uses the container's environment,
+not the host's. The host `portopt` forwards only from the entry `app.cli:main`, so after
+pulling a new version reinstall it (see Upgrading); an older install keeps running the
+jobs in the host process.
 
 Full CLI surface (`portopt <command>` or `python -m app.cli <command>`), in the three
 groups of `portopt --help`:
@@ -482,9 +520,10 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with nine views (Posture,
-Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief, Stack). Every
-action it takes (approve, reject, freeze, settings edits) lands in the audit log;
+`optimizer` opens the cockpit, a Textual oversight cockpit with ten views (Posture,
+Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief, Data, Stack).
+Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
+in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action
 typed in Ask ask for a confirm first. **Ask** answers questions about the fund in plain
 language by reading its data, docs and source (read-only), keeps a saved
@@ -492,8 +531,24 @@ conversation per portfolio, and `/clear` deletes it. Press `?` for the key map.
 
 The cockpit runs inside the fund container, not on the host. Ask calls the configured
 model, and the model keys are mounted into that container only, as Docker secrets, so
-the cockpit runs next to them and no key has to be in your shell. It has a Stack view
-and no Data screen: the data jobs are `portopt` commands only.
+the cockpit runs next to them and no key has to be in your shell.
+
+**The Data view** has one row per data job: its last run, its progress and its newest start
+request, each status as a dot and a label. `l` launches the selected job and `d` adds an
+instrument. A job with options opens a form first, where a blank field is left out and a
+value the job refuses stays on the form with the reason; then a confirm names the command
+and says that it runs in the background, in the scheduler, while the cockpit stays open.
+The key leaves a start request that the scheduler's poller picks up within a few seconds,
+so it works however the cockpit was started, and it needs the scheduler container
+running: only the poller expires a request nobody took within
+`SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120 by default), so with the scheduler stopped
+(a stack brought up with `--profile fund` alone) the row stays pending, the view shows it
+pending, and the job refuses a new request until the scheduler runs and expires it. A job
+that already has a request pending or running is refused. A finished `daily` or
+`refetch-all` reads `● completed: finished; see the rows of its steps`, because the two
+exit 0 whatever their steps did; the rows of the steps say how each went. Both keys write
+to the database, so they are disabled while its circuit breaker is open. Ask has no
+data-job action.
 
 #### Inside the fund container
 
@@ -554,6 +609,14 @@ portopt add-instrument IBGS.L --asset-class fixed_income --fi-subclass governmen
 portopt fund mandate set <portfolio_id> --eligible VWCE.DE --eligible IBGS.L
 portopt fund mandate set <portfolio_id> --clear-eligible   # back to unrestricted
 ```
+
+`portopt add-instrument` runs in the scheduler container like the other data commands, so
+the scheduler has to be running. `portopt start` always starts it; a stack brought up by
+hand with `docker compose --profile fund up -d` has none, and the command exits 1 saying
+so. `PORTOPT_RUN_LOCAL=1 portopt add-instrument ...` runs it in the host process instead,
+against the database `DATABASE_URL` names (`localhost:54320` by default), with no
+scheduler container. The cockpit's Data view adds an instrument with `d`, through the
+scheduler container.
 
 The same field is on the cockpit's Constraints view ("eligible tickers", comma-separated,
 saved with `ctrl+s`). A ticker with no priced instrument yet is accepted with a

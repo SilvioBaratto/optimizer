@@ -53,6 +53,7 @@ YAHOO_TERMS_ACKNOWLEDGED=true uv run --package portopt python -m app.worker   # 
 | `weekly_market_wide` | `0 4 * * sat` | sector/industry structure, calendars, market summaries, full option chains |
 | `fred_monthly` | `0 8 1 * *` | every FRED series (daily-frequency ones also run in `daily_pipeline`) |
 | `orphan_reaper` | every 300s | fails (or reclaims) jobs whose heartbeat lease expired |
+| `data_request_poller` | every 5s (`SCHEDULER_DATA_REQUEST_POLL_SECONDS`) | starts the data jobs that `--detach` and the cockpit's Data view ask for |
 
 `daily_pipeline` gates news on the yfinance step succeeding, so a failed fetch skips the
 news scrape rather than layering it over stale data.
@@ -65,6 +66,23 @@ option-chain sweep sees the freshly rebuilt universe.
 Same job-slot, heartbeat, and progress path as the scheduler — so a manual run is refused
 with `JobAlreadyRunningError` if the scheduler is already running that step, instead of
 double-fetching.
+
+On the host, `portopt <job>` runs the job in the scheduler container for you: it runs
+`python -m app.cli <job> ...` there with `docker compose exec`, in the foreground, so you
+see the output and get the job's own exit status. The scheduler has to be running; if it
+is not, the command exits 1 and names `portopt start`. The container's environment
+applies, not the host's. `portopt <job> --detach` instead leaves a start request and
+returns (see *Data job requests* below), and `--help` is answered on the host.
+
+```bash
+portopt daily
+portopt yfinance --mode full --period 5y
+portopt yfinance --mode full --period 5y --detach
+```
+
+Typed in the container, or with `python -m app.cli`, nothing is forwarded: `python -m app.cli`
+never forwards, and `PORTOPT_RUN_LOCAL=1` (the `scheduler` service sets it) makes `portopt
+<job>` run the step in its own process. Each of these runs the job directly:
 
 ```bash
 docker compose exec scheduler python -m app.cli daily
@@ -89,17 +107,60 @@ checks the ticker on Yahoo (type, venue, price history), stores the instrument r
 of prices and the ETF fund data, and with `--pin` records the ticker in `pinned_instruments`
 under source `manual` so the weekly universe build keeps it, leaves its classification alone,
 and never marks it delisted. An ETF needs an explicit `--asset-class`.
-Unlike the step commands it claims no job slot, like `daily-events --backfill`. The host
-`portopt` shim runs a non-editable snapshot of `app/`, so the command appears there only after
+Unlike the step commands it claims no job slot, like `daily-events --backfill`. It runs in
+the scheduler container like every data command, so `portopt add-instrument` needs the
+scheduler running (`portopt start` always starts it; a stack brought up by hand with
+`docker compose --profile fund up -d` has none; setting `PORTOPT_RUN_LOCAL=1` on the command
+runs it in the host process against the database `DATABASE_URL` names, `localhost:54320` by
+default, with no scheduler container), and it has no `--detach`. The host
+`portopt` shim runs a non-editable snapshot of `app/`, so a new command or entry point
+appears there only after
 `uv tool install --reinstall --force --from ./ingestion portopt` (`--force` lets uv replace an
 `optimizer` link an older setup left in `~/.local/bin`; without it uv stops with "Executable
 already exists" when that link still points at an existing script); in the container it needs an image rebuild (`portopt start --rebuild`).
+The console entry of `portopt` is `app.cli:main`, and only that entry forwards a data command
+to the scheduler container: an install made before it kept the old entry script and runs every
+job in the host process. The version number does not change between pulls, so reinstall with
+`--reinstall-package portopt` (`--reinstall` covers every package, as above) or uv reuses its
+cached build.
 
 Single-step commands exit non-zero when the step did not complete, so shell drivers can gate
 on them. The composite commands `daily` and `refetch-all` always exit 0, even when a step
 failed or was refused, so read the logs or `background_jobs` for per-step outcomes.
 `scheduler/fetch.sh` and `scheduler/refetch_all.sh` are thin wrappers over them and hand that
 exit status through unchanged, so they are not a failure signal either.
+
+### Data job requests
+
+`portopt <job> --detach` and the cockpit's Data view start a job without holding a terminal
+open. Each leaves one `background_jobs` row of job type `data_request:<job>` (no migration:
+the table is the one the scheduler already uses) and the `data_request_poller` picks it up.
+Only a few facts matter to an operator:
+
+- The scheduler checks the row again, builds a fixed argument list with
+  `portopt_db.data_jobs.build_argv` and starts `python -m app.cli <job> ...` as a child
+  process with no shell and no standard input. The job claims its own slot and writes its
+  own progress, as a manual run does. At most `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (3)
+  children run at once.
+- A job with a request already pending or running refuses a second one. The poller fails a
+  request nobody took within `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (120) as `expired`,
+  so a request made while the scheduler was down never starts long afterwards. Only the
+  poller expires: with the scheduler stopped the row stays `pending` and the job refuses a
+  new request until the scheduler runs again.
+- A failed `add-instrument` request carries the command's own `add-instrument: <text>` line,
+  the one message a data command's CLI prints for a person. Every other failed request
+  reads `exited with status <N>; see the scheduler log`, or `could not start the job; see
+  the scheduler log`. The scheduler log (`docker compose logs -f scheduler`) has every line
+  the child wrote, as `data-request <job>: <line>`.
+- A finished `daily` or `refetch-all` request reads `completed: finished; see the rows of its
+  steps`. The two composites exit 0 whatever their steps did and own no slot row, so the
+  Data view's rows for `fx`, `yfinance`, `fred` and the other steps say how each went.
+- `portopt <job> --detach` prints `<job>: started in the scheduler (request <id>). Follow it
+  in the cockpit's Data view.` once the scheduler has started the job. Progress is in the
+  Data view and the scheduler log; `portopt status` reports Docker and service health only.
+- Keep `SCHEDULER_DATA_REQUEST_POLL_SECONDS` (5) and `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS`
+  well below `SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS`, or the orphan reaper fails a running
+  request whose child is alive.
 
 ## Observability
 
@@ -133,10 +194,14 @@ Set `NOTIFICATION_WEBHOOK_URL` for a Discord/Slack POST on job failure.
   `SCHEDULER_ORPHAN_MAX_RECLAIM_ATTEMPTS` (default 3). **Only enable `reclaim` once every
   fetch write is an idempotent upsert** — re-running a non-idempotent job duplicates rows.
 - **Clean shutdown.** On SIGTERM the daemon stops claiming new jobs and drains in-flight work
-  for up to `SCHEDULER_SHUTDOWN_DRAIN_TIMEOUT_SECONDS` (30s), then force-exits. Size the
-  container `stop_grace_period` / `terminationGracePeriodSeconds` above that (compose ships
-  `60s`; the compose default is only 10s) so the drain is not SIGKILLed mid-write. Raise both
-  together to drain long fetches cleanly.
+  for up to `SCHEDULER_SHUTDOWN_DRAIN_TIMEOUT_SECONDS` (30s), then force-exits. Before the
+  drain it stops the child processes of data job requests: up to `CHILD_STOP_TIMEOUT_SECONDS`
+  plus `_KILL_REAP_SECONDS` for each child it has to kill (both in
+  `app.services.jobs.data_requests`), for as many children as
+  `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` allows. Size the container `stop_grace_period` /
+  `terminationGracePeriodSeconds` above the drain plus that (compose ships `60s`, and the
+  comment above it works the sum out; the compose default is only 10s) so the drain is not
+  SIGKILLed mid-write. Raise both together to drain long fetches cleanly.
 - **Migration `d1e2f3a4b5c6` is one-way.** It drops the 17 non-ingestion tables and its
   `downgrade()` raises. Restore from a dump taken before the upgrade.
 

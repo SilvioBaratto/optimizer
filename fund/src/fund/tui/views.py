@@ -62,6 +62,7 @@ from fund.tui._views.daily_brief import _read_brief as _read_brief
 from fund.tui._views.daily_brief import _render_brief_detail as _render_brief_detail
 from fund.tui._views.daily_brief import _render_brief_markdown as _render_brief_markdown
 from fund.tui._views.daily_brief import _sorted_contributions as _sorted_contributions
+from fund.tui._views.data import DataView
 from fund.tui._views.decisions import _NO_PICK as _NO_PICK
 from fund.tui._views.decisions import _RISK_GATE_LABELS as _RISK_GATE_LABELS
 from fund.tui._views.decisions import DecisionsView
@@ -136,12 +137,13 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("performance", "Performance"),
     ("ask", "Ask"),
     ("brief", "Daily brief"),
+    ("data", "Data"),
     ("stack", "Stack"),
 )
 
 # Two-letter nav labels for the collapsed rail, keyed by view key. Leading letters
-# collide (Deliberation / Decisions / Daily brief), and the Decisions entry is the
-# approve/kill gate, so every view needs its own.
+# collide (Deliberation / Decisions / Daily brief / Data), and the Decisions entry is
+# the approve/kill gate, so every view needs its own.
 RAIL_LABELS: dict[str, str] = {
     "posture": "Po",
     "deliberation": "Dl",
@@ -151,6 +153,7 @@ RAIL_LABELS: dict[str, str] = {
     "performance": "Pf",
     "ask": "As",
     "brief": "Br",
+    "data": "Da",
     "stack": "St",
 }
 
@@ -165,6 +168,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "performance": PerformanceView,
     "ask": AskView,
     "brief": DailyBriefView,
+    "data": DataView,
     "stack": StackView,
 }
 
@@ -187,6 +191,7 @@ __all__ = [
     "AskView",
     "AuditView",
     "DailyBriefView",
+    "DataView",
     "DecisionsView",
     "DeliberationView",
     "MandateView",

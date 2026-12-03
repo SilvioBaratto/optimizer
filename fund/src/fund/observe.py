@@ -233,6 +233,36 @@ class AuditEntry:
     rationale: str | None = None
 
 
+@dataclass(frozen=True)
+class DataJobRow:
+    """One ingestion data job as the Data view shows it.
+
+    Attributes:
+        name: The job's CLI name.
+        description: One line saying what the job does.
+        slot_status: ``pending``, ``running``, ``completed`` or ``failed`` for the
+            newest ``background_jobs`` row of the job's scheduler slot; ``None`` when
+            the slot has no row or the job (a composite) claims none.
+        current: Units of work that row reports done, ``0`` without a row.
+        total: Units of work it expects, ``0`` without a row or before it knows.
+        finished_at: When that row finished (UTC), or ``None`` while it is active or
+            without a row.
+        request_status: The newest start request's status, or ``None`` when the job
+            was never requested.
+        request_message: The message stored on that request: the CLI's own result
+            or a generic status line, ``""`` when there is none.
+    """
+
+    name: str
+    description: str
+    slot_status: str | None
+    current: int
+    total: int
+    finished_at: dt.datetime | None
+    request_status: str | None
+    request_message: str
+
+
 def drift_l1(current: dict[str, float], target: dict[str, float]) -> float:
     """``Σ_i |current_i - target_i|`` over the union of tickers (D12).
 
@@ -945,6 +975,58 @@ def daily_brief(
     )
 
 
+def data_jobs_summary(session: Any) -> list[DataJobRow]:
+    """List the ingestion data jobs with their progress and newest request.
+
+    Progress comes from the newest ``background_jobs`` row of each job's scheduler
+    slot, so it shows a run the scheduler started as well as one the cockpit
+    requested. The composite jobs (``daily``, ``refetch-all``, ``add-instrument``)
+    claim no slot of their own and show none. The request columns come from the newest
+    ``data_request:<name>`` row. Both repositories are imported here, not at module
+    level, so ``import fund.observe`` stays agent-stack-free; nothing is committed.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+
+    Returns:
+        One :class:`DataJobRow` per data job, in the order of the ingestion CLI.
+    """
+    from portopt_db.data_jobs import DATA_JOBS
+    from portopt_db.repositories.jobs.data_job_request_repository import (
+        DataJobRequestRepository,
+    )
+
+    from fund.audit.fund_job_repository import FundJobRepository
+
+    requests = DataJobRequestRepository(session).latest_by_name()
+    slots = FundJobRepository(session).latest_progress(
+        [job.slot for job in DATA_JOBS if job.slot is not None]
+    )
+    return [
+        _data_job_row(
+            job,
+            slots.get(job.slot) if job.slot is not None else None,
+            requests.get(job.name),
+        )
+        for job in DATA_JOBS
+    ]
+
+
+def _data_job_row(job: Any, progress: Any | None, request: Any | None) -> DataJobRow:
+    """Join one job's table entry with its slot progress and newest request."""
+    finished = progress.finished_at if progress is not None else None
+    return DataJobRow(
+        name=job.name,
+        description=job.description,
+        slot_status=progress.status if progress is not None else None,
+        current=progress.current if progress is not None else 0,
+        total=progress.total if progress is not None else 0,
+        finished_at=_as_utc(finished) if finished is not None else None,
+        request_status=request.status if request is not None else None,
+        request_message=request.message if request is not None else "",
+    )
+
+
 def _latest_nav_date(session: Any, portfolio_id: uuid.UUID) -> dt.date | None:
     """Return the newest NAV-marked day for ``portfolio_id``, else None."""
     from fund.audit.nav_history_repository import NavHistoryRepository
@@ -1522,6 +1604,7 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 __all__ = [
     "AuditEntry",
     "DailyBrief",
+    "DataJobRow",
     "EventDigest",
     "PortfolioState",
     "ReprofileStatus",
@@ -1530,6 +1613,7 @@ __all__ = [
     "audit_timeline",
     "candidate_set",
     "daily_brief",
+    "data_jobs_summary",
     "default_decision_bar",
     "drift_l1",
     "get_mandate",

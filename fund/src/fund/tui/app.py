@@ -74,6 +74,7 @@ from fund.tui._mixins.attention import (
 from fund.tui._mixins.attention import AttentionMixin, _AttentionKey
 from fund.tui._mixins.attention import _AttentionRead as _AttentionRead
 from fund.tui._mixins.audit import AuditMixin
+from fund.tui._mixins.data import DataMixin
 from fund.tui._mixins.dbgate import DbGateMixin
 from fund.tui._mixins.decisions import DecisionsMixin
 from fund.tui._mixins.decisions import _gate_target as _gate_target
@@ -146,6 +147,7 @@ class ShellApp(
     AskMixin,
     PickerMixin,
     StackMixin,
+    DataMixin,
     DbGateMixin,
     App[None],
 ):
@@ -220,6 +222,9 @@ class ShellApp(
     .ask-log-wrap { height: 1fr; border: round $panel; }
     .ask-log { padding: 0 1; }
     .ask-hint { height: 1; color: $accent; }
+    .data-note { height: auto; color: $warning; }
+    .data-table { height: 1fr; }
+    .data-hint { height: 1; color: $accent; }
     .stack-readout { height: 1fr; padding: 0 1; }
     .stack-hint { height: 1; color: $accent; }
     """

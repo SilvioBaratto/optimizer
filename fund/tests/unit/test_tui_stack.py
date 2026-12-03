@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +24,7 @@ from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
 from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
 
+from fund.agents import ask_agent
 from fund.tui import app as tui_app
 from fund.tui import ask as tui_ask
 from fund.tui import handoff
@@ -525,11 +526,20 @@ async def test_a_nonce_lost_after_the_confirm_is_reported_as_not_launched(
 
 @pytest.mark.criterion("REQ-ING-045")
 def test_ask_has_no_stack_or_data_verb() -> None:
-    """Validates fund.tui.ask: no verb the Ask agent turns into an action is a stack
-    command, so a typed sentence can never start, stop or migrate the stack."""
+    """Validates fund.tui.ask and fund.agents.ask_agent: no verb the Ask agent turns
+    into an action is a stack command, and neither its tools nor its prompt offer a
+    data job, so a typed sentence can never start, stop or migrate the stack or start
+    an ingestion job."""
     words = set(tui_ask._ACTION_VERBS) | set(tui_ask._ACTION_VERBS.values())
+    tools = ask_agent.build_ask_tools(
+        session_factory=nullcontext, saver=None, focus=None
+    )
+    offered = [f"{tool.name} {tool.description}" for tool in tools]
+    offered.append(ask_agent.ask_system_prompt(None))
 
     assert not words & {"start", "stop", "migrate", "setup", "status"}
+    assert "data_job" not in words
+    assert not [text for text in offered if "data_job" in text]
 
 
 # --- the Stack view -------------------------------------------------------------
@@ -648,17 +658,17 @@ async def test_a_refusal_with_brackets_is_painted_literally(shell_env) -> None:
 @pytest.mark.criterion("REQ-ING-045")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("size", "label"), [(_SIZE, "Stack"), ((60, 40), "St")])
-async def test_the_sidebar_lists_nine_views_and_the_rail_label_is_st(
+async def test_the_sidebar_lists_ten_views_and_the_rail_label_is_st(
     shell_env, size, label
 ) -> None:
-    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the ninth sidebar entry, shown as
-    Stack on a wide terminal and as St on the narrow rail."""
+    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the tenth and last sidebar entry,
+    shown as Stack on a wide terminal and as St on the narrow rail."""
     app = _make_shell(shell_env)
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
         items = list(app.query_one("#sidebar", ListView).query(ListItem))
 
-        assert len(items) == 9
+        assert len(items) == 10
         assert items[-1].id == "nav-stack"
         assert str(items[-1].query_one(Label).render()) == label
 

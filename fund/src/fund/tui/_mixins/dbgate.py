@@ -35,6 +35,8 @@ DB_WRITE_ACTIONS = frozenset(
         "barge_in",
         "edit_decision",
         "steer_decision",
+        "data_launch",
+        "data_add_instrument",
     }
 )
 

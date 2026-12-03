@@ -1377,3 +1377,28 @@ class TestOrphanReaperStrategy:
         gauge.labels.return_value.dec.assert_called_once()
         counter.labels.assert_called_once_with(domain="macro_fetch")
         counter.labels.return_value.inc.assert_called_once()
+
+    def test_emit_reap_metrics_leaves_the_gauge_alone_for_a_data_request(self):
+        """A start request row never incremented ``jobs_in_progress``, so reaping it
+        counts a failure and does not decrement the gauge below zero."""
+        from app.services.jobs import scheduler as sched
+
+        gauge = MagicMock()
+        counter = MagicMock()
+        with (
+            patch.object(sched.settings, "enable_metrics", True),
+            patch("app.metrics.jobs_in_progress", gauge),
+            patch("app.metrics.jobs_failed_total", counter),
+        ):
+            sched._emit_reap_metrics(
+                [
+                    {"job_type": "data_request:fx", "attempt": 0},
+                    {"job_type": "macro_fetch", "attempt": 0},
+                ]
+            )
+
+        gauge.labels.assert_called_once_with(domain="macro_fetch")
+        assert [c.kwargs["domain"] for c in counter.labels.call_args_list] == [
+            "data_request:fx",
+            "macro_fetch",
+        ]

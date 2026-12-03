@@ -45,6 +45,7 @@ ACCEPTED = {
     "new_portfolio",
     "profile",
     "run",
+    "data_job",
 }
 GROUPS = (ActionTarget, ActionPayload, ActionDeps)
 

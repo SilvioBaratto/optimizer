@@ -105,18 +105,22 @@ def _no_real_home_path_edits(
 # The loggers `app.cli._LIBRARY_LOGGERS` names, spelled out so this conftest does not
 # import the CLI (whose import loads the `.env` of the working directory).
 _LIFECYCLE_QUIETED_LOGGERS = ("alembic", "sqlalchemy.engine")
+# The same for `app.cli._DETACH_QUIET_LOGGERS`.
+_DETACH_QUIETED_LOGGERS = ("app.database", "portopt_db.engine")
 
 
 @pytest.fixture(autouse=True)
 def _restore_library_log_levels() -> Iterator[None]:
-    """Undo the library log levels a lifecycle command sets for its whole process.
+    """Undo the library log levels a command sets for its whole process.
 
     ``portopt start``, ``setup``, ``stop`` and ``status`` hold Alembic and
-    SQLAlchemy at WARNING for the rest of the process, which in the test session
-    would silence them for every later test.
+    SQLAlchemy at WARNING, and a ``--detach`` run holds the database layer's own
+    loggers at CRITICAL, for the rest of the process, which in the test session would
+    silence them for every later test.
     """
     levels = {
-        name: logging.getLogger(name).level for name in _LIFECYCLE_QUIETED_LOGGERS
+        name: logging.getLogger(name).level
+        for name in (*_LIFECYCLE_QUIETED_LOGGERS, *_DETACH_QUIETED_LOGGERS)
     }
     yield
     for name, level in levels.items():

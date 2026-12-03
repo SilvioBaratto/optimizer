@@ -1,20 +1,25 @@
 """The modal screens the ``fund-tui`` shell pushes over its views.
 
 Confirm, order edit, scope pick and rationale confirm guard the consequential
-actions; the help overlay lists the keymap.
+actions; the data job form collects a job's arguments; the help overlay lists the
+keymap.
 """
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, ClassVar
 
+from portopt_db.data_jobs import ArgSpec, DataJob, DataJobError, validate_args
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
+from fund.text_safety import strip_control
+
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
     from textual.binding import BindingType
 
@@ -314,6 +319,222 @@ class RationaleConfirmScreen(ModalScreen["str | None"]):
         self.dismiss(rationale or None)
 
 
+# The one data job whose optional fields have no scheduler setting behind them.
+ADD_INSTRUMENT_JOB = "add-instrument"
+
+_INPUT_ID_PREFIX = "data-arg-"
+_FORM_ERROR_ID = "data-form-error"
+_FORM_SUBMIT_ID = "data-form-submit"
+_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+_TRUE_WORDS = frozenset({"true", "yes", "y", "1", "on"})
+_FALSE_WORDS = frozenset({"false", "no", "n", "0", "off"})
+_REQUIRED_HINT = "required"
+_SCHEDULER_DEFAULT_HINT = "blank = the scheduler's default"
+_LEFT_OUT_HINT = "blank = leave it out"
+# What a pattern-checked field looks like, which its regular expression cannot say.
+_FORMAT_HINTS = {
+    "period": "such as 5y, 6mo, 30d, ytd or max",
+    "backfill": "START:END, such as 2026-01-01:2026-01-31",
+    "yahoo_ticker": "such as VGOV.L",
+    "isin": "12 characters, such as IE00B4L5Y983",
+}
+
+
+def _prefill(spec: ArgSpec) -> str:
+    """The text a field starts with: its default, or empty when it has none."""
+    if spec.default is None:
+        return ""
+    if isinstance(spec.default, bool):
+        return "true" if spec.default else "false"
+    return str(spec.default)
+
+
+def _blank_hint(job: DataJob, spec: ArgSpec) -> str:
+    """What leaving the field blank does, shown while the field is empty."""
+    if spec.required:
+        return _REQUIRED_HINT
+    if spec.default is not None:
+        return f"blank = {_prefill(spec)}"
+    return _LEFT_OUT_HINT if job.name == ADD_INSTRUMENT_JOB else _SCHEDULER_DEFAULT_HINT
+
+
+def _bounds_phrase(spec: ArgSpec) -> str:
+    low, high = spec.minimum, spec.maximum
+    if low is not None and high is not None:
+        return f"{low} to {high}"
+    if low is not None:
+        return f"at least {low}"
+    if high is not None:
+        return f"at most {high}"
+    return ""
+
+
+def _label_details(spec: ArgSpec) -> str:
+    """The choices, bounds or format a field's label names beside its title."""
+    if spec.kind == "choice":
+        return ", ".join(spec.choices)
+    if spec.kind == "bool":
+        return "true or false"
+    bounds = _bounds_phrase(spec)
+    if spec.kind == "int":
+        return f"whole number, {bounds}" if bounds else "whole number"
+    if spec.pattern:
+        return _FORMAT_HINTS.get(spec.key, "")
+    return f"{bounds} characters" if bounds else ""
+
+
+def _field_label(spec: ArgSpec) -> str:
+    details = _label_details(spec)
+    return f"{spec.label} ({details})" if details else spec.label
+
+
+def _whole_number(spec: ArgSpec, text: str) -> int:
+    if _WHOLE_NUMBER.fullmatch(text):
+        try:
+            return int(text)
+        except ValueError:
+            # int() refuses a digit string past the interpreter's length limit.
+            pass
+    raise DataJobError(f"{spec.label} must be a whole number.")
+
+
+def _truth_value(spec: ArgSpec, text: str) -> bool:
+    word = text.lower()
+    if word in _TRUE_WORDS:
+        return True
+    if word in _FALSE_WORDS:
+        return False
+    raise DataJobError(f"{spec.label} must be true or false.")
+
+
+def _typed_value(spec: ArgSpec, text: str) -> object:
+    """Read a field's text as the type its argument takes.
+
+    Raises:
+        DataJobError: The text is no whole number for an ``int`` argument, or no
+            true/false word for a ``bool`` one.
+    """
+    if spec.kind == "int":
+        return _whole_number(spec, text)
+    if spec.kind == "bool":
+        return _truth_value(spec, text)
+    return text
+
+
+def form_arguments(job: DataJob, texts: Mapping[str, str]) -> dict[str, object]:
+    """Turn what a data job form holds into the arguments of a start request.
+
+    Each field's text is read as its argument's type, so a number reaches
+    :func:`~portopt_db.data_jobs.validate_args` as an ``int`` and a flag as a
+    ``bool``. A blank field is left out, never sent as an empty string or a made-up
+    default: the job's own default applies, and an argument with none (``workers``)
+    stays unset so the scheduler's setting decides.
+
+    Args:
+        job: The data job the form belongs to.
+        texts: The text of each field, keyed by the argument's key.
+
+    Returns:
+        The validated arguments, safe to store and to build the command line from.
+
+    Raises:
+        DataJobError: A value cannot be read as its type, or the job's own checks
+            refuse the arguments; the message names the field and is fit to show.
+    """
+    typed: dict[str, object] = {}
+    for spec in job.args:
+        text = texts.get(spec.key, "").strip()
+        if text:
+            typed[spec.key] = _typed_value(spec, text)
+    return validate_args(job.name, typed)
+
+
+class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
+    """A modal collecting the arguments of one ingestion data job.
+
+    One field per argument of the job, with its default filled in and its choices,
+    bounds or format in the label. Submitting reads the fields through
+    :func:`form_arguments` and dismisses the validated arguments; a value that does
+    not read or validate shows its reason inline and the form stays open. Cancel and
+    ``escape`` dismiss ``None``.
+
+    Args:
+        job: The data job whose arguments the form collects.
+    """
+
+    DEFAULT_CSS = """
+    DataJobFormScreen { align: center middle; }
+    .data-form-dialog {
+        width: 78; height: auto; max-height: 95%; overflow-y: auto; padding: 1 2;
+        border: thick $accent; background: $surface;
+    }
+    .data-form-title { height: auto; color: $warning; padding-bottom: 1; }
+    .data-form-label { height: auto; }
+    .data-form-error { height: auto; color: $error; }
+    .data-form-actions { height: auto; align-horizontal: center; padding-top: 1; }
+    .data-form-actions Button { margin: 0 1; }
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, job: DataJob) -> None:
+        super().__init__()
+        self._job = job
+
+    def compose(self) -> ComposeResult:
+        """Yield the job's title, one labelled field per argument, and the actions."""
+        with Vertical(classes="data-form-dialog"):
+            yield Static(
+                f"portopt {self._job.name}\n{self._job.description}",
+                classes="data-form-title",
+                markup=False,
+            )
+            for spec in self._job.args:
+                yield Static(
+                    _field_label(spec), classes="data-form-label", markup=False
+                )
+                yield Input(
+                    value=_prefill(spec),
+                    placeholder=_blank_hint(self._job, spec),
+                    compact=True,
+                    id=f"{_INPUT_ID_PREFIX}{spec.key}",
+                )
+            yield Static("", id=_FORM_ERROR_ID, classes="data-form-error", markup=False)
+            with Horizontal(classes="data-form-actions"):
+                yield Button("Continue", variant="primary", id=_FORM_SUBMIT_ID)
+                yield Button("Cancel", id="data-form-cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Continue submits the fields; any other button cancels."""
+        if event.button.id == _FORM_SUBMIT_ID:
+            self._submit()
+        else:
+            self.dismiss(None)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """``↵`` in a field submits the form."""
+        self._submit()
+
+    def action_cancel(self) -> None:
+        """``escape`` dismisses the form as a cancel (a caller no-op)."""
+        self.dismiss(None)
+
+    def _submit(self) -> None:
+        """Dismiss the validated arguments, or show why they are refused and stay."""
+        texts = {
+            spec.key: self.query_one(f"#{_INPUT_ID_PREFIX}{spec.key}", Input).value
+            for spec in self._job.args
+        }
+        try:
+            arguments = form_arguments(self._job, texts)
+        except DataJobError as refusal:
+            self.query_one(f"#{_FORM_ERROR_ID}", Static).update(
+                f"⚠ {strip_control(str(refusal))}"
+            )
+            return
+        self.dismiss(arguments)
+
+
 # The keymap the help overlay lists: the global shortcuts plus the view-scoped ones
 # (kept in sync with ShellApp.BINDINGS and each view's BINDINGS).
 _HELP_TEXT = """\
@@ -334,6 +555,7 @@ VIEW-SCOPED
   Performance   ↵ drill into a holding
   Ask           ↵ ask   /clear delete history   shift+tab log, then e export
   Daily brief   ← / → day   ↵ deliberation   e export   esc sidebar
+  Data          l launch the selected job   d add instrument (each asks first)
   Stack         s start   h stop   m migrate   c setup   i status (each asks first)"""
 
 

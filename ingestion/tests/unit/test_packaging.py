@@ -19,9 +19,9 @@ def test_library_distribution_renamed_to_portopt_core() -> None:
     assert im.version("portopt-core")
 
 
-def test_portopt_console_script_targets_cli_app() -> None:
+def test_portopt_console_script_targets_cli_main() -> None:
     scripts = {ep.name: ep.value for ep in im.entry_points(group="console_scripts")}
-    assert scripts.get("portopt") == "app.cli:app"
+    assert scripts.get("portopt") == "app.cli:main"
 
 
 @pytest.mark.criterion("REQ-ING-035")
@@ -31,7 +31,7 @@ def test_the_console_scripts_are_declared() -> None:
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     declared = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
     assert declared["scripts"] == {
-        "portopt": "app.cli:app",
+        "portopt": "app.cli:main",
         "optimizer": "app.optimizer_cli:main",
     }
 
