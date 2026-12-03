@@ -106,6 +106,13 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: building blocks of a cockpit workspace of up to four panels, in
+  `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
+  title and a group; a layout model that fits a requested arrangement (one panel, two
+  side by side, two stacked, four) to the terminal size and repairs a stored layout on
+  load instead of trusting it; and a layout store that keeps the last and the named
+  layouts in the LangGraph store, as the Ask history does. Nothing in the cockpit uses
+  them yet.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

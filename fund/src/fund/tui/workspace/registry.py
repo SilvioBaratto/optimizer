@@ -16,13 +16,20 @@ from enum import Enum
 
 from fund.tui.views import VIEW_SPECS
 
+GROUP_MARKETS = "Markets"
+GROUP_PORTFOLIO = "Portfolio"
+GROUP_RESEARCH = "Research"
+GROUP_ANALYTICS = "Analytics"
+GROUP_FUND = "Fund"
+GROUP_ADMIN = "Admin"
+
 GROUPS: tuple[str, ...] = (
-    "Markets",
-    "Portfolio",
-    "Research",
-    "Analytics",
-    "Fund",
-    "Admin",
+    GROUP_MARKETS,
+    GROUP_PORTFOLIO,
+    GROUP_RESEARCH,
+    GROUP_ANALYTICS,
+    GROUP_FUND,
+    GROUP_ADMIN,
 )
 
 # Every legacy view sits in Fund except the two operator screens.
@@ -30,10 +37,7 @@ _ADMIN_KEYS = frozenset({"data", "stack"})
 
 # A view whose key is not its best command word gets an explicit code; every other
 # view uses its upper-cased key.
-_CODE_OVERRIDES: dict[str, str] = {
-    "mandate": "CONSTRAINTS",
-    "brief": "BRIEF",
-}
+_CODE_OVERRIDES: dict[str, str] = {"mandate": "CONSTRAINTS"}
 
 
 class Accepts(str, Enum):
@@ -71,7 +75,7 @@ def _legacy_function(key: str, title: str) -> FunctionSpec:
         key=key,
         code=_CODE_OVERRIDES.get(key, key.upper()),
         title=title,
-        group="Admin" if key in _ADMIN_KEYS else "Fund",
+        group=GROUP_ADMIN if key in _ADMIN_KEYS else GROUP_FUND,
         accepts=Accepts.NONE,
         singleton=True,
     )

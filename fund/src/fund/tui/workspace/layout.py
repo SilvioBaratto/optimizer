@@ -16,7 +16,12 @@ from enum import Enum
 from typing import Any
 
 from fund.text_safety import strip_control
-from fund.tui.workspace.registry import LEGACY_KEYS
+from fund.tui.workspace.registry import FUNCTIONS, LEGACY_KEYS
+
+# A singleton function is open in at most one panel, so a repeated key is repaired.
+_SINGLETON_KEYS = frozenset(
+    function.key for function in FUNCTIONS if function.singleton
+)
 
 __all__ = [
     "DEFAULT_LAYOUT",
@@ -209,10 +214,9 @@ def _repair_slots(
     kept: list[str | None] = []
     used: set[str] = set()
     for raw in list(raw_slots)[:count]:
-        # Each legacy view is a singleton; other functions may repeat.
         usable = isinstance(raw, str) and raw in known_keys and raw not in used
         kept.append(raw if usable else None)
-        if usable and raw in LEGACY_KEYS:
+        if usable and raw in _SINGLETON_KEYS:
             used.add(raw)
     kept.extend([None] * (count - len(kept)))
     # Holes are filled in a second pass so a valid key later in the record is never
@@ -222,6 +226,6 @@ def _repair_slots(
 
 
 def _repair_linked(raw_linked: object, count: int) -> tuple[bool, ...]:
-    items = list(raw_linked) if isinstance(raw_linked, (list, tuple)) else []
-    flags = [item if isinstance(item, bool) else True for item in items[:count]]
-    return tuple(flags + [True] * (count - len(flags)))
+    stored_links = list(raw_linked) if isinstance(raw_linked, (list, tuple)) else []
+    kept = [link if isinstance(link, bool) else True for link in stored_links[:count]]
+    return tuple(kept + [True] * (count - len(kept)))
