@@ -35,6 +35,7 @@ _VIEWS = [
     "performance",
     "ask",
     "brief",
+    "data",
     "stack",
 ]
 

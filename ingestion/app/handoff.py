@@ -103,6 +103,7 @@ VIEW_KEYS = frozenset(
         "performance",
         "ask",
         "brief",
+        "data",
         "stack",
     }
 )
