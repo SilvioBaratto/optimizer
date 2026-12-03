@@ -622,8 +622,9 @@ class TestRunInstruction:
         assert "Since last rebalance" not in seed
 
     def test_states_the_mandates_no_trade_band(self) -> None:
-        """The executor binds no tool, so the PM can only relay the band if the run
-        instruction states it; the figure is the mandate's L1 drift threshold."""
+        """The executor's one tool reads the candidate set, not the band, so the PM can
+        only relay the band if the run instruction states it; the figure is the
+        mandate's L1 drift threshold."""
         seed = _run_instruction(_mandate(), str(_PORTFOLIO_ID), _ASOF)
 
         assert "no-trade band" in seed.lower()

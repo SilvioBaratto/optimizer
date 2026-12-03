@@ -10,7 +10,7 @@ On-demand support for `fund-orchestration`. Points to the theory; never copies i
 | 1 | Regime + views | economist | regime label, ViewSet | get_macro_series, get_regime_stats |
 | 2 | Pre-select + candidates | allocator | surviving tickers (the whole eligible universe when listed), the four candidates in id order | universe_filter, estimate_moments, compute_candidates |
 | 3 | Validate | risk | passed / violations per candidate (BLOCKING) | risk_check, backtest (per candidate id) |
-| 4 | Execute | executor | trades per feasible candidate; the user chooses one at the orchestrator's gate (HITL) | none (orchestrator: get_portfolio_history, place_orders) |
+| 4 | Execute | executor | trades per feasible candidate; the user chooses one at the orchestrator's gate (HITL) | get_candidates (orchestrator: get_portfolio_history, place_orders) |
 
 Universe build precedes selection: a stale universe caps everything downstream.
 The inputs/universe are fixed for the whole run (walk-forward cannot vary

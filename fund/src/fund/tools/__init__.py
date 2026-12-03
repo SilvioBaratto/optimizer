@@ -7,7 +7,7 @@ replay it, but no agent binds it: a run's weights come from ``compute_candidates
 
 from __future__ import annotations
 
-from fund.tools.candidates import compute_candidates
+from fund.tools.candidates import compute_candidates, get_candidates
 from fund.tools.events import get_recent_events
 from fund.tools.history import get_portfolio_history
 from fund.tools.macro import get_macro_series
@@ -22,6 +22,7 @@ __all__ = [
     "backtest",
     "compute_candidates",
     "estimate_moments",
+    "get_candidates",
     "get_macro_series",
     "get_portfolio_history",
     "get_prices",

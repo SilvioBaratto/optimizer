@@ -283,8 +283,8 @@ def build_executor_subagent(
 ) -> dict[str, Any]:
     """The executor subagent (step 4) — proposes the rebalance; critical role.
 
-    Binds no tool from the frozen eight (``place_orders`` is the PM's tool, behind
-    the HITL gate): the executor *proposes*, the PM *commits*.
+    Binds only the read-only ``get_candidates`` (``place_orders`` is the PM's tool,
+    behind the HITL gate): the executor *proposes*, the PM *commits*.
     """
     return _subagent(
         "executor",

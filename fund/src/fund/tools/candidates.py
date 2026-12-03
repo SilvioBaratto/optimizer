@@ -500,6 +500,60 @@ def compute_candidates(
     return ok(candidate_set.model_dump(mode="json"))
 
 
+# What the user reviews of each candidate at the gate. ``settings`` stays in the
+# audited set: the executor describes trades, not how the optimizer was configured.
+_READ_BACK_FIELDS = frozenset(
+    {
+        "candidate_id",
+        "label",
+        "feasible",
+        "weights",
+        "metrics",
+        "constraint_check",
+        "breaches",
+    }
+)
+_NO_STORED_SET = (
+    "no candidate set is stored for this run; the allocator must run "
+    "compute_candidates first"
+)
+
+
+@tool_envelope
+def get_candidates(candidate_set: CandidateSet | None) -> ToolResult:
+    """Read a run's stored candidate set back, for an agent that must not retype it.
+
+    The weights travel from the allocator to the executor through the audit trail,
+    not as text a brief copies, so what the executor describes is exactly what was
+    computed and what the user is shown.
+
+    Args:
+        candidate_set: The run's latest stored set, or ``None`` when it has none.
+
+    Returns:
+        ``ok`` with the set's ``asof``, whole ``universe``, ``n_observations`` and
+        ``missing`` tickers, and the four ``candidates`` in id order, each with its
+        label, ``feasible`` flag, weights exactly as stored (an explicit ``0.0``
+        kept; a candidate that breached keeps whatever weights it has), metrics,
+        constraint check and breaches. ``err`` naming ``compute_candidates`` when
+        there is no set.
+    """
+    if candidate_set is None:
+        return err(_NO_STORED_SET)
+    return ok(
+        {
+            "asof": candidate_set.asof.isoformat(),
+            "universe": list(candidate_set.universe),
+            "n_observations": candidate_set.n_observations,
+            "missing": list(candidate_set.missing),
+            "candidates": [
+                candidate.model_dump(mode="json", include=set(_READ_BACK_FIELDS))
+                for candidate in candidate_set.candidates
+            ],
+        }
+    )
+
+
 __all__ = [
     "CARDINALITY_BREACH",
     "CHECK_FAILED",
@@ -508,5 +562,6 @@ __all__ = [
     "apply_constraint_check",
     "compute_candidates",
     "constraint_check_from",
+    "get_candidates",
     "recheck_candidates",
 ]
