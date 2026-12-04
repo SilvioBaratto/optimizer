@@ -8,9 +8,11 @@ uses stub views so no database, session or poll loop is involved.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.pilot import Pilot
 from textual.widgets import Button, Input
 
 from fund.tui._views.shell import ShellView
@@ -20,8 +22,10 @@ from fund.tui.workspace import (
     Arrangement,
     LayoutSpec,
     Panel,
+    TickerAware,
     Workspace,
 )
+from fund.tui.workspace.layout import TICKER_CHARS
 
 _SIZE = (200, 50)
 _KEYS = ("posture", "deliberation", "decisions", "mandate")
@@ -39,6 +43,17 @@ class _ButtonView(ShellView):
 
     def compose(self) -> ComposeResult:
         yield Button("go", id=f"go-{self.view_key}")
+
+
+class _TickerStub(ShellView):
+    """A view that records every ticker the workspace hands it."""
+
+    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
+        super().__init__(view_key, view_title, **kwargs)
+        self.tickers: list[str | None] = []
+
+    def set_ticker(self, symbol: str | None) -> None:
+        self.tickers.append(symbol)
 
 
 class _Host(App[None]):
@@ -524,3 +539,212 @@ async def test_a_button_inside_a_view_still_reaches_the_app() -> None:
         await pilot.click("#panel-posture #panel-link")
         await pilot.pause()
         assert app.pressed == ["go-posture"]
+
+
+# --- the linked ticker ---------------------------------------------------------
+
+
+class _TickerHost(_Host):
+    view_class = _TickerStub
+
+
+class _MixedHost(_Host):
+    """One view that follows the ticker and one that has never heard of it."""
+
+    def compose(self) -> ComposeResult:
+        plain = _StubView("posture", "Posture", id="view-posture")
+        follower = _TickerStub("deliberation", "Deliberation", id="view-deliberation")
+        yield Workspace([plain, follower], initial="posture", id="content")
+
+
+def _ticker_view(workspace: Workspace, key: str) -> _TickerStub:
+    view = workspace.view(key)
+    assert isinstance(view, _TickerStub)
+    return view
+
+
+async def _click_link(pilot: Pilot[None], key: str) -> None:
+    await pilot.click(f"#panel-{key} #panel-link")
+    # A button ignores a click until its press effect has worn off.
+    await pilot.pause(0.3)
+
+
+@pytest.mark.asyncio
+async def test_set_ticker_reaches_linked_panels_only() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        workspace.query_one("#panel-deliberation", Panel).linked = False
+
+        workspace.set_ticker("aapl")
+        await pilot.pause()
+
+        assert workspace.ticker == "AAPL"
+        assert _ticker_view(workspace, "posture").tickers == ["AAPL"]
+        assert _ticker_view(workspace, "deliberation").tickers == []
+
+
+@pytest.mark.asyncio
+async def test_set_ticker_also_reaches_a_linked_panel_that_is_hidden() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        assert workspace.visible_keys() == ("posture",)
+
+        workspace.set_ticker("msft")
+        workspace.show("mandate")
+        await pilot.pause()
+
+        assert _ticker_view(workspace, "mandate").tickers == ["MSFT"]
+
+
+@pytest.mark.asyncio
+async def test_unlinking_a_panel_stops_updates() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        follower = _ticker_view(workspace, "posture")
+        workspace.set_ticker("aapl")
+
+        await _click_link(pilot, "posture")
+        workspace.set_ticker("msft")
+        workspace.set_ticker(None)
+
+        assert follower.tickers == ["AAPL"]
+        assert workspace.ticker is None
+
+
+@pytest.mark.asyncio
+async def test_relinking_a_panel_brings_its_view_to_the_workspace_ticker() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        follower = _ticker_view(workspace, "posture")
+        await _click_link(pilot, "posture")
+        workspace.set_ticker("msft")
+        assert follower.tickers == []
+
+        await _click_link(pilot, "posture")
+
+        assert follower.tickers == ["MSFT"]
+
+
+@pytest.mark.asyncio
+async def test_ticker_is_cleaned_and_clipped() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        follower = _ticker_view(workspace, "posture")
+        cases: tuple[tuple[str | None, str | None], ...] = (
+            ("aapl", "AAPL"),
+            ("  brk \t b\n", "BRK B"),
+            ("aa\x07pl\x1b", "AAPL"),
+            ("x" * (TICKER_CHARS + 16), "X" * TICKER_CHARS),
+            # Upper-casing can lengthen a string, so the bound is applied after it.
+            ("ß" * TICKER_CHARS, "SS" * (TICKER_CHARS // 2)),
+            ("   ", None),
+            ("\x07\n", None),
+            ("", None),
+            (None, None),
+        )
+
+        for raw, expected in cases:
+            workspace.set_ticker(raw)
+            assert workspace.ticker == expected, raw
+        await pilot.pause()
+
+        assert follower.tickers[0] == "AAPL"
+        assert follower.tickers[-1] is None
+        assert all(
+            symbol is None or len(symbol) <= TICKER_CHARS for symbol in follower.tickers
+        )
+
+
+@pytest.mark.asyncio
+async def test_views_without_set_ticker_are_skipped_silently() -> None:
+    app = _MixedHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        assert not isinstance(workspace.view("posture"), TickerAware)
+        assert isinstance(workspace.view("deliberation"), TickerAware)
+
+        workspace.set_ticker("aapl")
+        await pilot.pause()
+
+        assert _ticker_view(workspace, "deliberation").tickers == ["AAPL"]
+        assert workspace.ticker == "AAPL"
+
+
+@pytest.mark.asyncio
+async def test_ticker_is_part_of_the_snapshot() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        assert workspace.snapshot().ticker is None
+
+        workspace.set_ticker("aapl")
+        snapshot = workspace.snapshot()
+        assert snapshot.ticker == "AAPL"
+
+        workspace.set_ticker(None)
+        assert workspace.snapshot().ticker is None
+        workspace.apply(snapshot)
+        await pilot.pause()
+
+        assert workspace.ticker == "AAPL"
+        assert workspace.snapshot() == snapshot
+        assert _ticker_view(workspace, "deliberation").tickers == ["AAPL", None, "AAPL"]
+
+
+@pytest.mark.asyncio
+async def test_apply_hands_the_ticker_to_linked_panels_only() -> None:
+    app = _TickerHost(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        layout = LayoutSpec(
+            "two",
+            Arrangement.SIDE_BY_SIDE,
+            ("ask", "audit"),
+            (True, False),
+            "nvda",
+        )
+
+        workspace.apply(layout)
+        await pilot.pause()
+
+        assert workspace.ticker == "NVDA"
+        assert _ticker_view(workspace, "ask").tickers == ["NVDA"]
+        assert _ticker_view(workspace, "audit").tickers == []
+        assert workspace.snapshot().ticker == "NVDA"
+
+
+@pytest.mark.asyncio
+async def test_set_ticker_posts_changed_only_for_a_new_symbol() -> None:
+    app = _TickerHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        baseline = app.changes
+
+        workspace.set_ticker("aapl")
+        await pilot.pause()
+        assert app.changes == baseline + 1
+
+        workspace.set_ticker(" AAPL ")
+        await pilot.pause()
+        assert app.changes == baseline + 1
+
+        workspace.set_ticker(None)
+        await pilot.pause()
+        assert app.changes == baseline + 2

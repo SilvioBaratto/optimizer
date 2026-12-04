@@ -27,6 +27,7 @@ __all__ = [
     "DEFAULT_LAYOUT",
     "NAME_CHARS",
     "SLOT_COUNT",
+    "TICKER_CHARS",
     "Arrangement",
     "LayoutSpec",
     "clean_label",
@@ -38,7 +39,8 @@ __all__ = [
 # The same bound applies wherever a layout name is accepted, so it is shared with the
 # store, which names its keys after the layout.
 NAME_CHARS = 40
-_TICKER_CHARS = 24
+# Shared with the workspace, which cleans a ticker it is handed the way a stored one is.
+TICKER_CHARS = 24
 _FALLBACK_NAME = "layout"
 
 
@@ -175,7 +177,7 @@ def layout_from_record(record: object, known_keys: frozenset[str]) -> LayoutSpec
         arrangement=arrangement,
         slots=_repair_slots(raw_slots, count, known_keys),
         linked=_repair_linked(record.get("linked"), count),
-        ticker=clean_label(record.get("ticker"), _TICKER_CHARS) or None,
+        ticker=clean_label(record.get("ticker"), TICKER_CHARS) or None,
     )
 
 

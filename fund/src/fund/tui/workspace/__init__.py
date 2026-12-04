@@ -1,9 +1,9 @@
 """The cockpit workspace: panels that each host one registered function.
 
-Re-exports the function registry, the layout model, the layout store, and the panel and
-workspace widgets that draw the layout. Keep this
-package import-light: no ``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at
-module scope.
+Re-exports the function registry, the layout model, the layout store, the ticker
+protocol a view implements to follow the workspace ticker, and the panel and workspace
+widgets that draw the layout. Keep this package import-light: no ``deepagents``,
+``langgraph``, ``optimizer`` or ``skfolio`` at module scope.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from fund.tui.workspace.registry import (
     get_function,
 )
 from fund.tui.workspace.store import LayoutStore
+from fund.tui.workspace.ticker import TickerAware
 from fund.tui.workspace.workspace import Workspace
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "LayoutSpec",
     "LayoutStore",
     "Panel",
+    "TickerAware",
     "Workspace",
     "clean_label",
     "find_function",

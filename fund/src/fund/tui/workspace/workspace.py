@@ -7,11 +7,15 @@ therefore keeps its state, its ``view-<key>`` id and its place in the DOM.
 
 The workspace remembers up to four slot keys even while the arrangement that fits the
 terminal shows fewer, so widening the terminal restores the panels that narrowing hid.
+
+It also carries one instrument ticker. Every panel whose link flag is on hands the
+ticker to its view when it changes, provided the view implements
+:class:`~fund.tui.workspace.ticker.TickerAware`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from textual import events
 from textual.app import ComposeResult
@@ -21,12 +25,15 @@ from textual.message import Message
 from fund.tui._views.shell import ShellView
 from fund.tui.workspace.layout import (
     SLOT_COUNT,
+    TICKER_CHARS,
     Arrangement,
     LayoutSpec,
+    clean_label,
     fit_arrangement,
 )
 from fund.tui.workspace.panel import Panel
 from fund.tui.workspace.registry import LEGACY_KEYS
+from fund.tui.workspace.ticker import TickerAware
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
     Arrangement.ONE: "-one",
@@ -34,6 +41,12 @@ _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
     Arrangement.STACKED: "-stacked",
     Arrangement.FOUR: "-four",
 }
+
+
+def _clean_ticker(symbol: str | None) -> str | None:
+    # Upper-casing can lengthen text ("ß" becomes "SS"), so the bound is applied again
+    # after it; the first clip only keeps upper() away from an unbounded string.
+    return clean_label(symbol, TICKER_CHARS).upper()[:TICKER_CHARS] or None
 
 
 class Workspace(Container):
@@ -62,7 +75,7 @@ class Workspace(Container):
     """
 
     class Changed(Message):
-        """The visible set, slot order, arrangement or a link flag changed.
+        """The visible set, slot order, arrangement, a link flag or the ticker changed.
 
         Read the new state with :meth:`Workspace.snapshot`. Moving the active panel
         alone does not post it.
@@ -93,6 +106,7 @@ class Workspace(Container):
         self._requested = Arrangement.ONE
         self._effective = Arrangement.ONE
         self._active = initial
+        self._ticker: str | None = None
         self._last_size: tuple[int, int] | None = None
         self._paint()
 
@@ -134,6 +148,11 @@ class Workspace(Container):
             return self._active
         return visible[0] if visible else None
 
+    @property
+    def ticker(self) -> str | None:
+        """The instrument ticker the linked panels follow, or ``None`` for none."""
+        return self._ticker
+
     def snapshot(self, name: str = "last") -> LayoutSpec:
         """Capture the workspace as a layout that can be stored and applied later.
 
@@ -142,7 +161,8 @@ class Workspace(Container):
 
         Returns:
             A layout with the requested arrangement (not the one the terminal size
-            forced), one slot per panel of it, each panel's link flag, and no ticker.
+            forced), one slot per panel of it, each panel's link flag, and the
+            workspace ticker.
         """
         slots = tuple(self._slots[: SLOT_COUNT[self._requested]])
         return LayoutSpec(
@@ -150,7 +170,7 @@ class Workspace(Container):
             arrangement=self._requested,
             slots=slots,
             linked=tuple(self._panels[key].linked for key in slots),
-            ticker=None,
+            ticker=self._ticker,
         )
 
     # --- changing -----------------------------------------------------------
@@ -278,7 +298,9 @@ class Workspace(Container):
         :meth:`set_arrangement`, or shown as requested when none was given yet.
 
         Args:
-            layout: The layout to show. Its ticker is not used here.
+            layout: The layout to show. Its ticker becomes the workspace ticker and is
+                handed to every linked view, whether or not the ticker changed, because
+                the link flags may have.
 
         Raises:
             ValueError: When a slot names a function the workspace does not host, a
@@ -290,7 +312,31 @@ class Workspace(Container):
         self._slots = list(layout.slots)
         for key, linked in zip(layout.slots, layout.linked, strict=True):
             self._panels[key].linked = linked
+        self._ticker = _clean_ticker(layout.ticker)
+        self._hand_ticker_to(self._panels.values())
         self._commit()
+
+    def set_ticker(self, symbol: str | None) -> None:
+        """Point every linked panel at an instrument, or at none.
+
+        The symbol is cleaned as a stored layout's ticker is (control characters
+        removed, whitespace collapsed, cut to the layout's ticker bound) and then
+        upper-cased. A symbol that is empty once cleaned means no ticker. Every linked
+        panel's view gets it, shown or hidden, so a view brought on screen later is
+        already current. Views that do not implement
+        :class:`~fund.tui.workspace.ticker.TickerAware` are skipped, and so are
+        unlinked panels. Does nothing, and posts nothing, when the cleaned symbol is the
+        one the workspace already holds.
+
+        Args:
+            symbol: The instrument ticker, or ``None`` to clear it.
+        """
+        cleaned = _clean_ticker(symbol)
+        if cleaned == self._ticker:
+            return
+        self._ticker = cleaned
+        self._hand_ticker_to(self._panels.values())
+        self.post_message(self.Changed())
 
     # --- events -------------------------------------------------------------
 
@@ -312,8 +358,13 @@ class Workspace(Container):
         self.hide(message.panel.key)
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
-        """Announce a link flip; the panel has already stored the new value."""
+        """Announce a link flip; the panel has already stored the new value.
+
+        A panel that follows the ticker again is brought to it at once, so it does not
+        keep showing an instrument the workspace has moved on from.
+        """
         message.stop()
+        self._hand_ticker_to((message.panel,))
         self.post_message(self.Changed())
 
     # --- internals ----------------------------------------------------------
@@ -323,6 +374,11 @@ class Workspace(Container):
             return self._panels[key]
         except KeyError:
             raise ValueError(f"unknown function: {key}") from None
+
+    def _hand_ticker_to(self, panels: Iterable[Panel]) -> None:
+        for panel in panels:
+            if panel.linked and isinstance(panel.view, TickerAware):
+                panel.view.set_ticker(self._ticker)
 
     def _fit(self, requested: Arrangement) -> Arrangement:
         # Before the app reports a size there is nothing to fit against, and a size of

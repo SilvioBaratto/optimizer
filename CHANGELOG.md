@@ -121,7 +121,12 @@ The entries under Security affect privacy or configuration and come first.
   terminal size: a window too small for the request shows fewer panels and a wider one
   brings the rest back. Every visible panel is repainted on each tick, a slow read in
   one view does not hold up the others, and the keys (approve, reject, killswitch,
-  save and the rest) act only on the active panel.
+  save and the rest) act only on the active panel. The workspace can also carry one
+  instrument ticker, shown in the header as `ticker: <SYMBOL>` or `ticker: -`, that every
+  panel whose link toggle is on hands to its view, hidden panels included; a view opts in
+  by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
+  stops its updates and linking it again brings it to the current ticker. Nothing sets
+  the ticker yet: later screens will.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

@@ -24,7 +24,7 @@ from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
 from test_tui import tui_env  # noqa: F401  (resolved by name in ``gate_env``)
 from textual.pilot import Pilot
-from textual.widgets import ContentSwitcher, Input, ListView, OptionList, Select
+from textual.widgets import ContentSwitcher, Input, ListView, OptionList, Select, Static
 
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
 from fund.tui.app import ShellApp
@@ -391,6 +391,40 @@ async def test_layout_select_follows_a_panel_closed_from_four(shell_env) -> None
 
         assert app.workspace.visible_keys() == _FOUR_KEYS[:2]
         assert select.value is Arrangement.SIDE_BY_SIDE
+
+
+@pytest.mark.asyncio
+async def test_header_shows_the_workspace_ticker(shell_env) -> None:
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_WIDE) as pilot:
+        await pilot.pause()
+        label = app.query_one("#hdr-ticker", Static)
+        assert str(label.render()) == "ticker: -"
+
+        app.workspace.set_ticker("brk-b")
+        await pilot.pause()
+        assert str(label.render()) == "ticker: BRK-B"
+
+        app.workspace.set_ticker(None)
+        await pilot.pause()
+        assert str(label.render()) == "ticker: -"
+
+
+@pytest.mark.asyncio
+async def test_header_ticker_follows_a_restored_layout_and_shows_markup_as_text(
+    shell_env,
+) -> None:
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_WIDE) as pilot:
+        await pilot.pause()
+        label = app.query_one("#hdr-ticker", Static)
+
+        app.workspace.apply(
+            LayoutSpec("test", Arrangement.ONE, ("posture",), (True,), "[b]x")
+        )
+        await pilot.pause()
+
+        assert str(label.render()) == "ticker: [B]X"
 
 
 @pytest.mark.asyncio
