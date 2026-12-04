@@ -10,8 +10,6 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from textual import work
-from textual.css.query import NoMatches
-from textual.widgets import ContentSwitcher
 
 from fund.tui import ask
 from fund.tui._mixins.decisions import _gate_target
@@ -22,7 +20,7 @@ from fund.tui.barge_in import BargeInResult, BargeInScreen
 from fund.tui.exports import export_path
 from fund.tui.safe_text import describe_error as describe_ask_error
 from fund.tui.screens import ConfirmScreen, RationaleConfirmScreen
-from fund.tui.views import AskView, ShellView, _live_gate_id, _pending_gate_names
+from fund.tui.views import AskView, _live_gate_id, _pending_gate_names
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -553,14 +551,8 @@ class AskMixin(ShellHost):
         self._ask_clearing = False
 
     def _active_ask_view(self) -> AskView | None:
-        """The Ask view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-ask":
-                return None
-            view = self.query_one("#view-ask", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, AskView) else None
+        """The Ask view when it is the active panel, else ``None``."""
+        return self._active_view_of("ask", AskView)
 
     @work(thread=True, exclusive=True, group="ask")
     def _ask_worker(

@@ -20,7 +20,7 @@ from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import ContentSwitcher, ListView
+from textual.widgets import ListView
 
 from fund.tui import app as tui_app
 from fund.tui.app import ShellApp, launch, resolve_view
@@ -82,7 +82,7 @@ async def test_opens_on_the_requested_view(shell_env, key) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
 
-        assert app.query_one(ContentSwitcher).current == f"view-{key}"
+        assert app.workspace.active_key == key
         assert app.query_one("#sidebar", ListView).index == _VIEW_KEYS.index(key)
         focused = app.focused
         assert focused is not None
@@ -97,7 +97,7 @@ async def test_the_default_view_is_posture(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
 
-        assert app.query_one(ContentSwitcher).current == "view-posture"
+        assert app.workspace.active_key == "posture"
         assert app.query_one("#sidebar", ListView).index == 0
 
 

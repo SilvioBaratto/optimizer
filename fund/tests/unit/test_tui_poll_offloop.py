@@ -14,10 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 from _fund_fakes import PORTFOLIO_ID, make_mandate, threaded_sqlite_engine
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import ContentSwitcher
 
 from fund import observe
 from fund.audit import MandateRepository
@@ -78,8 +78,7 @@ async def test_a_poll_tick_marks_the_books_off_the_event_loop(
     """Whatever view is open, the attention feed and the roster read on a worker."""
     async with shell.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        shell.query_one(ContentSwitcher).current = view_id
-        await pilot.pause()
+        await open_view(shell, view_id.removeprefix("view-"), pilot)
         await shell.workers.wait_for_complete()
         marking_threads.clear()
 

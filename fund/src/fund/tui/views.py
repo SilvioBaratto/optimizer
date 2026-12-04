@@ -1,10 +1,9 @@
 """View bodies for the multi-view shell + the data-view context seam.
 
-Each view is a panel the :class:`~fund.tui.app.ShellApp` mounts in its
-``ContentSwitcher``. Phase 0 renders labeled placeholders exposing a ``render_count``
-test counter (mirroring the cockpit panels' ``entry_count`` / ``event_count`` hooks);
-later phases fill them with real content — Deliberation with the live transcript,
-Decisions with the HITL queue, and so on.
+Each view is a function the :class:`~fund.tui.app.ShellApp` hosts in its
+:class:`~fund.tui.workspace.Workspace`. A view exposes a ``render_count`` test counter
+(mirroring the cockpit panels' ``entry_count`` / ``event_count`` hooks); a key with no
+view class of its own renders the labeled placeholder :class:`ShellView`.
 
 Data-views reach the App's injected collaborators through the
 :class:`ShellView` context seam — the narrowed :attr:`ShellView.shell` accessor and
@@ -176,8 +175,8 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
 def build_views() -> list[ShellView]:
     """Build one view per :data:`VIEW_SPECS`, id'd ``view-<key>``.
 
-    Picks the real view class for keys in :data:`_VIEW_CLASSES` (currently
-    ``decisions``); every other key still renders the placeholder ``ShellView``.
+    Picks the real view class for each key in :data:`_VIEW_CLASSES`; a key with no
+    class there renders the placeholder ``ShellView``.
     """
     return [
         (_VIEW_CLASSES.get(key) or ShellView)(key, title, id=f"view-{key}")

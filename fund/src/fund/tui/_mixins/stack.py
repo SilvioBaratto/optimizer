@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import logging
 
-from textual.widgets import ContentSwitcher
-
 from fund.tui._mixins.flight import _ACTION_BUSY
 from fund.tui._mixins.host import ShellHost
 from fund.tui.exports import export_path
@@ -85,8 +83,7 @@ _IN_FLIGHT_LEAD = "Closing the cockpit ends what is still in progress: "
 _RUN_IN_FLIGHT = "a run or an inputs save"
 _ASK_IN_FLIGHT = "an Ask question"
 
-_VIEW_ID_PREFIX = "view-"
-# The landing view, for a request made while no content pane is shown.
+# The landing view, for a request made while the workspace names no active panel.
 _FALLBACK_VIEW = VIEW_SPECS[0][0]
 
 
@@ -215,7 +212,4 @@ class StackMixin(ShellHost):
 
     def _current_view_key(self) -> str:
         """The key of the view shown, which the host reopens the cockpit on."""
-        current = self.query_one(ContentSwitcher).current
-        if current is None:
-            return _FALLBACK_VIEW
-        return current.removeprefix(_VIEW_ID_PREFIX)
+        return self.workspace.active_key or _FALLBACK_VIEW

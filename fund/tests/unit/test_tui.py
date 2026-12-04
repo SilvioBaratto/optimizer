@@ -43,6 +43,7 @@ from _fund_fakes import (
     seed_panel,
     threaded_sqlite_engine,
 )
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from portopt_db.models import Exchange, HumanAuditLog, PaperOrder
@@ -53,7 +54,6 @@ from textual.css.query import NoMatches
 from textual.widgets import (
     Button,
     Checkbox,
-    ContentSwitcher,
     DataTable,
     Input,
     Label,
@@ -407,10 +407,9 @@ async def test_shell_mounts_frame_and_posture_view(shell_env) -> None:
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        # Sidebar lists every view; the ContentSwitcher opens on Posture.
+        # Sidebar lists every view; the workspace opens on Posture.
         assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        content = app.query_one("#content", ContentSwitcher)
-        assert content.current == "view-posture"
+        assert app.workspace.active_key == "posture"
         posture = app.query_one("#view-posture", ShellView)
         assert posture.view_title == "Posture"
         # The synchronous per-view refresh entry point drives the active view.
@@ -442,7 +441,7 @@ async def test_poll_tick_on_a_live_app_does_not_hide_a_missing_widget(
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         # Audit repaints in place on the tick; Posture reads on a worker instead.
-        app.query_one(ContentSwitcher).current = "view-audit"
+        await open_view(app, "audit", pilot)
         await pilot.pause()
         audit = app.query_one("#view-audit", ShellView)
 
@@ -488,7 +487,6 @@ async def test_shell_sidebar_navigates_all_views(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         sidebar = app.query_one("#sidebar", ListView)
-        content = app.query_one("#content", ContentSwitcher)
         # Selecting each sidebar entry switches the content pane to that view and
         # repaints it (render_count proves the per-view refresh ran). Re-focus the
         # sidebar each step: a focusable view (Ask / Daily brief) grabs focus on
@@ -499,7 +497,7 @@ async def test_shell_sidebar_navigates_all_views(shell_env) -> None:
             await pilot.pause()
             await pilot.press("enter")
             await pilot.pause()
-            assert content.current == f"view-{key}", f"nav to {key} did not switch"
+            assert app.workspace.active_key == key, f"nav to {key} did not switch"
             assert app.query_one(f"#view-{key}", ShellView).render_count >= 1
 
 
@@ -555,7 +553,7 @@ async def test_posture_brief_key_works_straight_after_launch(
         await pilot.pause()
         await pilot.press("d")
         await pilot.pause()
-        assert app.query_one(ContentSwitcher).current == "view-brief"
+        assert app.workspace.active_key == "brief"
 
 
 @pytest.mark.asyncio
@@ -1044,10 +1042,7 @@ async def test_shell_keeps_full_sidebar_when_wide(shell_env) -> None:
 
 async def _open_decisions(app, pilot) -> DecisionsView:
     """Switch the shell to the Decisions view and paint its queue."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-decisions"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "decisions", pilot)
     return app.query_one("#view-decisions", DecisionsView)
 
 
@@ -1239,7 +1234,7 @@ async def test_decisions_actions_inert_when_view_not_active(tui_env) -> None:
         view = await _open_decisions(app, pilot)
         view.select_run(tui_env.run_id)
         await pilot.pause()
-        app.query_one(ContentSwitcher).current = "view-posture"  # navigate away
+        await open_view(app, "posture", pilot)  # navigate away
         await pilot.pause()
         app.action_decide_approve()
         await pilot.pause()
@@ -2693,10 +2688,7 @@ def _seed_mandate_and_profile(env, *, band: str = "balanced") -> None:
 
 async def _open_mandate(app, pilot) -> MandateView:
     """Switch the shell to the Mandate view and paint it."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-mandate"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "mandate", pilot)
     return app.query_one("#view-mandate", MandateView)
 
 
@@ -3434,10 +3426,7 @@ _PID_C = uuid.UUID("cccc0003-0000-4000-8000-000000000003")
 
 async def _open_posture(app, pilot) -> PostureView:
     """Switch the shell to the Posture view and paint its roster + detail."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-posture"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "posture", pilot)
     return app.query_one("#view-posture", PostureView)
 
 
@@ -4113,7 +4102,7 @@ async def test_drive_actions_inert_off_posture_or_without_focus(shell_env) -> No
         assert app.last_worker is None
         assert "focus a portfolio" in app.last_status
         # Off Posture → the drive launchpad is inert.
-        app.query_one(ContentSwitcher).current = "view-decisions"
+        await open_view(app, "decisions", pilot)
         await pilot.pause()
         app.action_new_portfolio()
         await pilot.pause()
@@ -4257,10 +4246,7 @@ async def test_onboarding_full_cycle_profile_run_approve(
 
 async def _open_audit(app, pilot) -> AuditView:
     """Switch the shell to the Audit view and paint its timeline."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-audit"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "audit", pilot)
     return app.query_one("#view-audit", AuditView)
 
 
@@ -4767,10 +4753,7 @@ async def test_audit_filter_change_starts_the_new_timeline_at_the_top(
 
 async def _open_deliberation(app, pilot) -> DeliberationView:
     """Switch the shell to the Deliberation view and paint it."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-deliberation"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "deliberation", pilot)
     return app.query_one("#view-deliberation", DeliberationView)
 
 
@@ -6274,8 +6257,7 @@ async def test_run_routes_stream_on_deliberation_blocking_on_posture(tui_env) ->
         app.action_run_portfolio(asof=ASOF)
         await pilot.pause()
         assert calls[-1] == "run"  # Posture → blocking _run_worker (unchanged)
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)
         await pilot.pause()
@@ -6343,8 +6325,7 @@ async def test_deliberation_u_resolves_the_stream_bar_from_stored_prices(
     seen = _spy_decision_bar(monkeypatch, "stream_fund")
     app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio()
         await pilot.pause()
@@ -6373,8 +6354,7 @@ async def test_deliberation_explicit_bar_bypasses_the_resolver(
     seen = _spy_decision_bar(monkeypatch, "stream_fund")
     app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)
         await pilot.pause()
@@ -6439,8 +6419,7 @@ async def test_deliberation_u_streams_live_round_to_gate(tui_env) -> None:
         session.commit()
     app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)  # u from Deliberation → live stream
         await pilot.pause()
@@ -6554,8 +6533,7 @@ async def test_second_u_is_refused_while_a_stream_is_in_flight(
     held = _hold_rounds(monkeypatch)
     app = _make_shell(tui_env, portfolio_id=PORTFOLIO_ID)
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)
         await held.until_launched(pilot)
@@ -6591,8 +6569,7 @@ async def test_run_in_flight_from_posture_refuses_deliberation_and_ask_runs(
         await held.until_launched(pilot)
         first = app.last_worker
 
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)
         await pilot.pause(0.2)
@@ -6691,8 +6668,7 @@ async def test_run_refused_while_a_round_is_already_in_flight(
     app._run_worker = lambda *_a, **_k: blocking_runs.append("run")  # type: ignore[method-assign]
     try:
         async with app.run_test(size=_SIZE) as pilot:
-            app.query_one(ContentSwitcher).current = "view-deliberation"
-            app._refresh()
+            await open_view(app, "deliberation", pilot)
             await pilot.pause()
             app.action_run_portfolio(asof=ASOF)  # first u: the round starts streaming
             assert await _wait_on_loop(lambda: len(calls) == 1)
@@ -6731,8 +6707,7 @@ async def test_ask_run_refused_while_a_round_is_already_in_flight(
     app._run_worker = lambda *_a, **_k: blocking_runs.append("run")  # type: ignore[method-assign]
     try:
         async with app.run_test(size=_SIZE) as pilot:
-            app.query_one(ContentSwitcher).current = "view-deliberation"
-            app._refresh()
+            await open_view(app, "deliberation", pilot)
             await pilot.pause()
             app.action_run_portfolio(asof=ASOF)  # a round is streaming
             assert await _wait_on_loop(lambda: len(calls) == 1)
@@ -7127,8 +7102,7 @@ async def test_barge_in_inert_without_a_live_round(tui_env) -> None:
         assert not isinstance(app.screen, BargeInScreen)
         assert "live Deliberation" in app.last_status
         # On Deliberation but with no live round → still inert (nothing to barge into).
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_barge_in()
         await pilot.pause()
@@ -7148,8 +7122,7 @@ async def test_barge_in_at_gate_responds_and_regates(tui_env) -> None:
         ),
     )
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)  # stream the round to the gate
         await pilot.pause()
@@ -8188,10 +8161,7 @@ async def test_gate_and_roster_read_failures_are_logged(
 
 async def _open_brief(app, pilot) -> DailyBriefView:
     """Switch the shell to the Daily brief view and paint it."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-brief"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "brief", pilot)
     return app.query_one("#view-brief", DailyBriefView)
 
 
@@ -8283,10 +8253,7 @@ async def test_daily_brief_registers_in_sidebar_and_opens(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        content = app.query_one(ContentSwitcher)
-        content.current = "view-brief"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "brief", pilot)
         view = app.query_one("#view-brief", DailyBriefView)
         assert view.view_title == "Daily brief"
 
@@ -8549,7 +8516,7 @@ async def test_daily_brief_posture_tile_opens_the_brief(shell_env, monkeypatch) 
 
         app.action_open_brief()
         await pilot.pause()
-        assert app.query_one(ContentSwitcher).current == "view-brief"
+        assert app.workspace.active_key == "brief"
         assert app._portfolio_id == _PID_A  # same portfolio stays focused
 
 
@@ -8569,7 +8536,7 @@ async def test_daily_brief_enter_opens_deliberation(shell_env, monkeypatch) -> N
         await _open_brief(app, pilot)
         app.action_open_deliberation()
         await pilot.pause()
-        assert app.query_one(ContentSwitcher).current == "view-deliberation"
+        assert app.workspace.active_key == "deliberation"
         delib = app.query_one("#view-deliberation", DeliberationView)
         assert delib.selected_run_id == run_id
 
@@ -8584,7 +8551,7 @@ async def test_daily_brief_enter_noop_when_never_run(shell_env, monkeypatch) -> 
         await _open_brief(app, pilot)
         app.action_open_deliberation()
         await pilot.pause()
-        assert app.query_one(ContentSwitcher).current == "view-brief"
+        assert app.workspace.active_key == "brief"
 
 
 @pytest.mark.asyncio
@@ -8916,7 +8883,7 @@ async def test_daily_brief_reopened_on_another_portfolio_shows_its_latest_day(
         view.action_prev_day()
         assert view.asof == date(2026, 10, 5)
 
-        app.query_one(ContentSwitcher).current = "view-posture"
+        await open_view(app, "posture", pilot)
         app.focus_portfolio(_PID_B)
         app.action_open_brief()  # the Posture 'd' jump
         await pilot.pause()
@@ -9039,10 +9006,7 @@ def _seed_perf(session, pid, *, with_fx: bool = True) -> None:
 
 async def _open_performance(app, pilot) -> PerformanceView:
     """Switch the shell to the Performance view and paint its strip + holdings."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-performance"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "performance", pilot)
     return app.query_one("#view-performance", PerformanceView)
 
 
@@ -9053,10 +9017,7 @@ async def test_performance_registers_in_sidebar_and_opens(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        content = app.query_one(ContentSwitcher)
-        content.current = "view-performance"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "performance", pilot)
         view = app.query_one("#view-performance", PerformanceView)
         assert view.view_title == "Performance"
 
@@ -9530,10 +9491,7 @@ def _pane_text(view, selector: str) -> str:
 
 async def _open_ask(app, pilot) -> AskView:
     """Switch the shell to the Ask view and paint it."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-ask"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "ask", pilot)
     return app.query_one("#view-ask", AskView)
 
 
@@ -9544,10 +9502,7 @@ async def test_ask_registers_in_sidebar_and_opens(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        content = app.query_one(ContentSwitcher)
-        content.current = "view-ask"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "ask", pilot)
         view = app.query_one("#view-ask", AskView)
         assert view.view_title == "Ask"
 
@@ -12315,8 +12270,7 @@ async def test_stream_hands_the_fallback_model_to_stream_fund(
         fallback_factory=lambda: _FALLBACK_MODEL,
     )
     async with app.run_test(size=_SIZE) as pilot:
-        app.query_one(ContentSwitcher).current = "view-deliberation"
-        app._refresh()
+        await open_view(app, "deliberation", pilot)
         await pilot.pause()
         app.action_run_portfolio(asof=ASOF)
         await pilot.pause()

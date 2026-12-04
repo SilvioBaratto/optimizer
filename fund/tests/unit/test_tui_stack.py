@@ -17,12 +17,13 @@ from types import SimpleNamespace
 
 import pytest
 from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from portopt_db.resilience import BreakerConfig, DbCircuitBreaker
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import Button, ContentSwitcher, Label, ListItem, ListView
+from textual.widgets import Button, Label, ListItem, ListView
 
 from fund.agents import ask_agent
 from fund.tui import app as tui_app
@@ -33,6 +34,7 @@ from fund.tui._mixins.dbgate import DB_WRITE_ACTIONS
 from fund.tui.app import ShellApp, resolve_view
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
 from fund.tui.views import VIEW_SPECS, ShellView
+from fund.tui.workspace import Workspace
 
 _SIZE = (120, 40)
 _NONCE = "0123456789abcdef0123456789abcdef"
@@ -220,9 +222,7 @@ async def test_the_request_names_the_current_view_and_the_focused_portfolio(
     them."""
     app = _make_shell(shell_env, portfolio_id=portfolio)
     async with app.run_test(size=_SIZE) as pilot:
-        await pilot.pause()
-        app.query_one(ContentSwitcher).current = f"view-{view}"
-        await pilot.pause()
+        await open_view(app, view, pilot)
         app.action_stack_migrate()
         await _press(app, pilot, "#confirm-yes")
 
@@ -234,14 +234,14 @@ async def test_the_request_names_the_current_view_and_the_focused_portfolio(
 @pytest.mark.criterion("REQ-ING-045")
 @pytest.mark.asyncio
 async def test_with_no_view_shown_the_request_reopens_on_the_first_view(
-    shell_env, exports
+    shell_env, exports, monkeypatch
 ) -> None:
     """Validates StackMixin: a cockpit with no content pane selected still records a
     view key the host accepts, the first of the sidebar, rather than failing."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        app.query_one(ContentSwitcher).current = None
+        monkeypatch.setattr(Workspace, "active_key", property(lambda _self: None))
         await pilot.pause()
         app.action_stack_migrate()
         await _press(app, pilot, "#confirm-yes")
@@ -787,7 +787,7 @@ async def test_fund_tui_view_stack_opens_the_stack_view(shell_env) -> None:
         await pilot.pause()
         view = app.query_one(_STACK_VIEW, ShellView)
 
-        assert app.query_one(ContentSwitcher).current == "view-stack"
+        assert app.workspace.active_key == "stack"
         assert app.focused is not None
         assert view in app.focused.ancestors_with_self
         assert view.render_count >= 1

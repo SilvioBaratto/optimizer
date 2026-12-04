@@ -1,12 +1,14 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A six-view mission-control shell (Posture · Deliberation · Decisions · Mandate ·
-Audit · Ask) that can land fund-wide or focused on one portfolio. Every data
-surface is read from the model-free read model (``fund.observe``); the App owns
-all side effects:
+A ten-view mission-control shell (Posture · Deliberation · Decisions · Constraints ·
+Audit · Performance · Ask · Daily brief · Data · Stack), hosted one panel at a time
+in a :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on
+one portfolio. Every data surface is read from the model-free read model
+(``fund.observe``); the App owns all side effects:
 
-* **Polling, not pushing.** ``ShellApp._refresh`` runs on a ``set_interval``
-  timer (``poll_interval``, ~2s), opening a *short read-only* session, extracting
+* **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
+  timer (``poll_interval``, ~2s) and repaints the active view through
+  ``ShellApp._refresh``, opening a *short read-only* session, extracting
   plain dataclasses, and rolling back — the UI never holds a transaction or an ORM
   row across ticks. A view with a heavy read (Performance, Daily brief) instead
   splits its tick via ``ShellView.poll_task`` so the read runs on a worker thread and
@@ -41,7 +43,7 @@ import logging
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -49,7 +51,6 @@ from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.events import Resize
 from textual.widgets import (
-    ContentSwitcher,
     Footer,
     Header,
     Label,
@@ -107,6 +108,7 @@ from fund.tui.views import (
     _gate_text,
     build_views,
 )
+from fund.tui.workspace import Workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -124,6 +126,8 @@ _NARROW_WIDTH = 80  # below this terminal width the sidebar collapses to a rail
 
 DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
+
+_V = TypeVar("_V", bound=ShellView)
 
 
 def _require_view_key(value: str) -> str:
@@ -151,14 +155,14 @@ class ShellApp(
     DbGateMixin,
     App[None],
 ):
-    """Mission-control shell: a sidebar of the views over one ContentSwitcher.
+    """Mission-control shell: a sidebar of the views beside one workspace.
 
-    The multi-view frame the redesign lands on — a left nav rail (the
+    The multi-view frame — a left nav rail (the
     :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
-    switching a single content pane, under a status header (focused portfolio ·
-    mode · run state) and a key hint bar. It lands **fund-wide**
-    (``portfolio_id=None``) and can focus one portfolio; Phase-0 views are
-    placeholders (:class:`~fund.tui.views.ShellView`), filled by later phases.
+    that opens a view in the :class:`~fund.tui.workspace.Workspace`, under a
+    status header (focused portfolio · mode · run state) and a key hint bar. The
+    workspace shows one panel at a time; a view keeps its state while hidden. It
+    lands **fund-wide** (``portfolio_id=None``) and can focus one portfolio.
 
     Every collaborator is injected through ``__init__`` (so ``run_test`` drives it
     headlessly over SQLite + ``MemorySaver`` with zero network), except the
@@ -179,7 +183,7 @@ class ShellApp(
     .shell-body { height: 1fr; }
     .sidebar { width: 22; border-right: solid $accent; }
     .sidebar.narrow { width: 5; }
-    .content { width: 1fr; padding: 0 1; }
+    #content { width: 1fr; padding: 0 1; }
     .view-title { text-style: bold; color: $accent; }
     .view-subtitle { color: $accent; }
     /* Not docked: the Footer owns the bottom dock edge and would paint over it. */
@@ -379,10 +383,7 @@ class ShellApp(
                 id="sidebar",
                 classes="sidebar",
             )
-            with ContentSwitcher(
-                initial=f"view-{self._initial_view}", id="content", classes="content"
-            ):
-                yield from build_views()
+            yield Workspace(build_views(), initial=self._initial_view, id="content")
         # Status text embeds exception messages (pydantic's "[type=..., input_..]") that
         # Textual would otherwise parse as markup and raise on.
         yield Static("", id="status-bar", classes="status-bar", markup=False)
@@ -413,9 +414,9 @@ class ShellApp(
         shift+tab.
         """
         self._refresh()
-        current = self.query_one(ContentSwitcher).current
-        if current is not None:
-            self.query_one(f"#{current}", ShellView).focus_primary()
+        view = self._current_view()
+        if view is not None:
+            view.focus_primary()
 
     def on_resize(self, event: Resize) -> None:
         """Collapse/restore the sidebar rail as the terminal crosses the threshold."""
@@ -452,21 +453,22 @@ class ShellApp(
     # --- navigation + refresh ----------------------------------------------
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
-        """Switch the content pane to the picked sidebar entry and repaint it.
+        """Show the picked sidebar entry in the workspace and repaint it.
 
-        The sidebar ``ListItem`` ids are ``nav-<key>`` and the matching views are
-        ``view-<key>`` (see :data:`~fund.tui.views.VIEW_SPECS`), so a pick maps
-        straight to the ``ContentSwitcher`` target. An unrecognised id is ignored.
+        The sidebar ``ListItem`` ids are ``nav-<key>`` and the workspace hosts the
+        view of each key (see :data:`~fund.tui.views.VIEW_SPECS`), so a pick maps
+        straight to :meth:`~fund.tui.workspace.Workspace.show`. An unrecognised id
+        is ignored.
         """
         item_id = event.item.id or ""
         if not item_id.startswith("nav-"):
             return
         key = item_id[len("nav-") :]
-        self.query_one(ContentSwitcher).current = f"view-{key}"
+        self.workspace.show(key)
         self._refresh()
         # View-scoped keys and the arrow selection the hints advertise only reach a
         # view once focus is inside it, so a pick must not leave focus on the rail.
-        self.query_one(f"#view-{key}", ShellView).focus_primary()
+        self.workspace.view(key).focus_primary()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         """Re-focus the shell on the picked portfolio (or fund-wide when blank).
@@ -565,12 +567,40 @@ class ShellApp(
             if isinstance(view, AskView):
                 self._sync_ask_history(view)
 
+    @property
+    def workspace(self) -> Workspace:
+        """The workspace that hosts the cockpit's views."""
+        return self.query_one("#content", Workspace)
+
     def _current_view(self) -> ShellView | None:
-        """The visible content pane's view, or ``None`` before one is selected."""
-        current = self.query_one(ContentSwitcher).current
-        if current is None:
+        """The active panel's view, or ``None`` when the workspace shows none."""
+        key = self.workspace.active_key
+        if key is None:
             return None
-        return self.query_one(f"#{current}", ShellView)
+        return self.workspace.view(key)
+
+    def _active_view_of(self, key: str, cls: type[_V]) -> _V | None:
+        """The view of function ``key`` when it is the active panel and a ``cls``.
+
+        Every app-level key acts only on the pane the user is looking at, and a
+        missing workspace (before mount, during shutdown) means there is none.
+
+        Args:
+            key: The function whose view is wanted, such as ``"audit"``.
+            cls: The view class the caller drives.
+
+        Returns:
+            The view, or ``None`` when ``key`` is not the active panel or its view
+            is not a ``cls``.
+        """
+        try:
+            workspace = self.workspace
+        except NoMatches:
+            return None
+        if workspace.active_key != key:
+            return None
+        view = workspace.view(key)
+        return view if isinstance(view, cls) else None
 
     def focus_portfolio(self, portfolio_id: uuid.UUID) -> None:
         """Focus the shell on a portfolio picked inside a content view (Posture roster).
@@ -599,23 +629,17 @@ class ShellApp(
         """Open the Daily brief for the focused portfolio (the Posture ``d`` tile).
 
         A programmatic view switch mirroring the sidebar's
-        :meth:`on_list_view_selected`: points the ``ContentSwitcher`` at the brief pane,
-        which reads the already-focused ``_portfolio_id``, then repaints. View-scoped to
+        :meth:`on_list_view_selected`: shows the brief in the workspace, which reads
+        the already-focused ``_portfolio_id``, then repaints. View-scoped to
         Posture (``PostureView.BINDINGS``) so it never clobbers the global ``b``.
         """
-        self.query_one(ContentSwitcher).current = "view-brief"
+        self.workspace.show("brief")
         self._refresh()
-        self.query_one("#view-brief", DailyBriefView).focus()
+        self.workspace.view("brief").focus()
 
     def _active_brief_view(self) -> DailyBriefView | None:
-        """The Daily brief view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-brief":
-                return None
-            view = self.query_one("#view-brief", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, DailyBriefView) else None
+        """The Daily brief view when it is the active panel, else ``None``."""
+        return self._active_view_of("brief", DailyBriefView)
 
     def action_open_deliberation(self) -> None:
         """Open the brief's day deliberation and preselect its run (the ↵ binding).
@@ -632,7 +656,7 @@ class ShellApp(
         if run_id is None:
             self._set_status("no deliberation for this day")
             return
-        self.query_one(ContentSwitcher).current = "view-deliberation"
+        self.workspace.show("deliberation")
         self.query_one("#view-deliberation", DeliberationView).select_run(run_id)
 
     def action_export_brief(self) -> None:

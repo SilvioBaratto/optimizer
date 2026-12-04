@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import AbstractContextManager
-    from typing import Any
+    from typing import Any, TypeVar
 
     from sqlalchemy.orm import Session
     from textual.app import App
@@ -26,7 +26,10 @@ if TYPE_CHECKING:
     from fund.config import FundConfig
     from fund.tui._mixins.attention import _AttentionKey
     from fund.tui._mixins.drive import _QueuedDirective
-    from fund.tui.views import DeliberationView
+    from fund.tui.views import DeliberationView, ShellView
+    from fund.tui.workspace import Workspace
+
+    _V = TypeVar("_V", bound=ShellView)
 
     class ShellHost(App[None]):
         """The ``ShellApp`` state and cross-mixin methods, declared for the checker."""
@@ -59,6 +62,9 @@ if TYPE_CHECKING:
         last_attention: list[str]
         _attention_read_inflight: bool
 
+        @property
+        def workspace(self) -> Workspace: ...
+        def _active_view_of(self, key: str, cls: type[_V]) -> _V | None: ...
         def _refresh(self) -> None: ...
         def _set_status(self, message: str) -> None: ...
         def _db_write_refusal(self) -> str | None: ...

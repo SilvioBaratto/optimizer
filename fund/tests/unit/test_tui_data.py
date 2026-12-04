@@ -28,7 +28,6 @@ from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
 from textual.widgets import (
     Button,
-    ContentSwitcher,
     DataTable,
     Input,
     Label,
@@ -757,7 +756,7 @@ async def test_data_launch_does_not_close_the_cockpit(shell_env, exports) -> Non
 
         assert app.return_code is None
         assert app.is_running
-        assert app.query_one(ContentSwitcher).current == "view-data"
+        assert app.workspace.active_key == "data"
     assert not (exports / handoff.REQUEST_FILENAME).exists()
 
 
@@ -910,7 +909,7 @@ async def test_fund_tui_view_data_opens_the_data_view(shell_env) -> None:
         await pilot.pause()
         view = _view(app)
 
-        assert app.query_one(ContentSwitcher).current == "view-data"
+        assert app.workspace.active_key == "data"
         assert app.focused is app.query_one(_TABLE, DataTable)
         assert view.render_count >= 1
         assert len(view.rows_text) == 13
