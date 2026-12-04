@@ -256,6 +256,21 @@ class Workspace(Container):
         self._commit()
         return effective
 
+    def refit(self, width: int, height: int) -> Arrangement:
+        """Fit the remembered request to a new terminal size.
+
+        Narrowing shows fewer panels and widening brings the remembered ones back, so
+        the request, not the arrangement on screen, is what is fitted.
+
+        Args:
+            width: Terminal width in columns.
+            height: Terminal height in rows.
+
+        Returns:
+            The arrangement now shown.
+        """
+        return self.set_arrangement(self._requested, width=width, height=height)
+
     def apply(self, layout: LayoutSpec) -> None:
         """Restore a layout that ``layout_from_record`` has already repaired.
 

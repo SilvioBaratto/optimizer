@@ -114,9 +114,14 @@ The entries under Security affect privacy or configuration and come first.
   layouts in the LangGraph store, as the Ask history does; a panel widget with a title
   bar, a link toggle and a close button; and a grid host that shows one to four panels
   and keeps the hidden views mounted so their state survives. The cockpit now shows its
-  ten views through the workspace, one panel at a time, with no change in what the
-  views do: the sidebar opens a view as before, and each view keeps its state while
-  another is shown.
+  ten views through the workspace, with no change in what the views do: the sidebar
+  opens a view as before, and each view keeps its state while another is shown. The
+  cockpit can show one to four panels at once, chosen from a layout selector in the
+  header (one panel, two side by side, two stacked, four panels) and refitted to the
+  terminal size: a window too small for the request shows fewer panels and a wider one
+  brings the rest back. Every visible panel is repainted on each tick, a slow read in
+  one view does not hold up the others, and the keys (approve, reject, killswitch,
+  save and the rest) act only on the active panel.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

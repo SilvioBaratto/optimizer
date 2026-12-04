@@ -34,20 +34,33 @@ class _StubView(ShellView):
         yield Input(id=f"input-{self.view_key}")
 
 
+class _ButtonView(ShellView):
+    """A view with one button, to prove a press inside a view still reaches the app."""
+
+    def compose(self) -> ComposeResult:
+        yield Button("go", id=f"go-{self.view_key}")
+
+
 class _Host(App[None]):
+    view_class: type[ShellView] = _StubView
+
     def __init__(self, keys: Iterable[str] = _KEYS, initial: str | None = None) -> None:
         super().__init__()
         self._keys = tuple(keys)
         self._initial = initial or self._keys[0]
         self.changes = 0
         self.activations: list[str] = []
+        self.pressed: list[str | None] = []
 
     def compose(self) -> ComposeResult:
         views = [
-            _StubView(key, key.title(), id=f"view-{key}", classes="stub")
+            self.view_class(key, key.title(), id=f"view-{key}", classes="stub")
             for key in self._keys
         ]
         yield Workspace(views, initial=self._initial, id="content")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.pressed.append(event.button.id)
 
     def on_workspace_changed(self, _message: Workspace.Changed) -> None:
         self.changes += 1
@@ -455,3 +468,59 @@ async def test_changed_is_posted_for_visible_set_and_arrangement_changes_only() 
         _fit(workspace, Arrangement.SIDE_BY_SIDE)
         await pilot.pause()
         assert app.changes == baseline + 2
+
+
+@pytest.mark.asyncio
+async def test_refit_applies_the_remembered_request_to_a_new_size() -> None:
+    app = _Host(keys=LEGACY_KEYS, initial="posture")
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.FOUR)
+        await pilot.pause()
+        full = workspace.visible_keys()
+
+        assert workspace.refit(120, 50) is Arrangement.SIDE_BY_SIDE
+        assert workspace.visible_keys() == full[:2]
+        assert workspace.refit(90, 50) is Arrangement.STACKED
+        assert workspace.visible_keys() == full[:2]
+        assert workspace.refit(60, 20) is Arrangement.ONE
+        assert workspace.visible_keys() == full[:1]
+        assert workspace.snapshot().arrangement is Arrangement.FOUR
+
+        assert workspace.refit(*_SIZE) is Arrangement.FOUR
+        await pilot.pause()
+        assert workspace.visible_keys() == full
+
+
+@pytest.mark.asyncio
+async def test_refit_to_an_unchanged_fit_posts_nothing() -> None:
+    app = _Host()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _fit(workspace, Arrangement.SIDE_BY_SIDE)
+        await pilot.pause()
+        baseline = app.changes
+
+        assert workspace.refit(150, 40) is Arrangement.SIDE_BY_SIDE
+        await pilot.pause()
+
+        assert app.changes == baseline
+
+
+@pytest.mark.asyncio
+async def test_a_button_inside_a_view_still_reaches_the_app() -> None:
+    class _ButtonHost(_Host):
+        view_class = _ButtonView
+
+    app = _ButtonHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        await pilot.click("#go-posture")
+        await pilot.pause()
+        assert app.pressed == ["go-posture"]
+
+        # The panel's own title-bar buttons are consumed by the panel.
+        await pilot.click("#panel-posture #panel-link")
+        await pilot.pause()
+        assert app.pressed == ["go-posture"]

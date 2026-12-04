@@ -1,18 +1,19 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
 A ten-view mission-control shell (Posture · Deliberation · Decisions · Constraints ·
-Audit · Performance · Ask · Daily brief · Data · Stack), hosted one panel at a time
-in a :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on
-one portfolio. Every data surface is read from the model-free read model
+Audit · Performance · Ask · Daily brief · Data · Stack), hosted one to four panels at
+a time in a :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused
+on one portfolio. Every data surface is read from the model-free read model
 (``fund.observe``); the App owns all side effects:
 
 * **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
-  timer (``poll_interval``, ~2s) and repaints the active view through
-  ``ShellApp._refresh``, opening a *short read-only* session, extracting
+  timer (``poll_interval``, ~2s) and repaints every visible view the way
+  ``ShellApp._refresh`` does, each opening a *short read-only* session, extracting
   plain dataclasses, and rolling back — the UI never holds a transaction or an ORM
-  row across ticks. A view with a heavy read (Performance, Daily brief) instead
-  splits its tick via ``ShellView.poll_task`` so the read runs on a worker thread and
-  only the paint touches the event loop.
+  row across ticks, and no second path reaches the model. A view with a heavy read
+  (Performance, Daily brief) instead splits its tick via ``ShellView.poll_task`` so
+  the read runs on a worker thread, one read per view at a time, and only the paint
+  touches the event loop.
 * **Mutations off the event loop.** Actions (approve/reject/killswitch/mandate/
   onboard/run) dispatch ``@work(thread=True)`` workers that call
   ``fund.actions.apply_action`` on a background thread, commit once, then marshal
@@ -90,6 +91,7 @@ from fund.tui._mixins.flight import _single_flight as _single_flight
 from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
+from fund.tui._mixins.workspace import WorkspaceMixin, layout_selector
 from fund.tui.exports import export_path
 from fund.tui.screens import _HELP_TEXT as _HELP_TEXT
 from fund.tui.screens import ConfirmScreen as ConfirmScreen
@@ -152,6 +154,7 @@ class ShellApp(
     PickerMixin,
     StackMixin,
     DataMixin,
+    WorkspaceMixin,
     DbGateMixin,
     App[None],
 ):
@@ -160,9 +163,11 @@ class ShellApp(
     The multi-view frame — a left nav rail (the
     :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
     that opens a view in the :class:`~fund.tui.workspace.Workspace`, under a
-    status header (focused portfolio · mode · run state) and a key hint bar. The
-    workspace shows one panel at a time; a view keeps its state while hidden. It
-    lands **fund-wide** (``portfolio_id=None``) and can focus one portfolio.
+    status header (focused portfolio · layout · mode · run state) and a key hint
+    bar. The workspace shows one to four panels, as the header's layout selector
+    asks and the terminal size allows; the app-level keys act on the active panel
+    only, and a view keeps its state while hidden. It lands **fund-wide**
+    (``portfolio_id=None``) and can focus one portfolio.
 
     Every collaborator is injected through ``__init__`` (so ``run_test`` drives it
     headlessly over SQLite + ``MemorySaver`` with zero network), except the
@@ -179,6 +184,8 @@ class ShellApp(
     .hdr-picker { height: 1; }
     .hdr-picker > SelectCurrent,
     .hdr-picker:focus > SelectCurrent { height: 1; border: none; padding: 0 1; }
+    /* The portfolio picker keeps the slack; the layout names are short and fixed. */
+    #hdr-layout { width: 24; }
     #hdr-feed { display: none; color: $warning; }
     .shell-body { height: 1fr; }
     .sidebar { width: 22; border-right: solid $accent; }
@@ -335,7 +342,7 @@ class ShellApp(
         # writes one line per failure episode instead of one per tick.
         self._logged_attention_failures: set[str] = set()
         self.last_attention: list[str] = []  # headless-test hook (mirrors last_status)
-        self._poll_read_inflight = False
+        self._poll_inflight: set[str] = set()
         self._attention_read_inflight = False
 
     def _init_ask_state(self) -> None:
@@ -372,6 +379,7 @@ class ShellApp(
                 classes="hdr-picker",
                 allow_blank=True,
             )
+            yield layout_selector()
             yield Static("● ARMED", id="hdr-mode")
             yield Static(self._runstate, id="hdr-runstate")
             yield Static("⏸0 awaiting", id="hdr-attention")
@@ -419,8 +427,9 @@ class ShellApp(
             view.focus_primary()
 
     def on_resize(self, event: Resize) -> None:
-        """Collapse/restore the sidebar rail as the terminal crosses the threshold."""
+        """Collapse/restore the sidebar rail and refit the workspace to the new size."""
         self._apply_width(event.size.width)
+        self.refit_workspace(event.size)
 
     def action_help(self) -> None:
         """Open the help overlay listing the keymap (bound to ``?`` and ``F1``).
@@ -473,9 +482,10 @@ class ShellApp(
     def on_select_changed(self, event: Select.Changed) -> None:
         """Re-focus the shell on the picked portfolio (or fund-wide when blank).
 
-        Scoped to the header picker: content views own other ``Select`` widgets (e.g.
-        the Mandate guardrail band), whose values are not portfolio ids — handling them
-        here would send a non-UUID down ``uuid.UUID(...)``.
+        Scoped to the header picker: the layout selector (answered by
+        ``WorkspaceMixin.on_select_changed``) and content views own other ``Select``
+        widgets (e.g. the Mandate guardrail band), whose values are not portfolio ids —
+        handling them here would send a non-UUID down ``uuid.UUID(...)``.
 
         A no-op pick is dropped: :meth:`focus_portfolio` assigns the ``Select`` a value
         that already equals the focus, and Textual dispatches the resulting
@@ -498,14 +508,15 @@ class ShellApp(
         self._refresh()
 
     def _poll(self) -> None:
-        """Timer tick: refresh the run-state header, then repaint the active view.
+        """Timer tick: refresh the run-state header, then repaint every visible view.
 
         The autonomy/run-state glyphs are re-read here (not in :meth:`_refresh`) so an
         external freeze/re-arm — from the scheduler or another session — reflects on the
         next tick instead of lingering stale until the next local action, without making
         every manual/test repaint also re-read the autonomy rows. A view that declares a
         :meth:`~fund.tui.views.ShellView.poll_task` reads on a worker thread (see
-        :meth:`_poll_read_worker`); every other view repaints in place.
+        :meth:`_poll_read_worker`); every other view repaints in place. A hidden view is
+        not polled: it repaints when it is shown again.
         """
         if not self.is_running:
             # The timer outlives the widgets for a moment on shutdown; Textual clears
@@ -516,53 +527,61 @@ class ShellApp(
         self._refresh_runstate()
         self._sync_picker()
         self._poll_attention_off_loop()
-        view = self._current_view()
-        task = view.poll_task() if view is not None else None
-        if task is None:
-            if view is not None:
+        self._poll_visible_views()
+
+    def _poll_visible_views(self) -> None:
+        """Repaint each visible view, starting an off-loop read for the heavy ones.
+
+        A view has at most one read in flight: a read slower than the tick would
+        otherwise pile up threads, each repainting an already-superseded snapshot.
+        The reads are tracked per view, so one slow view never holds up the others.
+        """
+        for view in self._visible_views():
+            key = view.view_key
+            if key in self._poll_inflight:
+                continue
+            task = view.poll_task()
+            if task is None:
                 view.refresh_view()
-            return
-        # One read in flight at a time: a read slower than the tick would otherwise
-        # pile up threads, each repainting an already-superseded snapshot.
-        if self._poll_read_inflight:
-            return
-        self._poll_read_inflight = True
-        self._poll_read_worker(*task)
+                continue
+            self._poll_inflight.add(key)
+            self._poll_read_worker(key, *task)
 
     @work(thread=True, group="poll")
     def _poll_read_worker(
-        self, read: Callable[[], Any], apply: Callable[[Any], None]
+        self, key: str, read: Callable[[], Any], apply: Callable[[Any], None]
     ) -> None:
         """Run a heavy view's read off the event loop, then paint it back on the loop.
 
-        ``read`` and ``apply`` come from :meth:`~fund.tui.views.ShellView.poll_task`;
-        this thread never queries the DOM. A failed read keeps the last paint rather
-        than crashing the App.
+        ``read`` and ``apply`` come from :meth:`~fund.tui.views.ShellView.poll_task`
+        and ``key`` is the view that asked; this thread never queries the DOM. A
+        failed read keeps the last paint rather than crashing the App.
         """
         try:
             result = read()
         except Exception:  # keep the poll loop alive on any read error
             result = None
-        self.call_from_thread(self._finish_poll_read, apply, result)
+        self.call_from_thread(self._finish_poll_read, key, apply, result)
 
-    def _finish_poll_read(self, apply: Callable[[Any], None], result: Any) -> None:
-        """Free the poll slot and paint ``result`` (``None`` means the read failed)."""
-        self._poll_read_inflight = False
+    def _finish_poll_read(
+        self, key: str, apply: Callable[[Any], None], result: Any
+    ) -> None:
+        """Free the view's poll slot and paint ``result`` (``None`` means it failed)."""
+        self._poll_inflight.discard(key)
         if result is not None:
             apply(result)
 
     def _refresh(self) -> None:
-        """Repaint the active view from the read model — synchronous, test-callable.
+        """Repaint every visible view from the read model — synchronous, test-callable.
 
         A single sync entry point a headless test can call directly instead of racing
         the poll timer. Runs the cross-portfolio notification bus first (fund-wide,
-        independent of the active view), then delegates to the visible
+        independent of the views), then delegates to each visible
         :class:`~fund.tui.views.ShellView` for its repaint. A view that hosts editable
         inputs is responsible for keeping an unsaved edit across this repaint.
         """
         self._poll_attention()
-        view = self._current_view()
-        if view is not None:
+        for view in self._visible_views():
             view.refresh_view()
             if isinstance(view, AskView):
                 self._sync_ask_history(view)
@@ -578,6 +597,11 @@ class ShellApp(
         if key is None:
             return None
         return self.workspace.view(key)
+
+    def _visible_views(self) -> list[ShellView]:
+        """The views of the visible panels, in slot order."""
+        workspace = self.workspace
+        return [workspace.view(key) for key in workspace.visible_keys()]
 
     def _active_view_of(self, key: str, cls: type[_V]) -> _V | None:
         """The view of function ``key`` when it is the active panel and a ``cls``.
@@ -606,7 +630,7 @@ class ShellApp(
         """Focus the shell on a portfolio picked inside a content view (Posture roster).
 
         Sets the same header context the picker does — updates ``_portfolio_id``,
-        repaints the run-state glyph, and repaints the active view — and keeps the
+        repaints the run-state glyph, and repaints the visible views — and keeps the
         header ``Select`` in sync (its echoed ``Select.Changed`` is dropped by
         ``on_select_changed``'s value-equality guard, since ``_portfolio_id`` already
         matches). The roster re-lists portfolios every tick, so a portfolio created
