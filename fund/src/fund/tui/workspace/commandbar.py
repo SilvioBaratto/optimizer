@@ -58,6 +58,7 @@ _SEARCH_GROUP = "command-bar-search"
 
 _NAME_CHARS = 60
 _EXCHANGE_CHARS = 24
+_GROUP_CHARS = 24
 _TYPE_CHARS = 16
 _FIELD_GAP = "  "
 
@@ -91,7 +92,7 @@ class _Suggestions(OptionList, can_focus=False):
 
 def _function_prompt(function: FunctionSpec) -> Text:
     title = clean_label(function.title, _NAME_CHARS)
-    group = clean_label(function.group, _EXCHANGE_CHARS)
+    group = clean_label(function.group, _GROUP_CHARS)
     return Text.assemble(
         (clean_label(function.code, _NAME_CHARS), "bold"),
         _FIELD_GAP,

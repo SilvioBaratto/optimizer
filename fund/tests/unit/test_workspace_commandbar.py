@@ -298,18 +298,22 @@ async def test_slash_does_not_reach_the_bar_behind_a_modal(bar_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_function_the_workspace_does_not_host_is_refused(bar_env) -> None:
+async def test_a_function_the_workspace_does_not_host_is_refused(
+    bar_env, caplog: pytest.LogCaptureFixture
+) -> None:
     ghost = FunctionSpec("ghost", "GHOST", "Ghost", "Fund", Accepts.NONE, True)
     app = _make_shell(bar_env, instrument_search=_FakeSearch())
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         before = app.workspace.snapshot()
 
-        app.query_one(CommandBar).post_message(CommandBar.FunctionChosen(ghost))
-        await pilot.pause()
+        with caplog.at_level(logging.WARNING):
+            app.query_one(CommandBar).post_message(CommandBar.FunctionChosen(ghost))
+            await pilot.pause()
 
         assert app.last_status == "that function is not available"
         assert app.workspace.snapshot() == before
+        assert "chose a function not hosted: ghost" in caplog.text
 
 
 @pytest.mark.asyncio

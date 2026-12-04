@@ -186,6 +186,7 @@ class WorkspaceMixin(ShellHost):
         try:
             self.workspace.show(key)
         except ValueError:
+            logger.warning("the command bar chose a function not hosted: %s", key)
             self._set_status("that function is not available")
             return
         self._refresh()
