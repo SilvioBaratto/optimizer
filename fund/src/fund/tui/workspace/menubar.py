@@ -92,6 +92,10 @@ class _MenuButton(Button):
     ) -> None:
         super().__init__(f"{label}{_ARROW}", id=id, classes=classes, compact=True)
         self.rows = rows
+        # Button drops every click that lands while its 0.2 s press flash runs, so a
+        # second click on an open title could leave the popup open; the popup is the
+        # feedback, so the flash goes.
+        self.active_effect_duration = 0
 
     def focus_on_click(self) -> bool:
         """Never take focus from a click."""

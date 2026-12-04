@@ -250,6 +250,25 @@ async def test_a_second_click_on_the_same_button_closes_the_popup(menu_env) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_second_press_straight_after_the_first_still_closes_the_popup(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        title = _button(app, "Fund")
+
+        # Both presses run in one turn of the loop, so no timer can fire between them:
+        # a title that ignored a press during a flash would drop the second one on any
+        # machine, not only a slow one.
+        title.action_press()
+        title.action_press()
+        await pilot.pause()
+
+        assert not _popup(app).display
+
+
+@pytest.mark.asyncio
 async def test_only_one_popup_is_open_at_a_time(menu_env) -> None:
     app = _shell(menu_env)
     async with app.run_test(size=_SIZE) as pilot:
