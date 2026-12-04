@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from fund.tui._mixins.attention import _AttentionKey
     from fund.tui._mixins.drive import _QueuedDirective
     from fund.tui.views import DeliberationView, ShellView
-    from fund.tui.workspace import Workspace
+    from fund.tui.workspace import LayoutSpec, LayoutStore, Workspace
 
     _V = TypeVar("_V", bound=ShellView)
 
@@ -54,6 +54,12 @@ if TYPE_CHECKING:
         _ask_clearing: bool
         _ask_history_retry_at: float
         _ask_io: ThreadPoolExecutor
+        _initial_view: str | None
+        _layout_store: LayoutStore | None
+        _layout_io: ThreadPoolExecutor
+        _layout_seen: LayoutSpec | None
+        _restore_baseline: LayoutSpec | None
+        _last_legacy_view: str
         _queued_directive: _QueuedDirective | None
         _seen_attention: set[_AttentionKey]
         _awaiting_count: int
@@ -66,6 +72,8 @@ if TYPE_CHECKING:
         def workspace(self) -> Workspace: ...
         def _active_view_of(self, key: str, cls: type[_V]) -> _V | None: ...
         def _refresh(self) -> None: ...
+        def _paint_landing(self) -> None: ...
+        def _save_layout_now(self) -> None: ...
         def _set_status(self, message: str) -> None: ...
         def _db_write_refusal(self) -> str | None: ...
         def _after_action(self, message: str) -> None: ...

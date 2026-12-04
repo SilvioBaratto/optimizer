@@ -121,9 +121,10 @@ def test_every_view_key_resolves_to_itself(key) -> None:
 
 
 @pytest.mark.criterion("REQ-ING-044")
-def test_no_view_resolves_to_posture() -> None:
-    """Validates resolve_view(): an absent --view means the Posture landing."""
-    assert resolve_view(None) == "posture"
+def test_no_view_resolves_to_no_preference() -> None:
+    """Validates resolve_view(): an absent --view names no view, so the shell can
+    reopen the last layout instead of forcing Posture over it."""
+    assert resolve_view(None) is None
 
 
 @pytest.mark.criterion("REQ-ING-044")
@@ -273,9 +274,9 @@ def _run_main(monkeypatch, *args: str) -> int:
 @pytest.mark.parametrize(
     ("args", "portfolio", "view"),
     [
-        ((), None, "posture"),
+        ((), None, None),
         (("--view", "audit"), None, "audit"),
-        ((str(PORTFOLIO_ID),), PORTFOLIO_ID, "posture"),
+        ((str(PORTFOLIO_ID),), PORTFOLIO_ID, None),
         ((str(PORTFOLIO_ID), "--view", "decisions"), PORTFOLIO_ID, "decisions"),
         (("--view", "decisions", str(PORTFOLIO_ID)), PORTFOLIO_ID, "decisions"),
     ],

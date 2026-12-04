@@ -27,7 +27,7 @@ from fund.tui.handoff import (
     write_request,
 )
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
-from fund.tui.views import VIEW_SPECS
+from fund.tui.workspace import LEGACY_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -82,9 +82,6 @@ _STOP_PROMPT = (
 _IN_FLIGHT_LEAD = "Closing the cockpit ends what is still in progress: "
 _RUN_IN_FLIGHT = "a run or an inputs save"
 _ASK_IN_FLIGHT = "an Ask question"
-
-# The landing view, for a request made while the workspace names no active panel.
-_FALLBACK_VIEW = VIEW_SPECS[0][0]
 
 
 def _not_started_by_optimizer(action: str) -> str:
@@ -188,7 +185,9 @@ class StackMixin(ShellHost):
         """Record the host request and exit for ``optimizer`` to run it.
 
         Checks again what the dialog checked, because the user may have taken a while
-        to answer. A request that cannot be written leaves the cockpit open.
+        to answer. A request that cannot be written leaves the cockpit open. Once it is
+        written, the workspace layout is stored (a bounded wait) so the reopened cockpit
+        shows the same panels; a store that cannot take it does not stop the exit.
         """
         if self._refuse_stack_action(action):
             return
@@ -207,9 +206,15 @@ class StackMixin(ShellHost):
             logger.warning(_WRITE_FAILED_LOG, type(exc).__name__)
             self._set_status(_WRITE_FAILED)
             return
+        self._save_layout_now()
         # Through `exit` so the app's own unmount cleanup runs.
         self.exit(return_code=HANDOFF_EXIT_STATUS)
 
     def _current_view_key(self) -> str:
-        """The key of the view shown, which the host reopens the cockpit on."""
-        return self.workspace.active_key or _FALLBACK_VIEW
+        """The key of the view the host reopens the cockpit on.
+
+        The active panel's key when it is one of the ten views the host can name. For
+        any other function, the legacy view shown last, which is Posture when none was.
+        """
+        key = self.workspace.active_key
+        return key if key in LEGACY_KEYS else self._last_legacy_view

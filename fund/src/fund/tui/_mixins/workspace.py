@@ -1,17 +1,33 @@
-"""The shell's workspace: the header layout selector, ticker label and size refit."""
+"""The shell's workspace: header layout selector, ticker label, size refit and memory.
+
+The workspace layout is a user-interface preference, so it is kept in the LangGraph
+store as the Ask history is: every read and write runs on the one ``_layout_io``
+thread, never on the event loop, and passes through no ``fund.actions`` path or audit
+row.
+"""
 
 from __future__ import annotations
 
+import logging
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from textual.css.query import NoMatches
 from textual.widgets import Select, Static
 
 from fund.tui._mixins.host import ShellHost
-from fund.tui.workspace import Arrangement, Workspace
+from fund.tui.workspace import LEGACY_KEYS, Arrangement, Workspace
 
 if TYPE_CHECKING:
     from textual.geometry import Size
+
+    from fund.tui.workspace import LayoutSpec, LayoutStore
+
+logger = logging.getLogger(__name__)
+
+# The host reopens the terminal right after the cockpit exits, so a store that stalls
+# must not hold the user at a frozen screen: the save is given up after this long.
+_LAYOUT_FLUSH_SECONDS = 2.0
 
 # Labels the header selector offers, in the order they are listed.
 LAYOUT_OPTIONS: tuple[tuple[str, Arrangement], ...] = (
@@ -108,15 +124,128 @@ class WorkspaceMixin(ShellHost):
         self._repaint_if_reshaped(shown_before)
 
     def on_workspace_changed(self, message: Workspace.Changed) -> None:
-        """Keep the header in step with the workspace after it changed.
+        """Keep the header in step with the workspace after it changed, and save it.
 
         Closing a panel of four narrows the request itself, so the layout selector has
         to follow. The echo of that assignment is not a pick: it is prevented, and the
         layout handler would ignore it anyway as it asks for what is already
-        requested. The ticker label shows the workspace ticker.
+        requested. The ticker label shows the workspace ticker. The layout now on screen
+        is queued for the layout thread, and a view that is not one of the ten the host
+        can reopen on is not remembered as the last one shown.
         """
         self._follow_layout_in_selector()
         self._follow_ticker_in_label()
+        self._note_legacy_view()
+        self._save_layout_soon()
+
+    def on_unmount(self) -> None:
+        """Stop accepting layout work; what is queued still finishes in its thread."""
+        self._layout_io.shutdown(wait=False)
+
+    def _start_layout_restore(self) -> None:
+        """Read the saved layout off the event loop; the default shows meanwhile."""
+        store = self._layout_store
+        if store is None:
+            return
+        shown = self.workspace.snapshot()
+        self._layout_seen = shown
+        self._restore_baseline = shown
+        with suppress(RuntimeError):  # the executor is shut down while quitting
+            self._layout_io.submit(self._load_saved_layout, store)
+
+    def _load_saved_layout(self, store: LayoutStore) -> None:
+        """Read the last layout (layout thread), then hand it to the event loop."""
+        saved = store.load_last()
+        with suppress(RuntimeError):  # the app may be gone by now
+            self.call_from_thread(self._restore_layout, saved)
+
+    def _restore_layout(self, saved: LayoutSpec | None) -> None:
+        """Show the layout that was read, unless there is none or the user has moved on.
+
+        A panel the user opened while the store was being read stays: the saved layout
+        is older than that choice. ``initial_view`` only decides which function is
+        active: one already on screen is activated, any other takes the active panel's
+        slot, as :meth:`~fund.tui.workspace.Workspace.show` does. With no preference the
+        first panel is the active one.
+
+        Args:
+            saved: The layout read from the store, or ``None`` when none could be read.
+        """
+        baseline, self._restore_baseline = self._restore_baseline, None
+        try:
+            workspace = self.workspace
+        except NoMatches:
+            return
+        if saved is None or workspace.snapshot() != baseline:
+            return
+        try:
+            workspace.apply(saved)
+        except ValueError:
+            logger.warning("the saved workspace layout names a function not hosted")
+            return
+        # The selector's own mount-time message may still be queued; it is stale only
+        # once the selector shows the restored arrangement, so follow it now rather than
+        # when the change posted by `apply` is handled.
+        self._follow_layout_in_selector()
+        # What the store already holds: the change this posts must not write it back.
+        self._layout_seen = workspace.snapshot()
+        workspace.show(self._initial_view or saved.slots[0])
+        self._note_legacy_view()
+        self.call_after_refresh(self._paint_landing)
+
+    def _save_layout_soon(self) -> None:
+        """Queue the layout on screen for the layout thread, unless it is stored."""
+        store = self._layout_store
+        if store is None:
+            return
+        try:
+            layout = self.workspace.snapshot()
+        except NoMatches:
+            return
+        if layout == self._layout_seen:
+            return
+        self._layout_seen = layout
+        with suppress(RuntimeError):  # the executor is shut down while quitting
+            self._layout_io.submit(store.save_last, layout)
+
+    def _save_layout_now(self) -> None:
+        """Store the layout on screen and wait for the write, before the cockpit exits.
+
+        The write queues behind the saves already waiting, so the store ends with the
+        layout the user is looking at. The wait is bounded by
+        :data:`_LAYOUT_FLUSH_SECONDS`; a store that fails or stalls is logged and
+        skipped, never raised, because the handoff must go ahead. While the saved layout
+        is still being read and the user has changed nothing, the default on screen
+        is not written over it.
+        """
+        store = self._layout_store
+        if store is None:
+            return
+        try:
+            layout = self.workspace.snapshot()
+            if layout == self._restore_baseline:
+                return
+            self._layout_seen = layout
+            write = self._layout_io.submit(store.save_last, layout)
+            write.result(_LAYOUT_FLUSH_SECONDS)
+        except Exception as error:
+            logger.warning(
+                "workspace layout not saved before the handoff (%s)",
+                type(error).__name__,
+            )
+
+    def _note_legacy_view(self) -> None:
+        """Remember the active function when it is one of the ten legacy views.
+
+        The handoff names a legacy view key, so while a later function is active the
+        last legacy view shown stands in for it.
+        """
+        try:
+            key = self.workspace.active_key
+        except NoMatches:
+            return
+        if key in LEGACY_KEYS:
+            self._last_legacy_view = key
 
     def _follow_layout_in_selector(self) -> None:
         try:

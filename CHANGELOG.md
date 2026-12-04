@@ -127,7 +127,20 @@ The entries under Security affect privacy or configuration and come first.
   panel whose link toggle is on hands to its view, hidden panels included; a view opts in
   by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
   stops its updates and linking it again brings it to the current ticker. Nothing sets
-  the ticker yet: later screens will.
+  the ticker yet: later screens will. The cockpit reopens the way it was left: it
+  restores the last layout (panels, link toggles and ticker) when it starts, saves it in
+  the LangGraph store, as the Ask history is kept, each time the panels change, and
+  saves it again before it hands over to `optimizer` for a stack command, so the
+  reopened cockpit shows the same panels. The store is read and written on a background
+  thread: until the saved layout has been read the default layout shows, and a layout
+  chosen in that time is kept. A store that is down, or a saved layout that cannot be
+  read, leaves the cockpit on its default layout (one panel, Posture), with nothing on
+  the status line; a layout that cannot be saved is not retried until the next change.
+  `fund-tui --view <key>`, which `optimizer` passes on each reopening, now only picks
+  which panel is active: a view already shown is made active, and any other takes the
+  active panel's place in the restored layout. Without `--view` the cockpit no longer
+  opens on Posture when a layout was saved. The handoff still names one of the ten view
+  keys.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

@@ -5,20 +5,28 @@ opens on its initial view, a sidebar pick shows a view and moves focus into it, 
 view stays mounted under its ``view-<key>`` id, and the key the host handoff records
 follows the view on screen. The second group covers several panels at once: the poll
 tick repaints every visible view, the layout selector and a terminal resize pick the
-arrangement, and the app-level keys act only on the active panel. The shell runs under
-Textual's headless pilot over an empty SQLite database, or one holding a paused gate.
+arrangement, and the app-level keys act only on the active panel. The last group covers
+the saved layout: the cockpit reopens the way it was left, saves each change off the
+event loop, and records the layout before it hands over to the host. The shell runs
+under Textual's headless pilot over an empty SQLite database, or one holding a paused
+gate.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from _fund_fakes import MEAN_RISK, PORTFOLIO_ID, threaded_sqlite_engine
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
@@ -27,10 +35,17 @@ from textual.pilot import Pilot
 from textual.widgets import ContentSwitcher, Input, ListView, OptionList, Select, Static
 
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
+from fund.tui import handoff
 from fund.tui.app import ShellApp
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
-from fund.tui.views import VIEW_SPECS, ShellView
-from fund.tui.workspace import Arrangement, LayoutSpec
+from fund.tui.views import VIEW_SPECS, ShellView, build_views
+from fund.tui.workspace import (
+    LEGACY_KEYS,
+    Arrangement,
+    LayoutSpec,
+    LayoutStore,
+    layout_to_record,
+)
 from fund.tui.workspace.workspace import Workspace
 
 _SIZE = (120, 40)
@@ -71,13 +86,14 @@ def gate_env(request):
     return request.getfixturevalue("tui_env")
 
 
-def _make_shell(env) -> ShellApp:
+def _make_shell(env, **kwargs) -> ShellApp:
     """Build a shell on ``env``; a long poll interval keeps timer ticks away."""
     return ShellApp(
         session_factory=env.get_session,
         persistence=env.persistence,
         model_factory=lambda: None,
         poll_interval=30.0,
+        **kwargs,
     )
 
 
@@ -478,3 +494,377 @@ async def test_close_button_hides_a_panel_but_keeps_its_state(shell_env) -> None
         assert workspace.view("ask") is ask
         assert ask.display is True
         assert draft.value == "what changed overnight?"
+
+
+# --- the saved layout ---------------------------------------------------------
+
+_NONCE = "0123456789abcdef0123456789abcdef"
+_LAYOUT_NAMESPACE = ("workspace", "layout")
+_LAYOUT_THREAD_PREFIX = "workspace-layout"
+_SAVED_LAYOUT = LayoutSpec(
+    "last", Arrangement.SIDE_BY_SIDE, ("audit", "ask"), (True, False), "AAPL"
+)
+
+
+class _WatchedStore:
+    """An in-memory store that records layout writes and can slow, fail or stall them.
+
+    Only the layout namespace is affected, so the Ask history that shares the store
+    behaves as it does in production.
+    """
+
+    def __init__(
+        self,
+        *,
+        delay: float = 0.0,
+        fail_writes: bool = False,
+        fail_reads: bool = False,
+        hold_writes: threading.Event | None = None,
+        hold_reads: threading.Event | None = None,
+    ) -> None:
+        self.inner = InMemoryStore()
+        self.delay = delay
+        self.fail_writes = fail_writes
+        self.fail_reads = fail_reads
+        self.hold_writes = hold_writes
+        self.hold_reads = hold_reads
+        self.layout_writes: list[tuple[str, dict[str, Any]]] = []
+
+    def put(self, namespace: tuple[str, ...], key: str, value: Any, *args, **kwargs):
+        if namespace == _LAYOUT_NAMESPACE:
+            time.sleep(self.delay)
+            if self.hold_writes is not None:
+                assert self.hold_writes.wait(_WAIT_SECONDS)
+            if self.fail_writes:
+                raise RuntimeError("store down")
+            self.layout_writes.append((threading.current_thread().name, value))
+        return self.inner.put(namespace, key, value, *args, **kwargs)
+
+    def get(self, namespace: tuple[str, ...], key: str, *args, **kwargs):
+        if namespace == _LAYOUT_NAMESPACE:
+            if self.hold_reads is not None:
+                assert self.hold_reads.wait(_WAIT_SECONDS)
+            if self.fail_reads:
+                raise RuntimeError("store down")
+        return self.inner.get(namespace, key, *args, **kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self.inner, name)
+
+
+@pytest.fixture
+def exports(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Launch the cockpit the way ``optimizer`` does, exports under ``tmp_path``."""
+    directory = tmp_path / "exports"
+    monkeypatch.setenv(handoff.NONCE_ENV, _NONCE)
+    monkeypatch.setenv("FUND_EXPORT_DIR", str(directory))
+    return directory
+
+
+def _written(exports: Path) -> dict:
+    return json.loads((exports / handoff.REQUEST_FILENAME).read_text(encoding="utf-8"))
+
+
+def _layouts(store: Any) -> LayoutStore:
+    """The layout store over ``store``, which the test reads and seeds through."""
+    return LayoutStore(store, frozenset(LEGACY_KEYS))
+
+
+def _env_with_store(env, store: Any) -> SimpleNamespace:
+    """``env`` with its LangGraph store replaced (``None`` for a run without one)."""
+    persistence = SimpleNamespace(saver=env.persistence.saver, store=store, pool=None)
+    return SimpleNamespace(get_session=env.get_session, persistence=persistence)
+
+
+async def _flush_layout_io(app: ShellApp) -> None:
+    """Wait for every queued layout read and write, leaving the event loop free."""
+    await asyncio.to_thread(app._layout_io.submit(lambda: None).result, _WAIT_SECONDS)
+
+
+@pytest.mark.asyncio
+async def test_last_layout_is_restored_on_start(shell_env) -> None:
+    _layouts(shell_env.persistence.store).save_last(_SAVED_LAYOUT)
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _until(pilot, lambda: app.workspace.visible_keys() == ("audit", "ask"))
+        await pilot.pause()
+
+        workspace = app.workspace
+        assert workspace.snapshot() == _SAVED_LAYOUT
+        assert workspace.active_key == "audit"
+        assert workspace.view("audit").display
+        assert workspace.view("ask").display
+        assert not workspace.view("posture").display
+        assert app.query_one("#hdr-layout", Select).value is Arrangement.SIDE_BY_SIDE
+        assert str(app.query_one("#hdr-ticker", Static).render()) == "ticker: AAPL"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("view", "visible", "writes"),
+    [
+        # Already on screen: only the active panel changes, so nothing is written.
+        ("ask", ("audit", "ask"), 0),
+        # Not on screen: it takes the active panel's slot, and that layout is saved.
+        ("stack", ("stack", "ask"), 1),
+    ],
+)
+async def test_explicit_initial_view_is_shown_in_the_restored_layout(
+    shell_env, view, visible, writes
+) -> None:
+    store = _WatchedStore()
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store), initial_view=view)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _until(pilot, lambda: app.workspace.visible_keys() == visible)
+        await pilot.pause()
+        await _flush_layout_io(app)
+
+        snapshot = app.workspace.snapshot()
+        assert app.workspace.active_key == view
+        assert snapshot.arrangement is Arrangement.SIDE_BY_SIDE
+        assert snapshot.ticker == "AAPL"
+        assert snapshot.linked == _SAVED_LAYOUT.linked
+        assert len(store.layout_writes) == writes
+
+
+@pytest.mark.asyncio
+async def test_layout_save_failure_does_not_break_the_shell(shell_env) -> None:
+    store = _WatchedStore(fail_writes=True)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        _show(app, ("audit", "ask"))
+        await pilot.pause()
+        await _flush_layout_io(app)
+        await _pick_from_sidebar(app, pilot, "decisions")
+
+        assert app.workspace.visible_keys() == ("decisions", "ask")
+        assert app.workspace.active_key == "decisions"
+        assert app.last_status == ""
+        assert store.layout_writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "record",
+    [
+        {},
+        {"arrangement": "nope", "slots": ["audit"]},
+        {"arrangement": "side"},
+        {"arrangement": "side", "slots": "audit"},
+    ],
+)
+async def test_a_corrupt_saved_layout_falls_back_to_the_default(
+    shell_env, record
+) -> None:
+    shell_env.persistence.store.put(_LAYOUT_NAMESPACE, "last", record, index=False)
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _flush_layout_io(app)
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("posture",)
+        assert app.workspace.active_key == "posture"
+        assert app.query_one("#hdr-layout", Select).value is Arrangement.ONE
+        assert app.last_status == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("view", "shown"), [(None, "posture"), ("audit", "audit")])
+async def test_an_unreadable_store_falls_back_to_the_default(
+    shell_env, view, shown
+) -> None:
+    store = _WatchedStore(fail_reads=True)
+    app = _make_shell(_env_with_store(shell_env, store), initial_view=view)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _flush_layout_io(app)
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == (shown,)
+        assert app.workspace.active_key == shown
+        assert app.last_status == ""
+
+
+@pytest.mark.asyncio
+async def test_layout_changes_are_saved_in_order_off_the_loop(shell_env) -> None:
+    store = _WatchedStore(delay=0.05)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_WIDE) as pilot:
+        await pilot.pause()
+
+        _show(app, ("audit", "ask"))
+        await pilot.pause()
+        _show(app, _FOUR_KEYS)
+        await pilot.pause()
+        app.workspace.set_ticker("brk-b")
+        await pilot.pause()
+        await _flush_layout_io(app)
+        final = app.workspace.snapshot()
+
+    slots = [record["slots"] for _thread, record in store.layout_writes]
+    assert slots == [["audit", "ask"], list(_FOUR_KEYS), list(_FOUR_KEYS)]
+    assert store.layout_writes[-1][1] == layout_to_record(final)
+    assert final.ticker == "BRK-B"
+    for thread_name, _record in store.layout_writes:
+        assert thread_name.startswith(_LAYOUT_THREAD_PREFIX)
+
+
+@pytest.mark.asyncio
+async def test_restoring_a_layout_does_not_save_it_again(shell_env) -> None:
+    store = _WatchedStore()
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        await _until(pilot, lambda: app.workspace.visible_keys() == ("audit", "ask"))
+        await pilot.pause()
+        await _flush_layout_io(app)
+        await pilot.pause()
+        await _flush_layout_io(app)
+
+    assert store.layout_writes == []
+
+
+@pytest.mark.asyncio
+async def test_a_layout_chosen_before_the_saved_one_is_read_is_kept(shell_env) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_reads=release)
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            _show(app, ("decisions", "performance"))
+            await pilot.pause()
+        finally:
+            release.set()
+        await _flush_layout_io(app)
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("decisions", "performance")
+        assert store.layout_writes[-1][1]["slots"] == ["decisions", "performance"]
+
+
+@pytest.mark.asyncio
+async def test_a_save_before_the_saved_layout_is_read_leaves_it_alone(
+    shell_env,
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_reads=release)
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            app._save_layout_now()
+        finally:
+            release.set()
+        await _until(pilot, lambda: app.workspace.visible_keys() == ("audit", "ask"))
+
+    assert store.layout_writes == []
+
+
+@pytest.mark.asyncio
+async def test_without_a_store_the_shell_works_and_saves_nothing(
+    shell_env, exports
+) -> None:
+    app = _make_shell(_env_with_store(shell_env, None))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        _show(app, ("audit", "ask"))
+        await pilot.pause()
+        app._save_layout_now()
+        assert app.workspace.visible_keys() == ("audit", "ask")
+        assert app.last_status == ""
+
+        app._request_host_action("stack.status")
+        await pilot.pause()
+
+    assert app.return_code == handoff.HANDOFF_EXIT_STATUS
+    assert _written(exports)["view"] == "audit"
+
+
+@pytest.mark.asyncio
+async def test_handoff_saves_the_layout_before_exit(
+    shell_env, exports, monkeypatch
+) -> None:
+    store = _WatchedStore(delay=0.1)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        stored_when_exiting: list[list[dict[str, Any]]] = []
+        real_exit = app.exit
+
+        def exit_spy(*args: Any, **kwargs: Any) -> None:
+            stored_when_exiting.append([record for _t, record in store.layout_writes])
+            real_exit(*args, **kwargs)
+
+        monkeypatch.setattr(app, "exit", exit_spy)
+
+        # No pause: the change has not been handled yet, so only the handoff save can
+        # have put this layout in the store.
+        _show(app, ("audit", "ask"))
+        shown = app.workspace.snapshot()
+        app._request_host_action("stack.status")
+        await pilot.pause()
+
+    assert stored_when_exiting == [[layout_to_record(shown)]]
+    assert _layouts(store.inner).load_last() == shown
+    assert app.return_code == handoff.HANDOFF_EXIT_STATUS == 75
+    assert _written(exports)["view"] == "audit"
+
+
+@pytest.mark.asyncio
+async def test_the_handoff_save_gives_up_on_a_stalled_store(
+    shell_env, monkeypatch
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_writes=release)
+    monkeypatch.setattr("fund.tui._mixins.workspace._LAYOUT_FLUSH_SECONDS", 0.2)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            _show(app, ("audit", "ask"))
+            await pilot.pause()
+
+            started = time.monotonic()
+            app._save_layout_now()
+            waited = time.monotonic() - started
+        finally:
+            release.set()
+        await _flush_layout_io(app)
+
+    assert 0.15 <= waited < 2.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("opened", "named"), [("audit", "audit"), (None, "posture")])
+async def test_handoff_names_a_legacy_view_when_the_active_panel_is_not_one(
+    shell_env, exports, monkeypatch, opened, named
+) -> None:
+    real_build_views = build_views
+
+    def views_with_a_stub():
+        stub = ShellView("watchlist", "Watchlist", id="view-watchlist")
+        return [*real_build_views(), stub]
+
+    monkeypatch.setattr("fund.tui.app.build_views", views_with_a_stub)
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        if opened is not None:
+            await open_view(app, opened, pilot)
+        app.workspace.show("watchlist")
+        await pilot.pause()
+        assert app.workspace.active_key == "watchlist"
+
+        app._request_host_action("stack.status")
+        await pilot.pause()
+
+    assert _written(exports)["view"] == named
+    assert app.return_code == handoff.HANDOFF_EXIT_STATUS

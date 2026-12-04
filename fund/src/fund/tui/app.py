@@ -18,6 +18,10 @@ on one portfolio. Every data surface is read from the model-free read model
   onboard/run) dispatch ``@work(thread=True)`` workers that call
   ``fund.actions.apply_action`` on a background thread, commit once, then marshal
   UI updates back with ``call_from_thread``.
+* **The layout is remembered.** The workspace layout is read from the LangGraph store
+  on a background thread when the shell starts and written there, in order, as the
+  panels change and before a host handoff; a store that cannot be read or written
+  leaves the default layout and never reaches the status line.
 * **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual + the
   agent-stack-free read model — no ``deepagents`` / ``langgraph`` / model at
   module scope. The chat model is built lazily via the injected ``model_factory``
@@ -114,7 +118,7 @@ from fund.tui.views import (
     _gate_text,
     build_views,
 )
-from fund.tui.workspace import Workspace
+from fund.tui.workspace import LEGACY_KEYS, LayoutStore, Workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -286,7 +290,7 @@ class ShellApp(
         fallback_factory: Callable[[], Any] | None = None,
         config: FundConfig = settings,
         poll_interval: float = 2.0,
-        initial_view: str = DEFAULT_VIEW,
+        initial_view: str | None = None,
     ) -> None:
         """Initialise the shell, optionally focused on one portfolio.
 
@@ -303,14 +307,17 @@ class ShellApp(
                 the model the subagents retry on; ``None`` runs without one.
             config: Application settings; defaults to the process singleton.
             poll_interval: Refresh timer cadence in seconds.
-            initial_view: Key of the view the shell opens on, one of
-                :data:`~fund.tui.views.VIEW_SPECS`; Posture by default.
+            initial_view: Key of the view to show, one of
+                :data:`~fund.tui.views.VIEW_SPECS`, or ``None`` for no preference.
+                The last saved layout is restored when there is one, and this view
+                becomes its active panel (taking the active panel's slot when it was
+                not shown); without a saved layout the shell opens on this view, or
+                on Posture when there is none.
 
         Raises:
             ValueError: ``initial_view`` is not the key of a view.
         """
         super().__init__()
-        self._initial_view = _require_view_key(initial_view)
         self._portfolio_id = portfolio_id
         self._session_factory = session_factory
         self._persistence = persistence
@@ -340,6 +347,7 @@ class ShellApp(
         # ``_round_flight``).
         self._round_lock = threading.Lock()
         self._init_ask_state()
+        self._init_workspace_state(initial_view)
         # Serialises mandate saves: ``exclusive=True`` only flags the older worker
         # cancelled while its thread keeps running, so two ctrl+s presses would
         # otherwise write the same portfolio at once.
@@ -382,6 +390,31 @@ class ShellApp(
             max_workers=1, thread_name_prefix="ask-history"
         )
 
+    def _init_workspace_state(self, initial_view: str | None) -> None:
+        """Check the initial view and set up what remembers the workspace layout."""
+        self._initial_view = (
+            None if initial_view is None else _require_view_key(initial_view)
+        )
+        self._start_view = self._initial_view or DEFAULT_VIEW
+        # Without a store (a test, or a fund run without Postgres) the shell works as
+        # it always did and keeps no layout.
+        backing = getattr(self._persistence, "store", None)
+        self._layout_store = (
+            None if backing is None else LayoutStore(backing, frozenset(LEGACY_KEYS))
+        )
+        # Every layout read and write runs here, one at a time and in order, so a slow
+        # store never freezes the screen and the last change is the one that is kept.
+        self._layout_io = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="workspace-layout"
+        )
+        # The layout the store holds or needs no write for, so the change posted by
+        # showing it is not written back; and, until the saved layout has been read,
+        # the default one on screen.
+        self._layout_seen = None
+        self._restore_baseline = None
+        # What a handoff names while the active function is not one of the ten views.
+        self._last_legacy_view = self._start_view
+
     # --- layout -------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
@@ -406,11 +439,11 @@ class ShellApp(
         with Horizontal(id="shell-body", classes="shell-body"):
             yield ListView(
                 *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),
-                initial_index=_VIEW_KEYS.index(self._initial_view),
+                initial_index=_VIEW_KEYS.index(self._start_view),
                 id="sidebar",
                 classes="sidebar",
             )
-            yield Workspace(build_views(), initial=self._initial_view, id="content")
+            yield Workspace(build_views(), initial=self._start_view, id="content")
         # Status text embeds exception messages (pydantic's "[type=..., input_..]") that
         # Textual would otherwise parse as markup and raise on.
         yield Static("", id="status-bar", classes="status-bar", markup=False)
@@ -430,6 +463,7 @@ class ShellApp(
         if self.size.width:
             self._apply_width(self.size.width)
         self.call_after_refresh(self._paint_landing)
+        self._start_layout_restore()
         self.set_interval(self._poll_interval, self._poll)
 
     def _paint_landing(self) -> None:
@@ -744,8 +778,8 @@ class ShellApp(
         return gate or None
 
 
-def resolve_view(value: str | None) -> str:
-    """Return the view key ``--view`` names, or the default when it is absent.
+def resolve_view(value: str | None) -> str | None:
+    """Return the view key ``--view`` names, or ``None`` when it is absent.
 
     Args:
         value: The ``--view`` option as typed, or ``None`` when it was not given.
@@ -753,7 +787,8 @@ def resolve_view(value: str | None) -> str:
             empty is not a view.
 
     Returns:
-        A key of :data:`~fund.tui.views.VIEW_SPECS`.
+        A key of :data:`~fund.tui.views.VIEW_SPECS`, or ``None`` for no preference,
+        which lets the shell reopen the last saved layout.
 
     Raises:
         typer.BadParameter: ``value`` is not a view key; the message lists the keys.
@@ -761,7 +796,7 @@ def resolve_view(value: str | None) -> str:
     import typer
 
     if value is None:
-        return DEFAULT_VIEW
+        return None
     try:
         return _require_view_key(value)
     except ValueError as exc:
@@ -777,7 +812,8 @@ def launch(portfolio_id: uuid.UUID | None, view: str | None) -> None:
 
     Args:
         portfolio_id: Portfolio to focus, or ``None`` for the fund-wide landing.
-        view: View key to open on, or ``None`` for the default (see
+        view: View key to show, or ``None`` for no preference: the shell then reopens
+            the last saved layout, or Posture when there is none (see
             :func:`resolve_view`).
 
     Raises:
@@ -812,10 +848,10 @@ def main() -> None:
     """``fund-tui`` entrypoint: ``fund-tui [PORTFOLIO_ID] [--view KEY]``.
 
     The portfolio id is **optional**: no arg opens the fund-wide shell; ``fund-tui
-    <uuid>`` focuses that portfolio. ``--view`` picks the view the shell opens on
-    (Posture by default). Needs ``DATABASE_URL`` (for the checkpointer/store pool).
-    ``typer`` is imported here (not at module top) to keep ``import fund.tui.app``
-    light.
+    <uuid>`` focuses that portfolio. ``--view`` picks the view shown, in the last saved
+    layout when there is one (Posture by default). Needs ``DATABASE_URL`` (for the
+    checkpointer/store pool). ``typer`` is imported here (not at module top) to keep
+    ``import fund.tui.app`` light.
     """
     import typer
 
