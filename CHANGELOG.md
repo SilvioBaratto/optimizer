@@ -142,14 +142,22 @@ The entries under Security affect privacy or configuration and come first.
   which panel is active: a view already shown is made active, and any other takes the
   active panel's place in the restored layout. Without `--view` the cockpit no longer
   opens on Posture when a layout was saved. The handoff still names one of the ten view
-  keys. The workspace also has the grammar of a command bar, which no screen shows yet: a
-  line is a function name, an instrument or both, as `NVDA decisions`, and is read as a
-  function plus an instrument query (cut to 80 characters, control characters removed),
-  with suggestions by function code, key or title. The bar's instrument search, which no
-  screen calls yet, reads the active instruments by ticker or name, an exact ticker
-  first, with no write (`fund.readers.instrument_search_reader`, over
+  keys. A command bar under the header takes one line: a function name or code, an
+  instrument or both (`audit`, `NVDA`, `NVDA decisions`), read as a function plus an
+  instrument query (cut to 80 characters, control characters removed). `/` focuses it
+  from anywhere except a text field, where it stays a typed slash; `Esc` clears it and
+  returns focus to where it was. A list of suggestions floats over the panels, the
+  matching functions first and the instruments after, and `Enter` or a click chooses:
+  a function opens in the active panel, an instrument sets the workspace ticker, and
+  `NVDA decisions` offers `Open Decisions on NVDA` to do both. With nothing to choose
+  `Enter` changes nothing and the status line says nothing matched. The instrument
+  search reads the active instruments by ticker or name, an exact ticker first, with no
+  write (`fund.readers.instrument_search_reader`, over
   `UniverseRepository.search_instruments` and the `InstrumentSearchReader` port in
-  `portopt_db.ports`).
+  `portopt_db.ports`). It runs on a worker thread 150 ms after the last keystroke and
+  lists 8 at most; an answer for text that has since changed is dropped, and a search
+  that fails shows `instrument search failed` on the status line and leaves the bar
+  usable. The bar only reads and changes what is on screen: it records no audit row.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

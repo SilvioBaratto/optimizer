@@ -1,9 +1,10 @@
-"""The shell's workspace: header layout selector, ticker label, size refit and memory.
+"""The shell's workspace: header layout selector, ticker label, command bar and memory.
 
 The workspace layout is a user-interface preference, so it is kept in the LangGraph
 store as the Ask history is: every read and write runs on the one ``_layout_io``
 thread, never on the event loop, and passes through no ``fund.actions`` path or audit
-row.
+row. The command bar only changes what is on screen (the open panel, the workspace
+ticker) and reads the instrument universe; it writes nothing and records no audit row.
 """
 
 from __future__ import annotations
@@ -13,16 +14,24 @@ from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from textual.css.query import NoMatches
+from textual.widget import Widget
 from textual.widgets import Select, Static
 
 from fund.tui._mixins.host import ShellHost
-from fund.tui.workspace import LEGACY_KEYS, Arrangement, Workspace
+from fund.tui.workspace import LEGACY_KEYS, Arrangement, CommandBar, Workspace
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
+    from portopt_db.ports import InstrumentHit
     from rich.console import RenderableType
+    from sqlalchemy.orm import Session
+    from textual import events
     from textual.geometry import Size
 
     from fund.tui.workspace import LayoutSpec, LayoutStore
+    from fund.tui.workspace.commandbar import InstrumentSearch
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +88,47 @@ def ticker_indicator() -> Static:
     return Static(ticker_text(None), id="hdr-ticker", markup=False)
 
 
+def default_instrument_search(
+    session_factory: Callable[[], AbstractContextManager[Session]],
+) -> InstrumentSearch:
+    """Build the instrument search the command bar uses when none is injected.
+
+    Args:
+        session_factory: Opens the short read session each search runs in.
+
+    Returns:
+        A function ``search(query, limit)`` that opens its own session, so it is safe
+        on a worker thread, and returns at most ``limit`` matching instruments. The
+        repository reader is imported by the first search, which keeps
+        ``import fund.tui.app`` free of that stack.
+    """
+
+    def search(query: str, limit: int) -> list[InstrumentHit]:
+        from fund.readers import instrument_search_reader
+
+        with session_factory() as session:
+            hits = instrument_search_reader(session).search_instruments(
+                query, limit=limit
+            )
+            # A read never commits: the plain hits outlive the transaction.
+            session.rollback()
+        return hits
+
+    return search
+
+
+def _inside_command_bar(widget: Widget) -> bool:
+    return any(isinstance(node, CommandBar) for node in widget.ancestors_with_self)
+
+
+def _can_take_focus(widget: Widget) -> bool:
+    """Whether ``widget`` is mounted, shown with every ancestor, and focusable."""
+    shown = all(
+        node.display for node in widget.ancestors_with_self if isinstance(node, Widget)
+    )
+    return widget.is_attached and shown and widget.focusable
+
+
 class WorkspaceMixin(ShellHost):
     """Which panels the workspace shows: the layout selector, ticker label and refit.
 
@@ -107,6 +157,64 @@ class WorkspaceMixin(ShellHost):
             event.value, width=self.size.width, height=self.size.height
         )
         self._repaint_if_reshaped(shown_before)
+
+    def action_focus_command_bar(self) -> None:
+        """Give the keyboard to the command bar (bound to ``/``).
+
+        A focused ``Input`` takes a printable key before any binding runs, so the slash
+        is typed as text in the bar's own box, the Ask box and every form field; only
+        elsewhere does it open the bar. App bindings do not reach past a modal screen,
+        so the bar cannot be opened while a dialog is up.
+        """
+        with suppress(NoMatches):
+            self.query_one(CommandBar).focus_input()
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        """Remember the last widget outside the command bar that lost focus.
+
+        Focus can enter the bar by key, click or tab, and none of them says where it
+        came from, so the widget it left is noted as it leaves.
+        """
+        if not _inside_command_bar(event.widget):
+            self._focus_before_bar = event.widget
+
+    def on_command_bar_function_chosen(
+        self, message: CommandBar.FunctionChosen
+    ) -> None:
+        """Open the chosen function in the active panel and move focus into it."""
+        key = message.spec.key
+        try:
+            self.workspace.show(key)
+        except ValueError:
+            self._set_status("that function is not available")
+            return
+        self._refresh()
+        self.workspace.view(key).focus_primary()
+
+    def on_command_bar_instrument_chosen(
+        self, message: CommandBar.InstrumentChosen
+    ) -> None:
+        """Point the workspace at the chosen instrument and give focus back."""
+        self.workspace.set_ticker(message.hit.ticker)
+        self._restore_focus()
+
+    def on_command_bar_dismissed(self, message: CommandBar.Dismissed) -> None:
+        """Give focus back to what had it before the command bar."""
+        self._restore_focus()
+
+    def on_command_bar_notice(self, message: CommandBar.Notice) -> None:
+        """Show the command bar's message on the status line."""
+        self._set_status(message.text)
+
+    def _restore_focus(self) -> None:
+        """Focus the widget the command bar took focus from, else the active panel."""
+        previous = self._focus_before_bar
+        if previous is not None and _can_take_focus(previous):
+            previous.focus()
+            return
+        key = self.workspace.active_key
+        if key is not None:
+            self.workspace.view(key).focus_primary()
 
     def refit_workspace(self, size: Size) -> None:
         """Fit the workspace's requested arrangement to a new terminal size.

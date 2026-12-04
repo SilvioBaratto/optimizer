@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
     from textual.app import App
+    from textual.widget import Widget
     from textual.worker import Worker
 
     from fund.config import FundConfig
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from fund.tui._mixins.drive import _QueuedDirective
     from fund.tui.views import DeliberationView, ShellView
     from fund.tui.workspace import LayoutSpec, LayoutStore, Workspace
+    from fund.tui.workspace.commandbar import InstrumentSearch
 
     _V = TypeVar("_V", bound=ShellView)
 
@@ -61,6 +63,8 @@ if TYPE_CHECKING:
         _restore_baseline: LayoutSpec | None
         _layout_flushed: bool
         _last_legacy_view: str
+        _instrument_search: InstrumentSearch
+        _focus_before_bar: Widget | None
         _queued_directive: _QueuedDirective | None
         _seen_attention: set[_AttentionKey]
         _awaiting_count: int

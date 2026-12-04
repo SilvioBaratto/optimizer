@@ -97,6 +97,7 @@ from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
 from fund.tui._mixins.workspace import (
     WorkspaceMixin,
+    default_instrument_search,
     layout_selector,
     ticker_indicator,
 )
@@ -118,7 +119,7 @@ from fund.tui.views import (
     _gate_text,
     build_views,
 )
-from fund.tui.workspace import LEGACY_KEYS, LayoutStore, Workspace
+from fund.tui.workspace import LEGACY_KEYS, CommandBar, LayoutStore, Workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -127,6 +128,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
     from textual.binding import BindingType
     from textual.worker import Worker
+
+    from fund.tui.workspace.commandbar import InstrumentSearch
 
 
 logger = logging.getLogger(__name__)
@@ -178,8 +181,9 @@ class ShellApp(
     The multi-view frame — a left nav rail (the
     :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
     that opens a view in the :class:`~fund.tui.workspace.Workspace`, under a
-    status header (focused portfolio · layout · mode · run state) and a key hint
-    bar. The workspace shows one to four panels, as the header's layout selector
+    status header (focused portfolio · layout · mode · run state), a command bar
+    (``/``) that opens a function or points the workspace at an instrument, and a key
+    hint bar. The workspace shows one to four panels, as the header's layout selector
     asks and the terminal size allows; the app-level keys act on the active panel
     only, and a view keeps its state while hidden. It lands **fund-wide**
     (``portfolio_id=None``) and can focus one portfolio.
@@ -275,6 +279,7 @@ class ShellApp(
         ("f", "audit_toggle_overrides", "Audit overrides filter"),
         ("g", "audit_toggle_scope", "Audit portfolio scope"),
         ("e", "export_audit", "Export audit"),
+        ("slash", "focus_command_bar", "Command bar"),
         ("question_mark", "help", "Help"),
         ("f1", "help", "Help"),
         ("q", "quit", "Quit"),
@@ -291,6 +296,7 @@ class ShellApp(
         config: FundConfig = settings,
         poll_interval: float = 2.0,
         initial_view: str | None = None,
+        instrument_search: InstrumentSearch | None = None,
     ) -> None:
         """Initialise the shell, optionally focused on one portfolio.
 
@@ -313,6 +319,10 @@ class ShellApp(
                 becomes its active panel (taking the active panel's slot when it was
                 not shown); without a saved layout the shell opens on this view, or
                 on Posture when there is none.
+            instrument_search: Called as ``instrument_search(query, limit)`` on a
+                worker thread by the command bar; returns at most ``limit``
+                instruments matching ``query``. ``None`` reads the universe through
+                ``session_factory``.
 
         Raises:
             ValueError: ``initial_view`` is not the key of a view.
@@ -347,7 +357,7 @@ class ShellApp(
         # ``_round_flight``).
         self._round_lock = threading.Lock()
         self._init_ask_state()
-        self._init_workspace_state(initial_view)
+        self._init_workspace_state(initial_view, instrument_search)
         # Serialises mandate saves: ``exclusive=True`` only flags the older worker
         # cancelled while its thread keeps running, so two ctrl+s presses would
         # otherwise write the same portfolio at once.
@@ -390,12 +400,19 @@ class ShellApp(
             max_workers=1, thread_name_prefix="ask-history"
         )
 
-    def _init_workspace_state(self, initial_view: str | None) -> None:
-        """Check the initial view and set up what remembers the workspace layout."""
+    def _init_workspace_state(
+        self, initial_view: str | None, instrument_search: InstrumentSearch | None
+    ) -> None:
+        """Check the initial view and set up what the workspace and its bar rely on."""
         self._initial_view = (
             None if initial_view is None else _require_view_key(initial_view)
         )
         self._start_view = self._initial_view or DEFAULT_VIEW
+        self._instrument_search = instrument_search or default_instrument_search(
+            self._session_factory
+        )
+        # What had focus before the command bar took it, so Escape can give it back.
+        self._focus_before_bar = None
         # Without a store (a test, or a fund run without Postgres) the shell works as
         # it always did and keeps no layout.
         backing = getattr(self._persistence, "store", None)
@@ -438,6 +455,7 @@ class ShellApp(
             # Last, so a narrow terminal clips the ticker before the mode and attention
             # indicators the operator must always see.
             yield ticker_indicator()
+        yield CommandBar(self._instrument_search, id="command-bar")
         with Horizontal(id="shell-body", classes="shell-body"):
             yield ListView(
                 *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),

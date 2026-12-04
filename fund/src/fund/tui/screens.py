@@ -544,7 +544,7 @@ GLOBAL
   n new portfolio   p inputs   u run now   b barge in
   t audit actor   f audit overrides   g audit this-pf   e export (Audit)
   tab / shift+tab move focus: header, sidebar, view
-  ? / F1 help   q quit
+  / command bar (esc clears)   ? / F1 help   q quit
 
 VIEW-SCOPED
   Posture       d daily brief
