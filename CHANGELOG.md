@@ -122,7 +122,8 @@ The entries under Security affect privacy or configuration and come first.
   brings the rest back. Every visible panel is repainted on each tick, a slow read in
   one view does not hold up the others, and the keys (approve, reject, killswitch,
   save and the rest) act only on the active panel. The workspace can also carry one
-  instrument ticker, shown in the header as `ticker: <SYMBOL>` or `ticker: -`, that every
+  instrument ticker, shown in the header as `ticker: <SYMBOL>` or `ticker: -` on a
+  terminal at least 100 columns wide (a narrower one has no room for it), that every
   panel whose link toggle is on hands to its view, hidden panels included; a view opts in
   by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
   stops its updates and linking it again brings it to the current ticker. Nothing sets

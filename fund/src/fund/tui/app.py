@@ -129,6 +129,13 @@ logger = logging.getLogger(__name__)
 
 
 _NARROW_WIDTH = 80  # below this terminal width the sidebar collapses to a rail
+# Below this width the header row is full: a ticker label would squeeze the portfolio
+# picker's prompt out of it, so the label is dropped.
+_TICKER_LABEL_MIN_WIDTH = 100
+_HEADER_BREAKPOINTS: list[tuple[int, str]] = [
+    (0, "-header-tight"),
+    (_TICKER_LABEL_MIN_WIDTH, "-header-roomy"),
+]
 
 DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
@@ -180,9 +187,14 @@ class ShellApp(
     the model-free read model only — no ``deepagents`` / ``langgraph``).
     """
 
+    # Textual types this as an instance attribute holding a list or None, so the
+    # annotation repeats its own to satisfy the override check.
+    HORIZONTAL_BREAKPOINTS: ClassVar[list[tuple[int, str]]] | None = _HEADER_BREAKPOINTS
+
     CSS = """
     .shell-header { height: 1; background: $panel; color: $text; }
     .shell-header Static { width: auto; padding: 0 2; }
+    Screen.-header-tight #hdr-ticker { display: none; }
     /* A bordered Select is 3 rows tall; in the 1-row header its label row would sit
        under the body, so strip the border (focus included) to keep it on one row. */
     .hdr-picker { height: 1; }

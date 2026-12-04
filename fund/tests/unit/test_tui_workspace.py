@@ -22,7 +22,7 @@ from _fund_fakes import MEAN_RISK, PORTFOLIO_ID, threaded_sqlite_engine
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from test_tui import tui_env  # noqa: F401  (resolved by name in ``gate_env``)
+from test_tui import _screen_lines, tui_env  # noqa: F401  (resolved by name in ``gate_env``)
 from textual.pilot import Pilot
 from textual.widgets import ContentSwitcher, Input, ListView, OptionList, Select, Static
 
@@ -408,6 +408,26 @@ async def test_header_shows_the_workspace_ticker(shell_env) -> None:
         app.workspace.set_ticker(None)
         await pilot.pause()
         assert str(label.render()) == "ticker: -"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "painted"),
+    [((120, 30), True), ((100, 30), True), ((99, 30), False), ((80, 24), False)],
+)
+async def test_header_ticker_gives_way_when_the_header_is_too_narrow(
+    shell_env, size, painted
+) -> None:
+    app = _make_shell(shell_env)
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+
+        header = app.query_one("#shell-header")
+        row = _screen_lines(app)[header.region.y]
+        assert app.query_one("#hdr-ticker", Static).display is painted
+        assert ("ticker: -" in row) is painted
+        # The prompt of the portfolio picker is what the ticker label must not squeeze.
+        assert "fund-wide" in row
 
 
 @pytest.mark.asyncio
