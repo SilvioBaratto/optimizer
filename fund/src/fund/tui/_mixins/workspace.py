@@ -19,6 +19,7 @@ from fund.tui._mixins.host import ShellHost
 from fund.tui.workspace import LEGACY_KEYS, Arrangement, Workspace
 
 if TYPE_CHECKING:
+    from rich.console import RenderableType
     from textual.geometry import Size
 
     from fund.tui.workspace import LayoutSpec, LayoutStore
@@ -138,8 +139,34 @@ class WorkspaceMixin(ShellHost):
         self._note_legacy_view()
         self._save_layout_soon()
 
+    def exit(
+        self,
+        result: None = None,
+        return_code: int = 0,
+        message: RenderableType | None = None,
+    ) -> None:
+        """Exit the app after the layout is stored, as every exit the app takes does.
+
+        The quit key, the host handoff and any other ``exit()`` pass through here while
+        the workspace is still on screen, so the layout is read from it. This is the
+        place the saved layout is made safe from the pool that ``launch`` closes the
+        moment ``run`` returns.
+
+        Args:
+            result: Passed on to :meth:`textual.app.App.exit`.
+            return_code: Passed on to :meth:`textual.app.App.exit`.
+            message: Passed on to :meth:`textual.app.App.exit`.
+        """
+        self._save_layout_now()
+        super().exit(result, return_code, message)
+
     def on_unmount(self) -> None:
-        """Stop accepting layout work; what is queued still finishes in its thread."""
+        """Stop accepting layout work; what is queued still finishes in its thread.
+
+        An exit that did not pass through :meth:`exit` (a crash) still waits, within the
+        same bound, for the writes already queued.
+        """
+        self._save_layout_now()
         self._layout_io.shutdown(wait=False)
 
     def _start_layout_restore(self) -> None:
@@ -209,30 +236,42 @@ class WorkspaceMixin(ShellHost):
             self._layout_io.submit(store.save_last, layout)
 
     def _save_layout_now(self) -> None:
-        """Store the layout on screen and wait for the write, before the cockpit exits.
+        """Store the layout on screen and wait for the writes, before the cockpit exits.
 
-        The write queues behind the saves already waiting, so the store ends with the
-        layout the user is looking at. The wait is bounded by
+        A layout the layout thread has not been given yet is queued, then the call waits
+        until every queued write has run, so the store ends with the layout the user is
+        looking at and the caller may close the store. The wait is bounded by
         :data:`_LAYOUT_FLUSH_SECONDS`; a store that fails or stalls is logged and
-        skipped, never raised, because the handoff must go ahead. While the saved layout
-        is still being read and the user has changed nothing, the default on screen
-        is not written over it.
+        skipped, never raised, because the exit must go ahead. It does this once: the
+        handoff and the exit it ends in both call it, and a stalled store must cost one
+        wait, not two. While the saved layout is still being read and the user has
+        changed nothing, the default on screen is not written over it. With the
+        workspace already gone (the app is unmounting) there is nothing new to queue and
+        only the writes already queued are waited for.
         """
         store = self._layout_store
-        if store is None:
+        if store is None or self._layout_flushed:
+            return
+        self._layout_flushed = True
+        layout = self._layout_on_screen()
+        if layout is not None and layout == self._restore_baseline:
             return
         try:
-            layout = self.workspace.snapshot()
-            if layout == self._restore_baseline:
-                return
-            self._layout_seen = layout
-            write = self._layout_io.submit(store.save_last, layout)
-            write.result(_LAYOUT_FLUSH_SECONDS)
+            if layout is not None and layout != self._layout_seen:
+                self._layout_seen = layout
+                self._layout_io.submit(store.save_last, layout)
+            self._layout_io.submit(lambda: None).result(_LAYOUT_FLUSH_SECONDS)
         except Exception as error:
             logger.warning(
-                "workspace layout not saved before the handoff (%s)",
-                type(error).__name__,
+                "workspace layout not saved before exit (%s)", type(error).__name__
             )
+
+    def _layout_on_screen(self) -> LayoutSpec | None:
+        """The layout the workspace shows, or ``None`` once the workspace is gone."""
+        try:
+            return self.workspace.snapshot()
+        except NoMatches:
+            return None
 
     def _note_legacy_view(self) -> None:
         """Remember the active function when it is one of the ten legacy views.

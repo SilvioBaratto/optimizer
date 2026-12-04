@@ -501,6 +501,8 @@ async def test_close_button_hides_a_panel_but_keeps_its_state(shell_env) -> None
 _NONCE = "0123456789abcdef0123456789abcdef"
 _LAYOUT_NAMESPACE = ("workspace", "layout")
 _LAYOUT_THREAD_PREFIX = "workspace-layout"
+# A short wait bound, so a test of a stalled store need not sit out the real one.
+_SHORT_FLUSH_BOUND = 0.6
 _SAVED_LAYOUT = LayoutSpec(
     "last", Arrangement.SIDE_BY_SIDE, ("audit", "ask"), (True, False), "AAPL"
 )
@@ -840,6 +842,91 @@ async def test_the_handoff_save_gives_up_on_a_stalled_store(
         await _flush_layout_io(app)
 
     assert 0.15 <= waited < 2.0
+
+
+@pytest.mark.asyncio
+async def test_a_normal_quit_stores_the_last_layout_before_the_app_exits(
+    shell_env, monkeypatch
+) -> None:
+    store = _WatchedStore(delay=0.5)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        stored_after_exit_call: list[list[dict[str, Any]]] = []
+        real_exit = app.exit
+
+        def exit_spy(*args: Any, **kwargs: Any) -> None:
+            real_exit(*args, **kwargs)
+            written = [record for _thread, record in store.layout_writes]
+            stored_after_exit_call.append(written)
+
+        monkeypatch.setattr(app, "exit", exit_spy)
+
+        _show(app, ("audit", "ask"))
+        await pilot.pause()
+        shown = app.workspace.snapshot()
+        # The write of this change is still in flight: the process must not go on to
+        # close the store's pool before it has landed.
+        await pilot.press("q")
+
+    # One write: the quit waits for the queued save instead of writing it again.
+    assert stored_after_exit_call == [[layout_to_record(shown)]]
+    assert _layouts(store.inner).load_last() == shown
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_store_does_not_hold_the_quit_beyond_the_bound(
+    shell_env, monkeypatch
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_writes=release)
+    monkeypatch.setattr(
+        "fund.tui._mixins.workspace._LAYOUT_FLUSH_SECONDS", _SHORT_FLUSH_BOUND
+    )
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            _show(app, ("audit", "ask"))
+            await pilot.pause()
+
+            started = time.monotonic()
+            await pilot.press("q")
+            waited = time.monotonic() - started
+        finally:
+            release.set()
+
+    assert _SHORT_FLUSH_BOUND * 0.75 <= waited < _SHORT_FLUSH_BOUND + 0.5
+    assert app.return_code == 0
+
+
+@pytest.mark.asyncio
+async def test_a_handoff_waits_for_a_stalled_store_only_once(
+    shell_env, exports, monkeypatch
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_writes=release)
+    monkeypatch.setattr(
+        "fund.tui._mixins.workspace._LAYOUT_FLUSH_SECONDS", _SHORT_FLUSH_BOUND
+    )
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            _show(app, ("audit", "ask"))
+            await pilot.pause()
+
+            started = time.monotonic()
+            app._request_host_action("stack.status")
+            waited = time.monotonic() - started
+        finally:
+            release.set()
+        await pilot.pause()
+
+    # The exit the handoff ends in would wait a second time if it did not know that
+    # the layout was already given its turn.
+    assert _SHORT_FLUSH_BOUND * 0.75 <= waited < _SHORT_FLUSH_BOUND * 1.6
+    assert app.return_code == handoff.HANDOFF_EXIT_STATUS
 
 
 @pytest.mark.asyncio

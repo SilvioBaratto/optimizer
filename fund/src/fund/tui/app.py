@@ -412,6 +412,8 @@ class ShellApp(
         # the default one on screen.
         self._layout_seen = None
         self._restore_baseline = None
+        # Set once the exit has given the layout its turn, so it is not waited on twice.
+        self._layout_flushed = False
         # What a handoff names while the active function is not one of the ten views.
         self._last_legacy_view = self._start_view
 

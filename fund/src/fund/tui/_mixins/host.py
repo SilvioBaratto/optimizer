@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         _layout_io: ThreadPoolExecutor
         _layout_seen: LayoutSpec | None
         _restore_baseline: LayoutSpec | None
+        _layout_flushed: bool
         _last_legacy_view: str
         _queued_directive: _QueuedDirective | None
         _seen_attention: set[_AttentionKey]
