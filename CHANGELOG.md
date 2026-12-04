@@ -136,10 +136,13 @@ The entries under Security affect privacy or configuration and come first.
   is quit normally, so the reopened cockpit shows the same panels. The store is read
   and written on a background thread: until the saved layout has been read the default
   layout shows, and a layout chosen in that time is kept. Leaving waits at most two
-  seconds for the last write, so a store that stalls cannot hold the exit. A store that
-  is down, or a saved layout that cannot be read, leaves the cockpit on its default
-  layout (one panel, Posture), with nothing on the status line; a layout that cannot be
-  saved is not retried until the next change.
+  seconds for the queued writes, so a store that stalls cannot hold the exit. The wait
+  ends when the store has answered, not when the cockpit has handled the answer, so a
+  quit or handoff while the saved layout or a named layout is still being read or
+  written no longer costs the whole wait, and the layout chosen is the one saved. A
+  store that is down, or a saved layout that cannot be read, leaves the cockpit on its
+  default layout (one panel, Posture), with nothing on the status line; a layout that
+  cannot be saved is not retried until the next change.
   `fund-tui --view <key>`, which `optimizer` passes on each reopening, now only picks
   which panel is active: a view already shown is made active, and any other takes the
   active panel's place in the restored layout. Without `--view` the cockpit no longer

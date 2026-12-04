@@ -18,7 +18,7 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,6 +36,7 @@ from textual.widgets import ContentSwitcher, Input, OptionList, Select, Static
 
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
 from fund.tui import handoff
+from fund.tui._mixins.workspace import _LAYOUT_FLUSH_SECONDS
 from fund.tui.app import ShellApp
 from fund.tui.screens import ConfirmScreen, ScopePickScreen
 from fund.tui.views import VIEW_SPECS, ShellView, build_views
@@ -44,6 +45,8 @@ from fund.tui.workspace import (
     Arrangement,
     LayoutSpec,
     LayoutStore,
+    MenuBar,
+    NameLayoutScreen,
     layout_to_record,
 )
 from fund.tui.workspace.workspace import Workspace
@@ -489,6 +492,7 @@ async def test_close_button_hides_a_panel_but_keeps_its_state(shell_env) -> None
 
 _NONCE = "0123456789abcdef0123456789abcdef"
 _LAYOUT_NAMESPACE = ("workspace", "layout")
+_LAST_KEY = "last"
 _LAYOUT_THREAD_PREFIX = "workspace-layout"
 # A short wait bound, so a test of a stalled store need not sit out the real one.
 _SHORT_FLUSH_BOUND = 0.6
@@ -511,6 +515,7 @@ class _WatchedStore:
         fail_writes: bool = False,
         fail_reads: bool = False,
         hold_writes: threading.Event | None = None,
+        hold_named_writes: threading.Event | None = None,
         hold_reads: threading.Event | None = None,
     ) -> None:
         self.inner = InMemoryStore()
@@ -518,6 +523,7 @@ class _WatchedStore:
         self.fail_writes = fail_writes
         self.fail_reads = fail_reads
         self.hold_writes = hold_writes
+        self.hold_named_writes = hold_named_writes
         self.hold_reads = hold_reads
         self.layout_writes: list[tuple[str, dict[str, Any]]] = []
 
@@ -526,6 +532,8 @@ class _WatchedStore:
             time.sleep(self.delay)
             if self.hold_writes is not None:
                 assert self.hold_writes.wait(_WAIT_SECONDS)
+            if self.hold_named_writes is not None and key != _LAST_KEY:
+                assert self.hold_named_writes.wait(_WAIT_SECONDS)
             if self.fail_writes:
                 raise RuntimeError("store down")
             self.layout_writes.append((threading.current_thread().name, value))
@@ -944,3 +952,174 @@ async def test_handoff_names_a_legacy_view_when_the_active_panel_is_not_one(
 
     assert _written(exports)["view"] == named
     assert app.return_code == handoff.HANDOFF_EXIT_STATUS
+
+
+# --- leaving while the layout thread is still busy -----------------------------
+
+# How long a held store call lasts once the exit is waiting for it. The exit must end
+# with the call, not when the flush bound runs out.
+_HELD_FOR = 0.3
+_CHOSEN_KEYS = ("decisions", "performance")
+
+
+@contextmanager
+def _released_soon(event: threading.Event) -> Iterator[None]:
+    """Open ``event`` from another thread a moment after entry, whatever happens."""
+    timer = threading.Timer(_HELD_FOR, event.set)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        event.set()
+
+
+async def _quit(app: ShellApp, pilot: Pilot) -> None:
+    await pilot.press("q")
+
+
+async def _hand_off(app: ShellApp, pilot: Pilot) -> None:
+    app._request_host_action("stack.status")
+    await pilot.pause()
+
+
+async def _seconds_leaving(
+    app: ShellApp,
+    pilot: Pilot,
+    leave: Callable[[ShellApp, Pilot], Awaitable[None]],
+    release: threading.Event,
+) -> float:
+    """How long ``leave`` takes while ``release`` opens a moment after it starts."""
+    with _released_soon(release):
+        started = time.monotonic()
+        await leave(app, pilot)
+        return time.monotonic() - started
+
+
+def _stored_when_exit_returns(
+    monkeypatch: pytest.MonkeyPatch, app: ShellApp, store: _WatchedStore
+) -> list[LayoutSpec | None]:
+    """Record the last layout the store holds each time ``app.exit`` returns."""
+    held: list[LayoutSpec | None] = []
+    real_exit = app.exit
+
+    def exit_spy(*args: Any, **kwargs: Any) -> None:
+        real_exit(*args, **kwargs)
+        held.append(_layouts(store.inner).load_last())
+
+    monkeypatch.setattr(app, "exit", exit_spy)
+    return held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", [_quit, _hand_off], ids=["quit", "handoff"])
+async def test_leaving_while_the_saved_layout_is_read_stores_the_layout_chosen(
+    shell_env, exports, monkeypatch, leave
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_reads=release)
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            _show(app, _CHOSEN_KEYS)
+            await pilot.pause()
+            chosen = app.workspace.snapshot()
+            stored = _stored_when_exit_returns(monkeypatch, app, store)
+
+            waited = await _seconds_leaving(app, pilot, leave, release)
+        finally:
+            release.set()
+
+    # The read that came back later did not replace what the user chose, and the
+    # layout thread was never waiting for the loop that was waiting for it.
+    assert stored == [chosen]
+    assert [record for _thread, record in store.layout_writes] == [
+        layout_to_record(chosen)
+    ]
+    assert waited < _LAYOUT_FLUSH_SECONDS / 2
+
+
+@pytest.mark.asyncio
+async def test_a_quit_during_a_named_layout_save_stores_the_last_layout(
+    shell_env, monkeypatch
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_named_writes=release)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            app.query_one(MenuBar).post_message(MenuBar.SaveLayoutRequested())
+            await _until(pilot, lambda: isinstance(app.screen, NameLayoutScreen))
+            app.screen.query_one("#layout-name", Input).value = "mine"
+            await pilot.press("enter")
+            await pilot.pause()
+            # The named write is held on the layout thread; this one queues behind it.
+            _show(app, _CHOSEN_KEYS)
+            await pilot.pause()
+            chosen = app.workspace.snapshot()
+            stored = _stored_when_exit_returns(monkeypatch, app, store)
+
+            waited = await _seconds_leaving(app, pilot, _quit, release)
+        finally:
+            release.set()
+
+    assert stored == [chosen]
+    assert _layouts(store.inner).names() == ["mine"]
+    assert waited < _LAYOUT_FLUSH_SECONDS / 2
+
+
+@pytest.mark.asyncio
+async def test_a_quit_back_on_the_default_still_waits_for_the_queued_writes(
+    shell_env, monkeypatch
+) -> None:
+    release = threading.Event()
+    store = _WatchedStore(hold_reads=release)
+    _layouts(store.inner).save_last(_SAVED_LAYOUT)
+    app = _make_shell(_env_with_store(shell_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        try:
+            await pilot.pause()
+            default = app.workspace.snapshot()
+            _show(app, _CHOSEN_KEYS)
+            await pilot.pause()
+            app.workspace.apply(default)
+            await pilot.pause()
+            assert app.workspace.snapshot() == default
+            stored = _stored_when_exit_returns(monkeypatch, app, store)
+
+            waited = await _seconds_leaving(app, pilot, _quit, release)
+        finally:
+            release.set()
+
+    # Both changes were queued behind the read; equal to the default on screen, the
+    # last of them is the one the store must hold when the app goes.
+    assert stored == [default]
+    assert [record["slots"] for _thread, record in store.layout_writes] == [
+        list(_CHOSEN_KEYS),
+        list(default.slots),
+    ]
+    assert waited < _LAYOUT_FLUSH_SECONDS / 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("loop_refuses", [False, True], ids=["app-gone", "loop-closed"])
+async def test_a_delivery_after_the_app_is_gone_does_not_raise(
+    shell_env, monkeypatch, loop_refuses
+) -> None:
+    app = _make_shell(shell_env)
+    delivered: list[str] = []
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+    def refuse(message: object) -> bool:
+        raise RuntimeError("Event loop is closed")
+
+    if loop_refuses:
+        monkeypatch.setattr(app, "post_message", refuse)
+
+    await asyncio.to_thread(app._deliver_to_loop, delivered.append, "late")
+
+    assert delivered == []

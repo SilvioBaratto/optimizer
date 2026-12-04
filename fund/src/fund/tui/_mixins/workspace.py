@@ -19,6 +19,7 @@ from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
 from textual.css.query import NoMatches
+from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Select, Static
 
@@ -174,6 +175,17 @@ def _save_named_layout(store: LayoutStore, layout: LayoutSpec) -> str:
 def _delete_named_layout(store: LayoutStore, name: str) -> str:
     """Forget the layout kept under ``name`` and say how it went (layout thread)."""
     return f'layout "{name}" deleted' if store.delete_named(name) else _NOT_DELETED
+
+
+class _LayoutDelivery(Message):
+    """What the layout thread hands to the event loop, to be run there.
+
+    Textual names the handler of this class ``on__layout_delivery``.
+    """
+
+    def __init__(self, deliver: Callable[[], None]) -> None:
+        super().__init__()
+        self.deliver = deliver
 
 
 class WorkspaceMixin(ShellHost):
@@ -406,17 +418,36 @@ class WorkspaceMixin(ShellHost):
 
         The event loop submits and returns: it never waits on the thread, because the
         thread may be stalled in the store, and the exit is the only place allowed to
-        wait on it (:meth:`_save_layout_now`, with a bound). The result is delivered
-        from the layout thread, on the event loop.
+        wait on it (:meth:`_save_layout_now`, with a bound). The result is posted from
+        the layout thread and handled on the event loop.
         """
 
         def run() -> None:
-            outcome = work()
-            with suppress(RuntimeError):  # the app may be gone by now
-                self.call_from_thread(deliver, outcome)
+            self._deliver_to_loop(deliver, work())
 
         with suppress(RuntimeError):  # the executor is shut down while quitting
             self._layout_io.submit(run)
+
+    def _deliver_to_loop(
+        self, deliver: Callable[[_Outcome], None], outcome: _Outcome
+    ) -> None:
+        """Hand ``outcome`` to ``deliver`` on the event loop, without waiting for it.
+
+        Meant for the layout thread. Nothing is delivered, and nothing raised, once the
+        app is gone.
+
+        Args:
+            deliver: Runs on the event loop with ``outcome``.
+            outcome: What the layout thread produced.
+        """
+        # Never `call_from_thread` here: it waits for the loop, and the exit makes the
+        # loop wait for this thread, so each would wait for the other until the bound.
+        with suppress(RuntimeError):  # the app may be gone by now
+            self.post_message(_LayoutDelivery(partial(deliver, outcome)))
+
+    def on__layout_delivery(self, message: _LayoutDelivery) -> None:
+        """Run what the layout thread handed over, now that the loop has reached it."""
+        message.deliver()
 
     def refit_workspace(self, size: Size) -> None:
         """Fit the workspace's requested arrangement to a new terminal size.
@@ -492,9 +523,7 @@ class WorkspaceMixin(ShellHost):
 
     def _load_saved_layout(self, store: LayoutStore) -> None:
         """Read the last layout (layout thread), then hand it to the event loop."""
-        saved = store.load_last()
-        with suppress(RuntimeError):  # the app may be gone by now
-            self.call_from_thread(self._restore_layout, saved)
+        self._deliver_to_loop(self._restore_layout, store.load_last())
 
     def _restore_layout(self, saved: LayoutSpec | None) -> None:
         """Show the layout that was read, unless there is none or the user has moved on.
@@ -554,17 +583,19 @@ class WorkspaceMixin(ShellHost):
         :data:`_LAYOUT_FLUSH_SECONDS`; a store that fails or stalls is logged and
         skipped, never raised, because the exit must go ahead. It does this once: the
         handoff and the exit it ends in both call it, and a stalled store must cost one
-        wait, not two. While the saved layout is still being read and the user has
-        changed nothing, the default on screen is not written over it. With the
-        workspace already gone (the app is unmounting) there is nothing new to queue and
-        only the writes already queued are waited for.
+        wait, not two. While the saved layout is still being read and nothing has been
+        queued since startup, the default on screen is not written over it and nothing
+        is waited for. A user who changed the layout and came back to the default has
+        writes queued, and those are waited for. With the workspace already gone (the
+        app is unmounting) there is nothing new to queue and only the writes already
+        queued are waited for.
         """
         store = self._layout_store
         if store is None or self._layout_flushed:
             return
         self._layout_flushed = True
         layout = self._layout_on_screen()
-        if layout is not None and layout == self._restore_baseline:
+        if self._is_untouched_default(layout):
             return
         try:
             if layout is not None and layout != self._layout_seen:
@@ -575,6 +606,17 @@ class WorkspaceMixin(ShellHost):
             logger.warning(
                 "workspace layout not saved before exit (%s)", type(error).__name__
             )
+
+    def _is_untouched_default(self, layout: LayoutSpec | None) -> bool:
+        """Whether ``layout`` is the startup default and no write was queued since."""
+        baseline = self._restore_baseline
+        # Identity, not equality: after default -> other -> default the layout seen is
+        # equal to the default again, yet both writes are queued and must be waited for.
+        return (
+            baseline is not None
+            and layout == baseline
+            and self._layout_seen is baseline
+        )
 
     def _layout_on_screen(self) -> LayoutSpec | None:
         """The layout the workspace shows, or ``None`` once the workspace is gone."""
