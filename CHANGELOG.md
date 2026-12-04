@@ -117,7 +117,8 @@ The entries under Security affect privacy or configuration and come first.
   ten views through the workspace, with no change in what the views do: the sidebar
   opens a view as before, and each view keeps its state while another is shown. The
   cockpit can show one to four panels at once, chosen from a layout selector in the
-  header (one panel, two side by side, two stacked, four panels) and refitted to the
+  header or from the menu bar's Layout menu (one panel, two side by side, two stacked,
+  four panels; the selector follows a choice made in the menu) and refitted to the
   terminal size: a window too small for the request shows fewer panels and a wider one
   brings the rest back. Every visible panel is repainted on each tick, a slow read in
   one view does not hold up the others, and the keys (approve, reject, killswitch,
@@ -143,10 +144,27 @@ The entries under Security affect privacy or configuration and come first.
   which panel is active: a view already shown is made active, and any other takes the
   active panel's place in the restored layout. Without `--view` the cockpit no longer
   opens on Posture when a layout was saved. The handoff still names one of the ten view
-  keys. A command bar under the header takes one line: a function name or code, an
-  instrument or both (`audit`, `NVDA`, `NVDA decisions`), read as a function plus an
-  instrument query (cut to 80 characters, control characters removed). `/` focuses it
-  from anywhere except a text field, where it stays a typed slash; `Esc` clears it and
+  keys. A clickable menu bar sits under the header, on one row with the command bar
+  (below), and the sidebar is still there. It has a button for each group that has
+  functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  `Enter` on a button reached with `Tab`, opens one list under the button: the group's
+  functions as `CODE  Title`, which open in the active panel and take focus, or the
+  four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the
+  button, a click elsewhere or leaving the list closes it with no choice. `Save layout...`
+  asks for a name (cleaned and cut to 40 characters; an empty one is refused in the
+  dialog) and keeps the panels on screen under it, 20 at most, with the outcome on the
+  status line (`layout "x" saved`, `layout not saved: 20 named layouts is the limit`,
+  `layout not saved`). `Open layout...` lists the kept layouts, `Enter` or Open shows
+  one, and Delete forgets one after a confirmation; with none kept it says
+  `no saved layouts`. Without a layout store both say `layouts are not available here`.
+  The store is read and written on the layout thread, never on the event loop, and a
+  layout opened by name is also saved as the last one. Under 80 columns the groups fold
+  into one `Menu` button that lists every group's functions under group headings, and
+  `Layout` stays. The command bar takes the rest of that row and one line: a function
+  name or code, an instrument or both (`audit`, `NVDA`, `NVDA decisions`), read as a
+  function plus an instrument query (cut to 80 characters, control characters removed).
+  `/` focuses it from anywhere except a text field, where it stays a typed slash, and an
+  open menu list, which ignores it; `Esc` clears it and
   returns focus to where it was. A list of suggestions floats over the panels, the
   matching functions first and the instruments after, and `Enter` or a click chooses:
   a function opens in the active panel, an instrument sets the workspace ticker, and

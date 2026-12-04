@@ -96,6 +96,7 @@ from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
 from fund.tui._mixins.workspace import (
+    LAYOUT_OPTIONS,
     WorkspaceMixin,
     default_instrument_search,
     layout_selector,
@@ -119,7 +120,13 @@ from fund.tui.views import (
     _gate_text,
     build_views,
 )
-from fund.tui.workspace import LEGACY_KEYS, CommandBar, LayoutStore, Workspace
+from fund.tui.workspace import (
+    LEGACY_KEYS,
+    CommandBar,
+    LayoutStore,
+    MenuBar,
+    Workspace,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -181,11 +188,13 @@ class ShellApp(
     The multi-view frame — a left nav rail (the
     :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
     that opens a view in the :class:`~fund.tui.workspace.Workspace`, under a
-    status header (focused portfolio · layout · mode · run state), a command bar
-    (``/``) that opens a function or points the workspace at an instrument, and a key
-    hint bar. The workspace shows one to four panels, as the header's layout selector
-    asks and the terminal size allows; the app-level keys act on the active panel
-    only, and a view keeps its state while hidden. It lands **fund-wide**
+    status header (focused portfolio · layout · mode · run state), a menu bar and a
+    command bar (``/``) on one row (the menu opens a function or changes the layout;
+    the command bar opens a function or points the workspace at an instrument), and a
+    key hint bar. The workspace shows one to four panels, as the header's layout
+    selector or the menu's Layout entries ask and the terminal size allows; the
+    app-level keys act on the active panel only, and a view keeps its state while
+    hidden. It lands **fund-wide**
     (``portfolio_id=None``) and can focus one portfolio.
 
     Every collaborator is injected through ``__init__`` (so ``run_test`` drives it
@@ -211,6 +220,8 @@ class ShellApp(
     /* The portfolio picker keeps the slack; the layout names are short and fixed. */
     #hdr-layout { width: 24; }
     #hdr-feed { display: none; color: $warning; }
+    #shell-nav { height: 1; }
+    #shell-nav > CommandBar { width: 1fr; }
     .shell-body { height: 1fr; }
     .sidebar { width: 22; border-right: solid $accent; }
     .sidebar.narrow { width: 5; }
@@ -455,7 +466,7 @@ class ShellApp(
             # Last, so a narrow terminal clips the ticker before the mode and attention
             # indicators the operator must always see.
             yield ticker_indicator()
-        yield CommandBar(self._instrument_search, id="command-bar")
+        yield from self._compose_nav()
         with Horizontal(id="shell-body", classes="shell-body"):
             yield ListView(
                 *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),
@@ -468,6 +479,16 @@ class ShellApp(
         # Textual would otherwise parse as markup and raise on.
         yield Static("", id="status-bar", classes="status-bar", markup=False)
         yield Footer()
+
+    def _compose_nav(self) -> ComposeResult:
+        """Yield the menu bar and the command bar on one row.
+
+        The menu bar keeps its own width and the command bar takes the rest, so a
+        24-row terminal loses no room to either.
+        """
+        with Horizontal(id="shell-nav"):
+            yield MenuBar(LAYOUT_OPTIONS, id="menu-bar")
+            yield CommandBar(self._instrument_search, id="command-bar")
 
     def on_mount(self) -> None:
         """Seed the portfolio picker, paint the run-state glyph, and start polling.
@@ -502,6 +523,7 @@ class ShellApp(
     def on_resize(self, event: Resize) -> None:
         """Collapse/restore the sidebar rail and refit the workspace to the new size."""
         self._apply_width(event.size.width)
+        self.refit_menu_bar(event.size.width)
         self.refit_workspace(event.size)
 
     def action_help(self) -> None:
