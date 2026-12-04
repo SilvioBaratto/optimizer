@@ -297,6 +297,17 @@ class MenuBar(Horizontal):
             return
         self.close_popup()
 
+    def focus_first_title(self) -> None:
+        """Give the keyboard to the first title on screen.
+
+        That is the first group while the groups show and the ``Menu`` title while they
+        are folded, so the shell can hand the keyboard to the bar from a view.
+        """
+        for child in self.children:
+            if isinstance(child, _MenuButton) and child.display:
+                child.focus()
+                return
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Let ``Escape`` pass on to the app while there is no popup to close."""
         if action == "close_menu":

@@ -23,7 +23,7 @@ from langgraph.store.memory import InMemoryStore
 from portopt_db.resilience import BreakerConfig, DbCircuitBreaker
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import Button, Label, ListItem, ListView
+from textual.widgets import Button
 
 from fund.agents import ask_agent
 from fund.tui import app as tui_app
@@ -237,7 +237,7 @@ async def test_with_no_view_shown_the_request_reopens_on_the_first_view(
     shell_env, exports, monkeypatch
 ) -> None:
     """Validates StackMixin: a cockpit with no content pane selected still records a
-    view key the host accepts, the first of the sidebar, rather than failing."""
+    view key the host accepts, the first of the views, rather than failing."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
@@ -653,24 +653,6 @@ async def test_a_refusal_with_brackets_is_painted_literally(shell_env) -> None:
         await pilot.pause()
 
         assert any(f"Database: {refusal}" in row for row in _screen_lines(app))
-
-
-@pytest.mark.criterion("REQ-ING-045")
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("size", "label"), [(_SIZE, "Stack"), ((60, 40), "St")])
-async def test_the_sidebar_lists_ten_views_and_the_rail_label_is_st(
-    shell_env, size, label
-) -> None:
-    """Validates VIEW_SPECS and RAIL_LABELS: Stack is the tenth and last sidebar entry,
-    shown as Stack on a wide terminal and as St on the narrow rail."""
-    app = _make_shell(shell_env)
-    async with app.run_test(size=size) as pilot:
-        await pilot.pause()
-        items = list(app.query_one("#sidebar", ListView).query(ListItem))
-
-        assert len(items) == 10
-        assert items[-1].id == "nav-stack"
-        assert str(items[-1].query_one(Label).render()) == label
 
 
 @pytest.mark.criterion("REQ-ING-045")

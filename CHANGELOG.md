@@ -114,9 +114,9 @@ The entries under Security affect privacy or configuration and come first.
   layouts in the LangGraph store, as the Ask history does; a panel widget with a title
   bar, a link toggle and a close button; and a grid host that shows one to four panels
   and keeps the hidden views mounted so their state survives. The cockpit now shows its
-  ten views through the workspace, with no change in what the views do: the sidebar
-  opens a view as before, and each view keeps its state while another is shown. The
-  cockpit can show one to four panels at once, chosen from a layout selector in the
+  ten views through the workspace, with no change in what the views do: the menu bar and
+  the command bar (below) open a view, and each view keeps its state while another is
+  shown. The cockpit can show one to four panels at once, chosen from a layout selector in the
   header or from the menu bar's Layout menu (one panel, two side by side, two stacked,
   four panels; the selector follows a choice made in the menu) and refitted to the
   terminal size: a window too small for the request shows fewer panels and a wider one
@@ -145,7 +145,9 @@ The entries under Security affect privacy or configuration and come first.
   active panel's place in the restored layout. Without `--view` the cockpit no longer
   opens on Posture when a layout was saved. The handoff still names one of the ten view
   keys. A clickable menu bar sits under the header, on one row with the command bar
-  (below), and the sidebar is still there. It has a button for each group that has
+  (below). The side list of views is gone: the menu bar and the command bar replace it,
+  and the Daily brief's `Esc` returns focus to the menu bar's first button (the `Menu`
+  button below 80 columns). The menu bar has a button for each group that has
   functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
@@ -380,8 +382,8 @@ The entries under Security affect privacy or configuration and come first.
     The slot is read by the new `FundJobRepository.latest_progress`, which gives the
     newest `background_jobs` row of each job type it is asked about and writes nothing.
 - **fund**: the cockpit has a Data view that lists the 13 ingestion jobs and starts one in
-  the background (REQ-ING-053). It is the tenth sidebar entry, between Daily brief and
-  Stack, with the rail label `Da`, and `fund-tui --view data` opens the cockpit on it.
+  the background (REQ-ING-053). It is the ninth of the ten views, between Daily brief and
+  Stack, and `fund-tui --view data` opens the cockpit on it.
   - Each row shows the job, its last run (the status of the job's scheduler slot and when
     it ended), its progress (units done over units expected) and the newest start request
     with the message stored on it, left off when it only repeats the status word (a plain
@@ -406,8 +408,7 @@ The entries under Security affect privacy or configuration and come first.
   - The Ask agent has no data-job verb, so a start request can only come from these keys
     or from `portopt <job> --detach`.
   - `app.handoff.VIEW_KEYS`, the view keys the host accepts in a cockpit request, lists
-    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every key of the
-    sidebar.
+    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every view key.
 - **docs**: `README.md`, `CLAUDE.md`, `fund/README.md`, `ingestion/README.md` and
   `packages/portopt-db/README.md` describe the data jobs as they run now: `portopt <job>`
   in the scheduler container, `--detach`, the Data view and its keys, the eight scheduled
@@ -444,8 +445,8 @@ The entries under Security affect privacy or configuration and come first.
     Stack view call them. The `optimizer` command is the only caller of the host half (see
     below).
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
-  Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
-  keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
+  Posture, with focus inside it (REQ-ING-044). The
+  keys are the views' own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
   `performance`, `ask`, `brief`, `data`, `stack`) and the match is exact: a key in another case, with a space
   around it or empty is a usage error (exit status 2) that lists the valid keys, raised
   before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
@@ -529,7 +530,7 @@ The entries under Security affect privacy or configuration and come first.
     the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
     line, not a traceback.
 - **fund**: the cockpit can ask `optimizer` to run a stack command, from a new Stack view
-  (REQ-ING-045). Stack is the ninth view of the sidebar (rail label `St`, opened by
+  (REQ-ING-045). Stack is the last of the ten views (opened by
   `fund-tui --view stack`) and binds `s` start, `h` stop, `m` migrate, `c` setup and `i` status to the
   actions `ShellApp` gains: `action_stack_start`, `action_stack_stop`,
   `action_stack_migrate`, `action_stack_setup` and `action_stack_status`. Each confirms,
@@ -923,7 +924,7 @@ Behaviour changes to know about:
   or "the client". Visible renames: the onboarding form "MiFID suitability
   questionnaire" is now "Optimisation inputs", and its ESG list is labelled "Sectors to
   exclude (optional)" (none ticked is valid); the TUI view "Mandate" is now
-  "Constraints" (rail `Co`), with the sections RUN SETTINGS, RISK LIMITS (from your
+  "Constraints", with the sections RUN SETTINGS, RISK LIMITS (from your
   inputs), HITL GATES and SAVED INSTRUCTIONS, the gate box "Save inputs (always on)"
   and the keys "save constraints", "override risk limit", "remove instruction" and
   "steer the run"; an out-of-band override reads "⚠ outside the risk-limit band";

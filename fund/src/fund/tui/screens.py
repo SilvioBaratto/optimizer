@@ -543,7 +543,8 @@ GLOBAL
   ctrl+s save constraints    o override risk limit
   n new portfolio   p inputs   u run now   b barge in
   t audit actor   f audit overrides   g audit this-pf   e export (Audit)
-  tab / shift+tab move focus: header, sidebar, view
+  tab / shift+tab move focus: header, menu bar, command bar, view
+  menu bar: ↵ opens its list, ↑ / ↓ move, ↵ chooses, esc closes
   / command bar (esc clears)   ? / F1 help   q quit
 
 VIEW-SCOPED
@@ -554,7 +555,7 @@ VIEW-SCOPED
   Constraints   x remove instruction
   Performance   ↵ drill into a holding
   Ask           ↵ ask   /clear delete history   shift+tab log, then e export
-  Daily brief   ← / → day   ↵ deliberation   e export   esc sidebar
+  Daily brief   ← / → day   ↵ deliberation   e export   esc menu bar
   Data          l launch the selected job   d add instrument (each asks first)
   Stack         s start   h stop   m migrate   c setup   i status (each asks first)"""
 

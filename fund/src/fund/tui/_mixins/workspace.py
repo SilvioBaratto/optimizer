@@ -228,6 +228,16 @@ class WorkspaceMixin(ShellHost):
         with suppress(NoMatches):
             self.query_one(CommandBar).focus_input()
 
+    def focus_navigation(self) -> None:
+        """Give the keyboard to the menu bar's first title.
+
+        A view calls this through the shell protocol when it holds the keyboard and has
+        to give it back, as the Daily brief does on ``Escape``. ``Enter`` then opens the
+        title's list and ``Tab`` moves along the titles.
+        """
+        with suppress(NoMatches):
+            self.query_one(MenuBar).focus_first_title()
+
     def on_descendant_blur(self, event: events.DescendantBlur) -> None:
         """Remember the last widget outside the command bar that lost focus.
 

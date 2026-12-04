@@ -2,7 +2,7 @@
 
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
-:data:`fund.tui.views.VIEW_SPECS` so the sidebar and the registry cannot drift apart.
+:data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
 importing this module pulls no ``deepagents``, ``langgraph``, ``optimizer`` or

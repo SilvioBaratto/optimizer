@@ -20,7 +20,6 @@ from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import ListView
 
 from fund.tui import app as tui_app
 from fund.tui.app import ShellApp, launch, resolve_view
@@ -76,14 +75,13 @@ def _make_shell(env, **kwargs) -> ShellApp:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key", _VIEW_KEYS)
 async def test_opens_on_the_requested_view(shell_env, key) -> None:
-    """Validates ShellApp(initial_view=...): the content pane shows that view, the
-    sidebar highlights its entry and focus sits inside it, for every view."""
+    """Validates ShellApp(initial_view=...): the content pane shows that view and focus
+    sits inside it, for every view."""
     app = _make_shell(shell_env, initial_view=key)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
 
         assert app.workspace.active_key == key
-        assert app.query_one("#sidebar", ListView).index == _VIEW_KEYS.index(key)
         focused = app.focused
         assert focused is not None
         assert app.query_one(f"#view-{key}", ShellView) in focused.ancestors_with_self
@@ -98,13 +96,12 @@ async def test_the_default_view_is_posture(shell_env) -> None:
         await pilot.pause()
 
         assert app.workspace.active_key == "posture"
-        assert app.query_one("#sidebar", ListView).index == 0
 
 
 @pytest.mark.criterion("REQ-ING-044")
 @pytest.mark.parametrize("key", ["nope", "", "Posture"])
 def test_the_shell_refuses_a_view_it_does_not_have(shell_env, key) -> None:
-    """Validates ShellApp(initial_view=...): a key outside the sidebar is refused when
+    """Validates ShellApp(initial_view=...): a key that is not a view is refused when
     the shell is built, not when Textual fails to find the view it should show."""
     with pytest.raises(ValueError, match="is not a view"):
         _make_shell(shell_env, initial_view=key)
@@ -116,7 +113,7 @@ def test_the_shell_refuses_a_view_it_does_not_have(shell_env, key) -> None:
 @pytest.mark.criterion("REQ-ING-044")
 @pytest.mark.parametrize("key", _VIEW_KEYS)
 def test_every_view_key_resolves_to_itself(key) -> None:
-    """Validates resolve_view(): each key of the sidebar is accepted unchanged."""
+    """Validates resolve_view(): each view key is accepted unchanged."""
     assert resolve_view(key) == key
 
 

@@ -57,7 +57,6 @@ from textual.widgets import (
     DataTable,
     Input,
     Label,
-    ListItem,
     ListView,
     Select,
     SelectionList,
@@ -101,7 +100,7 @@ from fund.tui.views import (
     PostureView,
     ShellView,
 )
-from fund.tui.workspace import MenuBar
+from fund.tui.workspace import MenuBar, functions_by_group
 
 _SIZE = (120, 40)  # roomy enough that the Approve/Reject buttons are clickable
 
@@ -408,8 +407,6 @@ async def test_shell_mounts_frame_and_posture_view(shell_env) -> None:
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        # Sidebar lists every view; the workspace opens on Posture.
-        assert len(app.query(ListItem)) == len(_VIEW_KEYS)
         assert app.workspace.active_key == "posture"
         posture = app.query_one("#view-posture", ShellView)
         assert posture.view_title == "Posture"
@@ -559,9 +556,10 @@ async def test_roster_arrow_selection_works_straight_after_launch(shell_env) -> 
         assert app._portfolio_id == uuid.UUID(str(picked))
 
 
-def test_help_text_says_how_to_return_focus_to_the_sidebar() -> None:
-    # A sidebar pick moves focus into the view, so the keymap must name the way back.
+def test_help_text_says_how_to_return_focus_to_the_menu() -> None:
+    # A menu pick moves focus into the view, so the keymap must name the way back.
     assert "shift+tab" in tui_app._HELP_TEXT
+    assert "menu bar" in tui_app._HELP_TEXT
 
 
 @pytest.mark.criterion("REQ-FUND-050")
@@ -973,51 +971,6 @@ async def test_launch_on_an_unlisted_portfolio_still_shows_it_in_the_picker(
         await pilot.pause()
         assert app.query_one("#hdr-portfolio", Select).value == str(_PID_B)
         assert app._portfolio_id == _PID_B
-
-
-@pytest.mark.asyncio
-async def test_shell_collapses_sidebar_to_rail_when_narrow(shell_env) -> None:
-    app = _make_shell(shell_env)
-    async with app.run_test(size=(60, 40)) as pilot:  # below the rail threshold
-        await pilot.pause()
-        assert app._narrow is True
-        assert app.query_one("#sidebar", ListView).has_class("narrow")
-        # The labels collapse to a short rail abbreviation.
-        label = app.query_one("#nav-posture", ListItem).query_one(Label)
-        assert str(label.render()) == "Po"
-
-
-@pytest.mark.asyncio
-async def test_narrow_rail_gives_every_view_a_distinct_painted_label(
-    shell_env,
-) -> None:
-    # Leading letters collide (Deliberation / Decisions / Daily brief, Posture /
-    # Performance, Audit / Ask), leaving the adviser to guess which rail entry is the
-    # approve/kill gate.
-    app = _make_shell(shell_env)
-    async with app.run_test(size=(60, 40)) as pilot:
-        await pilot.pause()
-        sidebar = app.query_one("#sidebar", ListView)
-        lines = _screen_lines(app)
-        labels = []
-        for key in _VIEW_KEYS:
-            item = app.query_one(f"#nav-{key}", ListItem)
-            label = str(item.query_one(Label).render())
-            labels.append(label)
-            row = lines[item.region.y][: sidebar.region.width]
-            assert label in row, (key, label, row)
-        assert len(set(labels)) == len(labels), labels
-
-
-@pytest.mark.asyncio
-async def test_shell_keeps_full_sidebar_when_wide(shell_env) -> None:
-    app = _make_shell(shell_env)
-    async with app.run_test(size=_SIZE) as pilot:  # (120, 40) — wide
-        await pilot.pause()
-        assert app._narrow is False
-        assert not app.query_one("#sidebar", ListView).has_class("narrow")
-        label = app.query_one("#nav-posture", ListItem).query_one(Label)
-        assert str(label.render()) == "Posture"
 
 
 # --- Decisions view: the cross-portfolio HITL inbox (T3) ---------------------
@@ -8230,13 +8183,12 @@ def _empty_brief(pid):
 
 
 @pytest.mark.asyncio
-async def test_daily_brief_registers_in_sidebar_and_opens(shell_env) -> None:
-    """The sidebar lists Daily brief; selecting it switches to the brief pane."""
+async def test_daily_brief_registers_in_the_menu_and_opens(shell_env) -> None:
+    """The menu lists Daily brief; choosing it switches to the brief pane."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        await open_view(app, "brief", pilot)
+        await pick_from_menu(app, "brief", pilot)
         view = app.query_one("#view-brief", DailyBriefView)
         assert view.view_title == "Daily brief"
 
@@ -8872,10 +8824,10 @@ async def test_daily_brief_reopened_on_another_portfolio_shows_its_latest_day(
 
 
 @pytest.mark.asyncio
-async def test_daily_brief_escape_returns_focus_to_the_sidebar(
+async def test_daily_brief_escape_returns_focus_to_navigation(
     shell_env, monkeypatch
 ) -> None:
-    """The hint advertises ``esc``, so it must hand focus back to the sidebar."""
+    """The hint advertises ``esc``, so it must hand focus back to the menu bar."""
     monkeypatch.setattr(observe, "daily_brief", lambda *a, **k: _full_brief(_PID_A))
 
     app = _make_shell(shell_env, portfolio_id=_PID_A)
@@ -8883,10 +8835,11 @@ async def test_daily_brief_escape_returns_focus_to_the_sidebar(
         view = await _open_brief(app, pilot)
         view.focus()
         await pilot.pause()
-        assert "esc" in str(view.query_one("#brief-hint", Static).render())
+        assert "esc menu" in str(view.query_one("#brief-hint", Static).render())
         await pilot.press("escape")
         await pilot.pause()
-        assert app.focused is app.query_one("#sidebar", ListView)
+        first_title = next(iter(functions_by_group())).lower()
+        assert app.focused is app.query_one(f"#menu-{first_title}", Button)
 
 
 # --- Performance view (Phase 08 T2/T3) --------------------------------------
@@ -8989,13 +8942,12 @@ async def _open_performance(app, pilot) -> PerformanceView:
 
 
 @pytest.mark.asyncio
-async def test_performance_registers_in_sidebar_and_opens(shell_env) -> None:
-    """The sidebar lists Performance; selecting it switches to the performance pane."""
+async def test_performance_registers_in_the_menu_and_opens(shell_env) -> None:
+    """The menu lists Performance; choosing it switches to the performance pane."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        await open_view(app, "performance", pilot)
+        await pick_from_menu(app, "performance", pilot)
         view = app.query_one("#view-performance", PerformanceView)
         assert view.view_title == "Performance"
 
@@ -9474,13 +9426,12 @@ async def _open_ask(app, pilot) -> AskView:
 
 
 @pytest.mark.asyncio
-async def test_ask_registers_in_sidebar_and_opens(shell_env) -> None:
-    """The sidebar lists Ask; selecting it switches to the ask pane."""
+async def test_ask_registers_in_the_menu_and_opens(shell_env) -> None:
+    """The menu lists Ask; choosing it switches to the ask pane."""
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        assert len(app.query(ListItem)) == len(_VIEW_KEYS)
-        await open_view(app, "ask", pilot)
+        await pick_from_menu(app, "ask", pilot)
         view = app.query_one("#view-ask", AskView)
         assert view.view_title == "Ask"
 

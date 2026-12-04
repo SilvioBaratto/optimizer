@@ -25,7 +25,13 @@ from textual.pilot import Pilot
 from textual.widgets import Input, OptionList, Static
 
 from fund.tui.app import ShellApp
-from fund.tui.workspace import COMMAND_CHARS, Accepts, FunctionSpec, Workspace
+from fund.tui.workspace import (
+    COMMAND_CHARS,
+    Accepts,
+    FunctionSpec,
+    Workspace,
+    functions_by_group,
+)
 from fund.tui.workspace import commandbar as commandbar_module
 from fund.tui.workspace.commandbar import CommandBar
 
@@ -330,7 +336,7 @@ async def test_escape_elsewhere_keeps_its_meaning(bar_env) -> None:
 
         focused = app.focused
         assert focused is not None
-        assert focused.id == "sidebar"
+        assert focused.id == f"menu-{next(iter(functions_by_group())).lower()}"
 
 
 @pytest.mark.asyncio

@@ -55,15 +55,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.events import Resize
-from textual.widgets import (
-    Footer,
-    Header,
-    Label,
-    ListItem,
-    ListView,
-    Select,
-    Static,
-)
+from textual.widgets import Footer, Header, Select, Static
 
 from fund.config import FundConfig, settings
 from fund.tui import ask as ask
@@ -111,7 +103,6 @@ from fund.tui.screens import RationaleConfirmScreen as RationaleConfirmScreen
 from fund.tui.screens import ScopePickScreen as ScopePickScreen
 from fund.tui.screens import _parse_weights as _parse_weights
 from fund.tui.views import (
-    RAIL_LABELS,
     VIEW_SPECS,
     AskView,
     DailyBriefView,
@@ -142,7 +133,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-_NARROW_WIDTH = 80  # below this terminal width the sidebar collapses to a rail
 # Below this width the header row is full: a ticker label would squeeze the portfolio
 # picker's prompt out of it, so the label is dropped.
 _TICKER_LABEL_MIN_WIDTH = 100
@@ -183,16 +173,15 @@ class ShellApp(
     DbGateMixin,
     App[None],
 ):
-    """Mission-control shell: a sidebar of the views beside one workspace.
+    """Mission-control shell: a status header over one workspace of up to four panels.
 
-    The multi-view frame — a left nav rail (the
-    :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
-    that opens a view in the :class:`~fund.tui.workspace.Workspace`, under a
-    status header (focused portfolio · layout · mode · run state), a menu bar and a
-    command bar (``/``) on one row (the menu opens a function or changes the layout;
-    the command bar opens a function or points the workspace at an instrument), and a
-    key hint bar. The workspace shows one to four panels, as the header's layout
-    selector or the menu's Layout entries ask and the terminal size allows; the
+    The multi-view frame — a status header (focused portfolio · layout · mode · run
+    state), a menu bar and a command bar (``/``) on one row, the
+    :class:`~fund.tui.workspace.Workspace` and a key hint bar. The menu opens a
+    function (one of the :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and
+    Stack last) or changes the layout; the command bar opens a function or points the
+    workspace at an instrument. The workspace shows one to four panels, as the header's
+    layout selector or the menu's Layout entries ask and the terminal size allows; the
     app-level keys act on the active panel only, and a view keeps its state while
     hidden. It lands **fund-wide**
     (``portfolio_id=None``) and can focus one portfolio.
@@ -223,8 +212,6 @@ class ShellApp(
     #shell-nav { height: 1; }
     #shell-nav > CommandBar { width: 1fr; }
     .shell-body { height: 1fr; }
-    .sidebar { width: 22; border-right: solid $accent; }
-    .sidebar.narrow { width: 5; }
     #content { width: 1fr; padding: 0 1; }
     .view-title { text-style: bold; color: $accent; }
     .view-subtitle { color: $accent; }
@@ -352,7 +339,6 @@ class ShellApp(
         # views' ``render_count``.
         self._portfolio_ids: list[uuid.UUID] = []
         self._runstate = "✓ idle"
-        self._narrow = False
         # Latches the header to ``▶ LIVE`` across poll ticks while a round streams,
         # so a mid-stream refresh does not repaint the DB-derived running glyph.
         self._streaming = False
@@ -448,7 +434,7 @@ class ShellApp(
     # --- layout -------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        """Yield the header, the sidebar | content split, the status bar, and footer."""
+        """Yield the header, the navigation row, the workspace, status line, footer."""
         yield Header()
         with Horizontal(id="shell-header", classes="shell-header"):
             yield Select(
@@ -468,12 +454,6 @@ class ShellApp(
             yield ticker_indicator()
         yield from self._compose_nav()
         with Horizontal(id="shell-body", classes="shell-body"):
-            yield ListView(
-                *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),
-                initial_index=_VIEW_KEYS.index(self._start_view),
-                id="sidebar",
-                classes="sidebar",
-            )
             yield Workspace(build_views(), initial=self._start_view, id="content")
         # Status text embeds exception messages (pydantic's "[type=..., input_..]") that
         # Textual would otherwise parse as markup and raise on.
@@ -501,8 +481,6 @@ class ShellApp(
         # today).
         self._populate_picker()
         self._refresh_runstate()
-        if self.size.width:
-            self._apply_width(self.size.width)
         self.call_after_refresh(self._paint_landing)
         self._start_layout_restore()
         self.set_interval(self._poll_interval, self._poll)
@@ -521,8 +499,7 @@ class ShellApp(
             view.focus_primary()
 
     def on_resize(self, event: Resize) -> None:
-        """Collapse/restore the sidebar rail and refit the workspace to the new size."""
-        self._apply_width(event.size.width)
+        """Fold or unfold the menu bar and refit the workspace to the new size."""
         self.refit_menu_bar(event.size.width)
         self.refit_workspace(event.size)
 
@@ -535,44 +512,7 @@ class ShellApp(
         """
         self.push_screen(HelpScreen())
 
-    def _apply_width(self, width: int) -> None:
-        """Collapse the sidebar to a short-label rail below the narrow threshold.
-
-        At narrow widths the sidebar shrinks (``.narrow`` CSS) and each entry's
-        label drops to its :data:`~fund.tui.views.RAIL_LABELS` abbreviation, leaving
-        the content pane effectively single-pane; above the threshold the full
-        titles and width return.
-        """
-        self._narrow = width < _NARROW_WIDTH
-        try:
-            sidebar = self.query_one("#sidebar", ListView)
-        except NoMatches:
-            return
-        sidebar.set_class(self._narrow, "narrow")
-        for key, title in VIEW_SPECS:
-            self.query_one(f"#nav-{key}", ListItem).query_one(Label).update(
-                RAIL_LABELS[key] if self._narrow else title
-            )
-
     # --- navigation + refresh ----------------------------------------------
-
-    def on_list_view_selected(self, event: ListView.Selected) -> None:
-        """Show the picked sidebar entry in the workspace and repaint it.
-
-        The sidebar ``ListItem`` ids are ``nav-<key>`` and the workspace hosts the
-        view of each key (see :data:`~fund.tui.views.VIEW_SPECS`), so a pick maps
-        straight to :meth:`~fund.tui.workspace.Workspace.show`. An unrecognised id
-        is ignored.
-        """
-        item_id = event.item.id or ""
-        if not item_id.startswith("nav-"):
-            return
-        key = item_id[len("nav-") :]
-        self.workspace.show(key)
-        self._refresh()
-        # View-scoped keys and the arrow selection the hints advertise only reach a
-        # view once focus is inside it, so a pick must not leave focus on the rail.
-        self.workspace.view(key).focus_primary()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         """Re-focus the shell on the picked portfolio (or fund-wide when blank).
@@ -747,10 +687,11 @@ class ShellApp(
     def action_open_brief(self) -> None:
         """Open the Daily brief for the focused portfolio (the Posture ``d`` tile).
 
-        A programmatic view switch mirroring the sidebar's
-        :meth:`on_list_view_selected`: shows the brief in the workspace, which reads
-        the already-focused ``_portfolio_id``, then repaints. View-scoped to
-        Posture (``PostureView.BINDINGS``) so it never clobbers the global ``b``.
+        A programmatic view switch mirroring a menu choice
+        (:meth:`~fund.tui._mixins.workspace.WorkspaceMixin._open_function`): shows the
+        brief in the workspace, which reads the already-focused ``_portfolio_id``, then
+        repaints. View-scoped to Posture (``PostureView.BINDINGS``) so it never
+        clobbers the global ``b``.
         """
         self.workspace.show("brief")
         self._refresh()

@@ -12,16 +12,19 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
+from _workspace_helpers import open_view, pick_from_menu
 from test_tui import _screen_lines
 from test_tui_workspace import shell_env  # noqa: F401  (used by ``menu_env``)
 from textual.binding import Binding, BindingType
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Select
 
+from fund.tui import views as tui_views
 from fund.tui._mixins.workspace import LAYOUT_OPTIONS
 from fund.tui.app import ShellApp
 from fund.tui.workspace import (
     GROUPS,
+    LEGACY_KEYS,
     Arrangement,
     CommandBar,
     FunctionSpec,
@@ -522,3 +525,104 @@ async def test_the_menu_and_the_command_bar_share_one_row_at_80_by_24(menu_env) 
             assert label in row
         assert "Command" in row
         assert app.query_one("#cmd-input", Input).region.width > 20
+
+
+# --- the menu is the way to every view ------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)])
+async def test_no_sidebar_remains(menu_env, size) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+
+        assert not app.query("#sidebar")
+        nav_ids = [w.id for w in app.query("*") if (w.id or "").startswith("nav-")]
+        assert nav_ids == []
+    assert not hasattr(tui_views, "RAIL_LABELS")
+    assert "RAIL_LABELS" not in tui_views.__all__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", LEGACY_KEYS)
+async def test_each_view_is_reachable_through_the_menu(menu_env, key) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        # Start on another view so choosing `key` is a change in every case.
+        await open_view(app, "audit" if key != "audit" else "ask", pilot)
+
+        view = await pick_from_menu(app, key, pilot)
+
+        assert app.workspace.active_key == key
+        assert view.display
+        assert not _popup(app).display
+
+
+@pytest.mark.asyncio
+async def test_a_view_opens_with_the_keyboard_alone(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        target = functions_by_group()["Fund"][2]
+
+        app.focus_navigation()
+        await pilot.pause()
+        assert app.focused is _button(app, "Fund")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Admin")
+        await pilot.press("shift+tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Fund")
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.focused is _popup(app)
+        await pilot.press("down", "down", "enter")
+        await pilot.pause()
+
+        assert app.workspace.active_key == target.key
+        focused = app.focused
+        assert focused is not None
+        assert app.workspace.view(target.key) in focused.ancestors_with_self
+
+
+@pytest.mark.asyncio
+async def test_navigation_focus_lands_on_the_menu_title_while_it_is_folded(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(COLLAPSE_BELOW_WIDTH - 1, 24)) as pilot:
+        await pilot.pause()
+
+        app.focus_navigation()
+        await pilot.pause()
+
+        assert app.focused is _button(app, "Menu")
+
+
+@pytest.mark.asyncio
+async def test_a_resize_across_eighty_columns_folds_the_menu_and_refits_the_panels(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        await _open(pilot, "Layout")
+        await _pick_row(pilot, 1)
+        expanded = [*functions_by_group(), "Layout"]
+        assert _shown_labels(app) == expanded
+        assert len(app.workspace.visible_keys()) == 2
+
+        await pilot.resize_terminal(COLLAPSE_BELOW_WIDTH - 1, 30)
+        await pilot.pause()
+        assert _shown_labels(app) == ["Menu", "Layout"]
+        assert len(app.workspace.visible_keys()) == 1
+        assert app.workspace.snapshot().arrangement is Arrangement.SIDE_BY_SIDE
+
+        await pilot.resize_terminal(120, 30)
+        await pilot.pause()
+        assert _shown_labels(app) == expanded
+        assert len(app.workspace.visible_keys()) == 2
