@@ -2,8 +2,8 @@
 
 The user types one line: a function name, an instrument or both, in either order
 (``decisions``, ``NVDA``, ``NVDA decisions``). This module turns that line into a
-:class:`Command` and lists the functions a half-typed word could stand for. It does no
-I/O and draws nothing, so the bar widget stays a thin shell around it.
+:class:`ParsedCommand` and lists the functions a half-typed word could stand for. It
+does no I/O and draws nothing, so the bar widget stays a thin shell around it.
 
 Stdlib plus ``fund.text_safety`` (through ``clean_label`` in the layout module) and the
 registry only, so the package stays free of ``deepagents``, ``langgraph``,
@@ -19,7 +19,7 @@ from fund.tui.workspace.registry import FUNCTIONS, FunctionSpec, find_function
 
 __all__ = [
     "COMMAND_CHARS",
-    "Command",
+    "ParsedCommand",
     "parse_command",
     "suggest_functions",
 ]
@@ -31,8 +31,9 @@ DEFAULT_SUGGESTION_LIMIT = 8
 _CODE_PREFIX, _KEY_PREFIX, _TITLE_SUBSTRING = range(3)
 
 
+# Not named Command: the approval guard reads that name as a LangGraph resume object.
 @dataclass(frozen=True)
-class Command:
+class ParsedCommand:
     """What a line typed in the command bar asks for.
 
     Attributes:
@@ -45,7 +46,7 @@ class Command:
     query: str
 
 
-def parse_command(text: str) -> Command:
+def parse_command(text: str) -> ParsedCommand:
     """Split command-bar text into a function and an instrument query.
 
     The text is cleaned the way a label is (control characters removed, whitespace runs
@@ -60,15 +61,15 @@ def parse_command(text: str) -> Command:
         title, in any case) and whose query is every other word in the order typed.
         Later words that name a function stay in the query. When no word names a
         function, ``function`` is ``None`` and the whole text is the query. Empty or
-        blank text gives ``Command(None, "")``.
+        blank text gives ``ParsedCommand(None, "")``.
     """
     words = clean_label(text, COMMAND_CHARS).split()
     for position, word in enumerate(words):
         function = find_function(word)
         if function is not None:
             others = words[:position] + words[position + 1 :]
-            return Command(function, " ".join(others))
-    return Command(None, " ".join(words))
+            return ParsedCommand(function, " ".join(others))
+    return ParsedCommand(None, " ".join(words))
 
 
 def suggest_functions(

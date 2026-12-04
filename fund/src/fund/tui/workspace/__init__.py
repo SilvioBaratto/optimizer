@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fund.tui.workspace.command import (
     COMMAND_CHARS,
-    Command,
+    ParsedCommand,
     parse_command,
     suggest_functions,
 )
@@ -48,11 +48,11 @@ __all__ = [
     "SLOT_COUNT",
     "Accepts",
     "Arrangement",
-    "Command",
     "FunctionSpec",
     "LayoutSpec",
     "LayoutStore",
     "Panel",
+    "ParsedCommand",
     "TickerAware",
     "Workspace",
     "clean_label",

@@ -12,8 +12,8 @@ from fund.tui.workspace import (
     COMMAND_CHARS,
     FUNCTIONS,
     Accepts,
-    Command,
     FunctionSpec,
+    ParsedCommand,
     find_function,
     parse_command,
     suggest_functions,
@@ -39,7 +39,7 @@ def _require(key: str) -> FunctionSpec:
 
 
 def test_function_alone() -> None:
-    assert parse_command("decisions") == Command(_require("decisions"), "")
+    assert parse_command("decisions") == ParsedCommand(_require("decisions"), "")
 
 
 def test_code_is_case_insensitive() -> None:
@@ -51,7 +51,7 @@ def test_code_is_case_insensitive() -> None:
 
 
 def test_instrument_alone() -> None:
-    assert parse_command("NVDA") == Command(None, "NVDA")
+    assert parse_command("NVDA") == ParsedCommand(None, "NVDA")
 
 
 def test_instrument_then_function() -> None:
@@ -112,7 +112,7 @@ def test_command_chars_is_eighty() -> None:
 
 @pytest.mark.parametrize("text", ["", " ", "\t\r\n", "\x1b\x07"])
 def test_blank_text_parses_to_nothing(text: str) -> None:
-    assert parse_command(text) == Command(None, "")
+    assert parse_command(text) == ParsedCommand(None, "")
 
 
 def test_a_function_can_be_typed_by_key_or_by_code() -> None:
@@ -133,7 +133,7 @@ def test_an_instrument_with_control_characters_keeps_only_printable_text() -> No
 
 def test_every_registered_function_is_resolved_from_its_own_code() -> None:
     for function in FUNCTIONS:
-        assert parse_command(function.code) == Command(function, "")
+        assert parse_command(function.code) == ParsedCommand(function, "")
 
 
 def test_suggestions_rank_code_prefix_before_title_substring() -> None:
