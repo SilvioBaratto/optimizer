@@ -145,7 +145,11 @@ The entries under Security affect privacy or configuration and come first.
   keys. The workspace also has the grammar of a command bar, which no screen shows yet: a
   line is a function name, an instrument or both, as `NVDA decisions`, and is read as a
   function plus an instrument query (cut to 80 characters, control characters removed),
-  with suggestions by function code, key or title.
+  with suggestions by function code, key or title. The bar's instrument search, which no
+  screen calls yet, reads the active instruments by ticker or name, an exact ticker
+  first, with no write (`fund.readers.instrument_search_reader`, over
+  `UniverseRepository.search_instruments` and the `InstrumentSearchReader` port in
+  `portopt_db.ports`).
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command

@@ -14,7 +14,12 @@ from portopt_db.repositories.market_data.yfinance_repository import YFinanceRepo
 from portopt_db.repositories.universe.universe_repository import UniverseRepository
 
 if TYPE_CHECKING:
-    from portopt_db.ports import FxRateReader, PriceReader, UniverseReader
+    from portopt_db.ports import (
+        FxRateReader,
+        InstrumentSearchReader,
+        PriceReader,
+        UniverseReader,
+    )
     from sqlalchemy.orm import Session
 
 
@@ -45,4 +50,20 @@ def universe_reader(session: Session) -> UniverseReader:
     return UniverseRepository(session)
 
 
-__all__ = ["fx_rate_reader", "price_reader", "universe_reader"]
+def instrument_search_reader(session: Session) -> InstrumentSearchReader:
+    """Return the instrument search by ticker or name.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries. A search marks
+            its transaction read-only on PostgreSQL, so pass a session opened for
+            reading.
+    """
+    return UniverseRepository(session)
+
+
+__all__ = [
+    "fx_rate_reader",
+    "instrument_search_reader",
+    "price_reader",
+    "universe_reader",
+]
