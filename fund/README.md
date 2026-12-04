@@ -76,7 +76,8 @@ their sector data is sparse.
 ## TUI (`fund-tui`)
 
 A read-first oversight cockpit (Textual): a menu bar and a command bar (`/`) over a
-workspace of one to four panels. From the host, `optimizer` starts the stack and opens
+workspace of one to four panels, each with its actions as buttons under its title (the
+same actions as the keys, with the same confirmations). From the host, `optimizer` starts the stack and opens
 it in the fund container, fund-wide or on one portfolio (`optimizer <portfolio-uuid>`).
 Inside the container it is launched directly:
 
