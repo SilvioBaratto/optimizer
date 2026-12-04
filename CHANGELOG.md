@@ -142,7 +142,10 @@ The entries under Security affect privacy or configuration and come first.
   which panel is active: a view already shown is made active, and any other takes the
   active panel's place in the restored layout. Without `--view` the cockpit no longer
   opens on Posture when a layout was saved. The handoff still names one of the ten view
-  keys.
+  keys. The workspace also has the grammar of a command bar, which no screen shows yet: a
+  line is a function name, an instrument or both, as `NVDA decisions`, and is read as a
+  function plus an instrument query (cut to 80 characters, control characters removed),
+  with suggestions by function code, key or title.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command
