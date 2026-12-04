@@ -1,10 +1,11 @@
 """The cockpit workspace: panels that each host one registered function.
 
-Re-exports the function registry, the layout model, the layout store, the command-bar
-grammar and widget, the menu bar, the two layout dialogs and the choice the open dialog
-returns, the ticker protocol a view implements to follow the workspace ticker, and the
-panel and workspace widgets that draw the layout. Keep this package import-light: no
-``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at module scope.
+Re-exports the function registry with its action chips, the layout model, the layout
+store, the command-bar grammar and widget, the menu bar, the two layout dialogs and the
+choice the open dialog returns, the ticker protocol a view implements to follow the
+workspace ticker, and the panel and workspace widgets that draw the layout. Keep this
+package import-light: no ``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at
+module scope.
 """
 
 from __future__ import annotations
@@ -38,7 +39,9 @@ from fund.tui.workspace.registry import (
     GROUPS,
     LEGACY_KEYS,
     Accepts,
+    ActionChip,
     FunctionSpec,
+    chips_for,
     find_function,
     functions_by_group,
     get_function,
@@ -55,6 +58,7 @@ __all__ = [
     "LEGACY_KEYS",
     "SLOT_COUNT",
     "Accepts",
+    "ActionChip",
     "Arrangement",
     "CommandBar",
     "FunctionSpec",
@@ -68,6 +72,7 @@ __all__ = [
     "ParsedCommand",
     "TickerAware",
     "Workspace",
+    "chips_for",
     "clean_label",
     "find_function",
     "fit_arrangement",

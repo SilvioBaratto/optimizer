@@ -248,7 +248,7 @@ async def test_title_bar_buttons_never_take_focus() -> None:
         app.query_one("#input-posture", Input).focus()
         await pilot.pause()
 
-        buttons = list(workspace.query(Button))
+        buttons = list(workspace.query("#panel-titlebar Button"))
         assert {button.id for button in buttons} == {"panel-link", "panel-close"}
         assert all(button.can_focus is False for button in buttons)
 

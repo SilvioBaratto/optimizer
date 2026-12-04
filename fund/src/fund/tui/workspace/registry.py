@@ -49,6 +49,26 @@ class Accepts(str, Enum):
 
 
 @dataclass(frozen=True)
+class ActionChip:
+    """One action a panel offers as a button under its title bar.
+
+    A chip only names the action: pressing it runs the same action, through the same
+    checks and confirms, as the key.
+
+    Attributes:
+        label: What the button says, such as ``Approve``.
+        action: The Textual action string of the binding it mirrors. ``app.`` marks an
+            action of the app (``app.decide_approve``); a bare name is an action of the
+            function's own view (``follow_live``).
+        key_hint: The key that runs the same action, shown beside the label.
+    """
+
+    label: str
+    action: str
+    key_hint: str
+
+
+@dataclass(frozen=True)
 class FunctionSpec:
     """One function of the workspace.
 
@@ -60,6 +80,8 @@ class FunctionSpec:
         group: One of :data:`GROUPS`.
         accepts: The kind of argument the function can be opened on.
         singleton: True when at most one panel may show the function at a time.
+        actions: The buttons its panel shows under the title bar, one per binding that
+            acts on the function's view; empty when it has none.
     """
 
     key: str
@@ -68,6 +90,64 @@ class FunctionSpec:
     group: str
     accepts: Accepts
     singleton: bool
+    actions: tuple[ActionChip, ...] = ()
+
+
+# The chips of each legacy function: its view's own bindings plus the app-level
+# bindings that act on it. Help, Quit and the command bar belong to no function, and the
+# Daily brief's Escape (a keyboard hop to the menu bar) and its scroll keys need no
+# button, because the mouse reaches the menu bar and the wheel scrolls.
+_LEGACY_ACTIONS: dict[str, tuple[ActionChip, ...]] = {
+    "posture": (
+        ActionChip("New portfolio", "app.new_portfolio", "n"),
+        ActionChip("Inputs", "app.profile_portfolio", "p"),
+        ActionChip("Run now", "app.run_portfolio", "u"),
+        ActionChip("Daily brief", "app.open_brief", "d"),
+    ),
+    "deliberation": (
+        ActionChip("Run now", "app.run_portfolio", "u"),
+        ActionChip("Barge in", "app.barge_in", "b"),
+        ActionChip("Follow live", "follow_live", "f"),
+        ActionChip("Expand read-out", "app.expand_readout", "x"),
+    ),
+    "decisions": (
+        ActionChip("Approve", "app.decide_approve", "a"),
+        ActionChip("Reject", "app.decide_reject", "r"),
+        ActionChip("Edit weights", "app.edit_decision", "e"),
+        ActionChip("Steer", "app.steer_decision", "s"),
+        ActionChip("Killswitch", "app.decide_killswitch", "k"),
+        ActionChip("Re-arm", "app.rearm", "K"),
+    ),
+    "mandate": (
+        ActionChip("Save constraints", "app.save_mandate", "ctrl+s"),
+        ActionChip("Override limit", "app.override_guardrail", "o"),
+        ActionChip("Remove instruction", "remove_directive", "x"),
+    ),
+    "audit": (
+        ActionChip("Actor filter", "app.audit_cycle_actor", "t"),
+        ActionChip("Overrides", "app.audit_toggle_overrides", "f"),
+        ActionChip("This portfolio", "app.audit_toggle_scope", "g"),
+        ActionChip("Export", "app.export_audit", "e"),
+    ),
+    "ask": (ActionChip("Export", "app.export_ask", "e"),),
+    "brief": (
+        ActionChip("Previous day", "prev_day", "←"),
+        ActionChip("Next day", "next_day", "→"),
+        ActionChip("Deliberation", "app.open_deliberation", "↵"),
+        ActionChip("Export", "app.export_brief", "e"),
+    ),
+    "data": (
+        ActionChip("Launch", "app.data_launch", "l"),
+        ActionChip("Add instrument", "app.data_add_instrument", "d"),
+    ),
+    "stack": (
+        ActionChip("Start", "app.stack_start", "s"),
+        ActionChip("Stop", "app.stack_stop", "h"),
+        ActionChip("Migrate", "app.stack_migrate", "m"),
+        ActionChip("Setup", "app.stack_setup", "c"),
+        ActionChip("Status", "app.stack_status", "i"),
+    ),
+}
 
 
 def _legacy_function(key: str, title: str) -> FunctionSpec:
@@ -78,6 +158,7 @@ def _legacy_function(key: str, title: str) -> FunctionSpec:
         group=GROUP_ADMIN if key in _ADMIN_KEYS else GROUP_FUND,
         accepts=Accepts.NONE,
         singleton=True,
+        actions=_LEGACY_ACTIONS.get(key, ()),
     )
 
 
@@ -106,6 +187,20 @@ def get_function(key: str) -> FunctionSpec:
         return _BY_KEY[key]
     except KeyError:
         raise ValueError(f"unknown function: {key}") from None
+
+
+def chips_for(key: str) -> tuple[ActionChip, ...]:
+    """Return the action chips of the function registered under ``key``.
+
+    Args:
+        key: A function key. One that is not registered is allowed, so a panel can host
+            a view the registry does not know.
+
+    Returns:
+        The function's chips, or an empty tuple when it has none or is unknown.
+    """
+    function = _BY_KEY.get(key)
+    return () if function is None else function.actions
 
 
 def find_function(text: str) -> FunctionSpec | None:

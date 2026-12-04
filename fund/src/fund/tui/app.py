@@ -72,6 +72,7 @@ from fund.tui._mixins.attention import (
 from fund.tui._mixins.attention import AttentionMixin, _AttentionKey
 from fund.tui._mixins.attention import _AttentionRead as _AttentionRead
 from fund.tui._mixins.audit import AuditMixin
+from fund.tui._mixins.chips import ChipsMixin
 from fund.tui._mixins.data import DataMixin
 from fund.tui._mixins.dbgate import DbGateMixin
 from fund.tui._mixins.decisions import DecisionsMixin
@@ -172,6 +173,7 @@ class ShellApp(
     DataMixin,
     WorkspaceMixin,
     NamedLayoutsMixin,
+    ChipsMixin,
     DbGateMixin,
     App[None],
 ):

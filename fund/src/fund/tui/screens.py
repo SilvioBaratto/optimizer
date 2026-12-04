@@ -536,28 +536,30 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 
 
 # The keymap the help overlay lists: the global shortcuts plus the view-scoped ones
-# (kept in sync with ShellApp.BINDINGS and each view's BINDINGS).
+# (kept in sync with ShellApp.BINDINGS and each view's BINDINGS). It is packed to fit a
+# 24-row, 80-column terminal with the Close button visible, so a line is at most 76
+# columns wide: the dialog's content width.
 _HELP_TEXT = """\
-GLOBAL
-  a approve   r reject   k killswitch   K re-arm
-  ctrl+s save constraints    o override risk limit
-  n new portfolio   p inputs   u run now   b barge in
-  t audit actor   f audit overrides   g audit this-pf   e export (Audit)
-  tab / shift+tab move focus: header, menu bar, command bar, view
-  menu bar: ↵ opens its list, ↑ / ↓ move, ↵ chooses, esc closes
-  / command bar (esc clears)   ? / F1 help   q quit
-
+GLOBAL (each key is also a button under its panel's title, same confirms)
+ a approve   r reject   k killswitch   K re-arm
+ ctrl+s save constraints    o override risk limit
+ n new portfolio   p inputs   u run now   b barge in
+ t audit actor   f audit overrides   g audit this-pf   e export (Audit)
+ tab / shift+tab move focus: header, menu bar, command bar, view
+ menu bar: ↵ opens its list, ↑ / ↓ move, ↵ chooses, esc closes
+ / command bar (esc clears)   ? / F1 help   q quit
+MOUSE  click a title bar to pick a panel, a menu title to open a function,
+       a button to run its key; the command bar (/) also opens functions
 VIEW-SCOPED
-  Posture       d daily brief
-  Deliberation  f follow live   x expand read-out
-  Decisions     ↵ select gate / candidate (a then confirms it)
-                e edit weights   s steer the run
-  Constraints   x remove instruction
-  Performance   ↵ drill into a holding
-  Ask           ↵ ask   /clear delete history   shift+tab log, then e export
-  Daily brief   ← / → day   ↵ deliberation   e export   esc menu bar
-  Data          l launch the selected job   d add instrument (each asks first)
-  Stack         s start   h stop   m migrate   c setup   i status (each asks first)"""
+ Posture       d daily brief  Constraints  x remove instruction
+ Deliberation  f follow live  x expand read-out
+ Decisions     ↵ select gate / candidate (a then confirms it)
+               e edit weights  s steer the run
+ Performance   ↵ drill into a holding
+ Ask           ↵ ask  /clear delete history  shift+tab log, then e export
+ Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
+ Data          l launch the selected job  d add instrument (each asks first)
+ Stack         s start  h stop  m migrate  c setup  i status (all ask first)"""
 
 
 class HelpScreen(ModalScreen[None]):
@@ -570,23 +572,23 @@ class HelpScreen(ModalScreen[None]):
     DEFAULT_CSS = """
     HelpScreen { align: center middle; }
     .help-dialog {
-        width: 76; height: auto; max-height: 90%; padding: 1 2;
+        width: 80; max-width: 100%; height: auto; max-height: 100%; padding: 0 1;
         border: thick $accent; background: $surface;
     }
-    .help-title { text-style: bold; color: $accent; }
+    .help-header { height: 1; }
+    .help-title { width: 1fr; text-style: bold; color: $accent; }
     .help-body { height: auto; }
-    .help-actions { height: auto; align-horizontal: center; padding-top: 1; }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "close_help", "Close")]
 
     def compose(self) -> ComposeResult:
-        """Yield the title, the keymap body, and a Close button."""
+        """Yield the title with a Close button beside it, then the keymap body."""
         with Vertical(classes="help-dialog"):
-            yield Static("optimizer — keymap", classes="help-title")
+            with Horizontal(classes="help-header"):
+                yield Static("optimizer — keymap", classes="help-title")
+                yield Button("Close", variant="primary", id="help-close", compact=True)
             yield Static(_HELP_TEXT, id="help-body", classes="help-body")
-            with Horizontal(classes="help-actions"):
-                yield Button("Close", variant="primary", id="help-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Any button dismisses the overlay."""

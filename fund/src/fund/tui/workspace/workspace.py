@@ -32,7 +32,7 @@ from fund.tui.workspace.layout import (
     fit_arrangement,
 )
 from fund.tui.workspace.panel import Panel
-from fund.tui.workspace.registry import LEGACY_KEYS
+from fund.tui.workspace.registry import LEGACY_KEYS, chips_for
 from fund.tui.workspace.ticker import TickerAware
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
@@ -101,7 +101,9 @@ class Workspace(Container):
             raise ValueError("workspace views must have distinct keys")
         if initial not in keys:
             raise ValueError(f"unknown function: {initial}")
-        self._panels = {view.view_key: Panel(view) for view in views}
+        self._panels = {
+            view.view_key: Panel(view, chips=chips_for(view.view_key)) for view in views
+        }
         self._slots: list[str] = [initial]
         self._requested = Arrangement.ONE
         self._effective = Arrangement.ONE
@@ -136,6 +138,10 @@ class Workspace(Container):
     def visible_keys(self) -> tuple[str, ...]:
         """Return the keys of the visible panels, in slot order."""
         return tuple(self._slots[: SLOT_COUNT[self._effective]])
+
+    def panels(self) -> tuple[Panel, ...]:
+        """Return every panel the workspace hosts, shown or hidden."""
+        return tuple(self._panels.values())
 
     @property
     def active_key(self) -> str | None:

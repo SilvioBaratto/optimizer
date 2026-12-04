@@ -1,4 +1,4 @@
-"""The panel: a title bar over exactly one cockpit view.
+"""The panel: a title bar and a row of action chips over exactly one cockpit view.
 
 A panel wraps its view for the panel's whole life. The workspace moves and hides panels
 but never remounts the view inside, so the view keeps its state and its ``view-<key>``
@@ -9,6 +9,8 @@ id. Only Textual and the shell view base are imported, which keeps
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -16,6 +18,12 @@ from textual.message import Message
 from textual.widgets import Button, Static
 
 from fund.tui._views.shell import ShellView
+from fund.tui.workspace.chips import ChipBar, ChipButton
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fund.tui.workspace.registry import ActionChip
 
 _MARKER_ACTIVE = "▸"
 _MARKER_IDLE = " "
@@ -101,18 +109,43 @@ class Panel(Vertical):
             super().__init__()
             self.panel = panel
 
-    def __init__(self, view: ShellView, *, linked: bool = True) -> None:
+    class ChipPressed(Message):
+        """The user pressed one of the panel's action chips.
+
+        The message names the action and nothing else: whoever handles it activates the
+        panel and runs the action through the checks the key goes through.
+
+        Attributes:
+            panel: The panel whose chip was pressed.
+            chip: The chip that was pressed.
+        """
+
+        def __init__(self, panel: Panel, chip: ActionChip) -> None:
+            super().__init__()
+            self.panel = panel
+            self.chip = chip
+
+    def __init__(
+        self,
+        view: ShellView,
+        *,
+        linked: bool = True,
+        chips: tuple[ActionChip, ...] = (),
+    ) -> None:
         """Wrap ``view`` for the life of the panel.
 
         Args:
             view: The view to host. Its ``view_key`` becomes the panel's key and the
                 id fragment of the panel (``panel-<key>``).
             linked: Whether the panel starts out following the workspace ticker.
+            chips: The action chips to show under the title bar. With none, the panel
+                has no chip row at all, so the view sits directly under the title bar.
         """
         super().__init__(id=f"panel-{view.view_key}")
         self.key = view.view_key
         self.view = view
         self._linked = linked
+        self._chip_bar = ChipBar(chips) if chips else None
         self._marker = Static(_MARKER_IDLE, id="panel-marker", markup=False)
         self._title = Static(view.view_title, id="panel-title", markup=False)
         self._link_button = self._title_button(_LINK_LABELS[linked], "panel-link")
@@ -139,13 +172,25 @@ class Panel(Vertical):
         self._link_button.tooltip = _LINK_TIPS[value]
 
     def compose(self) -> ComposeResult:
-        """Yield the title bar, then the wrapped view."""
+        """Yield the title bar, the chip row if the function has one, then the view."""
         with Horizontal(id="panel-titlebar"):
             yield self._marker
             yield self._title
             yield self._link_button
             yield self._close_button
+        if self._chip_bar is not None:
+            yield self._chip_bar
         yield self.view
+
+    def sync_chips(self, allowed: Callable[[ActionChip], bool], reason: str) -> None:
+        """Grey out the chips the app would not run now, with ``reason`` as tooltip.
+
+        Args:
+            allowed: Whether the app would run a chip's action now.
+            reason: The tooltip of a chip that is not allowed.
+        """
+        if self._chip_bar is not None:
+            self._chip_bar.sync(allowed, reason)
 
     def set_active(self, active: bool) -> None:
         """Mark the panel as the active one, or clear the mark.
@@ -165,9 +210,9 @@ class Panel(Vertical):
             self.post_message(self.Activated(self))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Turn a title-bar button press into a link toggle or a close request."""
-        # Only the title-bar buttons are consumed here: a button inside the hosted view
-        # must still reach the app's handlers, as it did under the ContentSwitcher.
+        """Turn a title-bar or chip button press into the message it stands for."""
+        # Only this panel's own buttons are consumed here: a button inside the hosted
+        # view must still reach the app's handlers, as it did under the ContentSwitcher.
         if event.button is self._link_button:
             event.stop()
             self.linked = not self._linked
@@ -175,3 +220,6 @@ class Panel(Vertical):
         elif event.button is self._close_button:
             event.stop()
             self.post_message(self.CloseRequested(self))
+        elif isinstance(event.button, ChipButton):
+            event.stop()
+            self.post_message(self.ChipPressed(self, event.button.chip))

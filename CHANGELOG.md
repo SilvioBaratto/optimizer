@@ -112,8 +112,9 @@ The entries under Security affect privacy or configuration and come first.
   side by side, two stacked, four) to the terminal size and repairs a stored layout on
   load instead of trusting it; a layout store that keeps the last and the named
   layouts in the LangGraph store, as the Ask history does; a panel widget with a title
-  bar, a link toggle and a close button; and a grid host that shows one to four panels
-  and keeps the hidden views mounted so their state survives. The cockpit now shows its
+  bar, a link toggle, a close button and a row of action buttons (below); and a grid
+  host that shows one to four panels and keeps the hidden views mounted so their state
+  survives. The cockpit now shows its
   ten views through the workspace, with no change in what the views do: the menu bar and
   the command bar (below) open a view, and each view keeps its state while another is
   shown. The cockpit can show one to four panels at once, chosen from a layout selector in the
@@ -181,6 +182,26 @@ The entries under Security affect privacy or configuration and come first.
   lists 8 at most; an answer for text that has since changed is dropped, and a search
   that fails shows `instrument search failed` on the status line and leaves the bar
   usable. The bar only reads and changes what is on screen: it records no audit row.
+  Every panel shows its function's actions as a row of buttons directly under its title
+  bar, one for each key that acts on that function's view and labelled with the key
+  (`Approve  a`): Approve, Reject, Edit weights, Steer, Killswitch and Re-arm under
+  Decisions; Save constraints, Override limit and Remove instruction under Constraints;
+  New portfolio, Inputs, Run now and Daily brief under Posture; Run now, Barge in,
+  Follow live and Expand read-out under Deliberation; the three Audit filters and
+  Export; Previous day, Next day, Deliberation and Export under the Daily brief; Export
+  under Ask; Launch and Add instrument under Data; and the five Stack actions. A
+  function with no keys, such as Performance, shows no row. A button makes its panel
+  the active one, moves the keyboard into it, and then runs the very action its key
+  runs, so every confirm and the rule that an approve needs a selected candidate apply
+  unchanged, and a button never acts on another panel's view. The keys all keep
+  working. While the database gate is shut a button is greyed out, as its key is, with
+  the reason as its tooltip and its label unchanged, and it comes back with the keys. A
+  button never takes Tab focus. Where a panel is too narrow for one line (50 columns
+  side by side at 100 columns) the buttons wrap onto more lines, so every one stays on
+  screen and can be clicked. The help overlay (`?` or `F1`) now mentions the mouse, the
+  buttons, the menu bar and the command bar, and fits a 24-row, 80-column terminal with
+  its Close button beside the title, where its last lines and the button had been cut
+  off.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command
