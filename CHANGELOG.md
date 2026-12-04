@@ -126,8 +126,9 @@ The entries under Security affect privacy or configuration and come first.
   terminal at least 100 columns wide (a narrower one has no room for it), that every
   panel whose link toggle is on hands to its view, hidden panels included; a view opts in
   by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
-  stops its updates and linking it again brings it to the current ticker. Nothing sets
-  the ticker yet: later screens will. The cockpit reopens the way it was left: it
+  stops its updates and linking it again brings it to the current ticker. The command
+  bar (below) sets the ticker today, and later screens will set it too. The cockpit
+  reopens the way it was left: it
   restores the last layout (panels, link toggles and ticker) when it starts, saves it in
   the LangGraph store, as the Ask history is kept, each time the panels change, and
   saves it again before it hands over to `optimizer` for a stack command and when it

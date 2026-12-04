@@ -3,9 +3,10 @@
 Each protocol holds the reads ``fund`` runs through one repository, and each
 method returns builtins or a frozen dataclass from this module. ``YFinanceRepository``
 implements :class:`PriceReader`, ``FxRatesRepository`` :class:`FxRateReader` and
-``UniverseRepository`` both :class:`UniverseReader` and :class:`InstrumentSearchReader`;
-``tests/test_ports.py`` holds them to the same signatures. The module imports only the standard library, so a consumer can
-type against a port without importing a repository.
+``UniverseRepository`` both :class:`UniverseReader` and
+:class:`InstrumentSearchReader`; ``tests/test_ports.py`` holds them to the same
+signatures. The module imports only the standard library, so a consumer can type
+against a port without importing a repository.
 """
 
 from __future__ import annotations
