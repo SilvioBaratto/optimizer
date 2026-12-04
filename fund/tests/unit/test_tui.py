@@ -43,7 +43,7 @@ from _fund_fakes import (
     seed_panel,
     threaded_sqlite_engine,
 )
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, pick_from_menu
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from portopt_db.models import Exchange, HumanAuditLog, PaperOrder
@@ -101,6 +101,7 @@ from fund.tui.views import (
     PostureView,
     ShellView,
 )
+from fund.tui.workspace import MenuBar
 
 _SIZE = (120, 40)  # roomy enough that the Approve/Reject buttons are clickable
 
@@ -482,51 +483,33 @@ async def test_shell_view_context_seam_reads_collaborators(shell_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_shell_sidebar_navigates_all_views(shell_env) -> None:
+async def test_shell_menu_navigates_all_views(shell_env) -> None:
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        sidebar = app.query_one("#sidebar", ListView)
-        # Selecting each sidebar entry switches the content pane to that view and
-        # repaints it (render_count proves the per-view refresh ran). Re-focus the
-        # sidebar each step: a focusable view (Ask / Daily brief) grabs focus on
-        # selection, so navigation must return focus to the rail before the next pick.
-        for i, key in enumerate(_VIEW_KEYS):
-            sidebar.focus()
-            sidebar.index = i
-            await pilot.pause()
-            await pilot.press("enter")
-            await pilot.pause()
+        # Choosing each function in the menu switches the content pane to that view and
+        # repaints it (render_count proves the per-view refresh ran).
+        for key in _VIEW_KEYS:
+            await pick_from_menu(app, key, pilot)
             assert app.workspace.active_key == key, f"nav to {key} did not switch"
             assert app.query_one(f"#view-{key}", ShellView).render_count >= 1
-
-
-async def _pick_from_sidebar(app, pilot, key: str) -> ShellView:
-    """Open ``key`` the way the adviser does: highlight it in the rail, press Enter."""
-    sidebar = app.query_one("#sidebar", ListView)
-    sidebar.focus()
-    sidebar.index = _VIEW_KEYS.index(key)
-    await pilot.pause()
-    await pilot.press("enter")
-    await pilot.pause()
-    return app.query_one(f"#view-{key}", ShellView)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "key", ["posture", "deliberation", "decisions", "mandate", "audit", "performance"]
 )
-async def test_sidebar_pick_moves_focus_into_the_view(shell_env, key) -> None:
+async def test_menu_pick_moves_focus_into_the_view(shell_env, key) -> None:
     # View-scoped keys (e/s on Decisions, d on Posture, x on Deliberation/Mandate)
     # only fire while focus sits inside the view, and the views' hints advertise
-    # arrow selection - so a pick must not leave focus parked on the rail.
+    # arrow selection - so a pick must not leave focus parked on the menu.
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        view = await _pick_from_sidebar(app, pilot, key)
+        view = await pick_from_menu(app, key, pilot)
         focused = app.focused
         assert focused is not None
-        assert focused is not app.query_one("#sidebar", ListView)
+        assert app.query_one(MenuBar) not in focused.ancestors_with_self
         assert view in focused.ancestors_with_self
 
 
@@ -583,12 +566,12 @@ def test_help_text_says_how_to_return_focus_to_the_sidebar() -> None:
 
 @pytest.mark.criterion("REQ-FUND-050")
 @pytest.mark.asyncio
-async def test_decisions_edit_key_works_right_after_a_sidebar_pick(tui_env) -> None:
+async def test_decisions_edit_key_works_right_after_a_menu_pick(tui_env) -> None:
     """Validates fund.tui._mixins.decisions.DecisionsMixin.action_edit_decision."""
     app = _make_shell(tui_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        view = await _pick_from_sidebar(app, pilot, "decisions")
+        view = await pick_from_menu(app, "decisions", pilot)
         assert isinstance(view, DecisionsView)
         await pilot.press("enter")  # the queue row the pick left highlighted
         await pilot.pause()
@@ -8728,19 +8711,14 @@ async def test_daily_brief_opens_focused_so_keys_work(shell_env, monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_daily_brief_sidebar_pick_focuses(shell_env, monkeypatch) -> None:
-    """Picking 'Daily brief' in the sidebar focuses the brief pane."""
+async def test_daily_brief_menu_pick_focuses(shell_env, monkeypatch) -> None:
+    """Picking 'Daily brief' in the menu focuses the brief pane."""
     monkeypatch.setattr(observe, "daily_brief", lambda *a, **k: _full_brief(_PID_A))
 
     app = _make_shell(shell_env, portfolio_id=_PID_A)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        sidebar = app.query_one("#sidebar", ListView)
-        sidebar.focus()
-        sidebar.index = _VIEW_KEYS.index("brief")
-        await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
+        await pick_from_menu(app, "brief", pilot)
         view = app.query_one("#view-brief", DailyBriefView)
         assert app.focused is view
 
@@ -9508,10 +9486,10 @@ async def test_ask_registers_in_sidebar_and_opens(shell_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_ask_sidebar_pick_focuses_the_input_so_typing_is_not_a_binding(
+async def test_ask_menu_pick_focuses_the_input_so_typing_is_not_a_binding(
     shell_env, monkeypatch, tmp_path
 ) -> None:
-    """Picking Ask in the sidebar lands focus on the input: keystrokes become text.
+    """Picking Ask in the menu lands focus on the input: keystrokes become text.
 
     A bare focused container would hand every printable key to the app bindings, so
     typing 'quarterly drift?' would hit ``q`` (quit) before anything reached the box.
@@ -9519,12 +9497,7 @@ async def test_ask_sidebar_pick_focuses_the_input_so_typing_is_not_a_binding(
     app = _make_shell(shell_env, portfolio_id=_PID_A)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        sidebar = app.query_one("#sidebar", ListView)
-        sidebar.focus()
-        sidebar.index = _VIEW_KEYS.index("ask")
-        await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
+        await pick_from_menu(app, "ask", pilot)
         view = app.query_one("#view-ask", AskView)
         inp = view.query_one("#ask-input", Input)
         assert app.focused is inp

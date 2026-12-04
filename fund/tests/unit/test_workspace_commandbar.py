@@ -584,7 +584,7 @@ async def test_the_list_hides_when_focus_leaves_the_bar_and_returns_with_it(
         await _type(pilot, "aud")
         assert _suggestions(app).display
 
-        app.query_one("#sidebar").focus()
+        app.query_one("#hdr-portfolio").focus()
         await pilot.pause()
         assert not _suggestions(app).display
         assert _input(app).value == "aud"

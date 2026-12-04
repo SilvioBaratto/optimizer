@@ -1,7 +1,7 @@
 """The cockpit hosts its ten views in a workspace of one to four panels.
 
 The first group are the parity checks for the swap from a content switcher: the shell
-opens on its initial view, a sidebar pick shows a view and moves focus into it, every
+opens on its initial view, a menu pick shows a view and moves focus into it, every
 view stays mounted under its ``view-<key>`` id, and the key the host handoff records
 follows the view on screen. The second group covers several panels at once: the poll
 tick repaints every visible view, the layout selector and a terminal resize pick the
@@ -26,13 +26,13 @@ from typing import Any
 
 import pytest
 from _fund_fakes import MEAN_RISK, PORTFOLIO_ID, threaded_sqlite_engine
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, pick_from_menu
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
 from test_tui import _screen_lines, tui_env  # noqa: F401  (resolved by name in ``gate_env``)
 from textual.pilot import Pilot
-from textual.widgets import ContentSwitcher, Input, ListView, OptionList, Select, Static
+from textual.widgets import ContentSwitcher, Input, OptionList, Select, Static
 
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
 from fund.tui import handoff
@@ -97,17 +97,6 @@ def _make_shell(env, **kwargs) -> ShellApp:
     )
 
 
-async def _pick_from_sidebar(app: ShellApp, pilot, key: str) -> ShellView:
-    """Open ``key`` the way a user does: highlight it in the rail, press Enter."""
-    sidebar = app.query_one("#sidebar", ListView)
-    sidebar.focus()
-    sidebar.index = _VIEW_KEYS.index(key)
-    await pilot.pause()
-    await pilot.press("enter")
-    await pilot.pause()
-    return app.query_one(f"#view-{key}", ShellView)
-
-
 @pytest.mark.asyncio
 async def test_shell_opens_on_the_initial_view_in_one_panel(shell_env) -> None:
     app = _make_shell(shell_env)
@@ -124,12 +113,12 @@ async def test_shell_opens_on_the_initial_view_in_one_panel(shell_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_sidebar_pick_shows_the_view_and_focuses_it(shell_env) -> None:
+async def test_menu_pick_shows_the_view_and_focuses_it(shell_env) -> None:
     app = _make_shell(shell_env)
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
 
-        audit = await _pick_from_sidebar(app, pilot, "audit")
+        audit = await pick_from_menu(app, "audit", pilot)
 
         assert app.workspace.active_key == "audit"
         assert app.workspace.visible_keys() == ("audit",)
@@ -159,7 +148,7 @@ async def test_current_view_key_matches_the_active_view(shell_env, key) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
 
-        await _pick_from_sidebar(app, pilot, key)
+        await open_view(app, key, pilot)
 
         assert app._current_view_key() == key
 
@@ -640,7 +629,7 @@ async def test_layout_save_failure_does_not_break_the_shell(shell_env) -> None:
         _show(app, ("audit", "ask"))
         await pilot.pause()
         await _flush_layout_io(app)
-        await _pick_from_sidebar(app, pilot, "decisions")
+        await open_view(app, "decisions", pilot)
 
         assert app.workspace.visible_keys() == ("decisions", "ask")
         assert app.workspace.active_key == "decisions"
