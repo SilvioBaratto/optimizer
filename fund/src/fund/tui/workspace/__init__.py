@@ -1,11 +1,10 @@
 """The cockpit workspace: panels that each host one registered function.
 
 Re-exports the function registry, the layout model, the layout store, the command-bar
-grammar and widget, the menu bar and the two layout dialogs, the ticker protocol a view
-implements to follow the workspace ticker, and the panel and workspace widgets that
-draw the layout. Keep this package
-import-light: no ``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at module
-scope.
+grammar and widget, the menu bar, the two layout dialogs and the choice the open dialog
+returns, the ticker protocol a view implements to follow the workspace ticker, and the
+panel and workspace widgets that draw the layout. Keep this package import-light: no
+``deepagents``, ``langgraph``, ``optimizer`` or ``skfolio`` at module scope.
 """
 
 from __future__ import annotations
@@ -17,7 +16,11 @@ from fund.tui.workspace.command import (
     suggest_functions,
 )
 from fund.tui.workspace.commandbar import CommandBar
-from fund.tui.workspace.dialogs import NameLayoutScreen, OpenLayoutScreen
+from fund.tui.workspace.dialogs import (
+    LayoutChoice,
+    NameLayoutScreen,
+    OpenLayoutScreen,
+)
 from fund.tui.workspace.layout import (
     DEFAULT_LAYOUT,
     SLOT_COUNT,
@@ -55,6 +58,7 @@ __all__ = [
     "Arrangement",
     "CommandBar",
     "FunctionSpec",
+    "LayoutChoice",
     "LayoutSpec",
     "LayoutStore",
     "MenuBar",

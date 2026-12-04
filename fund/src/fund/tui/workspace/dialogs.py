@@ -12,6 +12,7 @@ Textual and the layout grammar only, so the package stays free of ``deepagents``
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from textual.app import ComposeResult
     from textual.binding import BindingType
 
-__all__ = ["NameLayoutScreen", "OpenLayoutScreen"]
+__all__ = ["LayoutChoice", "NameLayoutScreen", "OpenLayoutScreen"]
 
 _NAME_REQUIRED = "⚠ a layout needs a name"
 _NONE_SAVED = "no saved layouts"
@@ -103,13 +104,20 @@ class NameLayoutScreen(ModalScreen[str | None]):
             self.query_one("#layout-name-error", Static).update(_NAME_REQUIRED)
 
 
-class OpenLayoutScreen(ModalScreen[tuple[str, str] | None]):
+class LayoutChoice(str, Enum):
+    """What the open dialog was asked to do with the layout the user named."""
+
+    OPEN = "open"
+    DELETE = "delete"
+
+
+class OpenLayoutScreen(ModalScreen[tuple[LayoutChoice, str] | None]):
     """A modal listing the kept layouts, to open one or delete one.
 
-    ``Enter`` or Open dismisses ``("open", name)`` for the highlighted layout, Delete
-    dismisses ``("delete", name)`` and leaves the confirmation to the caller; Close and
-    ``Escape`` dismiss ``None``. With nothing kept the dialog says so and offers only
-    Close.
+    ``Enter`` or Open dismisses ``(LayoutChoice.OPEN, name)`` for the highlighted
+    layout, Delete dismisses ``(LayoutChoice.DELETE, name)`` and leaves the confirmation
+    to the caller; Close and ``Escape`` dismiss ``None``. With nothing kept the dialog
+    says so and offers only Close.
 
     Args:
         names: The names of the kept layouts. They are cleaned, and one that is empty
@@ -156,14 +164,14 @@ class OpenLayoutScreen(ModalScreen[tuple[str, str] | None]):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         """``Enter`` or a click on a layout opens it."""
         event.stop()
-        self.dismiss(("open", self._names[event.option_index]))
+        self.dismiss((LayoutChoice.OPEN, self._names[event.option_index]))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Open and Delete name the highlighted layout; Close cancels."""
         if event.button.id == "layout-open":
-            self._dismiss_with("open")
+            self._dismiss_with(LayoutChoice.OPEN)
         elif event.button.id == "layout-delete":
-            self._dismiss_with("delete")
+            self._dismiss_with(LayoutChoice.DELETE)
         else:
             self.dismiss(None)
 
@@ -171,7 +179,7 @@ class OpenLayoutScreen(ModalScreen[tuple[str, str] | None]):
         """``Escape`` dismisses the dialog as a cancel."""
         self.dismiss(None)
 
-    def _dismiss_with(self, action: str) -> None:
+    def _dismiss_with(self, choice: LayoutChoice) -> None:
         index = self.query_one("#layout-list", OptionList).highlighted
         if index is not None:
-            self.dismiss((action, self._names[index]))
+            self.dismiss((choice, self._names[index]))

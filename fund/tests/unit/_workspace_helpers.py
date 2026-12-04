@@ -14,8 +14,8 @@ if TYPE_CHECKING:
     from fund.tui.views import ShellView
 
 # The popup's border takes its first line, and a row is one line high.
-_POPUP_FIRST_ROW = 1
-_POPUP_ROW_COLUMN = 3
+POPUP_FIRST_ROW = 1
+POPUP_ROW_COLUMN = 3
 
 
 async def open_view(app: ShellApp, key: str, pilot: Pilot | None = None) -> ShellView:
@@ -69,8 +69,6 @@ async def pick_from_menu(app: ShellApp, key: str, pilot: Pilot) -> ShellView:
     row = f"{function.code}  {function.title}"
     options = app.query_one("#menu-popup", OptionList).options
     index = next(at for at, option in enumerate(options) if str(option.prompt) == row)
-    await pilot.click(
-        "#menu-popup", offset=(_POPUP_ROW_COLUMN, index + _POPUP_FIRST_ROW)
-    )
+    await pilot.click("#menu-popup", offset=(POPUP_ROW_COLUMN, index + POPUP_FIRST_ROW))
     await pilot.pause()
     return app.workspace.view(key)

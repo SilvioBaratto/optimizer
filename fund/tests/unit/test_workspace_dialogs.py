@@ -33,7 +33,7 @@ from textual.widgets import Button, Input, OptionList, Static
 
 from fund.tui._mixins.workspace import LAYOUT_OPTIONS
 from fund.tui.screens import ConfirmScreen
-from fund.tui.workspace import Arrangement, LayoutSpec
+from fund.tui.workspace import Arrangement, LayoutChoice, LayoutSpec
 from fund.tui.workspace.dialogs import NameLayoutScreen, OpenLayoutScreen
 from fund.tui.workspace.layout import NAME_CHARS, clean_label
 from fund.tui.workspace.store import MAX_NAMED_LAYOUTS
@@ -255,15 +255,15 @@ async def test_the_open_dialog_lists_names_and_enter_opens_the_highlighted_one()
         await pilot.press("down", "enter")
         await pilot.pause()
 
-        assert host.results == [("open", "beta")]
+        assert host.results == [(LayoutChoice.OPEN, "beta")]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("button", "outcome"),
     [
-        ("#layout-open", ("open", "alpha")),
-        ("#layout-delete", ("delete", "alpha")),
+        ("#layout-open", (LayoutChoice.OPEN, "alpha")),
+        ("#layout-delete", (LayoutChoice.DELETE, "alpha")),
         ("#layout-close", None),
     ],
 )
@@ -303,7 +303,7 @@ async def test_names_with_control_characters_and_markup_show_literally() -> None
         assert any("a[31m [bold]x[/bold]" in line for line in _screen_lines(host))
         await pilot.press("enter")
         await pilot.pause()
-        assert host.results == [("open", "a[31m [bold]x[/bold]")]
+        assert host.results == [(LayoutChoice.OPEN, "a[31m [bold]x[/bold]")]
 
 
 # --- saving from the menu ------------------------------------------------------
@@ -453,7 +453,7 @@ async def test_a_name_already_kept_is_replaced_at_the_limit(dialog_env) -> None:
 
 @pytest.mark.asyncio
 async def test_a_store_that_raises_shows_the_status_and_no_traceback(
-    dialog_env, caplog
+    dialog_env,
 ) -> None:
     store = _RecordingStore(fail_puts=True)
     app = _shell(_env_with_store(dialog_env, store))
@@ -638,6 +638,25 @@ async def test_a_confirmed_delete_removes_the_layout_and_says_so(dialog_env) -> 
         await _flush_layout_io(app)
 
         assert _layouts(store.inner).names() == ["other"]
+
+
+@pytest.mark.asyncio
+async def test_a_choice_that_is_neither_open_nor_delete_does_nothing(
+    dialog_env,
+) -> None:
+    store = _RecordingStore()
+    _seed(store.inner, "mine")
+    app = _shell(_env_with_store(dialog_env, store))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        app._after_open_dialog(("remove", "mine"))
+        await pilot.pause()
+        await _flush_layout_io(app)
+
+        assert len(app.screen_stack) == 1
+        assert app.last_status == ""
+        assert _layouts(store.inner).names() == ["mine"]
 
 
 @pytest.mark.asyncio

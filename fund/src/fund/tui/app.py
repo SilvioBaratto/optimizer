@@ -85,6 +85,7 @@ from fund.tui._mixins.flight import _ROUND_BUSY as _ROUND_BUSY
 from fund.tui._mixins.flight import _round_flight as _round_flight
 from fund.tui._mixins.flight import _single_flight as _single_flight
 from fund.tui._mixins.mandate import MandateMixin
+from fund.tui._mixins.named_layouts import NamedLayoutsMixin
 from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
 from fund.tui._mixins.workspace import (
@@ -170,6 +171,7 @@ class ShellApp(
     StackMixin,
     DataMixin,
     WorkspaceMixin,
+    NamedLayoutsMixin,
     DbGateMixin,
     App[None],
 ):

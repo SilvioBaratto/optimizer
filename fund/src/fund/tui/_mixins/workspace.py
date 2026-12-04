@@ -3,18 +3,19 @@
 The workspace layout is a user-interface preference, so it is kept in the LangGraph
 store as the Ask history is: every read and write runs on the one ``_layout_io``
 thread, never on the event loop, and passes through no ``fund.actions`` path or audit
-row. That holds for the named layouts of the menu bar's Layout menu as much as for the
-last layout: the event loop submits the work and moves on, and the outcome comes back to
-it from the layout thread. The command bar and the menu bar only change what is on
-screen (the open panel, the arrangement, the workspace ticker); the command bar also
-reads the instrument universe. Neither writes anything or records an audit row.
+row. The event loop submits the work and moves on, and the outcome comes back to it from
+the layout thread. This module owns that thread, the restore of the last layout and the
+flush at exit; the named layouts of the menu bar's Layout menu run on the same thread
+and are kept by :mod:`fund.tui._mixins.named_layouts`. The command bar and the menu bar
+only change what is on screen (the open panel, the arrangement, the workspace ticker);
+the command bar also reads the instrument universe. Neither writes anything or records
+an audit row.
 """
 
 from __future__ import annotations
 
 import logging
 from contextlib import suppress
-from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
@@ -24,19 +25,13 @@ from textual.widget import Widget
 from textual.widgets import Select, Static
 
 from fund.tui._mixins.host import ShellHost
-from fund.tui.screens import ConfirmScreen
 from fund.tui.workspace import (
     LEGACY_KEYS,
     Arrangement,
     CommandBar,
     MenuBar,
-    NameLayoutScreen,
-    OpenLayoutScreen,
     Workspace,
-    clean_label,
 )
-from fund.tui.workspace.layout import NAME_CHARS
-from fund.tui.workspace.store import MAX_NAMED_LAYOUTS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,14 +53,6 @@ _Outcome = TypeVar("_Outcome")
 # The host reopens the terminal right after the cockpit exits, so a store that stalls
 # must not hold the user at a frozen screen: the save is given up after this long.
 _LAYOUT_FLUSH_SECONDS = 2.0
-
-# Status lines of the Layout menu. A failed store is never described here: the user
-# gets the outcome, and the log keeps the cause.
-_LAYOUTS_UNAVAILABLE = "layouts are not available here"
-_NOT_SAVED = "layout not saved"
-_NOT_OPENED = "layout not opened"
-_NOT_DELETED = "layout not deleted"
-_LAYOUT_LIMIT = f"{_NOT_SAVED}: {MAX_NAMED_LAYOUTS} named layouts is the limit"
 
 # Labels the header selector offers, in the order they are listed.
 LAYOUT_OPTIONS: tuple[tuple[str, Arrangement], ...] = (
@@ -157,26 +144,6 @@ def _can_take_focus(widget: Widget) -> bool:
     return widget.is_attached and shown and widget.focusable
 
 
-def _save_named_layout(store: LayoutStore, layout: LayoutSpec) -> str:
-    """Keep ``layout`` under its name and say how it went (runs on the layout thread).
-
-    The store answers only yes or no, so a refusal is told apart as the limit when the
-    store holds the most it keeps and does not hold this name yet.
-    """
-    name = clean_label(layout.name, NAME_CHARS)
-    if store.save_named(layout):
-        return f'layout "{name}" saved'
-    kept = store.names()
-    if name not in kept and len(kept) >= MAX_NAMED_LAYOUTS:
-        return _LAYOUT_LIMIT
-    return _NOT_SAVED
-
-
-def _delete_named_layout(store: LayoutStore, name: str) -> str:
-    """Forget the layout kept under ``name`` and say how it went (layout thread)."""
-    return f'layout "{name}" deleted' if store.delete_named(name) else _NOT_DELETED
-
-
 class _LayoutDelivery(Message):
     """What the layout thread hands to the event loop, to be run there.
 
@@ -189,11 +156,15 @@ class _LayoutDelivery(Message):
 
 
 class WorkspaceMixin(ShellHost):
-    """Which panels the workspace shows: the layout selector, ticker label and refit.
+    """Which panels the workspace shows, and how that is remembered.
 
-    The selector shows the arrangement the user asked for, not the one the terminal
-    size forced, so a narrow terminal never overwrites the request that a wider one
-    restores. Mixed into :class:`~fund.tui.app.ShellApp`.
+    It holds the layout selector, the ticker label, the refit to the terminal size, the
+    command-bar and menu-bar handlers, the layout thread and the flush at exit. The
+    named layouts of the Layout menu are
+    :class:`~fund.tui._mixins.named_layouts.NamedLayoutsMixin`'s. The selector shows the
+    arrangement the user asked for, not the one the terminal size forced, so a narrow
+    terminal never overwrites the request that a wider one restores. Mixed into
+    :class:`~fund.tui.app.ShellApp`.
     """
 
     def on_select_changed(self, event: Select.Changed) -> None:
@@ -332,84 +303,6 @@ class WorkspaceMixin(ShellHost):
         if stack:
             with suppress(NoMatches):
                 stack[0].query_one(MenuBar).fit_width(width)
-
-    def on_menu_bar_save_layout_requested(
-        self, message: MenuBar.SaveLayoutRequested
-    ) -> None:
-        """Ask for a name, then keep the layout on screen under it.
-
-        The layout is read now, not when the name is confirmed: the dialog is modal, so
-        it is the one the user asked to keep.
-        """
-        if self._layout_store is None:
-            self._set_status(_LAYOUTS_UNAVAILABLE)
-            return
-        shown = self.workspace.snapshot()
-        self.push_screen(NameLayoutScreen(), partial(self._keep_layout_as, shown))
-
-    def _keep_layout_as(self, shown: LayoutSpec, name: str | None) -> None:
-        store = self._layout_store
-        if name is None or store is None:
-            return
-        self._on_layout_thread(
-            partial(_save_named_layout, store, replace(shown, name=name)),
-            self._set_status,
-        )
-
-    def on_menu_bar_open_layout_requested(
-        self, message: MenuBar.OpenLayoutRequested
-    ) -> None:
-        """List the kept layouts, read off the event loop, in the open dialog."""
-        store = self._layout_store
-        if store is None:
-            self._set_status(_LAYOUTS_UNAVAILABLE)
-            return
-        self._on_layout_thread(store.names, self._offer_layouts)
-
-    def _offer_layouts(self, names: list[str]) -> None:
-        self.push_screen(OpenLayoutScreen(names), self._after_open_dialog)
-
-    def _after_open_dialog(self, choice: tuple[str, str] | None) -> None:
-        """Open the layout the dialog named, or ask before deleting it."""
-        store = self._layout_store
-        if choice is None or store is None:
-            return
-        action, name = choice
-        if action == "open":
-            self._on_layout_thread(partial(store.load_named, name), self._open_layout)
-            return
-        prompt = f'Delete layout "{name}"? It cannot be restored.'
-        self.push_screen(ConfirmScreen(prompt), partial(self._delete_layout, name))
-
-    def _open_layout(self, layout: LayoutSpec | None) -> None:
-        """Show a layout read from the store, or say it could not be opened.
-
-        The workspace announces the change, so the layout is also saved as the last one
-        by the handler every change goes through.
-        """
-        if layout is None:
-            self._set_status(_NOT_OPENED)
-            return
-        try:
-            self.workspace.apply(layout)
-        except ValueError:
-            logger.warning("a named workspace layout names a function not hosted")
-            self._set_status(_NOT_OPENED)
-            return
-        self._follow_layout_in_selector()
-        self._refresh()
-        # The widget that had focus may be in a panel the new layout hides.
-        key = self.workspace.active_key
-        if key is not None:
-            self.workspace.view(key).focus_primary()
-
-    def _delete_layout(self, name: str, confirmed: bool | None) -> None:
-        store = self._layout_store
-        if not confirmed or store is None:
-            return
-        self._on_layout_thread(
-            partial(_delete_named_layout, store, name), self._set_status
-        )
 
     def _on_layout_thread(
         self, work: Callable[[], _Outcome], deliver: Callable[[_Outcome], None]

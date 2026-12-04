@@ -12,7 +12,12 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
-from _workspace_helpers import open_view, pick_from_menu
+from _workspace_helpers import (
+    POPUP_FIRST_ROW,
+    POPUP_ROW_COLUMN,
+    open_view,
+    pick_from_menu,
+)
 from test_tui import _screen_lines
 from test_tui_workspace import shell_env  # noqa: F401  (used by ``menu_env``)
 from textual.binding import Binding, BindingType
@@ -34,9 +39,7 @@ from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
 _SIZE = (120, 40)
 _WIDE = (200, 50)
-_WAIT_SECONDS = 10.0
 _ARROW = " ▾"
-_FIRST_ROW_OFFSET = 1  # the popup's border takes the first line
 
 
 @pytest.fixture
@@ -97,7 +100,7 @@ async def _open(pilot: Pilot, name: str) -> None:
 
 async def _pick_row(pilot: Pilot, index: int) -> None:
     """Click row ``index`` of the popup (rows are one line each)."""
-    await pilot.click("#menu-popup", offset=(3, index + _FIRST_ROW_OFFSET))
+    await pilot.click("#menu-popup", offset=(POPUP_ROW_COLUMN, index + POPUP_FIRST_ROW))
     await pilot.pause()
 
 

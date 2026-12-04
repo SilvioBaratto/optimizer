@@ -148,9 +148,8 @@ The entries under Security affect privacy or configuration and come first.
   active panel's place in the restored layout. Without `--view` the cockpit no longer
   opens on Posture when a layout was saved. The handoff still names one of the ten view
   keys. A clickable menu bar sits under the header, on one row with the command bar
-  (below). The side list of views is gone: the menu bar and the command bar replace it,
-  and the Daily brief's `Esc` returns focus to the menu bar's first button (the `Menu`
-  button below 80 columns). The menu bar has a button for each group that has
+  (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
+  `Menu` button below 80 columns). The menu bar has a button for each group that has
   functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
@@ -1309,6 +1308,9 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
   a `Note: ...` sentence after the eligible-universe block; no seed changes, because the
   sentence only appeared when a note was set. `Eligibility(...)` no longer accepts a
   `notes=` argument (REQ-FUND-005, REQ-FUND-052).
+- **fund**: the cockpit's side list of views, with its narrow two-letter rail and
+  `fund.tui.views.RAIL_LABELS`. The menu bar and the command bar replace it: each of the
+  ten views opens from either, and the Daily brief's `Esc` returns focus to the menu bar.
 
 ### Removed (BREAKING — ingestion CLI, scheduler and settings)
 
