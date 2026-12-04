@@ -32,5 +32,9 @@ async def open_view(app: ShellApp, key: str, pilot: Pilot | None = None) -> Shel
     sidebar = app.query_one("#sidebar", ListView)
     sidebar.index = sidebar.children.index(app.query_one(f"#nav-{key}"))
     sidebar.action_select_cursor()
+    # The pick is handled on a later loop turn than the one that posts it, and the
+    # shown view sizes its table on the turn after that; a test that scrolls right
+    # away would otherwise clamp against a table that has not laid out yet.
+    await settle.pause()
     await settle.pause()
     return app.workspace.view(key)
