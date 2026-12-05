@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from textual import work
 from textual.css.query import NoMatches
-from textual.widgets import ContentSwitcher, Static
+from textual.widgets import Static
 
 from fund import observe
 from fund.tui._mixins.flight import _ROUND_BUSY, _round_flight, _single_flight
@@ -185,18 +185,12 @@ class DriveMixin(ShellHost):
         )
 
     def _posture_active(self) -> bool:
-        """Whether the Posture view is the active content pane (the drive launchpad)."""
-        try:
-            return self.query_one(ContentSwitcher).current == "view-posture"
-        except NoMatches:
-            return False
+        """Whether the Posture view is the active panel (the drive launchpad)."""
+        return self._active_view_of("posture", ShellView) is not None
 
     def _deliberation_active(self) -> bool:
-        """Whether Deliberation is the active content pane (the live-run launchpad)."""
-        try:
-            return self.query_one(ContentSwitcher).current == "view-deliberation"
-        except NoMatches:
-            return False
+        """Whether Deliberation is the active panel (the live-run launchpad)."""
+        return self._active_view_of("deliberation", ShellView) is not None
 
     def _deliberation_view(self) -> DeliberationView | None:
         """The Deliberation view when mounted, else ``None`` — the stream's sink."""

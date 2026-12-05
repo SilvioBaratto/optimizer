@@ -12,8 +12,9 @@ from __future__ import annotations
 import pytest
 from _fund_fakes import MEAN_RISK, PORTFOLIO_ID, make_mandate
 from _gate_env import make_gate_env
+from _workspace_helpers import open_view
 from test_gate_resolution_key import _remove_bars_after_asof
-from textual.widgets import Button, ContentSwitcher
+from textual.widgets import Button
 
 from fund import observe
 from fund.actions import GateMovedError, apply_action, resolution_key
@@ -120,10 +121,7 @@ async def test_the_decisions_view_remembers_the_gate_it_rendered(env) -> None:
     """The id of the gate on screen is kept next to its text."""
     app = _shell(env)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        app.query_one(ContentSwitcher).current = "view-decisions"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "decisions", pilot)
         decisions = app.query_one("#view-decisions", DecisionsView)
         decisions.select_run(env.run_id)
         await pilot.pause()
@@ -141,10 +139,7 @@ async def test_an_approve_after_the_run_moved_to_another_gate_is_not_sent(
     confirming an approve on a stale view reports the move and resolves nothing."""
     app = _shell(env)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        app.query_one(ContentSwitcher).current = "view-decisions"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "decisions", pilot)
         decisions = app.query_one("#view-decisions", DecisionsView)
         decisions.select_run(env.run_id)
         await pilot.pause()

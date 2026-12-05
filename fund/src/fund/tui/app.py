@@ -1,20 +1,29 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A six-view mission-control shell (Posture · Deliberation · Decisions · Mandate ·
-Audit · Ask) that can land fund-wide or focused on one portfolio. Every data
-surface is read from the model-free read model (``fund.observe``); the App owns
-all side effects:
+A ten-view mission-control shell (Posture · Deliberation · Decisions · Constraints ·
+Audit · Performance · Ask · Daily brief · Data · Stack), hosted one to four panels at
+a time in a :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused
+on one portfolio. A menu bar and a command bar open the functions, and each panel
+carries a row of action chips that run the same actions as the keys. Every data
+surface is read from the model-free read model (``fund.observe``); the App owns all
+side effects:
 
-* **Polling, not pushing.** ``ShellApp._refresh`` runs on a ``set_interval``
-  timer (``poll_interval``, ~2s), opening a *short read-only* session, extracting
+* **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
+  timer (``poll_interval``, ~2s) and repaints every visible view the way
+  ``ShellApp._refresh`` does, each opening a *short read-only* session, extracting
   plain dataclasses, and rolling back — the UI never holds a transaction or an ORM
-  row across ticks. A view with a heavy read (Performance, Daily brief) instead
-  splits its tick via ``ShellView.poll_task`` so the read runs on a worker thread and
-  only the paint touches the event loop.
+  row across ticks, and no second path reaches the model. A view with a heavy read
+  (Performance, Daily brief) instead splits its tick via ``ShellView.poll_task`` so
+  the read runs on a worker thread, one read per view at a time, and only the paint
+  touches the event loop.
 * **Mutations off the event loop.** Actions (approve/reject/killswitch/mandate/
   onboard/run) dispatch ``@work(thread=True)`` workers that call
   ``fund.actions.apply_action`` on a background thread, commit once, then marshal
   UI updates back with ``call_from_thread``.
+* **The layout is remembered.** The workspace layout is read from the LangGraph store
+  on a background thread when the shell starts and written there, in order, as the
+  panels change and before a host handoff; a store that cannot be read or written
+  leaves the default layout and never reaches the status line.
 * **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual + the
   agent-stack-free read model — no ``deepagents`` / ``langgraph`` / model at
   module scope. The chat model is built lazily via the injected ``model_factory``
@@ -41,23 +50,14 @@ import logging
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.events import Resize
-from textual.widgets import (
-    ContentSwitcher,
-    Footer,
-    Header,
-    Label,
-    ListItem,
-    ListView,
-    Select,
-    Static,
-)
+from textual.widgets import Footer, Header, Select, Static
 
 from fund.config import FundConfig, settings
 from fund.tui import ask as ask
@@ -74,6 +74,7 @@ from fund.tui._mixins.attention import (
 from fund.tui._mixins.attention import AttentionMixin, _AttentionKey
 from fund.tui._mixins.attention import _AttentionRead as _AttentionRead
 from fund.tui._mixins.audit import AuditMixin
+from fund.tui._mixins.chips import ChipsMixin
 from fund.tui._mixins.data import DataMixin
 from fund.tui._mixins.dbgate import DbGateMixin
 from fund.tui._mixins.decisions import DecisionsMixin
@@ -87,8 +88,16 @@ from fund.tui._mixins.flight import _ROUND_BUSY as _ROUND_BUSY
 from fund.tui._mixins.flight import _round_flight as _round_flight
 from fund.tui._mixins.flight import _single_flight as _single_flight
 from fund.tui._mixins.mandate import MandateMixin
+from fund.tui._mixins.named_layouts import NamedLayoutsMixin
 from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
+from fund.tui._mixins.workspace import (
+    LAYOUT_OPTIONS,
+    WorkspaceMixin,
+    default_instrument_search,
+    layout_selector,
+    ticker_indicator,
+)
 from fund.tui.exports import export_path
 from fund.tui.screens import _HELP_TEXT as _HELP_TEXT
 from fund.tui.screens import ConfirmScreen as ConfirmScreen
@@ -98,7 +107,6 @@ from fund.tui.screens import RationaleConfirmScreen as RationaleConfirmScreen
 from fund.tui.screens import ScopePickScreen as ScopePickScreen
 from fund.tui.screens import _parse_weights as _parse_weights
 from fund.tui.views import (
-    RAIL_LABELS,
     VIEW_SPECS,
     AskView,
     DailyBriefView,
@@ -106,6 +114,13 @@ from fund.tui.views import (
     ShellView,
     _gate_text,
     build_views,
+)
+from fund.tui.workspace import (
+    LEGACY_KEYS,
+    CommandBar,
+    LayoutStore,
+    MenuBar,
+    Workspace,
 )
 
 if TYPE_CHECKING:
@@ -116,14 +131,24 @@ if TYPE_CHECKING:
     from textual.binding import BindingType
     from textual.worker import Worker
 
+    from fund.tui.workspace.commandbar import InstrumentSearch
+
 
 logger = logging.getLogger(__name__)
 
 
-_NARROW_WIDTH = 80  # below this terminal width the sidebar collapses to a rail
+# Below this width the header row is full: a ticker label would squeeze the portfolio
+# picker's prompt out of it, so the label is dropped.
+_TICKER_LABEL_MIN_WIDTH = 100
+_HEADER_BREAKPOINTS: list[tuple[int, str]] = [
+    (0, "-header-tight"),
+    (_TICKER_LABEL_MIN_WIDTH, "-header-roomy"),
+]
 
 DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
+
+_V = TypeVar("_V", bound=ShellView)
 
 
 def _require_view_key(value: str) -> str:
@@ -148,17 +173,24 @@ class ShellApp(
     PickerMixin,
     StackMixin,
     DataMixin,
+    WorkspaceMixin,
+    NamedLayoutsMixin,
+    ChipsMixin,
     DbGateMixin,
     App[None],
 ):
-    """Mission-control shell: a sidebar of the views over one ContentSwitcher.
+    """Mission-control shell: a status header over one workspace of up to four panels.
 
-    The multi-view frame the redesign lands on — a left nav rail (the
-    :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and Stack last)
-    switching a single content pane, under a status header (focused portfolio ·
-    mode · run state) and a key hint bar. It lands **fund-wide**
-    (``portfolio_id=None``) and can focus one portfolio; Phase-0 views are
-    placeholders (:class:`~fund.tui.views.ShellView`), filled by later phases.
+    The multi-view frame — a status header (focused portfolio · layout · mode · run
+    state), a menu bar and a command bar (``/``) on one row, the
+    :class:`~fund.tui.workspace.Workspace` and a key hint bar. The menu opens a
+    function (one of the :data:`~fund.tui.views.VIEW_SPECS` views, Posture first and
+    Stack last) or changes the layout; the command bar opens a function or points the
+    workspace at an instrument. The workspace shows one to four panels, as the header's
+    layout selector or the menu's Layout entries ask and the terminal size allows; the
+    app-level keys act on the active panel only, and a view keeps its state while
+    hidden. It lands **fund-wide**
+    (``portfolio_id=None``) and can focus one portfolio.
 
     Every collaborator is injected through ``__init__`` (so ``run_test`` drives it
     headlessly over SQLite + ``MemorySaver`` with zero network), except the
@@ -167,19 +199,26 @@ class ShellApp(
     the model-free read model only — no ``deepagents`` / ``langgraph``).
     """
 
+    # Textual types this as an instance attribute holding a list or None, so the
+    # annotation repeats its own to satisfy the override check.
+    HORIZONTAL_BREAKPOINTS: ClassVar[list[tuple[int, str]]] | None = _HEADER_BREAKPOINTS
+
     CSS = """
     .shell-header { height: 1; background: $panel; color: $text; }
     .shell-header Static { width: auto; padding: 0 2; }
+    Screen.-header-tight #hdr-ticker { display: none; }
     /* A bordered Select is 3 rows tall; in the 1-row header its label row would sit
        under the body, so strip the border (focus included) to keep it on one row. */
     .hdr-picker { height: 1; }
     .hdr-picker > SelectCurrent,
     .hdr-picker:focus > SelectCurrent { height: 1; border: none; padding: 0 1; }
+    /* The portfolio picker keeps the slack; the layout names are short and fixed. */
+    #hdr-layout { width: 24; }
     #hdr-feed { display: none; color: $warning; }
+    #shell-nav { height: 1; }
+    #shell-nav > CommandBar { width: 1fr; }
     .shell-body { height: 1fr; }
-    .sidebar { width: 22; border-right: solid $accent; }
-    .sidebar.narrow { width: 5; }
-    .content { width: 1fr; padding: 0 1; }
+    #content { width: 1fr; padding: 0 1; }
     .view-title { text-style: bold; color: $accent; }
     .view-subtitle { color: $accent; }
     /* Not docked: the Footer owns the bottom dock edge and would paint over it. */
@@ -244,6 +283,7 @@ class ShellApp(
         ("f", "audit_toggle_overrides", "Audit overrides filter"),
         ("g", "audit_toggle_scope", "Audit portfolio scope"),
         ("e", "export_audit", "Export audit"),
+        ("slash", "focus_command_bar", "Command bar"),
         ("question_mark", "help", "Help"),
         ("f1", "help", "Help"),
         ("q", "quit", "Quit"),
@@ -259,7 +299,8 @@ class ShellApp(
         fallback_factory: Callable[[], Any] | None = None,
         config: FundConfig = settings,
         poll_interval: float = 2.0,
-        initial_view: str = DEFAULT_VIEW,
+        initial_view: str | None = None,
+        instrument_search: InstrumentSearch | None = None,
     ) -> None:
         """Initialise the shell, optionally focused on one portfolio.
 
@@ -276,14 +317,21 @@ class ShellApp(
                 the model the subagents retry on; ``None`` runs without one.
             config: Application settings; defaults to the process singleton.
             poll_interval: Refresh timer cadence in seconds.
-            initial_view: Key of the view the shell opens on, one of
-                :data:`~fund.tui.views.VIEW_SPECS`; Posture by default.
+            initial_view: Key of the view to show, one of
+                :data:`~fund.tui.views.VIEW_SPECS`, or ``None`` for no preference.
+                The last saved layout is restored when there is one, and this view
+                becomes its active panel (taking the active panel's slot when it was
+                not shown); without a saved layout the shell opens on this view, or
+                on Posture when there is none.
+            instrument_search: Called as ``instrument_search(query, limit)`` on a
+                worker thread by the command bar; returns at most ``limit``
+                instruments matching ``query``. ``None`` reads the universe through
+                ``session_factory``.
 
         Raises:
             ValueError: ``initial_view`` is not the key of a view.
         """
         super().__init__()
-        self._initial_view = _require_view_key(initial_view)
         self._portfolio_id = portfolio_id
         self._session_factory = session_factory
         self._persistence = persistence
@@ -297,7 +345,6 @@ class ShellApp(
         # views' ``render_count``.
         self._portfolio_ids: list[uuid.UUID] = []
         self._runstate = "✓ idle"
-        self._narrow = False
         # Latches the header to ``▶ LIVE`` across poll ticks while a round streams,
         # so a mid-stream refresh does not repaint the DB-derived running glyph.
         self._streaming = False
@@ -313,6 +360,7 @@ class ShellApp(
         # ``_round_flight``).
         self._round_lock = threading.Lock()
         self._init_ask_state()
+        self._init_workspace_state(initial_view, instrument_search)
         # Serialises mandate saves: ``exclusive=True`` only flags the older worker
         # cancelled while its thread keeps running, so two ctrl+s presses would
         # otherwise write the same portfolio at once.
@@ -331,7 +379,7 @@ class ShellApp(
         # writes one line per failure episode instead of one per tick.
         self._logged_attention_failures: set[str] = set()
         self.last_attention: list[str] = []  # headless-test hook (mirrors last_status)
-        self._poll_read_inflight = False
+        self._poll_inflight: set[str] = set()
         self._attention_read_inflight = False
 
     def _init_ask_state(self) -> None:
@@ -355,10 +403,44 @@ class ShellApp(
             max_workers=1, thread_name_prefix="ask-history"
         )
 
+    def _init_workspace_state(
+        self, initial_view: str | None, instrument_search: InstrumentSearch | None
+    ) -> None:
+        """Check the initial view and set up what the workspace and its bar rely on."""
+        self._initial_view = (
+            None if initial_view is None else _require_view_key(initial_view)
+        )
+        self._start_view = self._initial_view or DEFAULT_VIEW
+        self._instrument_search = instrument_search or default_instrument_search(
+            self._session_factory
+        )
+        # What had focus before the command bar took it, so Escape can give it back.
+        self._focus_before_bar = None
+        # Without a store (a test, or a fund run without Postgres) the shell works as
+        # it always did and keeps no layout.
+        backing = getattr(self._persistence, "store", None)
+        self._layout_store = (
+            None if backing is None else LayoutStore(backing, frozenset(LEGACY_KEYS))
+        )
+        # Every layout read and write runs here, one at a time and in order, so a slow
+        # store never freezes the screen and the last change is the one that is kept.
+        self._layout_io = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="workspace-layout"
+        )
+        # The layout the store holds or needs no write for, so the change posted by
+        # showing it is not written back; and, until the saved layout has been read,
+        # the default one on screen.
+        self._layout_seen = None
+        self._restore_baseline = None
+        # Set once the exit has given the layout its turn, so it is not waited on twice.
+        self._layout_flushed = False
+        # What a handoff names while the active function is not one of the ten views.
+        self._last_legacy_view = self._start_view
+
     # --- layout -------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        """Yield the header, the sidebar | content split, the status bar, and footer."""
+        """Yield the header, the navigation row, the workspace, status line, footer."""
         yield Header()
         with Horizontal(id="shell-header", classes="shell-header"):
             yield Select(
@@ -368,25 +450,31 @@ class ShellApp(
                 classes="hdr-picker",
                 allow_blank=True,
             )
+            yield layout_selector()
             yield Static("● ARMED", id="hdr-mode")
             yield Static(self._runstate, id="hdr-runstate")
             yield Static("⏸0 awaiting", id="hdr-attention")
             yield Static("⚠ feed degraded", id="hdr-feed")
+            # Last, so a narrow terminal clips the ticker before the mode and attention
+            # indicators the operator must always see.
+            yield ticker_indicator()
+        yield from self._compose_nav()
         with Horizontal(id="shell-body", classes="shell-body"):
-            yield ListView(
-                *(ListItem(Label(title), id=f"nav-{key}") for key, title in VIEW_SPECS),
-                initial_index=_VIEW_KEYS.index(self._initial_view),
-                id="sidebar",
-                classes="sidebar",
-            )
-            with ContentSwitcher(
-                initial=f"view-{self._initial_view}", id="content", classes="content"
-            ):
-                yield from build_views()
+            yield Workspace(build_views(), initial=self._start_view, id="content")
         # Status text embeds exception messages (pydantic's "[type=..., input_..]") that
         # Textual would otherwise parse as markup and raise on.
         yield Static("", id="status-bar", classes="status-bar", markup=False)
         yield Footer()
+
+    def _compose_nav(self) -> ComposeResult:
+        """Yield the menu bar and the command bar on one row.
+
+        The menu bar keeps its own width and the command bar takes the rest, so a
+        24-row terminal loses no room to either.
+        """
+        with Horizontal(id="shell-nav"):
+            yield MenuBar(LAYOUT_OPTIONS, id="menu-bar")
+            yield CommandBar(self._instrument_search, id="command-bar")
 
     def on_mount(self) -> None:
         """Seed the portfolio picker, paint the run-state glyph, and start polling.
@@ -399,9 +487,8 @@ class ShellApp(
         # today).
         self._populate_picker()
         self._refresh_runstate()
-        if self.size.width:
-            self._apply_width(self.size.width)
         self.call_after_refresh(self._paint_landing)
+        self._start_layout_restore()
         self.set_interval(self._poll_interval, self._poll)
 
     def _paint_landing(self) -> None:
@@ -413,13 +500,14 @@ class ShellApp(
         shift+tab.
         """
         self._refresh()
-        current = self.query_one(ContentSwitcher).current
-        if current is not None:
-            self.query_one(f"#{current}", ShellView).focus_primary()
+        view = self._current_view()
+        if view is not None:
+            view.focus_primary()
 
     def on_resize(self, event: Resize) -> None:
-        """Collapse/restore the sidebar rail as the terminal crosses the threshold."""
-        self._apply_width(event.size.width)
+        """Fold or unfold the menu bar and refit the workspace to the new size."""
+        self.refit_menu_bar(event.size.width)
+        self.refit_workspace(event.size)
 
     def action_help(self) -> None:
         """Open the help overlay listing the keymap (bound to ``?`` and ``F1``).
@@ -430,50 +518,15 @@ class ShellApp(
         """
         self.push_screen(HelpScreen())
 
-    def _apply_width(self, width: int) -> None:
-        """Collapse the sidebar to a short-label rail below the narrow threshold.
-
-        At narrow widths the sidebar shrinks (``.narrow`` CSS) and each entry's
-        label drops to its :data:`~fund.tui.views.RAIL_LABELS` abbreviation, leaving
-        the content pane effectively single-pane; above the threshold the full
-        titles and width return.
-        """
-        self._narrow = width < _NARROW_WIDTH
-        try:
-            sidebar = self.query_one("#sidebar", ListView)
-        except NoMatches:
-            return
-        sidebar.set_class(self._narrow, "narrow")
-        for key, title in VIEW_SPECS:
-            self.query_one(f"#nav-{key}", ListItem).query_one(Label).update(
-                RAIL_LABELS[key] if self._narrow else title
-            )
-
     # --- navigation + refresh ----------------------------------------------
-
-    def on_list_view_selected(self, event: ListView.Selected) -> None:
-        """Switch the content pane to the picked sidebar entry and repaint it.
-
-        The sidebar ``ListItem`` ids are ``nav-<key>`` and the matching views are
-        ``view-<key>`` (see :data:`~fund.tui.views.VIEW_SPECS`), so a pick maps
-        straight to the ``ContentSwitcher`` target. An unrecognised id is ignored.
-        """
-        item_id = event.item.id or ""
-        if not item_id.startswith("nav-"):
-            return
-        key = item_id[len("nav-") :]
-        self.query_one(ContentSwitcher).current = f"view-{key}"
-        self._refresh()
-        # View-scoped keys and the arrow selection the hints advertise only reach a
-        # view once focus is inside it, so a pick must not leave focus on the rail.
-        self.query_one(f"#view-{key}", ShellView).focus_primary()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         """Re-focus the shell on the picked portfolio (or fund-wide when blank).
 
-        Scoped to the header picker: content views own other ``Select`` widgets (e.g.
-        the Mandate guardrail band), whose values are not portfolio ids — handling them
-        here would send a non-UUID down ``uuid.UUID(...)``.
+        Scoped to the header picker: the layout selector (answered by
+        ``WorkspaceMixin.on_select_changed``) and content views own other ``Select``
+        widgets (e.g. the Mandate guardrail band), whose values are not portfolio ids —
+        handling them here would send a non-UUID down ``uuid.UUID(...)``.
 
         A no-op pick is dropped: :meth:`focus_portfolio` assigns the ``Select`` a value
         that already equals the focus, and Textual dispatches the resulting
@@ -496,14 +549,15 @@ class ShellApp(
         self._refresh()
 
     def _poll(self) -> None:
-        """Timer tick: refresh the run-state header, then repaint the active view.
+        """Timer tick: refresh the run-state header, then repaint every visible view.
 
         The autonomy/run-state glyphs are re-read here (not in :meth:`_refresh`) so an
         external freeze/re-arm — from the scheduler or another session — reflects on the
         next tick instead of lingering stale until the next local action, without making
         every manual/test repaint also re-read the autonomy rows. A view that declares a
         :meth:`~fund.tui.views.ShellView.poll_task` reads on a worker thread (see
-        :meth:`_poll_read_worker`); every other view repaints in place.
+        :meth:`_poll_read_worker`); every other view repaints in place. A hidden view is
+        not polled: it repaints when it is shown again.
         """
         if not self.is_running:
             # The timer outlives the widgets for a moment on shutdown; Textual clears
@@ -514,69 +568,110 @@ class ShellApp(
         self._refresh_runstate()
         self._sync_picker()
         self._poll_attention_off_loop()
-        view = self._current_view()
-        task = view.poll_task() if view is not None else None
-        if task is None:
-            if view is not None:
+        self._poll_visible_views()
+
+    def _poll_visible_views(self) -> None:
+        """Repaint each visible view, starting an off-loop read for the heavy ones.
+
+        A view has at most one read in flight: a read slower than the tick would
+        otherwise pile up threads, each repainting an already-superseded snapshot.
+        The reads are tracked per view, so one slow view never holds up the others.
+        """
+        for view in self._visible_views():
+            key = view.view_key
+            if key in self._poll_inflight:
+                continue
+            task = view.poll_task()
+            if task is None:
                 view.refresh_view()
-            return
-        # One read in flight at a time: a read slower than the tick would otherwise
-        # pile up threads, each repainting an already-superseded snapshot.
-        if self._poll_read_inflight:
-            return
-        self._poll_read_inflight = True
-        self._poll_read_worker(*task)
+                continue
+            self._poll_inflight.add(key)
+            self._poll_read_worker(key, *task)
 
     @work(thread=True, group="poll")
     def _poll_read_worker(
-        self, read: Callable[[], Any], apply: Callable[[Any], None]
+        self, key: str, read: Callable[[], Any], apply: Callable[[Any], None]
     ) -> None:
         """Run a heavy view's read off the event loop, then paint it back on the loop.
 
-        ``read`` and ``apply`` come from :meth:`~fund.tui.views.ShellView.poll_task`;
-        this thread never queries the DOM. A failed read keeps the last paint rather
-        than crashing the App.
+        ``read`` and ``apply`` come from :meth:`~fund.tui.views.ShellView.poll_task`
+        and ``key`` is the view that asked; this thread never queries the DOM. A
+        failed read keeps the last paint rather than crashing the App.
         """
         try:
             result = read()
         except Exception:  # keep the poll loop alive on any read error
             result = None
-        self.call_from_thread(self._finish_poll_read, apply, result)
+        self.call_from_thread(self._finish_poll_read, key, apply, result)
 
-    def _finish_poll_read(self, apply: Callable[[Any], None], result: Any) -> None:
-        """Free the poll slot and paint ``result`` (``None`` means the read failed)."""
-        self._poll_read_inflight = False
+    def _finish_poll_read(
+        self, key: str, apply: Callable[[Any], None], result: Any
+    ) -> None:
+        """Free the view's poll slot and paint ``result`` (``None`` means it failed)."""
+        self._poll_inflight.discard(key)
         if result is not None:
             apply(result)
 
     def _refresh(self) -> None:
-        """Repaint the active view from the read model — synchronous, test-callable.
+        """Repaint every visible view from the read model — synchronous, test-callable.
 
         A single sync entry point a headless test can call directly instead of racing
         the poll timer. Runs the cross-portfolio notification bus first (fund-wide,
-        independent of the active view), then delegates to the visible
+        independent of the views), then delegates to each visible
         :class:`~fund.tui.views.ShellView` for its repaint. A view that hosts editable
         inputs is responsible for keeping an unsaved edit across this repaint.
         """
         self._poll_attention()
-        view = self._current_view()
-        if view is not None:
+        for view in self._visible_views():
             view.refresh_view()
             if isinstance(view, AskView):
                 self._sync_ask_history(view)
 
+    @property
+    def workspace(self) -> Workspace:
+        """The workspace that hosts the cockpit's views."""
+        return self.query_one("#content", Workspace)
+
     def _current_view(self) -> ShellView | None:
-        """The visible content pane's view, or ``None`` before one is selected."""
-        current = self.query_one(ContentSwitcher).current
-        if current is None:
+        """The active panel's view, or ``None`` when the workspace shows none."""
+        key = self.workspace.active_key
+        if key is None:
             return None
-        return self.query_one(f"#{current}", ShellView)
+        return self.workspace.view(key)
+
+    def _visible_views(self) -> list[ShellView]:
+        """The views of the visible panels, in slot order."""
+        workspace = self.workspace
+        return [workspace.view(key) for key in workspace.visible_keys()]
+
+    def _active_view_of(self, key: str, cls: type[_V]) -> _V | None:
+        """The view of function ``key`` when it is the active panel and a ``cls``.
+
+        Every app-level key acts only on the pane the user is looking at, and a
+        missing workspace (before mount, during shutdown) means there is none.
+
+        Args:
+            key: The function whose view is wanted, such as ``"audit"``.
+            cls: The view class the caller drives.
+
+        Returns:
+            The view, or ``None`` when ``key`` is not the active panel or its view
+            is not a ``cls``.
+        """
+        try:
+            workspace = self.workspace
+        except NoMatches:
+            return None
+        if workspace.active_key != key:
+            return None
+        view = workspace.view(key)
+        return view if isinstance(view, cls) else None
 
     def focus_portfolio(self, portfolio_id: uuid.UUID) -> None:
         """Focus the shell on a portfolio picked inside a content view (Posture roster).
 
         Sets the same header context the picker does — updates ``_portfolio_id``,
-        repaints the run-state glyph, and repaints the active view — and keeps the
+        repaints the run-state glyph, and repaints the visible views — and keeps the
         header ``Select`` in sync (its echoed ``Select.Changed`` is dropped by
         ``on_select_changed``'s value-equality guard, since ``_portfolio_id`` already
         matches). The roster re-lists portfolios every tick, so a portfolio created
@@ -598,24 +693,19 @@ class ShellApp(
     def action_open_brief(self) -> None:
         """Open the Daily brief for the focused portfolio (the Posture ``d`` tile).
 
-        A programmatic view switch mirroring the sidebar's
-        :meth:`on_list_view_selected`: points the ``ContentSwitcher`` at the brief pane,
-        which reads the already-focused ``_portfolio_id``, then repaints. View-scoped to
-        Posture (``PostureView.BINDINGS``) so it never clobbers the global ``b``.
+        A programmatic view switch mirroring a menu choice
+        (:meth:`~fund.tui._mixins.workspace.WorkspaceMixin._open_function`): shows the
+        brief in the workspace, which reads the already-focused ``_portfolio_id``, then
+        repaints. View-scoped to Posture (``PostureView.BINDINGS``) so it never
+        clobbers the global ``b``.
         """
-        self.query_one(ContentSwitcher).current = "view-brief"
+        self.workspace.show("brief")
         self._refresh()
-        self.query_one("#view-brief", DailyBriefView).focus()
+        self.workspace.view("brief").focus()
 
     def _active_brief_view(self) -> DailyBriefView | None:
-        """The Daily brief view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-brief":
-                return None
-            view = self.query_one("#view-brief", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, DailyBriefView) else None
+        """The Daily brief view when it is the active panel, else ``None``."""
+        return self._active_view_of("brief", DailyBriefView)
 
     def action_open_deliberation(self) -> None:
         """Open the brief's day deliberation and preselect its run (the ↵ binding).
@@ -632,7 +722,7 @@ class ShellApp(
         if run_id is None:
             self._set_status("no deliberation for this day")
             return
-        self.query_one(ContentSwitcher).current = "view-deliberation"
+        self.workspace.show("deliberation")
         self.query_one("#view-deliberation", DeliberationView).select_run(run_id)
 
     def action_export_brief(self) -> None:
@@ -677,8 +767,8 @@ class ShellApp(
         return gate or None
 
 
-def resolve_view(value: str | None) -> str:
-    """Return the view key ``--view`` names, or the default when it is absent.
+def resolve_view(value: str | None) -> str | None:
+    """Return the view key ``--view`` names, or ``None`` when it is absent.
 
     Args:
         value: The ``--view`` option as typed, or ``None`` when it was not given.
@@ -686,7 +776,8 @@ def resolve_view(value: str | None) -> str:
             empty is not a view.
 
     Returns:
-        A key of :data:`~fund.tui.views.VIEW_SPECS`.
+        A key of :data:`~fund.tui.views.VIEW_SPECS`, or ``None`` for no preference,
+        which lets the shell reopen the last saved layout.
 
     Raises:
         typer.BadParameter: ``value`` is not a view key; the message lists the keys.
@@ -694,7 +785,7 @@ def resolve_view(value: str | None) -> str:
     import typer
 
     if value is None:
-        return DEFAULT_VIEW
+        return None
     try:
         return _require_view_key(value)
     except ValueError as exc:
@@ -710,7 +801,8 @@ def launch(portfolio_id: uuid.UUID | None, view: str | None) -> None:
 
     Args:
         portfolio_id: Portfolio to focus, or ``None`` for the fund-wide landing.
-        view: View key to open on, or ``None`` for the default (see
+        view: View key to show, or ``None`` for no preference: the shell then reopens
+            the last saved layout, or Posture when there is none (see
             :func:`resolve_view`).
 
     Raises:
@@ -745,10 +837,10 @@ def main() -> None:
     """``fund-tui`` entrypoint: ``fund-tui [PORTFOLIO_ID] [--view KEY]``.
 
     The portfolio id is **optional**: no arg opens the fund-wide shell; ``fund-tui
-    <uuid>`` focuses that portfolio. ``--view`` picks the view the shell opens on
-    (Posture by default). Needs ``DATABASE_URL`` (for the checkpointer/store pool).
-    ``typer`` is imported here (not at module top) to keep ``import fund.tui.app``
-    light.
+    <uuid>`` focuses that portfolio. ``--view`` picks the view shown, in the last saved
+    layout when there is one (Posture by default). Needs ``DATABASE_URL`` (for the
+    checkpointer/store pool). ``typer`` is imported here (not at module top) to keep
+    ``import fund.tui.app`` light.
     """
     import typer
 

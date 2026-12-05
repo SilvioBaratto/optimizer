@@ -26,16 +26,7 @@ from portopt_db.resilience import BreakerConfig, DbCircuitBreaker
 from sqlalchemy import select
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import (
-    Button,
-    ContentSwitcher,
-    DataTable,
-    Input,
-    Label,
-    ListItem,
-    ListView,
-    Static,
-)
+from textual.widgets import Button, DataTable, Input, Static
 
 from fund import observe
 from fund.tui import app as tui_app
@@ -44,7 +35,7 @@ from fund.tui._mixins.dbgate import DB_WRITE_ACTIONS
 from fund.tui._mixins.flight import _ACTION_BUSY
 from fund.tui.app import ShellApp, resolve_view
 from fund.tui.screens import ConfirmScreen, DataJobFormScreen, form_arguments
-from fund.tui.views import VIEW_SPECS, DataView, ShellView
+from fund.tui.views import DataView, ShellView
 
 _SIZE = (120, 40)
 _WIDE = (220, 40)
@@ -221,25 +212,6 @@ def _open_breaker() -> DbCircuitBreaker:
 
 
 # --- the view ---------------------------------------------------------------
-
-
-@pytest.mark.criterion("REQ-ING-053")
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("size", "label"), [(_SIZE, "Data"), ((60, 40), "Da")])
-async def test_the_sidebar_lists_ten_views_and_the_rail_label_is_da(
-    shell_env, size, label
-) -> None:
-    """Validates VIEW_SPECS and RAIL_LABELS: Data is the ninth of ten sidebar entries,
-    just before Stack, shown as Data on a wide terminal and as Da on the narrow rail."""
-    app = _make_shell(shell_env, initial_view="posture")
-    async with app.run_test(size=size) as pilot:
-        await pilot.pause()
-        items = list(app.query_one("#sidebar", ListView).query(ListItem))
-
-        assert len(items) == 10
-        assert [item.id for item in items[-2:]] == ["nav-data", "nav-stack"]
-        assert str(items[-2].query_one(Label).render()) == label
-    assert [key for key, _title in VIEW_SPECS][-2:] == ["data", "stack"]
 
 
 @pytest.mark.criterion("REQ-ING-053")
@@ -757,7 +729,7 @@ async def test_data_launch_does_not_close_the_cockpit(shell_env, exports) -> Non
 
         assert app.return_code is None
         assert app.is_running
-        assert app.query_one(ContentSwitcher).current == "view-data"
+        assert app.workspace.active_key == "data"
     assert not (exports / handoff.REQUEST_FILENAME).exists()
 
 
@@ -910,7 +882,7 @@ async def test_fund_tui_view_data_opens_the_data_view(shell_env) -> None:
         await pilot.pause()
         view = _view(app)
 
-        assert app.query_one(ContentSwitcher).current == "view-data"
+        assert app.workspace.active_key == "data"
         assert app.focused is app.query_one(_TABLE, DataTable)
         assert view.render_count >= 1
         assert len(view.rows_text) == 13

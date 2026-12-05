@@ -83,7 +83,7 @@ class StackView(ShellView):
         readout_text: Mirror of the painted read-out, a headless-test hook.
     """
 
-    # Focusable so the view-scoped keys below fire once a sidebar pick lands here.
+    # Focusable so the view-scoped keys below fire once a menu pick lands here.
     can_focus = True
     BINDINGS: ClassVar[list[BindingType]] = [
         ("s", "app.stack_start", "Start"),

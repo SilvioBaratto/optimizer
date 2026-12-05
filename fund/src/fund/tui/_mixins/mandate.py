@@ -7,7 +7,6 @@ from typing import Any
 
 from textual import work
 from textual.css.query import NoMatches
-from textual.widgets import ContentSwitcher
 
 from fund.tui._mixins.host import ShellHost
 from fund.tui.questionnaire import describe_error
@@ -64,14 +63,8 @@ class MandateMixin(ShellHost):
         )
 
     def _active_mandate_view(self) -> MandateView | None:
-        """The Mandate view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-mandate":
-                return None
-            view = self.query_one("#view-mandate", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, MandateView) else None
+        """The Mandate view when it is the active panel, else ``None``."""
+        return self._active_view_of("mandate", MandateView)
 
     @work(thread=True, group="mandate")
     def _mandate_worker(

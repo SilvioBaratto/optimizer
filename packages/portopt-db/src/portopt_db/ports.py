@@ -3,9 +3,10 @@
 Each protocol holds the reads ``fund`` runs through one repository, and each
 method returns builtins or a frozen dataclass from this module. ``YFinanceRepository``
 implements :class:`PriceReader`, ``FxRatesRepository`` :class:`FxRateReader` and
-``UniverseRepository`` :class:`UniverseReader`; ``tests/test_ports.py`` holds them to
-the same signatures. The module imports only the standard library, so a consumer can
-type against a port without importing a repository.
+``UniverseRepository`` both :class:`UniverseReader` and
+:class:`InstrumentSearchReader`; ``tests/test_ports.py`` holds them to the same
+signatures. The module imports only the standard library, so a consumer can type
+against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -116,6 +117,26 @@ class FxRatePoint:
     quote_currency: str
     date: dt.date
     rate: float
+
+
+@dataclass(frozen=True)
+class InstrumentHit:
+    """One instrument an interactive search found.
+
+    Attributes:
+        ticker: ``instruments.ticker`` as stored, the exchange-native symbol.
+        name: ``instruments.name`` as stored; the abbreviated ``short_name`` when the
+            row has no full name.
+        exchange: Name of the exchange the listing sits on, or ``None`` when the row
+            has no exchange.
+        instrument_type: ``instruments.instrument_type`` as stored, or an empty string
+            when none is recorded.
+    """
+
+    ticker: str
+    name: str
+    exchange: str | None
+    instrument_type: str
 
 
 @runtime_checkable
@@ -232,10 +253,37 @@ class UniverseReader(Protocol):
         ...
 
 
+@runtime_checkable
+class InstrumentSearchReader(Protocol):
+    """Search of the tradable universe by ticker or name, for a person typing."""
+
+    def search_instruments(self, query: str, *, limit: int = 8) -> list[InstrumentHit]:
+        """Return the active instruments whose ticker or name matches ``query``.
+
+        The match is case-insensitive and ``%`` and ``_`` in ``query`` are literal
+        characters. A listing is active when ``instruments.delisted_at`` is ``NULL``, and
+        a delisted listing is never returned.
+
+        Args:
+            query: Text to look for. Control characters are dropped and only its first
+                64 characters are used.
+            limit: Most hits to return.
+
+        Returns:
+            One hit per ticker, an exact ticker before a ticker prefix before a ticker
+            that contains the text before a name that contains it, and by ticker inside
+            one of those groups; at most ``limit`` hits. Empty when ``query`` has no
+            character left after the cleaning or ``limit`` is below 1.
+        """
+        ...
+
+
 __all__ = [
     "FxRatePoint",
     "FxRateReader",
     "InstrumentClass",
+    "InstrumentHit",
+    "InstrumentSearchReader",
     "InstrumentSummary",
     "PriceBar",
     "PriceReader",

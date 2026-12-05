@@ -106,6 +106,102 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: building blocks of a cockpit workspace of up to four panels, in
+  `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
+  title and a group; a layout model that fits a requested arrangement (one panel, two
+  side by side, two stacked, four) to the terminal size and repairs a stored layout on
+  load instead of trusting it; a layout store that keeps the last and the named
+  layouts in the LangGraph store, as the Ask history does; a panel widget with a title
+  bar, a link toggle, a close button and a row of action buttons (below); and a grid
+  host that shows one to four panels and keeps the hidden views mounted so their state
+  survives. The cockpit now shows its
+  ten views through the workspace, with no change in what the views do: the menu bar and
+  the command bar (below) open a view, and each view keeps its state while another is
+  shown. The cockpit can show one to four panels at once, chosen from a layout selector in the
+  header or from the menu bar's Layout menu (one panel, two side by side, two stacked,
+  four panels; the selector follows a choice made in the menu) and refitted to the
+  terminal size: a window too small for the request shows fewer panels and a wider one
+  brings the rest back. Every visible panel is repainted on each tick, a slow read in
+  one view does not hold up the others, and the keys (approve, reject, killswitch,
+  save and the rest) act only on the active panel. The workspace can also carry one
+  instrument ticker, shown in the header as `ticker: <SYMBOL>` or `ticker: -` on a
+  terminal at least 100 columns wide (a narrower one has no room for it), that every
+  panel whose link toggle is on hands to its view, hidden panels included; a view opts in
+  by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
+  stops its updates and linking it again brings it to the current ticker. The command
+  bar (below) sets the ticker today, and later screens will set it too. The cockpit
+  reopens the way it was left: it
+  restores the last layout (panels, link toggles and ticker) when it starts, saves it in
+  the LangGraph store, as the Ask history is kept, each time the panels change, and
+  saves it again before it hands over to `optimizer` for a stack command and when it
+  is quit normally, so the reopened cockpit shows the same panels. The store is read
+  and written on a background thread: until the saved layout has been read the default
+  layout shows, and a layout chosen in that time is kept. Leaving waits at most two
+  seconds for the queued writes, so a store that stalls cannot hold the exit. The wait
+  ends when the store has answered, not when the cockpit has handled the answer, so a
+  quit or handoff while the saved layout or a named layout is still being read or
+  written no longer costs the whole wait, and the layout chosen is the one saved. A
+  store that is down, or a saved layout that cannot be read, leaves the cockpit on its
+  default layout (one panel, Posture), with nothing on the status line; a layout that
+  cannot be saved is not retried until the next change.
+  `fund-tui --view <key>`, which `optimizer` passes on each reopening, now only picks
+  which panel is active: a view already shown is made active, and any other takes the
+  active panel's place in the restored layout. Without `--view` the cockpit no longer
+  opens on Posture when a layout was saved. The handoff still names one of the ten view
+  keys. A clickable menu bar sits under the header, on one row with the command bar
+  (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
+  `Menu` button below 80 columns). The menu bar has a button for each group that has
+  functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  `Enter` on a button reached with `Tab`, opens one list under the button: the group's
+  functions as `CODE  Title`, which open in the active panel and take focus, or the
+  four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the
+  button, a click elsewhere or leaving the list closes it with no choice. `Save layout...`
+  asks for a name (cleaned and cut to 40 characters; an empty one is refused in the
+  dialog) and keeps the panels on screen under it, 20 at most, with the outcome on the
+  status line (`layout "x" saved`, `layout not saved: 20 named layouts is the limit`,
+  `layout not saved`). `Open layout...` lists the kept layouts, `Enter` or Open shows
+  one, and Delete forgets one after a confirmation; with none kept it says
+  `no saved layouts`. Without a layout store both say `layouts are not available here`.
+  The store is read and written on the layout thread, never on the event loop, and a
+  layout opened by name is also saved as the last one. Under 80 columns the groups fold
+  into one `Menu` button that lists every group's functions under group headings, and
+  `Layout` stays. The command bar takes the rest of that row and one line: a function
+  name or code, an instrument or both (`audit`, `NVDA`, `NVDA decisions`), read as a
+  function plus an instrument query (cut to 80 characters, control characters removed).
+  `/` focuses it from anywhere except a text field, where it stays a typed slash, and an
+  open menu list, which ignores it; `Esc` clears it and
+  returns focus to where it was. A list of suggestions floats over the panels, the
+  matching functions first and the instruments after, and `Enter` or a click chooses:
+  a function opens in the active panel, an instrument sets the workspace ticker, and
+  `NVDA decisions` offers `Open Decisions on NVDA` to do both. With nothing to choose
+  `Enter` changes nothing and the status line says nothing matched. The instrument
+  search reads the active instruments by ticker or name, an exact ticker first, with no
+  write (`fund.readers.instrument_search_reader`, over
+  `UniverseRepository.search_instruments` and the `InstrumentSearchReader` port in
+  `portopt_db.ports`). It runs on a worker thread 150 ms after the last keystroke and
+  lists 8 at most; an answer for text that has since changed is dropped, and a search
+  that fails shows `instrument search failed` on the status line and leaves the bar
+  usable. The bar only reads and changes what is on screen: it records no audit row.
+  Every panel shows its function's actions as a row of buttons directly under its title
+  bar, one for each key that acts on that function's view and labelled with the key
+  (`Approve  a`): Approve, Reject, Edit weights, Steer, Killswitch and Re-arm under
+  Decisions; Save constraints, Override limit and Remove instruction under Constraints;
+  New portfolio, Inputs, Run now and Daily brief under Posture; Run now, Barge in,
+  Follow live and Expand read-out under Deliberation; the three Audit filters and
+  Export; Previous day, Next day, Deliberation and Export under the Daily brief; Export
+  under Ask; Launch and Add instrument under Data; and the five Stack actions. A
+  function with no keys, such as Performance, shows no row. A button makes its panel
+  the active one, moves the keyboard into it, and then runs the very action its key
+  runs, so every confirm and the rule that an approve needs a selected candidate apply
+  unchanged, and a button never acts on another panel's view. The keys all keep
+  working. While the database gate is shut a button is greyed out, as its key is, with
+  the reason as its tooltip and its label unchanged, and it comes back with the keys. A
+  button never takes Tab focus. Where a panel is too narrow for one line (50 columns
+  side by side at 100 columns) the buttons wrap onto more lines, so every one stays on
+  screen and can be clicked. The help overlay (`?` or `F1`) now mentions the mouse, the
+  buttons, the menu bar and the command bar, and fits a 24-row, 80-column terminal with
+  its Close button beside the title, where its last lines and the button had been cut
+  off.
 - **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
   person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
   job slot its scheduler step claims, the arguments it takes and whether the CLI command
@@ -309,8 +405,8 @@ The entries under Security affect privacy or configuration and come first.
     The slot is read by the new `FundJobRepository.latest_progress`, which gives the
     newest `background_jobs` row of each job type it is asked about and writes nothing.
 - **fund**: the cockpit has a Data view that lists the 13 ingestion jobs and starts one in
-  the background (REQ-ING-053). It is the tenth sidebar entry, between Daily brief and
-  Stack, with the rail label `Da`, and `fund-tui --view data` opens the cockpit on it.
+  the background (REQ-ING-053). It is the ninth of the ten views, between Daily brief and
+  Stack, and `fund-tui --view data` opens the cockpit on it.
   - Each row shows the job, its last run (the status of the job's scheduler slot and when
     it ended), its progress (units done over units expected) and the newest start request
     with the message stored on it, left off when it only repeats the status word (a plain
@@ -335,8 +431,7 @@ The entries under Security affect privacy or configuration and come first.
   - The Ask agent has no data-job verb, so a start request can only come from these keys
     or from `portopt <job> --detach`.
   - `app.handoff.VIEW_KEYS`, the view keys the host accepts in a cockpit request, lists
-    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every key of the
-    sidebar.
+    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every view key.
 - **docs**: `README.md`, `CLAUDE.md`, `fund/README.md`, `ingestion/README.md` and
   `packages/portopt-db/README.md` describe the data jobs as they run now: `portopt <job>`
   in the scheduler container, `--detach`, the Data view and its keys, the eight scheduled
@@ -373,8 +468,8 @@ The entries under Security affect privacy or configuration and come first.
     Stack view call them. The `optimizer` command is the only caller of the host half (see
     below).
 - **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
-  Posture, with the sidebar highlighting its entry and focus inside it (REQ-ING-044). The
-  keys are the sidebar's own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
+  Posture, with focus inside it (REQ-ING-044). The
+  keys are the views' own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
   `performance`, `ask`, `brief`, `data`, `stack`) and the match is exact: a key in another case, with a space
   around it or empty is a usage error (exit status 2) that lists the valid keys, raised
   before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
@@ -458,7 +553,7 @@ The entries under Security affect privacy or configuration and come first.
     the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
     line, not a traceback.
 - **fund**: the cockpit can ask `optimizer` to run a stack command, from a new Stack view
-  (REQ-ING-045). Stack is the ninth view of the sidebar (rail label `St`, opened by
+  (REQ-ING-045). Stack is the last of the ten views (opened by
   `fund-tui --view stack`) and binds `s` start, `h` stop, `m` migrate, `c` setup and `i` status to the
   actions `ShellApp` gains: `action_stack_start`, `action_stack_stop`,
   `action_stack_migrate`, `action_stack_setup` and `action_stack_status`. Each confirms,
@@ -852,7 +947,7 @@ Behaviour changes to know about:
   or "the client". Visible renames: the onboarding form "MiFID suitability
   questionnaire" is now "Optimisation inputs", and its ESG list is labelled "Sectors to
   exclude (optional)" (none ticked is valid); the TUI view "Mandate" is now
-  "Constraints" (rail `Co`), with the sections RUN SETTINGS, RISK LIMITS (from your
+  "Constraints", with the sections RUN SETTINGS, RISK LIMITS (from your
   inputs), HITL GATES and SAVED INSTRUCTIONS, the gate box "Save inputs (always on)"
   and the keys "save constraints", "override risk limit", "remove instruction" and
   "steer the run"; an out-of-band override reads "⚠ outside the risk-limit band";
@@ -1234,6 +1329,9 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
   a `Note: ...` sentence after the eligible-universe block; no seed changes, because the
   sentence only appeared when a note was set. `Eligibility(...)` no longer accepts a
   `notes=` argument (REQ-FUND-005, REQ-FUND-052).
+- **fund**: the cockpit's side list of views, with its narrow two-letter rail and
+  `fund.tui.views.RAIL_LABELS`. The menu bar and the command bar replace it: each of the
+  ten views opens from either, and the Daily brief's `Esc` returns focus to the menu bar.
 
 ### Removed (BREAKING — ingestion CLI, scheduler and settings)
 

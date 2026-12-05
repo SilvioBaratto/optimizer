@@ -11,13 +11,14 @@ from typing import ClassVar
 
 import pytest
 from _fund_fakes import PORTFOLIO_ID, NoToolsChatModel, threaded_sqlite_engine
+from _workspace_helpers import open_view
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from pydantic import PrivateAttr
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import ContentSwitcher, Static
+from textual.widgets import Static
 
 from fund.agents.ask_agent import ask_thread_id
 from fund.tui.app import ConfirmScreen, ShellApp
@@ -174,10 +175,7 @@ def parts(tmp_path):
 
 async def _open_ask(app: ShellApp, pilot) -> AskView:
     """Switch to the Ask view and let the shell paint and load its history."""
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-ask"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "ask", pilot)
     await asyncio.to_thread(app.flush_ask_history)
     await pilot.pause()
     return app.query_one("#view-ask", AskView)
@@ -801,9 +799,7 @@ async def test_lines_typed_while_the_history_loads_are_kept_in_order(parts) -> N
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        app.query_one(ContentSwitcher).current = "view-ask"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "ask", pilot)
         view = app.query_one("#view-ask", AskView)
         assert "loading the saved conversation" in _shown(view)
 

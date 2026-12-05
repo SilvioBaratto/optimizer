@@ -8,23 +8,28 @@ from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    ColumnElement,
+    Select,
     and_,
     case,
     delete,
     exists,
     func,
     literal_column,
+    or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, aliased, joinedload
 
+from portopt_db.data_jobs import is_hidden_character
 from portopt_db.models.market_data.yfinance_data import PriceHistory
 from portopt_db.models.universe.pinned_instrument import PinnedInstrument
 from portopt_db.models.universe.universe import Exchange, Instrument
-from portopt_db.ports import InstrumentClass
+from portopt_db.ports import InstrumentClass, InstrumentHit
 from portopt_db.repositories.universe.pinned_instrument_repository import (
     row_carries_symbol,
 )
@@ -46,6 +51,21 @@ _LISTING_PREFERENCE = (
     Instrument.id,
 )
 
+# The cockpit's command bar sends what a person typed, so the text is bounded before
+# it becomes a pattern.
+_SEARCH_TEXT_MAX_LENGTH = 64
+
+# A backslash is also PostgreSQL's default LIKE escape, so a pattern reads the same
+# there and on SQLite, which has no default and needs the explicit ESCAPE clause.
+_LIKE_ESCAPE = "\\"
+
+(
+    _RANK_EXACT_TICKER,
+    _RANK_TICKER_PREFIX,
+    _RANK_TICKER_CONTAINS,
+    _RANK_NAME_CONTAINS,
+) = range(4)
+
 
 def _row_is_pinned() -> Any:
     """Correlated predicate: the instrument row being written is pinned.
@@ -65,6 +85,97 @@ def _row_is_pinned() -> Any:
             PinnedInstrument.ticker == literal_column("instruments.yfinance_ticker")
         ),
         row_carries_symbol(),
+    )
+
+
+def _clean_search_text(raw: str) -> str:
+    """Return ``raw`` without hidden characters, trimmed and cut to the length limit."""
+    visible = "".join(char for char in raw if not is_hidden_character(char))
+    return visible.strip()[:_SEARCH_TEXT_MAX_LENGTH].strip()
+
+
+def _escape_like(literal: str) -> str:
+    """Return ``literal`` with ``%``, ``_`` and the escape character made literal."""
+    for special in (_LIKE_ESCAPE, "%", "_"):
+        literal = literal.replace(special, _LIKE_ESCAPE + special)
+    return literal
+
+
+def _mark_read_only(session: Session) -> None:
+    """Make PostgreSQL refuse writes for the rest of the session's transaction.
+
+    The cockpit connects with a role that can write, so a read-only transaction lets
+    the database enforce what a search only promises. SQLite has no such mode.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SET TRANSACTION READ ONLY"))
+
+
+def _search_rank(escaped: str) -> ColumnElement[int]:
+    """Rank a row by how its ticker matches ``escaped``, lowest first.
+
+    A row that passed :func:`_search_filter` without any ticker match matched by name.
+    """
+    exact = Instrument.ticker.ilike(escaped, escape=_LIKE_ESCAPE)
+    prefix = Instrument.ticker.ilike(f"{escaped}%", escape=_LIKE_ESCAPE)
+    contains = Instrument.ticker.ilike(f"%{escaped}%", escape=_LIKE_ESCAPE)
+    return case(
+        (exact, _RANK_EXACT_TICKER),
+        (prefix, _RANK_TICKER_PREFIX),
+        (contains, _RANK_TICKER_CONTAINS),
+        else_=_RANK_NAME_CONTAINS,
+    )
+
+
+def _search_filter(escaped: str) -> ColumnElement[bool]:
+    """Match the active listings whose ticker or name contains ``escaped``."""
+    contains = f"%{escaped}%"
+    return and_(
+        Instrument.delisted_at.is_(None),
+        or_(
+            Instrument.ticker.ilike(contains, escape=_LIKE_ESCAPE),
+            Instrument.name.ilike(contains, escape=_LIKE_ESCAPE),
+        ),
+    )
+
+
+def _search_statement(escaped: str, limit: int) -> Select[str, str, str | None, str]:
+    """Build the search of active listings, one per ticker, best match first.
+
+    The window numbers the rows of one ticker so the outer query can keep the first
+    and apply the limit to distinct tickers, which ``DISTINCT ON`` would do only on
+    PostgreSQL. Rows of one ticker share one rank, so the exchange name alone decides
+    which listing stands for the ticker.
+    """
+    ranked = (
+        select(
+            Instrument.ticker.label("ticker"),
+            func.coalesce(Instrument.name, Instrument.short_name).label("name"),
+            Exchange.name.label("exchange"),
+            func.coalesce(Instrument.instrument_type, "").label("instrument_type"),
+            _search_rank(escaped).label("match_rank"),
+            func.row_number()
+            .over(
+                partition_by=Instrument.ticker,
+                order_by=(Exchange.name, Instrument.id),
+            )
+            .label("listing_order"),
+        )
+        .select_from(Instrument)
+        .outerjoin(Exchange, Instrument.exchange_id == Exchange.id)
+        .where(_search_filter(escaped))
+        .subquery()
+    )
+    return (
+        select(
+            ranked.c.ticker,
+            ranked.c.name,
+            ranked.c.exchange,
+            ranked.c.instrument_type,
+        )
+        .where(ranked.c.listing_order == 1)
+        .order_by(ranked.c.match_rank, ranked.c.ticker)
+        .limit(limit)
     )
 
 
@@ -396,6 +507,45 @@ class UniverseRepository(RepositoryBase):
             )
             for ticker, instrument_id, instrument_type, asset_class, fi_subclass in rows
             if ticker is not None
+        ]
+
+    def search_instruments(self, query: str, *, limit: int = 8) -> list[InstrumentHit]:
+        """Return the active instruments whose ticker or name matches ``query``.
+
+        A listing is active when ``instruments.delisted_at`` is ``NULL``, the notion
+        :meth:`get_active_instruments` uses. The match is case-insensitive; ``%`` and
+        ``_`` in ``query`` are literal characters, and ``query`` reaches the database
+        only as a bound parameter. On PostgreSQL the session's transaction is marked
+        ``READ ONLY``, so call this on a session opened for reading.
+
+        Args:
+            query: Text to look for. Control characters are dropped and only its first
+                64 characters are used.
+            limit: Most hits to return.
+
+        Returns:
+            One hit per ticker, an exact ticker before a ticker prefix before a ticker
+            that contains the text before a name that contains it, and by ticker
+            inside one of those groups; at most ``limit`` hits. When a ticker sits on
+            several exchanges the hit names the exchange that sorts first by name.
+            Empty, without a database call, when ``query`` has no character left after
+            the cleaning or ``limit`` is below 1.
+        """
+        cleaned = _clean_search_text(query)
+        if not cleaned or limit < 1:
+            return []
+        _mark_read_only(self.session)
+        rows = self.session.execute(
+            _search_statement(_escape_like(cleaned), limit)
+        ).all()
+        return [
+            InstrumentHit(
+                ticker=ticker,
+                name=name,
+                exchange=exchange,
+                instrument_type=instrument_type,
+            )
+            for ticker, name, exchange, instrument_type in rows
         ]
 
     def get_active_instruments(self) -> Sequence[Instrument]:
