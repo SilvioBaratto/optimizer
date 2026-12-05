@@ -52,7 +52,7 @@ dependencies = [
     "questionary==2.1.1",
     "prompt-toolkit==3.0.53",
     "rich==15.0.0",
-    "cryptography==50.0.2",
+    "cryptography==51.0.0",
     # PATH step of `portopt setup` (it keeps the tool's bin directory, where uv puts
     # `portopt` and `optimizer`, on PATH): userpath edits the User PATH via
     # shell rc / registry (never `setx`, which truncates PATH at 1024 chars).
