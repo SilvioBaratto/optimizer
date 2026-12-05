@@ -23,7 +23,7 @@ dependencies = [
     # against Session / use text(); psycopg2-binary + alembic are transitive.
     "SQLAlchemy==2.1.9",
     # Financial Data
-    "exchange_calendars==4.13.3",
+    "exchange_calendars==4.13.4",
     "yfinance==1.8.0",
     # Required by yfinance price-repair (repair=True): its bad-print
     # reconstruction imports sklearn.cluster.DBSCAN. Without it, repair raises
