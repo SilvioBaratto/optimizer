@@ -141,8 +141,9 @@ jobs:
 
   fund-test:
     runs-on: ubuntu-latest
-    # 25 to 29 minutes normally; push and pull-request runs compete for runners.
-    timeout-minutes: 45
+    # 29 to 45 minutes depending on runner load; push and pull-request runs compete for
+    # runners, and a run cancelled at the limit blocks a pull request until a manual rerun.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
