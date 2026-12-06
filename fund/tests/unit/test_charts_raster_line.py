@@ -10,7 +10,13 @@ import re
 import pytest
 from _charts_helpers import assert_golden
 
-from fund.tui.charts.axes import YAxis, build_y_axis, gutter_width, x_axis_row
+from fund.tui.charts.axes import (
+    YAxis,
+    build_y_axis,
+    format_axis_value,
+    gutter_width,
+    x_axis_row,
+)
 from fund.tui.charts.model import (
     ChartSpec,
     Ohlc,
@@ -510,6 +516,68 @@ def test_gutter_is_one_space_wider_than_the_widest_label() -> None:
 
     assert wide.plot_left >= 7
     assert narrow.plot_left == 5
+
+
+@pytest.mark.parametrize(
+    ("value", "step", "expected"),
+    [
+        (9_999.0, 1_000.0, "9999"),
+        (10_000.0, 1_000.0, "10K"),
+        (-9_999.0, 1_000.0, "-9999"),
+        (-10_000.0, 1_000.0, "-10K"),
+        (150_000.0, 50_000.0, "150K"),
+        (-150_000.0, 50_000.0, "-150K"),
+        (2_800_000.0, 500_000.0, "2.8M"),
+        (2_800_000.0, 2_000_000.0, "2.8M"),
+        (2_000_000.0, 1_000_000.0, "2M"),
+        (1_200_000_000.0, 100_000_000.0, "1.2B"),
+        (999_999.0, 1_000.0, "999999"),
+        (123_456.0, 5.0, "123456"),
+        (12_345.5, 0.5, "12345.5"),
+        (0.0, 1_000.0, "0"),
+        (1e15, 1e14, "1e+15"),
+        (_NAN, 1.0, ""),
+    ],
+)
+def test_large_axis_values_are_compact_only_when_that_is_shorter(
+    value: float, step: float, expected: str
+) -> None:
+    assert format_axis_value(value, step) == expected
+
+
+def test_a_volume_pane_labels_stay_narrow_with_a_suffix() -> None:
+    axis = build_y_axis(LinearScale(0.0, 2.9e6), (0.0, 2.8e6), 5, "")
+
+    assert axis.labels == ((0, "2.8M"), (4, "0"))
+    assert gutter_width([axis]) == 5
+
+
+def test_compact_labels_keep_the_unit_after_the_suffix() -> None:
+    axis = build_y_axis(LinearScale(0.0, 160_000.0), (0.0, 150_000.0), 5, "$")
+
+    assert axis.labels == ((0, "150K$"), (4, "0$"))
+
+
+def test_a_negative_pane_is_compact_on_both_ends() -> None:
+    axis = build_y_axis(LinearScale(-3e6, 1e6), (-2.5e6, 0.0), 5, "")
+
+    assert axis.labels[-1][1] == "-2.5M"
+
+
+def test_a_volume_pane_next_to_prices_keeps_a_narrow_gutter() -> None:
+    price = _spec([100.0 + i for i in range(30)]).panes[0].series[0]
+    volume = Series(
+        SeriesKind.BAR,
+        "Volume",
+        "volume",
+        x=price.x,
+        y=tuple(1_000_000.0 + (i % 5) * 400_000.0 for i in range(30)),
+    )
+    spec = ChartSpec(panes=(Pane(series=(price,), weight=3), Pane(series=(volume,))))
+
+    frame = _render(spec, 60, 20)
+
+    assert _geometry(frame).plot_left <= 6
 
 
 def test_absurdly_wide_labels_fall_back_to_short_numbers() -> None:

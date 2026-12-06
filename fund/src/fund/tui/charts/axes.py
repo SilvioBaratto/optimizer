@@ -36,6 +36,11 @@ _MIN_TICK_TARGET = 2
 _MIN_LABEL_ROW_GAP = 2
 _MAX_NUMBER_CHARS = 10
 _SHORT_NUMBER_FORMAT = ".3g"
+# From 10,000 up a volume-sized number gets a suffix, so its pane's gutter stays narrow.
+_COMPACT_FROM = 10_000.0
+_COMPACT_UNITS = ((1e3, "K"), (1e6, "M"), (1e9, "B"))
+_UNIT_ROLLOVER = 1_000.0
+_ONE_DECIMAL = 0.1
 _MAX_UNIT_CHARS = 3
 # "Jan 2025" plus a gap: how many columns a date label needs to stand alone.
 _X_LABEL_COLUMNS = 11
@@ -81,11 +86,55 @@ def _label_step(ticks: tuple[float, ...], scale: LinearScale | LogScale) -> floa
     return (scale.hi - scale.lo) / _MIN_TICK_TARGET
 
 
-def _label(value: float, step: float, suffix: str) -> str:
+def _plain_text(value: float, step: float) -> str:
     text = format_tick(value, step)
     if len(text) > _MAX_NUMBER_CHARS:
         text = format(value, _SHORT_NUMBER_FORMAT)
-    return text + suffix
+    return text
+
+
+def _unit_step(scaled: float, step: float) -> float:
+    # A value such as 2.8M must not round to 3M just because the ticks are 2M apart.
+    if round(scaled, 1) == round(scaled):
+        return step
+    return min(step, _ONE_DECIMAL) if step > 0 else _ONE_DECIMAL
+
+
+def _compact_text(value: float, step: float) -> str:
+    # A value that rounds up to 1000 of a unit reads better in the next unit.
+    for size, symbol in _COMPACT_UNITS[:-1]:
+        scaled = value / size
+        text = format_tick(scaled, _unit_step(scaled, step / size))
+        if abs(float(text)) < _UNIT_ROLLOVER:
+            return text + symbol
+    size, symbol = _COMPACT_UNITS[-1]
+    scaled = value / size
+    return format_tick(scaled, _unit_step(scaled, step / size)) + symbol
+
+
+def format_axis_value(value: float, step: float) -> str:
+    """Format a y-axis value, shortening a large one with a K, M or B suffix.
+
+    Args:
+        value: The axis value.
+        step: Distance between ticks; sets the decimals, as in
+            :func:`fund.tui.charts.scales.format_tick`.
+
+    Returns:
+        The plain text for a magnitude below 10,000. From there the compact text
+        (``150K``, ``2.8M``, ``1.2B``) at the precision of the step, with one decimal
+        when the value needs it, but only when it is shorter than the plain text, so a
+        fine step on a large value keeps its digits. Empty when ``value`` is not finite.
+    """
+    plain = _plain_text(value, step)
+    if not (math.isfinite(value) and abs(value) >= _COMPACT_FROM):
+        return plain
+    compact = _compact_text(value, step)
+    return compact if len(compact) < len(plain) else plain
+
+
+def _label(value: float, step: float, suffix: str) -> str:
+    return format_axis_value(value, step) + suffix
 
 
 def _tick_rows(

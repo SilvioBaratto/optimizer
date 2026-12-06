@@ -6,11 +6,14 @@ pane plots, one row of x axis labels and, only when there is something to say, o
 of notes. Left of the plots sits a gutter of y labels. A size below the floor, or a
 chart with nothing to draw, becomes one line of text instead (:func:`summary_line`).
 
-Lines, candles and bars are drawn; a series of a kind that has no builder in
-:data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series paints itself onto the
-plot area of its pane, which the layout, the axes and the geometry define independently
-of the series kind. Panes that do not fit the height are dropped by priority first
-(:mod:`fund.tui.charts.layout`), then the side labels shrink to a minimum and a maximum.
+Lines, areas, steps, scatters, candles and bars are drawn; a series of a kind that has
+no builder in :data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series paints
+itself onto the plot area of its pane, which the layout, the axes and the geometry
+define independently of the series kind. A pane with ``rebase`` set shows its series
+as 100 at the first bar of the window, and a logarithmic pane leaves out the values at
+or below zero and says how many. Panes that do not fit the height are dropped by
+priority first (:mod:`fund.tui.charts.layout`), then the side labels shrink to a
+minimum and a maximum.
 """
 
 from __future__ import annotations
@@ -165,7 +168,8 @@ def render(spec: ChartSpec, window: Window, width: int, height: int) -> Frame:
     or infinite is a gap.
 
     Args:
-        spec: The chart to draw; its line, candle and bar series are drawn.
+        spec: The chart to draw; its line, area, step, scatter, candle and bar series
+            are drawn.
         window: The slice of the x axis to show.
         width: Frame width in columns.
         height: Frame height in rows.

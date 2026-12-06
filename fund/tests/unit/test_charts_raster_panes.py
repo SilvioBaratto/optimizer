@@ -497,7 +497,7 @@ def test_a_bar_pane_scale_always_includes_zero_as_its_baseline() -> None:
 
     assert _gutter_label(frame, box.top + box.height - 1) == "0"
     assert box.scale.unit(0.0) == 0.0
-    assert float(_gutter_label(frame, box.top)) > 1_000_000
+    assert _gutter_label(frame, box.top) == "2.8M"
 
 
 def test_a_zero_volume_bar_draws_nothing_and_a_tiny_one_still_shows() -> None:

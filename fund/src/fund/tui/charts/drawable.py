@@ -62,6 +62,22 @@ def count_bars(count: int) -> str:
     return f"{count} bar" if count == 1 else f"{count} bars"
 
 
+def not_positive_note(count: int) -> str | None:
+    """Say how many values a logarithmic pane left out because they are not positive.
+
+    Args:
+        count: Number of values at or below zero inside the window.
+
+    Returns:
+        ``<count> value(s) at or below zero not drawn``, or ``None`` when ``count`` is
+        zero.
+    """
+    if not count:
+        return None
+    noun = "value" if count == 1 else "values"
+    return f"{count} {noun} at or below zero not drawn"
+
+
 def stamp_canvas(
     grid: list[list[Cell]], canvas: BrailleCanvas, top: int, left: int, style: str
 ) -> None:

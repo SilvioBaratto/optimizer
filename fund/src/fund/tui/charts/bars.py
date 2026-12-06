@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from fund.tui.charts.canvas import grid_index
 from fund.tui.charts.downsample import to_columns, window_slice
-from fund.tui.charts.drawable import Extent, count_bars
+from fund.tui.charts.drawable import Extent, count_bars, not_positive_note
 from fund.tui.charts.frame import Cell, Geometry, PaneBox
 from fund.tui.charts.lines import tidy_pairs
 from fund.tui.charts.model import Series, Window, YScale
@@ -54,9 +54,16 @@ class BarPoints:
         return Extent(min(values), max(values), len(values))
 
     def note(self, window: Window) -> str | None:
-        """Return how many values below zero in the window were not drawn."""
+        """Return how many values in the window were not drawn for being too low.
+
+        A linear pane leaves out the bars below zero; a logarithmic one has no zero to
+        grow from, so it also leaves out the bars at zero.
+        """
         start, stop = window_slice(self.xs, window.x0, window.x1)
-        below = sum(v is not None and v < 0 for v in self.ys[start:stop])
+        values = self.ys[start:stop]
+        if not self.zero_based:
+            return not_positive_note(sum(v is not None and v <= 0 for v in values))
+        below = sum(v is not None and v < 0 for v in values)
         return f"{count_bars(below)} below zero not drawn" if below else None
 
     def paint(self, grid: list[list[Cell]], box: PaneBox, geometry: Geometry) -> None:

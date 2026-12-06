@@ -9,31 +9,41 @@ so a spike survives however many bars are squeezed into the window.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
+from typing import TypeVar
 
 from fund.tui.charts.canvas import DOTS_PER_CELL_X, BrailleCanvas, grid_index
 from fund.tui.charts.downsample import to_columns, window_slice
-from fund.tui.charts.drawable import Extent, stamp_canvas
+from fund.tui.charts.drawable import Extent, not_positive_note, stamp_canvas
 from fund.tui.charts.frame import Cell, Geometry, PaneBox
 from fund.tui.charts.model import Series, Window, YScale
 from fund.tui.charts.scales import LinearScale, LogScale, positive_only
 
+_Points = TypeVar("_Points", bound="LinePoints")
+
 
 @dataclass(frozen=True)
 class LinePoints:
-    """The points of one line series, ready to draw.
+    """The points of one line-like series, ready to draw.
+
+    The area, step and scatter kinds subclass this and replace :meth:`draw`; they share
+    the tidying, the extent and the note.
 
     Attributes:
-        style: Theme key of the series.
         xs: Finite positions in strictly ascending order.
         ys: One value per position; ``None`` marks a gap, which includes NaN and
             infinity.
+        style: Theme key of the series.
+        non_positive_xs: Positions of the finite values a logarithmic pane could not
+            show because they are zero or below; empty on a linear pane.
     """
 
     xs: list[float]
     ys: list[float | None]
     style: str
+    non_positive_xs: tuple[float, ...] = ()
 
     def extent(self, window: Window) -> Extent | None:
         """Return the lowest and highest finite value inside the window, if any."""
@@ -44,15 +54,29 @@ class LinePoints:
         return Extent(min(values), max(values), len(values))
 
     def note(self, window: Window) -> str | None:
-        """Return ``None``: a line leaves out only the gaps its data already has."""
-        del window
-        return None
+        """Return how many values in the window a logarithmic pane left out."""
+        dropped = sum(window.x0 <= x <= window.x1 for x in self.non_positive_xs)
+        return not_positive_note(dropped)
 
     def paint(self, grid: list[list[Cell]], box: PaneBox, geometry: Geometry) -> None:
-        """Draw the line onto a braille canvas and stamp it onto the pane's cells."""
+        """Draw the series onto a braille canvas and stamp it onto the pane's cells."""
         canvas = BrailleCanvas(geometry.plot_width, box.height)
-        draw_line(canvas, self, geometry.window, box.scale)
+        self.draw(canvas, geometry.window, box.scale)
         stamp_canvas(grid, canvas, box.top, geometry.plot_left, self.style)
+
+    def draw(
+        self, canvas: BrailleCanvas, window: Window, scale: LinearScale | LogScale
+    ) -> None:
+        """Draw the series as a polyline onto a canvas that spans the whole plot.
+
+        Args:
+            canvas: The canvas; one cell per plot cell.
+            window: The slice of the x axis the canvas columns cover; it must have a
+                finite width.
+            scale: Maps a value to a position between the canvas bottom (0) and top
+                (1).
+        """
+        draw_line(canvas, self, window, scale)
 
 
 def tidy_pairs(
@@ -78,6 +102,41 @@ def tidy_pairs(
     return [x for x, _ in pairs], [y for _, y in pairs]
 
 
+def _non_positive_positions(
+    xs: tuple[float, ...], ys: tuple[float | None, ...]
+) -> tuple[float, ...]:
+    return tuple(
+        x
+        for x, y in zip(xs, ys, strict=True)
+        if math.isfinite(x) and y is not None and math.isfinite(y) and y <= 0
+    )
+
+
+def prepare_points(cls: type[_Points], series: Series, kind: YScale) -> _Points:
+    """Tidy the points of a line-like series for drawing.
+
+    Args:
+        cls: The points class to build: :class:`LinePoints` or one of its subclasses.
+        series: The series; only ``x``, ``y`` and ``style`` are read.
+        kind: The scale of the pane; a logarithmic one drops every point that is not
+            positive first and remembers where they were, so the pane can say so.
+
+    Returns:
+        The points, sorted by position with a repeated position keeping its last value.
+    """
+    xs: tuple[float, ...] = series.x
+    ys: tuple[float | None, ...] = series.y
+    if not ys:
+        return cls([], [], series.style)
+    hidden: tuple[float, ...] = ()
+    if kind is YScale.LOG:
+        hidden = _non_positive_positions(xs, ys)
+        xs, kept, _ = positive_only(xs, ys)
+        ys = kept
+    tidy_xs, tidy_ys = tidy_pairs(list(xs), list(ys))
+    return cls(tidy_xs, tidy_ys, series.style, hidden)
+
+
 def prepare_line(series: Series, kind: YScale) -> LinePoints:
     """Tidy the points of a line series for drawing.
 
@@ -89,71 +148,127 @@ def prepare_line(series: Series, kind: YScale) -> LinePoints:
     Returns:
         The points, sorted by position with a repeated position keeping its last value.
     """
-    xs: tuple[float, ...] = series.x
-    ys: tuple[float | None, ...] = series.y
-    if not ys:
-        return LinePoints([], [], series.style)
-    if kind is YScale.LOG:
-        xs, kept, _ = positive_only(xs, ys)
-        ys = kept
-    tidy_xs, tidy_ys = tidy_pairs(list(xs), list(ys))
-    return LinePoints(tidy_xs, tidy_ys, series.style)
+    return prepare_points(LinePoints, series, kind)
 
 
-def _dot_column(x: float, window: Window, dots: int) -> int:
+def dot_column(x: float, window: Window, dots: int) -> int:
+    """Return the dot column of a position, clamped onto a canvas ``dots`` wide."""
     return grid_index((x - window.x0) / (window.x1 - window.x0) * dots, dots)
 
 
-def _dot_row(unit: float, dots: int) -> int:
+def dot_row(unit: float, dots: int) -> int:
+    """Return the dot row of a scale position (0 bottom, 1 top) on a canvas."""
     return grid_index((1.0 - unit) * dots, dots)
 
 
-def _draw_polyline(
-    canvas: BrailleCanvas,
+@dataclass(frozen=True)
+class ColumnRows:
+    """The dot rows that one cell column of a dense series is drawn with.
+
+    Attributes:
+        left: Dot column of the left half of the cell column.
+        first: Row of the earliest value; it joins the previous column.
+        last: Row of the latest value; it joins the next column.
+        top: Row of the highest value, the smallest row number.
+        bottom: Row of the lowest value, the largest row number.
+    """
+
+    left: int
+    first: int
+    last: int
+    top: int
+    bottom: int
+
+
+def visible_dots(
     points: LinePoints,
+    canvas: BrailleCanvas,
     window: Window,
     scale: LinearScale | LogScale,
-) -> None:
+) -> Iterator[tuple[int, int | None]]:
+    """Walk the points inside the window as dots, in position order.
+
+    Args:
+        points: The tidied points of the series.
+        canvas: The canvas the dots are on.
+        window: The slice of the x axis the canvas columns cover.
+        scale: Maps a value to a position between the canvas bottom and top.
+
+    Yields:
+        ``(dot column, dot row)`` per point; the row is ``None`` for a gap, which still
+        has a column because a step holds its value up to it.
+    """
     start, stop = window_slice(points.xs, window.x0, window.x1)
-    previous: tuple[int, int] | None = None
     for index in range(start, stop):
         value = points.ys[index]
-        if value is None:
-            previous = None
-            continue
-        here = (
-            _dot_column(points.xs[index], window, canvas.width_dots),
-            _dot_row(scale.unit(value), canvas.height_dots),
-        )
-        canvas.line(*(previous or here), *here)
-        previous = here
+        column = dot_column(points.xs[index], window, canvas.width_dots)
+        row = None if value is None else dot_row(scale.unit(value), canvas.height_dots)
+        yield column, row
 
 
-def _draw_columns(
+def column_rows(
+    points: LinePoints,
+    canvas: BrailleCanvas,
+    window: Window,
+    scale: LinearScale | LogScale,
+) -> Iterator[ColumnRows]:
+    """Reduce a dense series to the dot rows of each cell column that holds a value."""
+    height = canvas.height_dots
+    columns = to_columns(points.xs, points.ys, window.x0, window.x1, canvas.width_cells)
+    for index, column in enumerate(columns):
+        if column is not None:
+            yield ColumnRows(
+                left=index * DOTS_PER_CELL_X,
+                first=dot_row(scale.unit(column.first), height),
+                last=dot_row(scale.unit(column.last), height),
+                top=dot_row(scale.unit(column.hi), height),
+                bottom=dot_row(scale.unit(column.lo), height),
+            )
+
+
+def draw_polyline(
     canvas: BrailleCanvas,
     points: LinePoints,
     window: Window,
     scale: LinearScale | LogScale,
 ) -> None:
-    height = canvas.height_dots
-    joint: tuple[int, int] | None = None
-    columns = to_columns(points.xs, points.ys, window.x0, window.x1, canvas.width_cells)
-    for index, column in enumerate(columns):
-        if column is None:
+    """Join the points inside the window one by one; a gap breaks the line."""
+    previous: tuple[int, int] | None = None
+    for column, row in visible_dots(points, canvas, window, scale):
+        if row is None:
+            previous = None
             continue
-        left = index * DOTS_PER_CELL_X
-        first_row = _dot_row(scale.unit(column.first), height)
-        last_row = _dot_row(scale.unit(column.last), height)
+        canvas.line(*(previous or (column, row)), column, row)
+        previous = (column, row)
+
+
+def draw_columns(
+    canvas: BrailleCanvas,
+    points: LinePoints,
+    window: Window,
+    scale: LinearScale | LogScale,
+) -> None:
+    """Draw the lowest-to-highest span of every cell column and join the spans."""
+    joint: tuple[int, int] | None = None
+    for rows in column_rows(points, canvas, window, scale):
         if joint is not None:
-            canvas.line(*joint, left, first_row)
-        canvas.line(
-            left,
-            _dot_row(scale.unit(column.hi), height),
-            left,
-            _dot_row(scale.unit(column.lo), height),
-        )
-        canvas.set_dot(left + 1, last_row)
-        joint = (left + 1, last_row)
+            canvas.line(*joint, rows.left, rows.first)
+        canvas.line(rows.left, rows.top, rows.left, rows.bottom)
+        canvas.set_dot(rows.left + 1, rows.last)
+        joint = (rows.left + 1, rows.last)
+
+
+def exceeds_dot_columns(
+    points: LinePoints, canvas: BrailleCanvas, window: Window
+) -> bool:
+    """Tell whether the window holds more points than the canvas has dot columns.
+
+    Past that point a series is drawn as one span per cell column rather than point by
+    point, so every kind that joins points shares this one decision.
+    """
+    start, stop = window_slice(points.xs, window.x0, window.x1)
+    finite = sum(value is not None for value in points.ys[start:stop])
+    return finite > canvas.width_dots
 
 
 def draw_line(
@@ -171,9 +286,7 @@ def draw_line(
             finite width.
         scale: Maps a value to a position between the canvas bottom (0) and top (1).
     """
-    start, stop = window_slice(points.xs, window.x0, window.x1)
-    finite = sum(value is not None for value in points.ys[start:stop])
-    if finite <= canvas.width_dots:
-        _draw_polyline(canvas, points, window, scale)
+    if exceeds_dot_columns(points, canvas, window):
+        draw_columns(canvas, points, window, scale)
     else:
-        _draw_columns(canvas, points, window, scale)
+        draw_polyline(canvas, points, window, scale)

@@ -12,17 +12,21 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from fund.tui.charts.areas import prepare_area, prepare_scatter, prepare_step
 from fund.tui.charts.bars import prepare_bars
 from fund.tui.charts.candles import prepare_candles
 from fund.tui.charts.drawable import Drawable, Extent
 from fund.tui.charts.lines import prepare_line
 from fund.tui.charts.model import Pane, Series, SeriesKind, Window, YScale
-from fund.tui.charts.scales import LinearScale, LogScale, make_scale
+from fund.tui.charts.scales import LinearScale, LogScale, make_scale, rebase_pane
 
 # A kind missing here is not drawn yet; a pane of only such series reads as having no
 # data instead of failing.
 BUILDERS: dict[SeriesKind, Callable[[Series, YScale], Drawable]] = {
     SeriesKind.LINE: prepare_line,
+    SeriesKind.AREA: prepare_area,
+    SeriesKind.STEP: prepare_step,
+    SeriesKind.SCATTER: prepare_scatter,
     SeriesKind.CANDLE: prepare_candles,
     SeriesKind.BAR: prepare_bars,
 }
@@ -96,16 +100,19 @@ def plan_pane(pane: Pane, window: Window) -> PanePlan:
 
     Args:
         pane: The pane. A series of a kind without a builder in :data:`BUILDERS` is
-            skipped.
+            skipped. A pane with ``rebase`` set is planned on the values of each
+            series divided by its first value in the window, times 100, so the scale
+            and the labels show the rebased numbers.
         window: The visible slice of the x axis; it must have a finite width.
 
     Returns:
         The plan. A single point gets a scale padded around it, so it draws as one dot;
         a pane with two or more equal points has no scale, as it has no range to show.
     """
+    shown = rebase_pane(pane, window)
     items = tuple(
-        BUILDERS[series.kind](series, pane.scale)
-        for series in pane.series
+        BUILDERS[series.kind](series, shown.scale)
+        for series in shown.series
         if series.kind in BUILDERS
     )
     remarks = (item.note(window) for item in items)
