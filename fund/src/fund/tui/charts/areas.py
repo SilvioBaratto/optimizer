@@ -2,10 +2,11 @@
 
 They share the tidying, the extent and the log-scale note of a line, and the choice
 between point-by-point and column-by-column drawing, so only the strokes differ. An
-area is the line with the space down to a baseline filled with dots of the same style. A
-step holds each value until the next point and then jumps, which is how a level that
-changes on known dates (a rating, a position size) reads without a false slope. A
-scatter is one dot per point and never joins them.
+area is the line with the space down to a baseline filled with dots of the same style:
+the zero line when the pane shows zero, else the pane bottom. A step holds each value
+until the next point and then jumps, which is how a level that changes on known dates
+(a rating, a position size) reads without a false slope. A scatter is one dot per point
+and never joins them.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from fund.tui.charts.canvas import BrailleCanvas
-from fund.tui.charts.downsample import window_slice
 from fund.tui.charts.lines import (
     LinePoints,
     column_rows,
@@ -73,25 +73,19 @@ def _dense_spans(
         joint = (rows.left + 1, rows.last)
 
 
-def _baseline_row(
-    points: LinePoints,
-    canvas: BrailleCanvas,
-    window: Window,
-    scale: LinearScale | LogScale,
-) -> int:
+def _baseline_row(canvas: BrailleCanvas, scale: LinearScale | LogScale) -> int:
     """Return the dot row an area is filled toward.
 
-    Zero when the series crosses it and the pane shows it, so a gain and a loss hang
-    on opposite sides of the zero line; otherwise the bottom of the pane.
+    Zero whenever the pane shows it, whatever the signs of the values, so a gain and a
+    loss hang on opposite sides of the zero line and a drawdown hangs from it; otherwise
+    the bottom of the pane. The pane's scale decides, not the series: a series that
+    stays on one side of zero in a pane that shows zero because of another series still
+    reads against that line.
     """
     bottom = canvas.height_dots - 1
-    if not isinstance(scale, LinearScale) or not scale.lo < 0 < scale.hi:
+    if not isinstance(scale, LinearScale) or not scale.lo <= 0 <= scale.hi:
         return bottom
-    start, stop = window_slice(points.xs, window.x0, window.x1)
-    values = [value for value in points.ys[start:stop] if value is not None]
-    if values and min(values) < 0 < max(values):
-        return dot_row(scale.unit(0.0), canvas.height_dots)
-    return bottom
+    return dot_row(scale.unit(0.0), canvas.height_dots)
 
 
 class AreaPoints(LinePoints):
@@ -109,7 +103,7 @@ class AreaPoints(LinePoints):
             scale: Maps a value to a position between the canvas bottom (0) and top
                 (1).
         """
-        baseline = _baseline_row(self, canvas, window, scale)
+        baseline = _baseline_row(canvas, scale)
         spans = (
             _dense_spans if exceeds_dot_columns(self, canvas, window) else _sparse_spans
         )

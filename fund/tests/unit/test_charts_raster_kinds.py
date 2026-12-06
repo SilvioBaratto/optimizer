@@ -169,6 +169,11 @@ def _triangle(count: int = 40) -> list[float | None]:
     return [abs((i % 20) - 10) * 2.0 - 10.0 for i in range(count)]
 
 
+def _drawdown(count: int = 40) -> list[float | None]:
+    # Two slides from the peak at 0 down to -15 and back, like an equity drawdown.
+    return [-min(i % 20, 20 - i % 20) * 1.5 for i in range(count)]
+
+
 def _log_values() -> list[float | None]:
     return [1.0, 3.0, 8.0, 0.0, 30.0, 90.0, -4.0, 250.0, 800.0, 3000.0, 9000.0]
 
@@ -289,14 +294,43 @@ def test_area_of_mixed_sign_values_fills_toward_zero() -> None:
     assert all(_is_braille(char) for char in trough[zero:])
 
 
-def test_area_of_one_sign_fills_to_the_bottom_though_zero_is_in_view() -> None:
+def test_area_of_one_sign_fills_toward_zero_when_zero_is_in_view() -> None:
     area = _series(SeriesKind.AREA, [5.0 + i % 4 for i in range(30)], label="Up")
     other = _series(SeriesKind.LINE, [-8.0 + i % 3 for i in range(30)], style="down")
     frame = _render(ChartSpec(panes=(Pane(series=(area, other)),)), 50, 14)
 
-    assert _zero_row(frame) < _geometry(frame).panes[0].height - 1
-    last = _geometry(frame).plot_width - 4
-    assert all(_is_braille(char) for char in _plot_column(frame, last)[-3:])
+    zero = _zero_row(frame)
+    assert zero < _geometry(frame).panes[0].height - 1
+    last = _plot_column(frame, _geometry(frame).plot_width - 4)
+    assert _is_braille(last[zero])
+    assert not any(_is_braille(char) for char in last[zero + 1 : zero + 3])
+
+
+def test_area_pane_with_only_negative_values_hangs_from_zero() -> None:
+    frame = _render(_spec(SeriesKind.AREA, _drawdown()), 50, 12)
+
+    zero = _zero_row(frame)
+    trough = _plot_column(frame, _column_of_day(frame, _FIRST_DAY + 10.0))
+    shallow = _plot_column(frame, _column_of_day(frame, _FIRST_DAY + 2.0))
+    assert not any(_is_braille(char) for char in trough[:zero])
+    assert all(_is_braille(char) for char in trough[zero:-1])
+    assert _is_braille(shallow[zero])
+    assert not _is_braille(shallow[-1])
+
+
+def test_area_pane_not_containing_zero_fills_to_the_bottom() -> None:
+    lifted = [60.0 + value for value in _drawdown()]
+    frame = _render(_spec(SeriesKind.AREA, lifted), 50, 12)
+
+    assert _all_columns_filled(frame)
+    columns = range(_geometry(frame).plot_width)
+    assert all(_is_braille(_plot_column(frame, column)[-1]) for column in columns)
+
+
+def test_area_drawdown_golden_40x8() -> None:
+    frame = _render(_spec(SeriesKind.AREA, _drawdown()), 40, 8)
+
+    assert_golden("area_drawdown_40x8", render_text(frame))
 
 
 def test_area_breaks_at_a_gap() -> None:
