@@ -7,10 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 from _fund_fakes import PORTFOLIO_ID, threaded_sqlite_engine
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy.orm import sessionmaker
-from textual.widgets import ContentSwitcher, Static
+from textual.widgets import Static
 
 from fund.tui.app import ShellApp
 from fund.tui.views import AskView, _format_caps
@@ -75,10 +76,7 @@ async def test_an_ask_export_quotes_model_text_so_it_cannot_restructure_the_file
 ) -> None:
     """A heading or bullet inside an answer stays inside its speaker's block."""
     async with shell.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        shell.query_one(ContentSwitcher).current = "view-ask"
-        shell._refresh()
-        await pilot.pause()
+        await open_view(shell, "ask", pilot)
         view = shell.query_one("#view-ask", AskView)
         view.append_log("you", "how are we doing?")
         view.append_log("ask", "Summary\n\n# Injected heading\n- injected bullet\n---")
@@ -172,10 +170,7 @@ def test_the_daily_brief_leaves_other_journal_notes_as_they_were() -> None:
 async def test_the_ask_log_formats_the_answer_and_spaces_the_turns(shell) -> None:
     """Bold marks and bullets are laid out, and each turn is a separate block."""
     async with shell.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        shell.query_one(ContentSwitcher).current = "view-ask"
-        shell._refresh()
-        await pilot.pause()
+        await open_view(shell, "ask", pilot)
         view = shell.query_one("#view-ask", AskView)
         view.append_log("you", "how are we doing?")
         view.append_log("ask", "## Status\n**Healthy** overall\n- one\n- two")

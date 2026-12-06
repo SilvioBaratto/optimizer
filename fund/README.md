@@ -75,10 +75,11 @@ their sector data is sparse.
 
 ## TUI (`fund-tui`)
 
-A read-first oversight cockpit (Textual): a left nav rail over one
-content pane. From the host, `optimizer` starts the stack and opens it in the fund
-container, fund-wide or on one portfolio (`optimizer <portfolio-uuid>`). Inside the
-container it is launched directly:
+A read-first oversight cockpit (Textual): a menu bar and a command bar (`/`) over a
+workspace of one to four panels, each with its actions as buttons under its title (the
+same actions as the keys, with the same confirmations). From the host, `optimizer` starts the stack and opens
+it in the fund container, fund-wide or on one portfolio (`optimizer <portfolio-uuid>`).
+Inside the container it is launched directly:
 
 ```bash
 fund-tui                 # fund-wide landing (Posture)
@@ -87,7 +88,7 @@ fund-tui --view audit    # open on a view: posture, deliberation, decisions, man
                          # audit, performance, ask, brief, data or stack
 ```
 
-**Ten views** (sidebar order): **Posture** (roster + fund strip + focused detail,
+**Ten views** (menu order): **Posture** (roster + fund strip + focused detail,
 incl. the real NAV tile) · **Deliberation** (run replay + live stream) · **Decisions**
 (cross-portfolio HITL inbox; a rebalance gate lists its four candidates in id order,
 and `a` approves the feasible row you selected behind a confirm naming it) ·

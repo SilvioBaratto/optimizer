@@ -84,7 +84,7 @@
   "fund/src/fund/tui/_views/mandate.py::MandateView._paint_policy": 37,
   "fund/src/fund/tui/_views/mandate.py::MandateView.compose": 48,
   "fund/src/fund/tui/_views/mandate.py::MandateView.refresh_view": 32,
-  "fund/src/fund/tui/app.py::ShellApp.__init__": 51,
+  "fund/src/fund/tui/app.py::ShellApp.__init__": 50,
   "fund/src/fund/tui/ask.py::_resolve_gate": 43,
   "fund/src/fund/tui/ask.py::_resolve_scope": 31,
   "fund/src/fund/tui/prose.py::format_market_digest": 35,

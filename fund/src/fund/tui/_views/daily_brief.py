@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
-from textual.widgets import Label, ListView, Static
+from textual.widgets import Label, Static
 
 from fund import observe
 from fund.observe import DailyBrief
@@ -68,9 +68,9 @@ class DailyBriefView(ShellView):
         ("right", "next_day", "Next day"),
         ("enter", "app.open_deliberation", "Open deliberation"),
         ("e", "app.export_brief", "Export"),
-        # Arrow keys scroll the pane, so the sidebar is otherwise reachable only by
+        # Arrow keys scroll the pane, so the menu bar is otherwise reachable only by
         # shift+tab; esc is the way back a user expects from a focus-holding pane.
-        ("escape", "focus_sidebar", "Sidebar"),
+        ("escape", "focus_navigation", "Menu"),
         # The view keeps focus (for the keys above), so it forwards the scroll keys to
         # the recap pane rather than making the pane a second focus stop.
         Binding("up", "scroll_brief('scroll_up')", "Scroll up", show=False),
@@ -100,7 +100,7 @@ class DailyBriefView(ShellView):
                 "(loading…)", id="brief-detail", classes="brief-detail", markup=False
             )
         yield Static(
-            "← prev day · → next · ↵ open deliberation · e export · esc sidebar",
+            "← prev day · → next · ↵ open deliberation · e export · esc menu",
             id="brief-hint",
             classes="brief-hint",
         )
@@ -159,9 +159,9 @@ class DailyBriefView(ShellView):
         self.detail_text = text
         self.query_one("#brief-detail", Static).update(text)
 
-    def action_focus_sidebar(self) -> None:
-        """Hand focus back to the sidebar (the ``esc`` binding)."""
-        self.app.query_one("#sidebar", ListView).focus()
+    def action_focus_navigation(self) -> None:
+        """Hand focus back to the menu bar (the ``esc`` binding)."""
+        self.shell.focus_navigation()
 
     def action_scroll_brief(self, scroll_action: str) -> None:
         """Scroll the recap pane (``up`` / ``down`` / ``pageup`` / ``pagedown`` keys).

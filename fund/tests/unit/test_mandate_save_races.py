@@ -25,6 +25,7 @@ from _fund_fakes import (
     make_mandate,
     threaded_sqlite_engine,
 )
+from _workspace_helpers import open_view
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from portopt_db.models import PinnedInstrument
@@ -236,12 +237,7 @@ def _shell(env) -> ShellApp:
 
 
 async def _open_mandate(app, pilot) -> MandateView:
-    from textual.widgets import ContentSwitcher
-
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-mandate"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "mandate", pilot)
     return app.query_one("#view-mandate", MandateView)
 
 

@@ -269,12 +269,13 @@ def test_every_uv_job_names_its_python_version() -> None:
 
 
 def test_fund_test_timeout_leaves_headroom_over_its_runtime() -> None:
-    """The job takes 25 to 29 minutes in CI, and push and pull-request runs compete.
+    """The job takes 29 to 45 minutes in CI, and push and pull-request runs compete.
 
-    With a 30-minute limit a passing run was cancelled at 30m17s on a busy runner, which
-    blocked a pull request until the job was re-run by hand.
+    With a 30-minute limit a passing run was cancelled at 30m17s on a busy runner, and
+    with a 45-minute limit three of four jobs of a pull request were cancelled while the
+    suite had grown past 4800 tests. Each blocked the pull request until a manual rerun.
     """
-    assert _jobs()["fund-test"]["timeout-minutes"] >= 45
+    assert _jobs()["fund-test"]["timeout-minutes"] >= 75
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "release.yml"])

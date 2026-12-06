@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 from _fund_fakes import PORTFOLIO_ID, make_mandate
 from _gate_env import make_gate_env
-from textual.widgets import ContentSwitcher, Static
+from _workspace_helpers import open_view
+from textual.widgets import Static
 
 from fund import observe
 from fund.audit import AgentRunRepository, HumanAuditLogRepository, MandateRepository
@@ -140,10 +141,7 @@ async def test_a_steer_refused_behind_another_action_is_echoed(env) -> None:
 
 
 async def _open_ask(app, pilot) -> AskView:
-    await pilot.pause()
-    app.query_one(ContentSwitcher).current = "view-ask"
-    app._refresh()
-    await pilot.pause()
+    await open_view(app, "ask", pilot)
     return app.query_one("#view-ask", AskView)
 
 
@@ -211,10 +209,7 @@ async def test_a_decisions_steer_names_the_selected_gate(env) -> None:
     """The Decisions steer overlay carries the same gate label."""
     app = _shell(env)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        app.query_one(ContentSwitcher).current = "view-decisions"
-        app._refresh()
-        await pilot.pause()
+        await open_view(app, "decisions", pilot)
         decisions = app.query_one("#view-decisions", DecisionsView)
         decisions.select_run(env.run_id)
         await pilot.pause()

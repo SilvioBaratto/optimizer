@@ -17,16 +17,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import AbstractContextManager
-    from typing import Any
+    from typing import Any, TypeVar
 
     from sqlalchemy.orm import Session
     from textual.app import App
+    from textual.widget import Widget
     from textual.worker import Worker
 
     from fund.config import FundConfig
     from fund.tui._mixins.attention import _AttentionKey
     from fund.tui._mixins.drive import _QueuedDirective
-    from fund.tui.views import DeliberationView
+    from fund.tui.views import DeliberationView, ShellView
+    from fund.tui.workspace import LayoutSpec, LayoutStore, Workspace
+    from fund.tui.workspace.commandbar import InstrumentSearch
+
+    _V = TypeVar("_V", bound=ShellView)
+    _Outcome = TypeVar("_Outcome")
 
     class ShellHost(App[None]):
         """The ``ShellApp`` state and cross-mixin methods, declared for the checker."""
@@ -51,6 +57,15 @@ if TYPE_CHECKING:
         _ask_clearing: bool
         _ask_history_retry_at: float
         _ask_io: ThreadPoolExecutor
+        _initial_view: str | None
+        _layout_store: LayoutStore | None
+        _layout_io: ThreadPoolExecutor
+        _layout_seen: LayoutSpec | None
+        _restore_baseline: LayoutSpec | None
+        _layout_flushed: bool
+        _last_legacy_view: str
+        _instrument_search: InstrumentSearch
+        _focus_before_bar: Widget | None
         _queued_directive: _QueuedDirective | None
         _seen_attention: set[_AttentionKey]
         _awaiting_count: int
@@ -59,9 +74,19 @@ if TYPE_CHECKING:
         last_attention: list[str]
         _attention_read_inflight: bool
 
+        @property
+        def workspace(self) -> Workspace: ...
+        def _active_view_of(self, key: str, cls: type[_V]) -> _V | None: ...
         def _refresh(self) -> None: ...
+        def _paint_landing(self) -> None: ...
+        def _save_layout_now(self) -> None: ...
+        def _follow_layout_in_selector(self) -> None: ...
+        def _on_layout_thread(
+            self, work: Callable[[], _Outcome], deliver: Callable[[_Outcome], None]
+        ) -> None: ...
         def _set_status(self, message: str) -> None: ...
         def _db_write_refusal(self) -> str | None: ...
+        def _refresh_chips(self) -> None: ...
         def _after_action(self, message: str) -> None: ...
         def _build_fallback(self) -> Any | None: ...
         def _populate_picker(self) -> None: ...

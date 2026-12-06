@@ -7,8 +7,6 @@ import uuid
 from typing import Any
 
 from textual import work
-from textual.css.query import NoMatches
-from textual.widgets import ContentSwitcher
 
 from fund import observe
 from fund.tui._mixins.flight import _single_flight
@@ -21,7 +19,7 @@ from fund.tui.screens import (
     RationaleConfirmScreen,
     ScopePickScreen,
 )
-from fund.tui.views import _NO_PICK, DecisionsView, ShellView
+from fund.tui.views import _NO_PICK, DecisionsView
 
 # Logs under ``fund.tui.app``, the shell's name that operators and tests filter on.
 logger = logging.getLogger("fund.tui.app")
@@ -204,14 +202,8 @@ class DecisionsMixin(ShellHost):
         )
 
     def _active_decisions_view(self) -> DecisionsView | None:
-        """The Decisions view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-decisions":
-                return None
-            view = self.query_one("#view-decisions", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, DecisionsView) else None
+        """The Decisions view when it is the active panel, else ``None``."""
+        return self._active_view_of("decisions", DecisionsView)
 
     def _selected_gate_view(self, no_selection_hint: str) -> DecisionsView | None:
         """The Decisions view when its selected gate is also the highlighted row.
