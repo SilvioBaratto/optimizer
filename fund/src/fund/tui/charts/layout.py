@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from fund.tui.charts.axes import YAxis, build_y_axis
+from fund.tui.charts.drawable import first_scaleless
 from fund.tui.charts.frame import PaneBox, clean_text
 from fund.tui.charts.model import Pane
 from fund.tui.charts.plan import PanePlan
@@ -73,7 +74,7 @@ def split_rows(total: int, weights: list[int]) -> list[int]:
 
 def pane_note(index: int, pane: Pane, plan: PanePlan) -> str | None:
     """Say what a drawn pane lacks: data to draw, or a second point to make a range."""
-    if plan.scale is None:
+    if not plan.drawable:
         name = clean_text(pane.title, NAME_LIMIT) or f"pane {index + 1}"
         return f"{name}: {NOT_ENOUGH}"
     return "1 point" if plan.count == 1 else None
@@ -124,6 +125,14 @@ def choose_layout(
         kept.remove(max(kept, key=lambda i: (panes[i].priority, i)))
 
 
+def _axis_of(pane: Pane, plan: PanePlan, rows: int) -> YAxis:
+    if plan.scale is not None:
+        return build_y_axis(plan.scale, (plan.low, plan.high), rows, pane.unit)
+    scaleless = first_scaleless(plan.items) if plan.scaleless else None
+    # A pane with no scale has no value labels; one that draws cells names its rows.
+    return YAxis(scaleless.row_labels(rows), ()) if scaleless else _NO_AXIS
+
+
 def make_bands(
     panes: list[Pane], plans: list[PanePlan], heights: list[int]
 ) -> list[Band]:
@@ -135,16 +144,13 @@ def make_bands(
         heights: Plot rows of each, in the same order.
 
     Returns:
-        One band per pane; a pane without a scale gets an empty axis.
+        One band per pane. A pane without a scale gets an empty axis, or, when it draws
+        cells that need no scale such as a heatmap, an axis of their row labels.
     """
     bands: list[Band] = []
     top = 0
     for pane, plan, rows in zip(panes, plans, heights, strict=True):
-        axis = (
-            build_y_axis(plan.scale, (plan.low, plan.high), rows, pane.unit)
-            if plan.scale
-            else _NO_AXIS
-        )
+        axis = _axis_of(pane, plan, rows)
         box = PaneBox(top, rows, plan.scale or _EMPTY_SCALE, pane)
         bands.append(Band(box, plan, axis))
         top += rows

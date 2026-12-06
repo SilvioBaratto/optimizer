@@ -3,13 +3,14 @@
 Every kind keeps its tidied points in a small frozen object. The object says which
 values the pane's y scale must hold and paints itself into the frame cells, so the
 layout never branches on a kind: a new kind adds a builder to
-:data:`fund.tui.charts.plan.BUILDERS` and nothing else.
+:data:`fund.tui.charts.plan.BUILDERS` and nothing else. A kind with no y scale also
+implements :class:`Scaleless`, which the layout finds by that role, not by the kind.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from fund.tui.charts.canvas import BLANK, BrailleCanvas, merge_braille
 from fund.tui.charts.frame import Cell, Geometry, PaneBox
@@ -55,6 +56,43 @@ class Drawable(Protocol):
             geometry: The plot columns and the window they span.
         """
         ...
+
+
+@runtime_checkable
+class Scaleless(Protocol):
+    """A drawable that needs no y scale: it fills its pane and labels its own rows.
+
+    A heatmap is the one such kind. The layout still gives its pane a box, but the pane
+    has no y axis; the side labels are the row labels of the drawable, and a chart made
+    only of such panes uses the row under the plot for their column labels instead of
+    an x axis.
+    """
+
+    def cell_count(self) -> int:
+        """Return how many cells hold a value; none means there is nothing to draw."""
+        ...
+
+    def row_labels(self, height: int) -> tuple[tuple[int, str], ...]:
+        """Return the ``(row, text)`` gutter labels of a pane ``height`` rows high.
+
+        Rows are counted from the top of the pane. The result is empty when a row of
+        the pane is not one row of the data, because a label would name only one of
+        the rows it stands for.
+        """
+        ...
+
+    def column_labels(self, width: int) -> tuple[tuple[int, str], ...]:
+        """Return the ``(column, text)`` labels for the row under a plot ``width`` wide.
+
+        Columns are counted from the first plot column. The result is empty unless
+        every label fits the columns of its cell.
+        """
+        ...
+
+
+def first_scaleless(items: tuple[Drawable, ...]) -> Scaleless | None:
+    """Return the first drawable of a pane that needs no y scale, if there is one."""
+    return next((item for item in items if isinstance(item, Scaleless)), None)
 
 
 def count_bars(count: int) -> str:

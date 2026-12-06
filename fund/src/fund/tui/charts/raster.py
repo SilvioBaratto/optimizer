@@ -6,10 +6,12 @@ pane plots, one row of x axis labels and, only when there is something to say, o
 of notes. Left of the plots sits a gutter of y labels. A size below the floor, or a
 chart with nothing to draw, becomes one line of text instead (:func:`summary_line`).
 
-Lines, areas, steps, scatters, candles and bars are drawn; a series of a kind that has
-no builder in :data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series paints
-itself onto the plot area of its pane, which the layout, the axes and the geometry
-define independently of the series kind. A pane with ``rebase`` set shows its series
+Lines, areas, steps, scatters, candles, bars and heatmaps are drawn; a series of a kind
+that has no builder in :data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series
+paints itself onto the plot area of its pane, which the layout, the axes and the
+geometry define independently of the series kind. A heatmap pane has no y scale: its row
+labels fill the gutter, and when every drawn pane is one the row under the plots holds
+their column labels in place of the x axis. A pane with ``rebase`` set shows its series
 as 100 at the first bar of the window, and a logarithmic pane leaves out the values at
 or below zero and says how many. Panes that do not fit the height are dropped by
 priority first (:mod:`fund.tui.charts.layout`), then the side labels shrink to a
@@ -26,10 +28,12 @@ from fund.tui.charts.axes import (
     GRID_CHAR,
     GRID_STYLE,
     gutter_width,
+    label_row,
     to_date,
     x_axis_row,
 )
 from fund.tui.charts.downsample import window_slice
+from fund.tui.charts.drawable import first_scaleless
 from fund.tui.charts.frame import (
     BLANK_CELL,
     Cell,
@@ -116,10 +120,23 @@ def _paint_gridlines(grid: list[list[Cell]], band: Band, geometry: Geometry) -> 
 def _paint_band(grid: list[list[Cell]], band: Band, geometry: Geometry) -> None:
     _paint_labels(grid, band, geometry.plot_left)
     _paint_gridlines(grid, band, geometry)
-    if band.plan.scale is None:
+    if not band.plan.drawable:
         return
     for item in band.plan.items:
         item.paint(grid, band.box, geometry)
+
+
+def _bottom_row(
+    x_axis: XAxis, bands: list[Band], geometry: Geometry, width: int
+) -> list[Cell]:
+    # The window is not an axis the columns of a heatmap follow, so a date row under a
+    # chart that draws nothing else would show dates that mean nothing.
+    drawn = [band for band in bands if band.plan.drawable]
+    if not drawn or not all(band.plan.scaleless for band in drawn):
+        return x_axis_row(x_axis, geometry, width)
+    nearest = first_scaleless(drawn[-1].plan.items)
+    labels = nearest.column_labels(geometry.plot_width) if nearest else ()
+    return label_row(labels, geometry.plot_left, width)
 
 
 def _notes_row(notes: list[str], width: int) -> list[Cell]:
@@ -154,7 +171,7 @@ def _chart_frame(
     grid = [[BLANK_CELL] * width for _ in range(height)]
     for band in bands:
         _paint_band(grid, band, geometry)
-    grid[plot_rows] = x_axis_row(spec.x_axis, geometry, width)
+    grid[plot_rows] = _bottom_row(spec.x_axis, bands, geometry, width)
     if notes:
         grid[plot_rows + 1] = _notes_row(notes, width)
     return Frame(tuple(tuple(row) for row in grid), geometry, tuple(notes))
@@ -168,8 +185,8 @@ def render(spec: ChartSpec, window: Window, width: int, height: int) -> Frame:
     or infinite is a gap.
 
     Args:
-        spec: The chart to draw; its line, area, step, scatter, candle and bar series
-            are drawn.
+        spec: The chart to draw; its line, area, step, scatter, candle, bar and heatmap
+            series are drawn.
         window: The slice of the x axis to show.
         width: Frame width in columns.
         height: Frame height in rows.
@@ -186,7 +203,7 @@ def render(spec: ChartSpec, window: Window, width: int, height: int) -> Frame:
     if width < FLOOR_WIDTH or height < FLOOR_HEIGHT or not _usable_window(window):
         return _summary_frame(spec, window, notes)
     plans = [plan_pane(pane, window) for pane in spec.panes]
-    if all(plan.scale is None for plan in plans):
+    if not any(plan.drawable for plan in plans):
         return _summary_frame(spec, window, notes)
     return _chart_frame(spec, window, plans, (width, height), notes)
 

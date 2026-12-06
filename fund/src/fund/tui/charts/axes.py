@@ -248,3 +248,25 @@ def x_axis_row(x_axis: XAxis, geometry: Geometry, width: int) -> list[Cell]:
         row[start : start + len(text)] = [Cell(char, AXIS_STYLE) for char in text]
         free_from = start + len(text) + 1
     return row
+
+
+def label_row(
+    labels: tuple[tuple[int, str], ...], plot_left: int, width: int
+) -> list[Cell]:
+    """Build the row under a plot from labels that already know their columns.
+
+    Args:
+        labels: ``(column, text)`` pairs, columns counted from the first plot column.
+        plot_left: Frame column of the first plot column.
+        width: Width of the frame.
+
+    Returns:
+        One row of ``width`` cells with each label starting at its column. A label that
+        would run past the right edge is left out.
+    """
+    row = [BLANK_CELL] * width
+    for column, text in labels:
+        start = plot_left + column
+        if start + len(text) <= width:
+            row[start : start + len(text)] = [Cell(char, AXIS_STYLE) for char in text]
+    return row

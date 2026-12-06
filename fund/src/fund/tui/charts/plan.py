@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from fund.tui.charts.areas import prepare_area, prepare_scatter, prepare_step
 from fund.tui.charts.bars import prepare_bars
 from fund.tui.charts.candles import prepare_candles
-from fund.tui.charts.drawable import Drawable, Extent
+from fund.tui.charts.drawable import Drawable, Extent, Scaleless
+from fund.tui.charts.heatmap import prepare_heatmap
 from fund.tui.charts.lines import prepare_line
 from fund.tui.charts.model import Pane, Series, SeriesKind, Window, YScale
 from fund.tui.charts.scales import LinearScale, LogScale, make_scale, rebase_pane
@@ -29,6 +30,7 @@ BUILDERS: dict[SeriesKind, Callable[[Series, YScale], Drawable]] = {
     SeriesKind.SCATTER: prepare_scatter,
     SeriesKind.CANDLE: prepare_candles,
     SeriesKind.BAR: prepare_bars,
+    SeriesKind.HEATMAP: prepare_heatmap,
 }
 
 # Keeps the extremes off the very first and last dot row of the pane.
@@ -48,6 +50,8 @@ class PanePlan:
         high: Highest value drawn, 0 when there is none.
         notes: What the series left out of the window, such as bars with a missing
             price; empty when nothing was left out.
+        cells: Number of value cells of the series that need no scale, such as the
+            entries of a heatmap; 0 when there are none.
     """
 
     items: tuple[Drawable, ...]
@@ -56,6 +60,17 @@ class PanePlan:
     low: float = 0.0
     high: float = 0.0
     notes: tuple[str, ...] = ()
+    cells: int = 0
+
+    @property
+    def drawable(self) -> bool:
+        """Whether the pane has anything to paint: a scale or cells that need none."""
+        return self.scale is not None or self.cells > 0
+
+    @property
+    def scaleless(self) -> bool:
+        """Whether the pane is painted without a y scale, so it has no y axis."""
+        return self.scale is None and self.cells > 0
 
 
 def _merge(extents: list[Extent]) -> Extent | None:
@@ -108,6 +123,7 @@ def plan_pane(pane: Pane, window: Window) -> PanePlan:
     Returns:
         The plan. A single point gets a scale padded around it, so it draws as one dot;
         a pane with two or more equal points has no scale, as it has no range to show.
+        A pane of a heatmap has no scale either, and says so by its ``cells``.
     """
     shown = rebase_pane(pane, window)
     items = tuple(
@@ -119,7 +135,8 @@ def plan_pane(pane: Pane, window: Window) -> PanePlan:
     notes = tuple(dict.fromkeys(remark for remark in remarks if remark))
     found = (item.extent(window) for item in items)
     merged = _merge([extent for extent in found if extent is not None])
+    cells = sum(item.cell_count() for item in items if isinstance(item, Scaleless))
     if merged is None:
-        return PanePlan(items, None, 0, notes=notes)
+        return PanePlan(items, None, 0, notes=notes, cells=cells)
     scale = _scale_of(pane.scale, merged)
-    return PanePlan(items, scale, merged.count, merged.low, merged.high, notes)
+    return PanePlan(items, scale, merged.count, merged.low, merged.high, notes, cells)
