@@ -1137,6 +1137,16 @@ Behaviour changes to know about:
   prompt. The `alembic` and `sqlalchemy.engine` loggers stay at WARNING in these
   commands, so their warnings and errors still show; with `LOG_LEVEL=DEBUG` they print
   everything as before. `portopt migrate` and the daemons log as before (REQ-ING-034).
+- **fund, portopt-db**: the cockpit command bar's instrument search now lists one line
+  per listing, where it listed one per ticker and hid the other venues of a ticker that
+  trades on several (`ENI` on Milan and on Frankfurt, say). A line shows the ticker, then
+  the Yahoo symbol in dim text when it differs (`IBCI  IBCI.L`), then name, exchange and
+  type. Choosing a line links the Yahoo symbol of that listing (`IBCI.L`), not the
+  exchange-native ticker, so the workspace points at the listing you picked; a row with
+  no Yahoo symbol links its ticker as before. `Open <function> on <symbol>` names the
+  symbol it links. A layout saved earlier keeps the ticker it holds. The search stays
+  read-only (`InstrumentHit` gains a last field, `yfinance_ticker`, that defaults to
+  `None`).
 
 Wording only, no behaviour change:
 
