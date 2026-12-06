@@ -10,10 +10,14 @@ import textwrap
 def test_import_fund_tui_charts_is_light() -> None:
     code = textwrap.dedent(
         """
+        import importlib
+        import pkgutil
         import sys
         from fund.tui import charts
         for name in charts.__all__:
             getattr(charts, name)
+        for module in pkgutil.iter_modules(charts.__path__):
+            importlib.import_module(f"{charts.__name__}.{module.name}")
         forbidden = {
             "deepagents",
             "langgraph",
