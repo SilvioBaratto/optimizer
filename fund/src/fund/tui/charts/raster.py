@@ -6,9 +6,11 @@ pane plots, one row of x axis labels and, only when there is something to say, o
 of notes. Left of the plots sits a gutter of y labels. A size below the floor, or a
 chart with nothing to draw, becomes one line of text instead (:func:`summary_line`).
 
-Only ``LINE`` series are drawn; a series of another kind is skipped. Each drawn series
-paints onto the plot area of its pane, which the layout, the axes and the geometry
-define independently of the series kind.
+Lines, candles and bars are drawn; a series of a kind that has no builder in
+:data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series paints itself onto the
+plot area of its pane, which the layout, the axes and the geometry define independently
+of the series kind. Panes that do not fit the height are dropped by priority first
+(:mod:`fund.tui.charts.layout`), then the side labels shrink to a minimum and a maximum.
 """
 
 from __future__ import annotations
@@ -20,13 +22,10 @@ from fund.tui.charts.axes import (
     AXIS_STYLE,
     GRID_CHAR,
     GRID_STYLE,
-    YAxis,
-    build_y_axis,
     gutter_width,
     to_date,
     x_axis_row,
 )
-from fund.tui.charts.canvas import BLANK, BrailleCanvas, merge_braille
 from fund.tui.charts.downsample import window_slice
 from fund.tui.charts.frame import (
     BLANK_CELL,
@@ -37,9 +36,16 @@ from fund.tui.charts.frame import (
     clean_text,
     render_text,
 )
-from fund.tui.charts.lines import LinePlan, draw_line, plan_lines, tidy_pairs
-from fund.tui.charts.model import ChartSpec, Pane, Series, Window, XAxis
-from fund.tui.charts.scales import LinearScale
+from fund.tui.charts.layout import (
+    NAME_LIMIT,
+    NOT_ENOUGH,
+    Band,
+    choose_layout,
+    make_bands,
+)
+from fund.tui.charts.lines import tidy_pairs
+from fund.tui.charts.model import ChartSpec, Series, Window, XAxis
+from fund.tui.charts.plan import PanePlan, plan_pane
 
 __all__ = [
     "FLOOR_HEIGHT",
@@ -57,25 +63,11 @@ FLOOR_WIDTH = 24
 FLOOR_HEIGHT = 6
 
 LABEL_STYLE = "label"
-_NOT_ENOUGH = "not enough data"
 _DEFAULT_NAME = "chart"
-_NAME_LIMIT = 60
 _NOTE_LIMIT = 200
 _UNIT_LIMIT = 3
-# The x label row, plus a notes row that a pane may have to give up.
-_SHARED_ROWS = 2
 _PLAIN_VALUE_LIMIT = 1e12
 _PERCENT = 100.0
-# A pane with nothing to show still needs a scale for its box.
-_EMPTY_SCALE = LinearScale(0.0, 1.0)
-_NO_AXIS = YAxis((), ())
-
-
-@dataclass(frozen=True)
-class _Band:
-    box: PaneBox
-    plan: LinePlan
-    axis: YAxis
 
 
 @dataclass(frozen=True)
@@ -102,59 +94,7 @@ def _clean_notes(notes: tuple[str, ...]) -> list[str]:
     return [note for note in cleaned if note]
 
 
-def _split_rows(total: int, weights: list[int]) -> list[int]:
-    # Every pane gets a row of its own; the rest follow the weights, and the rows left
-    # over by rounding go to the largest remainders.
-    spare = total - len(weights)
-    quotas = [spare * weight / sum(weights) for weight in weights]
-    extra = [int(quota) for quota in quotas]
-    by_remainder = sorted(range(len(weights)), key=lambda i: (extra[i] - quotas[i], i))
-    for index in by_remainder[: spare - sum(extra)]:
-        extra[index] += 1
-    return [1 + rows for rows in extra]
-
-
-def _pane_note(index: int, pane: Pane, plan: LinePlan) -> str | None:
-    if plan.scale is None:
-        name = clean_text(pane.title, _NAME_LIMIT) or f"pane {index + 1}"
-        return f"{name}: {_NOT_ENOUGH}"
-    return "1 point" if plan.count == 1 else None
-
-
-def _with_renderer_notes(
-    notes: list[str], panes: tuple[Pane, ...], plans: list[LinePlan], shown: int
-) -> list[str]:
-    found = (
-        _pane_note(index, pane, plan)
-        for index, (pane, plan) in enumerate(
-            zip(panes[:shown], plans[:shown], strict=True)
-        )
-    )
-    added = [note for note in found if note is not None]
-    if shown < len(plans):
-        added.append(f"{len(plans) - shown} panes not shown: too little room")
-    # A dict removes repeats while keeping the order the notes were found in.
-    return list(dict.fromkeys([*notes, *added]))
-
-
-def _make_bands(
-    panes: tuple[Pane, ...], plans: list[LinePlan], heights: list[int]
-) -> list[_Band]:
-    bands: list[_Band] = []
-    top = 0
-    for pane, plan, rows in zip(panes, plans, heights, strict=True):
-        scale = plan.scale or _EMPTY_SCALE
-        axis = (
-            build_y_axis(plan.scale, (plan.low, plan.high), rows, pane.unit)
-            if plan.scale
-            else _NO_AXIS
-        )
-        bands.append(_Band(PaneBox(top, rows, scale, pane), plan, axis))
-        top += rows
-    return bands
-
-
-def _paint_labels(grid: list[list[Cell]], band: _Band, plot_left: int) -> None:
+def _paint_labels(grid: list[list[Cell]], band: Band, plot_left: int) -> None:
     for row, text in band.axis.labels:
         start = plot_left - 1 - len(text)
         grid[band.box.top + row][start : start + len(text)] = [
@@ -162,7 +102,7 @@ def _paint_labels(grid: list[list[Cell]], band: _Band, plot_left: int) -> None:
         ]
 
 
-def _paint_gridlines(grid: list[list[Cell]], band: _Band, geometry: Geometry) -> None:
+def _paint_gridlines(grid: list[list[Cell]], band: Band, geometry: Geometry) -> None:
     left, width = geometry.plot_left, geometry.plot_width
     for row in band.axis.grid_rows:
         grid[band.box.top + row][left : left + width] = [
@@ -170,26 +110,13 @@ def _paint_gridlines(grid: list[list[Cell]], band: _Band, geometry: Geometry) ->
         ] * width
 
 
-def _stamp(
-    grid: list[list[Cell]], canvas: BrailleCanvas, top: int, left: int, style: str
-) -> None:
-    for offset, text in enumerate(canvas.cell_chars()):
-        target = grid[top + offset]
-        for column, char in enumerate(text, start=left):
-            if char != BLANK:
-                target[column] = Cell(merge_braille(target[column].char, char), style)
-
-
-def _paint_band(grid: list[list[Cell]], band: _Band, geometry: Geometry) -> None:
+def _paint_band(grid: list[list[Cell]], band: Band, geometry: Geometry) -> None:
     _paint_labels(grid, band, geometry.plot_left)
     _paint_gridlines(grid, band, geometry)
-    scale = band.plan.scale
-    if scale is None:
+    if band.plan.scale is None:
         return
-    for line in band.plan.lines:
-        canvas = BrailleCanvas(geometry.plot_width, band.box.height)
-        draw_line(canvas, line, geometry.window, scale)
-        _stamp(grid, canvas, band.box.top, geometry.plot_left, line.style)
+    for item in band.plan.items:
+        item.paint(grid, band.box, geometry)
 
 
 def _notes_row(notes: list[str], width: int) -> list[Cell]:
@@ -204,17 +131,19 @@ def _notes_row(notes: list[str], width: int) -> list[Cell]:
 def _chart_frame(
     spec: ChartSpec,
     window: Window,
-    plans: list[LinePlan],
+    plans: list[PanePlan],
     size: tuple[int, int],
     notes: list[str],
 ) -> Frame:
     width, height = size
-    shown = min(len(plans), height - _SHARED_ROWS)
-    notes = _with_renderer_notes(notes, spec.panes, plans, shown)
-    plot_rows = height - 1 - (1 if notes else 0)
-    weights = [max(1, pane.weight) for pane in spec.panes[:shown]]
-    heights = _split_rows(plot_rows, weights)
-    bands = _make_bands(spec.panes[:shown], plans[:shown], heights)
+    layout = choose_layout(spec.panes, plans, notes, height)
+    bands = make_bands(
+        [spec.panes[index] for index in layout.indices],
+        [plans[index] for index in layout.indices],
+        layout.heights,
+    )
+    notes = layout.notes
+    plot_rows = sum(layout.heights)
     plot_left = gutter_width([band.axis for band in bands])
     geometry = Geometry(
         plot_left, width - plot_left, tuple(band.box for band in bands), window
@@ -236,21 +165,23 @@ def render(spec: ChartSpec, window: Window, width: int, height: int) -> Frame:
     or infinite is a gap.
 
     Args:
-        spec: The chart to draw; only its ``LINE`` series are drawn.
+        spec: The chart to draw; its line, candle and bar series are drawn.
         window: The slice of the x axis to show.
         width: Frame width in columns.
         height: Frame height in rows.
 
     Returns:
         A chart frame of exactly ``width`` by ``height`` cells, with the geometry to map
-        columns back to positions. Below ``FLOOR_WIDTH`` by ``FLOOR_HEIGHT``, with a
-        window that has no finite width, or when no pane has a range to draw, a
+        columns back to positions. Panes that would get fewer than three rows are left
+        out, highest ``priority`` first, so a short frame holds fewer panes and the
+        geometry lists only those drawn. Below ``FLOOR_WIDTH`` by ``FLOOR_HEIGHT``, with
+        a window that has no finite width, or when no pane has a range to draw, a
         one-row summary frame with no geometry.
     """
     notes = _clean_notes(spec.notes)
     if width < FLOOR_WIDTH or height < FLOOR_HEIGHT or not _usable_window(window):
         return _summary_frame(spec, window, notes)
-    plans = [plan_lines(pane, window) for pane in spec.panes]
+    plans = [plan_pane(pane, window) for pane in spec.panes]
     if all(plan.scale is None for plan in plans):
         return _summary_frame(spec, window, notes)
     return _chart_frame(spec, window, plans, (width, height), notes)
@@ -281,7 +212,7 @@ def _reading_of(series: Series, unit: str, window: Window) -> _Reading | None:
     if len(seen) > 1 and min(values) == max(values):
         return None
     return _Reading(
-        name=clean_text(series.label, _NAME_LIMIT),
+        name=clean_text(series.label, NAME_LIMIT),
         unit=clean_text(unit, _UNIT_LIMIT),
         first=values[0],
         last=values[-1],
@@ -326,12 +257,12 @@ def _as_of(spec: ChartSpec, reading: _Reading) -> str | None:
 
 def _fallback_name(spec: ChartSpec) -> str:
     names = (
-        clean_text(series.label, _NAME_LIMIT)
+        clean_text(series.label, NAME_LIMIT)
         for pane in spec.panes
         for series in pane.series
     )
     return (
-        clean_text(spec.title, _NAME_LIMIT)
+        clean_text(spec.title, NAME_LIMIT)
         or next((name for name in names if name), "")
         or _DEFAULT_NAME
     )
@@ -357,8 +288,8 @@ def summary_line(spec: ChartSpec, window: Window) -> str:
     """
     reading = _first_reading(spec, window)
     if reading is None:
-        return f"{_fallback_name(spec)} {_NOT_ENOUGH}"
-    name = clean_text(spec.title, _NAME_LIMIT) or reading.name or _DEFAULT_NAME
+        return f"{_fallback_name(spec)} {NOT_ENOUGH}"
+    name = clean_text(spec.title, NAME_LIMIT) or reading.name or _DEFAULT_NAME
     parts = [f"{name} {_format_value(reading.last)}{reading.unit}"]
     change = _format_change(reading)
     if change:

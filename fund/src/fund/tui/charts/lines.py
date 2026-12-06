@@ -1,4 +1,4 @@
-"""Line series: tidy the points, pick the y range of a pane, draw the polyline.
+"""Line series: tidy the points and draw the polyline.
 
 A line is drawn one of two ways. While the window holds no more points than the plot
 has dot columns, the polyline runs through the points themselves and breaks at a gap.
@@ -14,11 +14,10 @@ from itertools import pairwise
 
 from fund.tui.charts.canvas import DOTS_PER_CELL_X, BrailleCanvas, grid_index
 from fund.tui.charts.downsample import to_columns, window_slice
-from fund.tui.charts.model import Pane, Series, SeriesKind, Window, YScale
-from fund.tui.charts.scales import LinearScale, LogScale, make_scale, positive_only
-
-# Keeps the extremes off the very first and last dot row of the pane.
-_PAD_FRACTION = 0.03
+from fund.tui.charts.drawable import Extent, stamp_canvas
+from fund.tui.charts.frame import Cell, Geometry, PaneBox
+from fund.tui.charts.model import Series, Window, YScale
+from fund.tui.charts.scales import LinearScale, LogScale, positive_only
 
 
 @dataclass(frozen=True)
@@ -36,25 +35,24 @@ class LinePoints:
     ys: list[float | None]
     style: str
 
+    def extent(self, window: Window) -> Extent | None:
+        """Return the lowest and highest finite value inside the window, if any."""
+        start, stop = window_slice(self.xs, window.x0, window.x1)
+        values = [value for value in self.ys[start:stop] if value is not None]
+        if not values:
+            return None
+        return Extent(min(values), max(values), len(values))
 
-@dataclass(frozen=True)
-class LinePlan:
-    """What a pane's line series need to be drawn.
+    def note(self, window: Window) -> str | None:
+        """Return ``None``: a line leaves out only the gaps its data already has."""
+        del window
+        return None
 
-    Attributes:
-        lines: The tidied line series of the pane, in paint order.
-        scale: Maps values to rows, or ``None`` when the pane has no points in the
-            window, only equal values, or a range no scale can hold.
-        count: Number of finite points of all lines inside the window.
-        low: Lowest of those points, 0 when there are none.
-        high: Highest of those points, 0 when there are none.
-    """
-
-    lines: tuple[LinePoints, ...]
-    scale: LinearScale | LogScale | None
-    count: int
-    low: float = 0.0
-    high: float = 0.0
+    def paint(self, grid: list[list[Cell]], box: PaneBox, geometry: Geometry) -> None:
+        """Draw the line onto a braille canvas and stamp it onto the pane's cells."""
+        canvas = BrailleCanvas(geometry.plot_width, box.height)
+        draw_line(canvas, self, geometry.window, box.scale)
+        stamp_canvas(grid, canvas, box.top, geometry.plot_left, self.style)
 
 
 def tidy_pairs(
@@ -80,71 +78,26 @@ def tidy_pairs(
     return [x for x, _ in pairs], [y for _, y in pairs]
 
 
-def _line_points(series: Series, kind: YScale) -> LinePoints:
+def prepare_line(series: Series, kind: YScale) -> LinePoints:
+    """Tidy the points of a line series for drawing.
+
+    Args:
+        series: The series; only ``x`` and ``y`` are read.
+        kind: The scale of the pane; a logarithmic one drops every point that is not
+            positive first.
+
+    Returns:
+        The points, sorted by position with a repeated position keeping its last value.
+    """
     xs: tuple[float, ...] = series.x
     ys: tuple[float | None, ...] = series.y
+    if not ys:
+        return LinePoints([], [], series.style)
     if kind is YScale.LOG:
         xs, kept, _ = positive_only(xs, ys)
         ys = kept
     tidy_xs, tidy_ys = tidy_pairs(list(xs), list(ys))
     return LinePoints(tidy_xs, tidy_ys, series.style)
-
-
-def _visible_values(points: LinePoints, window: Window) -> list[float]:
-    start, stop = window_slice(points.xs, window.x0, window.x1)
-    return [value for value in points.ys[start:stop] if value is not None]
-
-
-def _is_flat(kind: YScale, low: float, high: float) -> bool:
-    # Two different floats can share a logarithm once they are large enough, and a log
-    # scale with no width would divide by zero.
-    return low == high or (kind is YScale.LOG and math.log(low) == math.log(high))
-
-
-def _padded(kind: YScale, low: float, high: float) -> tuple[float, float]:
-    if kind is YScale.LOG:
-        factor = (high / low) ** _PAD_FRACTION
-        return low / factor, high * factor
-    pad = (high - low) * _PAD_FRACTION
-    return low - pad, high + pad
-
-
-def _scale_of(kind: YScale, values: list[float]) -> LinearScale | LogScale | None:
-    if not values:
-        return None
-    low, high = min(values), max(values)
-    if len(values) > 1 and _is_flat(kind, low, high):
-        return None
-    try:
-        return make_scale(kind, *_padded(kind, low, high))
-    except (ValueError, OverflowError):
-        # Values near the float limits overflow the span or the padding; such a pane
-        # reads as having no data instead of stopping the chart.
-        return None
-
-
-def plan_lines(pane: Pane, window: Window) -> LinePlan:
-    """Tidy the line series of a pane and choose the scale that fits them.
-
-    Args:
-        pane: The pane; only its ``LINE`` series that carry values are used. A pane
-            with a logarithmic scale loses its non-positive points first.
-        window: The visible slice of the x axis.
-
-    Returns:
-        The plan. A single point gets a scale padded around it, so it draws as one dot;
-        a pane with two or more equal points has no scale, as it has no range to show.
-    """
-    lines = tuple(
-        _line_points(series, pane.scale)
-        for series in pane.series
-        if series.kind is SeriesKind.LINE and series.y
-    )
-    values = [value for line in lines for value in _visible_values(line, window)]
-    scale = _scale_of(pane.scale, values)
-    if not values:
-        return LinePlan(lines, scale, 0)
-    return LinePlan(lines, scale, len(values), min(values), max(values))
 
 
 def _dot_column(x: float, window: Window, dots: int) -> int:

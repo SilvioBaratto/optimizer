@@ -626,14 +626,14 @@ def test_pane_heights_follow_the_weights() -> None:
     assert second.top == first.height
 
 
-def test_more_panes_than_rows_keeps_the_first_ones_and_says_so() -> None:
+def test_more_panes_than_rows_keeps_the_first_one_without_a_note() -> None:
     series = Series(SeriesKind.LINE, "A", "price", x=_days(30), y=tuple(range(30)))
-    spec = ChartSpec(panes=tuple(Pane(series=(series,)) for _ in range(9)))
+    panes = tuple(Pane(series=(series,), title=f"Pane {i}") for i in range(9))
 
-    frame = _render(spec, 40, 6)
+    frame = _render(ChartSpec(panes=panes), 40, 6)
 
-    assert len(_geometry(frame).panes) == 4
-    assert any("not shown" in note for note in frame.notes)
+    assert [box.pane.title for box in _geometry(frame).panes] == ["Pane 0"]
+    assert frame.notes == ()
 
 
 def test_a_pane_without_data_is_blank_and_noted_when_another_pane_has_data() -> None:
