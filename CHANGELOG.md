@@ -1147,6 +1147,10 @@ Behaviour changes to know about:
   symbol it links. A layout saved earlier keeps the ticker it holds. The search stays
   read-only (`InstrumentHit` gains a last field, `yfinance_ticker`, that defaults to
   `None`).
+- **ci**: the `fund-test` job timeout goes from 45 to 75 minutes. The suite grew to
+  about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
+  jobs of one pull-request run were cancelled at the 45-minute limit although the tests
+  were passing. Splitting or parallelising the suite is the lasting fix and is not done.
 
 Wording only, no behaviour change:
 

@@ -131,7 +131,9 @@ def test_a_search_that_cannot_match_never_reaches_the_database(
     assert session.mock_calls == []
 
 
-def test_results_are_deduplicated_by_ticker(db_session: Session) -> None:
+def test_rows_of_one_ticker_without_a_yahoo_symbol_are_one_hit(
+    db_session: Session,
+) -> None:
     """Rows of one ticker without a Yahoo symbol are one hit, not several."""
     _listing(db_session, "NVDA", name="NVIDIA Corp", exchange="NASDAQ")
     _listing(db_session, "NVDA", name="NVIDIA Corp", exchange="Deutsche Boerse Xetra")
