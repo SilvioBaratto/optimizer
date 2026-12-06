@@ -121,7 +121,7 @@ class FxRatePoint:
 
 @dataclass(frozen=True)
 class InstrumentHit:
-    """One instrument an interactive search found.
+    """One listing an interactive search found.
 
     Attributes:
         ticker: ``instruments.ticker`` as stored, the exchange-native symbol.
@@ -131,12 +131,16 @@ class InstrumentHit:
             has no exchange.
         instrument_type: ``instruments.instrument_type`` as stored, or an empty string
             when none is recorded.
+        yfinance_ticker: ``instruments.yfinance_ticker`` as stored, the symbol Yahoo
+            knows the listing by, or ``None`` when the row has none. It tells apart the
+            listings of one ticker on different venues.
     """
 
     ticker: str
     name: str
     exchange: str | None
     instrument_type: str
+    yfinance_ticker: str | None = None
 
 
 @runtime_checkable
@@ -270,10 +274,13 @@ class InstrumentSearchReader(Protocol):
             limit: Most hits to return.
 
         Returns:
-            One hit per ticker, an exact ticker before a ticker prefix before a ticker
-            that contains the text before a name that contains it, and by ticker inside
-            one of those groups; at most ``limit`` hits. Empty when ``query`` has no
-            character left after the cleaning or ``limit`` is below 1.
+            One hit per listing, where a listing is the Yahoo symbol or, for a row
+            without one, the ticker; the hit names the exchange that sorts first by
+            name among the rows of its listing. An exact ticker comes before a ticker
+            prefix before a ticker that contains the text before a name that contains
+            it, and inside one of those groups the order is by ticker, then by Yahoo
+            symbol with a missing one first; at most ``limit`` hits. Empty when
+            ``query`` has no character left after the cleaning or ``limit`` is below 1.
         """
         ...
 
