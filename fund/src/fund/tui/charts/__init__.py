@@ -19,13 +19,16 @@ from fund.tui.charts.model import (
     YScale,
 )
 from fund.tui.charts.theme import style_for
+from fund.tui.charts.widget import ChartView, ToggleSpec
 
 __all__ = [
     "ChartSpec",
+    "ChartView",
     "Ohlc",
     "Pane",
     "Series",
     "SeriesKind",
+    "ToggleSpec",
     "Window",
     "XAxis",
     "YScale",
