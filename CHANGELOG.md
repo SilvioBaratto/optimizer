@@ -112,14 +112,22 @@ The entries under Security affect privacy or configuration and come first.
   window with range buttons, zoom and pan on the wheel and the keyboard, a hover and pinned
   crosshair with a readout, and series toggles. Lines and areas draw as braille dots,
   bars and candles as block glyphs, heatmaps as coloured cells; all colours come from one
-  theme, and long series are reduced to what the width can show. The package stays
-  import-light (standard library, Rich and Textual only; guard
+  theme, and long series are reduced to what the width can show. In a window where every
+  candle has at least four columns to itself, a one-month range for instance, a candle is
+  three cells wide with its wick in the middle one; a denser window draws one-cell
+  candles. The side labels of a rebased pane carry no unit, because they count index
+  points, and the readout keeps the unit of each series' own figure. The package stays
+  import-light (standard library, Rich, Textual and `fund.text_safety` only; guard
   `test_import_fund_tui_charts_is_light`). The cockpit now has a `GP` price chart
   function (group Markets, opened on an instrument, one panel at a time): candles, line
   or area over a volume pane, a log scale, a comparison with the portfolio's benchmark
   rebased to 100, and the range buttons, drawn from the stored daily bars, which are
-  split and dividend adjusted. It opens on the linked instrument's Yahoo symbol and
-  reads five years of bars, or every stored bar on `MAX`.
+  split and dividend adjusted. It follows the linked instrument, which is the Yahoo
+  symbol of the listing picked, reads five years of bars and opens on the `1Y` range;
+  `MAX` reads every stored bar. One header line above the chart gives the name and
+  symbol, the price unit, the date of the newest bar and the adjustment (worded
+  "split+div adjusted" when the full note would not fit the width); in the comparison it
+  leaves the unit out and names the benchmark.
 - **fund**: the cockpit can read the stored daily bars of one listing, oldest first, and
   the benchmark symbol of a portfolio's mandate, through `fund.observe.price_series` and
   `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
@@ -128,9 +136,11 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the NAV and drawdown chart in the Performance view. Under the return and risk
   strip it draws the stored NAV and the mandate's benchmark, both rebased to 100 at the
   first visible mark, over a drawdown pane; the readout beside the crosshair keeps the NAV
-  in the mandate's base currency. A legend above the chart names the two lines, each with
-  a dot in the line's colour, and the drawdown axis and readout are in percent like the
-  strip's `max-dd`. The chart shows when the panel has at least 24 rows and
+  in the mandate's base currency, while the side labels of the rebased pane carry no unit.
+  A legend above the chart names each line with a dot in the line's colour and says the
+  chart is rebased to 100, and the drawdown axis and readout are in percent like the
+  strip's `max-dd`; a short chart drops the drawdown pane first. The chart shows when the
+  view has at least 24 rows and
   takes about 40 percent of its height, and the holdings table keeps the rest. Below 24
   rows, or with fewer than two NAV marks, one line of text takes its place: the last NAV,
   the change over the window and the as-of date, or how many marks exist, since the daily
@@ -139,8 +149,8 @@ The entries under Security affect privacy or configuration and come first.
   rows `performance_summary` measures, drops a benchmark level taken from another
   benchmark and fills a hole between two benchmark levels with the one before it.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
-  `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
-  title and a group; a layout model that fits a requested arrangement (one panel, two
+  `fund.tui.workspace`: a registry of functions, the ten existing views and the `GP`
+  price chart (above), each with a code, a title and a group; a layout model that fits a requested arrangement (one panel, two
   side by side, two stacked, four) to the terminal size and repairs a stored layout on
   load instead of trusting it; a layout store that keeps the last and the named
   layouts in the LangGraph store, as the Ask history does; a panel widget with a title
@@ -183,7 +193,7 @@ The entries under Security affect privacy or configuration and come first.
   keys. A clickable menu bar sits under the header, on one row with the command bar
   (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
   `Menu` button below 80 columns). The menu bar has a button for each group that has
-  functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
   four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the

@@ -93,8 +93,9 @@ incl. the real NAV tile) · **Deliberation** (run replay + live stream) · **Dec
 (cross-portfolio HITL inbox; a rebalance gate lists its four candidates in id order,
 and `a` approves the feasible row you selected behind a confirm naming it) ·
 **Constraints** (run settings + risk limits + saved instructions) · **Audit**
-(filterable decision timeline, CSV export) · **Performance** (metrics strip + holdings
-table + drill-down, chart-free) · **Ask** (NL Q&A) · **Daily brief** (per-day recap,
+(filterable decision timeline, CSV export) · **Performance** (metrics strip + NAV and
+drawdown chart + holdings table + drill-down; the chart needs 24 rows and two NAV marks,
+else one line of text stands in) · **Ask** (NL Q&A) · **Daily brief** (per-day recap,
 markdown export) · **Data** (one row per ingestion job with its last run, progress and
 newest start request; `l` launches the selected job and `d` adds an instrument, each
 behind a confirm that names the command, and a job with options opens a form first; the
@@ -105,6 +106,18 @@ start, `h` stop, `m` migrate, `c` setup, `i` status, each behind a confirm: the 
 closes, `optimizer` runs the matching `portopt` command in the same terminal and
 reopens it (not after a stop), and a cockpit opened any other way says which `portopt`
 command to run).
+
+**GP** (price chart) is an eleventh function, in the menu's Markets group. Type `GP NVDA`
+in the command bar, or link an instrument first: the chart follows the workspace's
+linked ticker (the Yahoo symbol of the listing you picked) and shows one panel at a time.
+It draws the stored daily bars, split and dividend adjusted, as candles over a volume
+pane or as a line or an area, with a log scale and a comparison with the portfolio's
+benchmark, both rebased to 100. It reads five years, opens on `1Y`, and `MAX` reads
+every stored bar. Charts, GP's and the Performance NAV chart alike: the wheel zooms about
+the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→` move it,
+`+`/`-` zoom, `0` shows everything, and the buttons above the plot set the range
+(`1M 3M 6M 1Y 5Y MAX`). A chart smaller than 24 columns by 6 rows is replaced by one line of
+text. Charts only read and draw.
 
 **Ask** classifies each turn `query | action`. A query is answered from `fund.observe`
 reads summarized by a **lazily-built** model on a worker thread (no model ⇒ a status
