@@ -1,23 +1,29 @@
-"""The Performance view: the return and risk strip and the holdings it marks."""
+"""The Performance view: the return and risk strip, the NAV chart and the holdings."""
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeGuard
 
+from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Label, Static
 
 from fund import observe
 from fund.tui._views.shell import ShellView, _keep_cursor, _short_session
+from fund.tui.charts import ChartView
+from fund.tui.charts.builders import nav_spec
+from fund.tui.charts.frame import clean_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
 
     from sqlalchemy.orm import Session
+
+    from fund.observe import NavSeries
 
     # Annotation-only: ``fund.performance`` pulls ``optimizer``/``skfolio``; with
     # ``from __future__ import annotations`` these are strings, so the Performance
@@ -36,6 +42,14 @@ _PERF_DOWN: tuple[str, str] = ("●", "down")
 # Return horizons the metrics strip surfaces, in display order (mirrors
 # fund.performance._HORIZONS; kept local so the module scope stays Textual + observe).
 _PERF_HORIZONS: tuple[str, ...] = ("1D", "1M", "YTD", "1Y", "max")
+
+_CHART_ID = "perf-chart"
+_CHART_LINE_ID = "perf-chart-line"
+# Below this many rows the holdings table needs the room more than a curve does.
+_CHART_MIN_ROWS = 24
+# A curve needs a segment to draw, so one mark is a count and not a chart.
+_MIN_NAV_POINTS = 2
+_CURRENCY_CHARS = 12
 
 
 def _pct(value: float | None) -> str:
@@ -88,6 +102,50 @@ def _perf_direction(period_return: float | None) -> tuple[str, str]:
     return _PERF_UP if period_return > 0 else _PERF_DOWN
 
 
+def _has_curve(nav: NavSeries | None) -> TypeGuard[NavSeries]:
+    """Whether the series has enough marks to draw a curve."""
+    return nav is not None and len(nav.dates) >= _MIN_NAV_POINTS
+
+
+def _nav_summary(nav: NavSeries) -> str:
+    """One line for a series: last NAV, change over the window, as-of date.
+
+    A series too short to chart reads as a count instead, so the empty panel says what
+    it is waiting for. The change is a dot + label like the strip's, never a bare
+    number, and a series that opens at zero shows ``—`` rather than a ratio.
+    """
+    count = len(nav.dates)
+    if count < _MIN_NAV_POINTS:
+        noun = "point" if count == 1 else "points"
+        return f"{count} NAV {noun} so far; the daily mark adds one a day"
+    first, last = nav.nav[0], nav.nav[-1]
+    change = last / first - 1.0 if first else None
+    dot, label = _perf_direction(change)
+    currency = clean_text(nav.base_currency, _CURRENCY_CHARS)
+    figure = " ".join(part for part in (_amt(last), currency) if part)
+    return (
+        f"NAV {figure} · {dot} {label} {_pct(change)} since "
+        f"{nav.dates[0].isoformat()} · as of {nav.dates[-1].isoformat()}"
+    )
+
+
+def _chart_line(nav: NavSeries | None, error: str | None, chart_shown: bool) -> str:
+    """The text that stands in for the chart or qualifies it; empty for neither.
+
+    Args:
+        nav: The last series read, or ``None`` when none has been.
+        error: The type of what the last read raised, or ``None`` when it succeeded.
+        chart_shown: Whether the chart is on screen. When it is not, the line carries
+            the summary of the series in its place.
+    """
+    if nav is None:
+        return "" if error is None else f"NAV chart unavailable ({error})"
+    parts = [] if chart_shown else [_nav_summary(nav)]
+    if error is not None:
+        parts.append(f"NAV chart: could not refresh ({error}); showing the last read")
+    return "; ".join(parts)
+
+
 @dataclass(frozen=True)
 class _PerformanceRead:
     """One poll tick's Performance reads, each failing independently.
@@ -98,27 +156,38 @@ class _PerformanceRead:
             empty book, so the view keeps the last rows and drill-down selection.
         summary_exc: What the summary read raised, else ``None``.
         holdings_exc: What the holdings read raised, else ``None``.
+        series: The NAV marks for the chart, or ``None`` when their read failed.
+        series_exc: What the NAV series read raised, else ``None``.
     """
 
     summary: PerformanceSummary | None
     marks: list[HoldingMark] | None
     summary_exc: BaseException | None = None
     holdings_exc: BaseException | None = None
+    series: NavSeries | None = None
+    series_exc: BaseException | None = None
 
 
 class PerformanceView(ShellView):
-    """The lightweight performance surface: a metrics strip + a marked holdings table.
+    """The performance surface: metrics strip, NAV chart and a marked holdings table.
 
     Reads the focused portfolio through ``observe.performance_summary`` (the persisted
-    ``nav_history`` series → multi-horizon returns + sharpe/vol/max-dd/excess/TE) and
-    ``observe.holdings_summary`` (the current paper book marked to market) on one short
-    read session each tick. The strip leads with a dot + label P&L direction; the
-    holdings table lists per-holding value / 1-day return / contribution / unrealized
-    P&L, and selecting a row drills into that holding's full mark. No equity-curve chart
-    (it renders poorly in a TUI). An unmarked portfolio degrades to an all-``—`` strip
-    and an empty table rather than a fabricated figure.
+    ``nav_history`` series → multi-horizon returns + sharpe/vol/max-dd/excess/TE),
+    ``observe.holdings_summary`` (the current paper book marked to market) and
+    ``observe.nav_series`` (the marks behind the chart) on one short read session each
+    tick. The strip leads with a dot + label P&L direction; the holdings table lists
+    per-holding value / 1-day return / contribution / unrealized P&L, and selecting a
+    row drills into that holding's full mark. An unmarked portfolio degrades to an
+    all-``—`` strip and an empty table rather than a fabricated figure.
 
-    Both reads go through the agent-stack-free ``fund.observe`` seam, which lazy-imports
+    The chart sits under the strip: the NAV and the benchmark, both rebased to 100 at
+    the first visible mark, over a drawdown pane. It is drawn only while the view has
+    :data:`_CHART_MIN_ROWS` rows, where it takes about 40 percent of the height and the
+    table keeps the rest; below that, or with fewer than two marks, one line of text
+    stands in for it. A failed NAV read leaves the strip and the table working and says
+    so on that line.
+
+    All reads go through the agent-stack-free ``fund.observe`` seam, which lazy-imports
     the ``optimizer``/``skfolio`` tracker inside its body — so ``import fund.tui.*``
     stays agent-stack-light and pulls no optimizer/skfolio at module scope.
 
@@ -134,6 +203,11 @@ class PerformanceView(ShellView):
 
     primary_focus: ClassVar[str | None] = "#perf-holdings"
 
+    DEFAULT_CSS = f"""
+    PerformanceView #{_CHART_ID} {{ height: 40%; min-height: 8; }}
+    PerformanceView #{_CHART_LINE_ID} {{ height: auto; color: $accent; }}
+    """
+
     def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
         super().__init__(view_key, view_title, **kwargs)
         self.summary: PerformanceSummary | None = None
@@ -145,9 +219,12 @@ class PerformanceView(ShellView):
         # The portfolio whose book the table holds, so a failed read never leaves
         # another portfolio's holdings on screen after a focus change.
         self._marks_pid: uuid.UUID | None = None
+        self._nav: NavSeries | None = None
+        self._nav_pid: uuid.UUID | None = None
+        self._nav_error: str | None = None
 
     def compose(self) -> ComposeResult:
-        """Yield the title, returns + risk strip, holdings | drill split, and hint."""
+        """Yield the title, strip, chart, holdings | drill split, and hint."""
         yield Label(self.view_title, classes="view-title")
         # The strip and detail carry read-error text, which can contain ``[...]``.
         yield Static(
@@ -157,6 +234,9 @@ class PerformanceView(ShellView):
             markup=False,
         )
         yield Static("", id="perf-risk", classes="perf-risk")
+        yield ChartView(id=_CHART_ID)
+        # The base currency comes from the database, so the line is never markup.
+        yield Static("", id=_CHART_LINE_ID, markup=False)
         with Horizontal(classes="perf-body"):
             yield DataTable(
                 id="perf-holdings", cursor_type="row", classes="perf-holdings"
@@ -179,8 +259,12 @@ class PerformanceView(ShellView):
             "ticker", "value", "1D", "contrib", "P&L"
         )
 
+    def on_resize(self, event: events.Resize) -> None:
+        """Show or hide the chart for the rows the view now has."""
+        self._layout_chart()
+
     def refresh_view(self) -> None:
-        """Repaint the metrics strip, the holdings table, and the drill-down detail."""
+        """Repaint the strip, the chart, the holdings table and the detail pane."""
         self.render_count += 1
         pid = self.shell._portfolio_id
         if pid is None:
@@ -195,6 +279,7 @@ class PerformanceView(ShellView):
             self._marks_pid = None
             self._paint_holdings([])
             self._paint_detail()
+            self._paint_chart(None, _PerformanceRead(None, None))
             return
         self._paint(pid, self._read(pid))
 
@@ -231,6 +316,7 @@ class PerformanceView(ShellView):
         self.holdings_error = self._failure("holdings", read.holdings_exc)
         self.summary = read.summary
         self._paint_strip(read.summary, summary_error)
+        self._paint_chart(pid, read)
         if read.marks is not None:
             self._paint_holdings(read.marks)
             self._marks_pid = pid
@@ -245,6 +331,50 @@ class PerformanceView(ShellView):
             self._read_recovered(source)
             return None
         return self._read_failed(source, exc)
+
+    def _paint_chart(self, pid: uuid.UUID | None, read: _PerformanceRead) -> None:
+        """Take one tick's NAV series; a failed read keeps this portfolio's last one.
+
+        The spec is rebuilt only when the series changed, so a poll that finds the same
+        marks leaves the window the user zoomed to alone.
+        """
+        exc = read.series_exc
+        if exc is None:
+            self._read_recovered("nav")
+        else:
+            self._read_failed("nav", exc)
+        # The type alone: the message of a database error can carry connection details.
+        self._nav_error = None if exc is None else type(exc).__name__
+        series = read.series
+        if series is None and self._nav_pid == pid:
+            series = self._nav
+        self._nav_pid = pid
+        if series != self._nav:
+            self._nav = series
+            self._set_chart_spec()
+        self._layout_chart()
+
+    def _set_chart_spec(self) -> None:
+        nav = self._nav
+        spec = None
+        if _has_curve(nav):
+            spec = nav_spec(
+                nav.dates,
+                nav.nav,
+                nav.benchmark,
+                base_currency=nav.base_currency,
+                asof=nav.asof,
+            )
+        self.query_one(f"#{_CHART_ID}", ChartView).set_spec(spec)
+
+    def _layout_chart(self) -> None:
+        """Show the chart when it fits, else the line that stands in for it."""
+        shown = _has_curve(self._nav) and self.size.height >= _CHART_MIN_ROWS
+        self.query_one(f"#{_CHART_ID}", ChartView).display = shown
+        text = _chart_line(self._nav, self._nav_error, shown)
+        line = self.query_one(f"#{_CHART_LINE_ID}", Static)
+        line.update(text)
+        line.display = bool(text)
 
     def select_ticker(self, ticker: str) -> None:
         """Drill into a holding by ticker, then repaint the detail pane.
@@ -335,21 +465,23 @@ class PerformanceView(ShellView):
 def _read_performance(
     session_factory: Callable[[], AbstractContextManager[Session]], pid: uuid.UUID
 ) -> _PerformanceRead:
-    """Read the summary + the marked book, each guarded independently.
+    """Read the summary, the marked book and the NAV series, each guarded independently.
 
-    The two reads are isolated so a holdings-mark failure — e.g. an
-    ``FxCoverageError`` when the book holds a currency the FX feed never populated —
-    degrades only the holdings table, never the FX-independent returns/risk strip. A
-    failed read leaves its field ``None`` with what it raised alongside (a failed
-    holdings read is distinct from an empty book, so the view keeps its last rows); the
-    poll loop stays alive on any read error. The tracker is lazy-imported inside
+    The reads are isolated so a holdings-mark failure — e.g. an ``FxCoverageError``
+    when the book holds a currency the FX feed never populated — degrades only the
+    holdings table, never the FX-independent returns/risk strip or the chart. A failed
+    read leaves its field ``None`` with what it raised alongside (a failed holdings
+    read is distinct from an empty book, so the view keeps its last rows); the poll
+    loop stays alive on any read error. The tracker is lazy-imported inside
     ``observe``, keeping this module light. Safe to run on a worker thread: it takes
     the session factory as an argument rather than reaching for the App.
     """
     summary: PerformanceSummary | None = None
     marks: list[HoldingMark] | None = None
+    series: NavSeries | None = None
     summary_exc: BaseException | None = None
     holdings_exc: BaseException | None = None
+    series_exc: BaseException | None = None
     try:
         with _short_session(session_factory) as session:
             try:
@@ -360,9 +492,15 @@ def _read_performance(
                 marks = observe.holdings_summary(session, pid)
             except Exception as exc:  # an FX gap degrades only the table, not the strip
                 holdings_exc = exc
+            try:
+                series = observe.nav_series(session, pid)
+            except Exception as exc:  # the chart never takes the strip or table down
+                series_exc = exc
     except Exception as exc:  # the session factory itself failing → keep the poll alive
-        return _PerformanceRead(None, None, exc, exc)
-    return _PerformanceRead(summary, marks, summary_exc, holdings_exc)
+        return _PerformanceRead(None, None, exc, exc, series_exc=exc)
+    return _PerformanceRead(
+        summary, marks, summary_exc, holdings_exc, series, series_exc
+    )
 
 
 def _holding_detail(mark: HoldingMark) -> str:

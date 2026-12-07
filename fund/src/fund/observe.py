@@ -320,6 +320,33 @@ class PriceSeries:
     volume: tuple[int | None, ...]
 
 
+@dataclass(frozen=True)
+class NavSeries:
+    """The stored NAV marks of one portfolio, oldest first, for the Performance chart.
+
+    The columns are parallel to ``dates``. The NAV is the persisted base-currency value,
+    unconverted; the benchmark level is the one ``performance_summary`` measures
+    against.
+
+    Attributes:
+        dates: Mark dates, ascending.
+        nav: Portfolio value on each date, in ``base_currency``.
+        benchmark: The benchmark level on each date. ``None`` where the row carries
+            none, where it was taken from another benchmark than the mandate's current
+            one, and on a leading or trailing run of such rows; a hole between two
+            levels takes the level before it.
+        base_currency: The mandate's base currency, ``"EUR"`` for a portfolio without
+            a mandate.
+        asof: Date of the newest mark, or ``None`` when the portfolio has none.
+    """
+
+    dates: tuple[dt.date, ...]
+    nav: tuple[float, ...]
+    benchmark: tuple[float | None, ...]
+    base_currency: str
+    asof: dt.date | None
+
+
 def drift_l1(current: dict[str, float], target: dict[str, float]) -> float:
     """``Σ_i |current_i - target_i|`` over the union of tickers (D12).
 
@@ -737,6 +764,44 @@ def performance_summary(
         for row, level in zip(rows, levels, strict=True)
     ]
     return portfolio_metrics(portfolio_id, points)
+
+
+def nav_series(
+    session: Any,
+    portfolio_id: uuid.UUID,
+    *,
+    asof: dt.date | None = None,
+) -> NavSeries:
+    """Read the persisted NAV marks of a portfolio, with a benchmark level for each.
+
+    Reads the ``nav_history`` rows :func:`performance_summary` measures, and drops a
+    benchmark level taken from another benchmark than the mandate's current one the
+    same way, so the chart and the strip describe one series. An interior hole in the
+    benchmark takes the level before it, as in :func:`macro_attribution_summary`: the
+    chart draws one line, and a hole would split it. Reads only; never commits. The
+    repository is imported lazily so ``import fund.observe`` stays free of it.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        portfolio_id: The portfolio to read.
+        asof: Upper date bound for the series; ``None`` uses all persisted points.
+
+    Returns:
+        A :class:`NavSeries`; every column empty when no NAV has been persisted.
+    """
+    from fund.audit.nav_history_repository import NavHistoryRepository
+
+    rows = NavHistoryRepository(session).get_navs(portfolio_id, end=asof)
+    levels = _bridge_interior_gaps(
+        _current_benchmark_levels(rows, get_mandate(session, portfolio_id))
+    )
+    return NavSeries(
+        dates=tuple(row.date for row in rows),
+        nav=tuple(float(row.nav) for row in rows),
+        benchmark=tuple(levels),
+        base_currency=_base_currency(session, portfolio_id),
+        asof=rows[-1].date if rows else None,
+    )
 
 
 def holdings_summary(
@@ -1762,6 +1827,7 @@ __all__ = [
     "DailyBrief",
     "DataJobRow",
     "EventDigest",
+    "NavSeries",
     "PortfolioState",
     "PriceSeries",
     "PriceStatus",
@@ -1785,6 +1851,7 @@ __all__ = [
     "load_run_transcript",
     "macro_attribution_summary",
     "mandate_warnings",
+    "nav_series",
     "pending_hitl",
     "performance_summary",
     "portfolio_state",

@@ -125,6 +125,17 @@ The entries under Security affect privacy or configuration and come first.
   `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
   `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. The
   `GP` price chart draws the series.
+- **fund**: the NAV and drawdown chart in the Performance view. Under the return and risk
+  strip it draws the stored NAV and the mandate's benchmark, both rebased to 100 at the
+  first visible mark, over a drawdown pane; the readout beside the crosshair keeps the NAV
+  in the mandate's base currency. The chart shows when the panel has at least 24 rows and
+  takes about 40 percent of its height, and the holdings table keeps the rest. Below 24
+  rows, or with fewer than two NAV marks, one line of text takes its place: the last NAV,
+  the change over the window and the as-of date, or how many marks exist, since the daily
+  mark adds one a day. A failed NAV read says so on that line and leaves the strip and the
+  table working. The marks come from the new `fund.observe.nav_series`, which reads the
+  rows `performance_summary` measures, drops a benchmark level taken from another
+  benchmark and fills a hole between two benchmark levels with the one before it.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
   `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
   title and a group; a layout model that fits a requested arrangement (one panel, two
