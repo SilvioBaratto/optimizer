@@ -97,8 +97,8 @@ class ChartView(Widget, can_focus=True):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("left", "step_cursor(-1)", "Previous point", show=False),
         Binding("right", "step_cursor(1)", "Next point", show=False),
-        Binding("plus,equals_sign", "zoom_by(0.8)", "Zoom in", show=False),
-        Binding("minus", "zoom_by(1.25)", "Zoom out", show=False),
+        Binding("plus,equals_sign", f"zoom_by({_ZOOM_IN})", "Zoom in", show=False),
+        Binding("minus", f"zoom_by({_ZOOM_OUT})", "Zoom out", show=False),
         Binding("0", "reset_view", "Show everything", show=False),
         Binding("escape", "clear_pin", "Unpin", show=False),
     ]

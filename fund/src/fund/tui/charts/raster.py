@@ -75,6 +75,10 @@ _NOTE_LIMIT = 200
 _UNIT_LIMIT = 3
 _PLAIN_VALUE_LIMIT = 1e12
 _PERCENT = 100.0
+_PLAIN_VALUE_FORMAT = ",.2f"
+_SCIENTIFIC_VALUE_FORMAT = ".4g"
+_CHANGE_FORMAT = "+.1f"
+_CHANGE_DECIMALS = 1
 
 
 @dataclass(frozen=True)
@@ -253,8 +257,8 @@ def _first_reading(spec: ChartSpec, window: Window) -> _Reading | None:
 
 def _format_value(value: float) -> str:
     if 1 <= abs(value) < _PLAIN_VALUE_LIMIT:
-        return f"{value:,.2f}"
-    return format(value, ".4g")
+        return format(value, _PLAIN_VALUE_FORMAT)
+    return format(value, _SCIENTIFIC_VALUE_FORMAT)
 
 
 def _format_change(reading: _Reading) -> str | None:
@@ -262,10 +266,14 @@ def _format_change(reading: _Reading) -> str | None:
         return "1 point"
     if reading.first == 0:
         return None
-    change = round((reading.last - reading.first) / abs(reading.first) * _PERCENT, 1)
+    change = round(
+        (reading.last - reading.first) / abs(reading.first) * _PERCENT,
+        _CHANGE_DECIMALS,
+    )
     if not math.isfinite(change):
         return None
-    return f"{change + 0.0:+.1f}%"
+    # Adding 0.0 turns a rounded -0.0 into 0.0, so a flat series reads +0.0% not -0.0%.
+    return f"{change + 0.0:{_CHANGE_FORMAT}}%"
 
 
 def _as_of(spec: ChartSpec, reading: _Reading) -> str | None:

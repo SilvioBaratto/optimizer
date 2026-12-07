@@ -106,6 +106,15 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
+  widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
+  area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a
+  window with range buttons, zoom and pan on the wheel and the keyboard, a hover and pinned
+  crosshair with a readout, and series toggles. Lines and areas draw as braille dots,
+  bars and candles as block glyphs, heatmaps as coloured cells; all colours come from one
+  theme, and long series are reduced to what the width can show. The package stays
+  import-light (standard library, Rich and Textual only; guard
+  `test_import_fund_tui_charts_is_light`). Nothing in the cockpit shows a chart yet.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
   `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
   title and a group; a layout model that fits a requested arrangement (one panel, two
