@@ -199,6 +199,158 @@ def test_candles_golden_40x12() -> None:
     assert_golden("candles_40x12", render_text(frame))
 
 
+def test_sparse_candles_golden_60x12() -> None:
+    frame = _render(_single_candle_pane(_walk(12)), 60, 12)
+
+    assert_golden("candles_sparse_60x12", render_text(frame))
+
+
+def _candle_cells(frame: Frame, column: int) -> dict[str, int]:
+    """Count the cells of each candle glyph in one frame column of the first pane."""
+    counts: dict[str, int] = {}
+    for char in _pane_column(frame, 0, column):
+        if char in _CANDLE_GLYPHS:
+            counts[char] = counts.get(char, 0) + 1
+    return counts
+
+
+def _body_columns(frame: Frame, around: int, glyph: str) -> list[int]:
+    """Frame columns within two of ``around`` that hold ``glyph`` in the first pane.
+
+    Two columns reach one past a wide candle, and stay clear of a neighbour, which
+    starts three columns from the centre at the nearest.
+    """
+    return [
+        column
+        for column in range(max(0, around - 2), min(len(frame.rows[0]), around + 3))
+        if glyph in _pane_column(frame, 0, column)
+    ]
+
+
+def _inner_bar(spec: ChartSpec, index: int) -> tuple[float, Ohlc]:
+    series = spec.panes[0].series[0]
+    return series.x[index], series.ohlc[index]
+
+
+def _body_glyph(bar: Ohlc) -> str:
+    assert bar.open is not None and bar.close is not None
+    if bar.close > bar.open:
+        return _UP_BODY
+    return _DOWN_BODY if bar.close < bar.open else _FLAT_BODY
+
+
+@pytest.mark.parametrize("index", [3, 4, 5, 6, 7, 8])
+def test_a_sparse_candle_has_a_three_cell_body_and_a_wick_in_the_middle(
+    index: int,
+) -> None:
+    spec = _single_candle_pane(_walk(12))
+    frame = _render(spec, 66, 12)
+    x, bar = _inner_bar(spec, index)
+    centre = _column_of(frame, x)
+    glyph = _body_glyph(bar)
+
+    assert _body_columns(frame, centre, glyph) == [centre - 1, centre, centre + 1]
+    assert _body_columns(frame, centre, _WICK) in ([centre], [])
+    assert _WICK not in _pane_column(frame, 0, centre - 1)
+    assert _WICK not in _pane_column(frame, 0, centre + 1)
+
+
+def test_every_cell_of_a_wide_candle_takes_the_direction_style() -> None:
+    spec = _single_candle_pane(_walk(12))
+    frame = _render(spec, 66, 12)
+    box = _geometry(frame).panes[0]
+    x, bar = _inner_bar(spec, 5)
+    centre = _column_of(frame, x)
+    expected = {_UP_BODY: "up", _DOWN_BODY: "down", _FLAT_BODY: "label"}[
+        _body_glyph(bar)
+    ]
+
+    cells = [
+        (column, frame.rows[row][column].style)
+        for row in range(box.top, box.top + box.height)
+        for column in range(centre - 2, centre + 3)
+        if frame.rows[row][column].char in _CANDLE_GLYPHS
+    ]
+
+    assert {column for column, _ in cells} == {centre - 1, centre, centre + 1}
+    assert {style for _, style in cells} == {expected}
+
+
+@pytest.mark.parametrize(
+    ("width", "cells"),
+    [(46, 1), (48, 1), (52, 3), (60, 3), (66, 3), (120, 3)],
+)
+def test_candles_are_three_cells_wide_from_four_columns_per_bar(
+    width: int, cells: int
+) -> None:
+    spec = _single_candle_pane(_walk(12))
+    frame = _render(spec, width, 12)
+    columns_per_bar = _geometry(frame).plot_width / 11
+    x, bar = _inner_bar(spec, 5)
+    centre = _column_of(frame, x)
+
+    assert (columns_per_bar >= 4.2) == (cells == 3)
+    assert len(_body_columns(frame, centre, _body_glyph(bar))) == cells
+
+
+def test_bars_closer_than_four_columns_stay_one_cell_wide_among_far_ones() -> None:
+    # Eight bars over thirteen days with a week-long hole: the average share of a bar is
+    # wide, yet two neighbours sit three columns apart, and a wide candle would touch.
+    days = (0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0, 13.0)
+    bars = [_walk(8)[index] for index in range(8)]
+    series = Series(
+        SeriesKind.CANDLE,
+        "Price",
+        "price",
+        x=tuple(_FIRST_DAY + day for day in days),
+        ohlc=tuple(bars),
+    )
+    spec = ChartSpec(panes=(Pane(series=(series,)),))
+    frame = _render(spec, 45, 12)
+    geometry = _geometry(frame)
+    centre = _column_of(frame, series.x[1])
+
+    assert geometry.plot_width / 13 < 4 < geometry.plot_width / 8
+    assert len(_body_columns(frame, centre, _body_glyph(bars[1]))) == 1
+
+
+def test_a_wide_candle_at_an_edge_is_cut_at_the_plot_and_spares_the_gutter() -> None:
+    spec = _single_candle_pane(_walk(12))
+    frame = _render(spec, 66, 12)
+    geometry = _geometry(frame)
+    box = geometry.panes[0]
+    first, last = geometry.plot_left, geometry.plot_left + geometry.plot_width - 1
+    x_first, bar_first = _inner_bar(spec, 0)
+    x_last, bar_last = _inner_bar(spec, 11)
+
+    assert _column_of(frame, x_first) == first
+    assert _column_of(frame, x_last) == last
+    assert _body_columns(frame, first, _body_glyph(bar_first)) == [first, first + 1]
+    assert _body_columns(frame, last, _body_glyph(bar_last)) == [last - 1, last]
+    for row in range(box.top, box.top + box.height):
+        assert frame.rows[row][first - 1].char == " "
+        assert len(frame.rows[row]) == 66
+
+
+def test_the_pointer_over_any_cell_of_a_wide_candle_selects_that_bar() -> None:
+    spec = _single_candle_pane(_walk(12))
+    frame = _render(spec, 66, 12)
+    geometry = _geometry(frame)
+    xs = spec.panes[0].series[0].x
+    plot = range(geometry.plot_left, geometry.plot_left + geometry.plot_width)
+
+    for owner in xs:
+        centre = _column_of(frame, owner)
+        assert _candle_cells(frame, centre)
+        for column in (centre - 1, centre, centre + 1):
+            if column not in plot:
+                continue
+            assert _candle_cells(frame, column)
+            pointed = geometry.x_at(column)
+            assert pointed is not None
+            assert min(xs, key=lambda candidate: abs(candidate - pointed)) == owner
+
+
 def test_up_and_down_bodies_use_different_glyphs() -> None:
     spec = _three_bars()
     frame = _render(spec, 60, 14)

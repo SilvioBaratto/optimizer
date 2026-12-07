@@ -4,6 +4,10 @@ A candle is a wick from the highest to the lowest price and a body from the open
 close, at least one cell tall. The glyph of the body tells the direction as well as the
 colour does, so a chart read in one colour still shows which bars rose: a solid block
 for a rise, a left half block for a fall, a dash when the close equals the open.
+
+A window that is short against the width, such as one month on a wide chart, leaves
+several columns to each bar. Its candles then grow to three cells, the body across all
+three and the wick in the middle one, so they read as candles and not as hair lines.
 """
 
 from __future__ import annotations
@@ -26,7 +30,10 @@ FLAT_BODY = "─"
 UP_STYLE = "up"
 DOWN_STYLE = "down"
 FLAT_STYLE = "label"
+# Three cells of body leave one empty column before the next candle at four columns.
+MIN_COLUMNS_PER_WIDE_CANDLE = 4
 
+_WIDE_REACH = 1
 _NO_BAR = Ohlc(None, None, None, None)
 
 
@@ -61,14 +68,23 @@ class CandlePoints:
         return f"{count_bars(missing)} with missing prices not drawn"
 
     def paint(self, grid: list[list[Cell]], box: PaneBox, geometry: Geometry) -> None:
-        """Draw each plot column's merged candle over the cells it covers."""
+        """Draw each plot column's merged candle over the cells it covers.
+
+        A window that leaves every bar at least ``MIN_COLUMNS_PER_WIDE_CANDLE`` columns
+        from the next draws each body three cells wide, with the wick in the middle
+        cell; a body cut by the left or right edge of the plot stays inside it.
+        """
         window = geometry.window
         merged = candle_columns(
             self.xs, self.bars, window.x0, window.x1, geometry.plot_width
         )
+        reach = _WIDE_REACH if _is_sparse(merged) else 0
+        left, right = geometry.plot_left, geometry.plot_left + geometry.plot_width
         for index, bar in enumerate(merged):
             if bar is not None:
-                _paint_candle(grid, box, geometry.plot_left + index, _prices(bar))
+                centre = left + index
+                body = range(max(left, centre - reach), min(right, centre + reach + 1))
+                _paint_candle(grid, box, centre, body, _prices(bar))
 
 
 def prepare_candles(series: Series, kind: YScale) -> CandlePoints:
@@ -123,15 +139,27 @@ def _body_of(open_: float, close: float) -> tuple[str, str]:
     return FLAT_BODY, FLAT_STYLE
 
 
+def _is_sparse(merged: list[Ohlc | None]) -> bool:
+    # The gap is counted between columns that hold a candle, so it also covers bars that
+    # sit close together beside bars that sit far apart, as before and after a weekend.
+    drawn = [index for index, bar in enumerate(merged) if bar is not None]
+    return all(
+        later - earlier >= MIN_COLUMNS_PER_WIDE_CANDLE
+        for earlier, later in pairwise(drawn)
+    )
+
+
 def _paint_candle(
     grid: list[list[Cell]],
     box: PaneBox,
-    column: int,
+    centre: int,
+    body_columns: range,
     prices: tuple[float, float, float, float],
 ) -> None:
     open_, high, low, close = prices
-    body, style = _body_of(open_, close)
+    glyph, style = _body_of(open_, close)
     for row in _rows_between(_row(box, high), _row(box, low)):
-        grid[box.top + row][column] = Cell(WICK, style)
+        grid[box.top + row][centre] = Cell(WICK, style)
     for row in _rows_between(_row(box, open_), _row(box, close)):
-        grid[box.top + row][column] = Cell(body, style)
+        for column in body_columns:
+            grid[box.top + row][column] = Cell(glyph, style)
