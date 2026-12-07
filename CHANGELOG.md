@@ -115,6 +115,11 @@ The entries under Security affect privacy or configuration and come first.
   theme, and long series are reduced to what the width can show. The package stays
   import-light (standard library, Rich and Textual only; guard
   `test_import_fund_tui_charts_is_light`). Nothing in the cockpit shows a chart yet.
+- **fund**: the cockpit can read the stored daily bars of one listing, oldest first, and
+  the benchmark symbol of a portfolio's mandate, through `fund.observe.price_series` and
+  `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
+  `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. Nothing
+  in the cockpit shows the series yet.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
   `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
   title and a group; a layout model that fits a requested arrangement (one panel, two
