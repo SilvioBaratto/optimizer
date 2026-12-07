@@ -2,9 +2,9 @@
 
 ``ChartSpec`` describes a chart, ``ChartController`` holds its window and cursor, and
 ``ChartView`` draws it in a Textual widget. Keep this package import-light: the
-standard library, Rich and Textual only, and no ``deepagents``,
-``langgraph``, ``optimizer``, ``skfolio`` or ``sqlalchemy`` at module scope (guard:
-``test_import_fund_tui_charts_is_light``).
+standard library, Rich, Textual and the stdlib-only ``fund.text_safety``, and no
+``deepagents``, ``langgraph``, ``optimizer``, ``skfolio`` or ``sqlalchemy`` at module
+scope (guard: ``test_import_fund_tui_charts_is_light``).
 """
 
 from __future__ import annotations
