@@ -39,7 +39,11 @@ _DOT_OF_BIT = {
 }
 _NAN = math.nan
 _INF = math.inf
-_BUDGET_SECONDS = 0.150
+# CI runs the suite under branch coverage on a shared runner, which makes the area fill
+# (about 110,000 single-dot writes per render) five to eight times slower than the
+# 30 ms it takes untraced: 153 to 241 ms there. The budget is there to catch a change
+# of order of magnitude, not a few milliseconds.
+_BUDGET_SECONDS = 0.500
 _FILLED_KINDS = [SeriesKind.AREA, SeriesKind.STEP, SeriesKind.SCATTER]
 _DRAWN_KINDS = [SeriesKind.LINE, *_FILLED_KINDS]
 _NOT_ENOUGH = "not enough data"
