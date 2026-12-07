@@ -128,7 +128,9 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the NAV and drawdown chart in the Performance view. Under the return and risk
   strip it draws the stored NAV and the mandate's benchmark, both rebased to 100 at the
   first visible mark, over a drawdown pane; the readout beside the crosshair keeps the NAV
-  in the mandate's base currency. The chart shows when the panel has at least 24 rows and
+  in the mandate's base currency. A legend above the chart names the two lines, each with
+  a dot in the line's colour, and the drawdown axis and readout are in percent like the
+  strip's `max-dd`. The chart shows when the panel has at least 24 rows and
   takes about 40 percent of its height, and the holdings table keeps the rest. Below 24
   rows, or with fewer than two NAV marks, one line of text takes its place: the last NAV,
   the change over the window and the as-of date, or how many marks exist, since the daily

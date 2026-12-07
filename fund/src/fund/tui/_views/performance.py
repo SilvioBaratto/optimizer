@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, TypeGuard
 
+from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -13,7 +14,7 @@ from textual.widgets import DataTable, Label, Static
 
 from fund import observe
 from fund.tui._views.shell import ShellView, _keep_cursor, _short_session
-from fund.tui.charts import ChartView
+from fund.tui.charts import ChartSpec, ChartView, style_for
 from fund.tui.charts.builders import nav_spec
 from fund.tui.charts.frame import clean_text
 
@@ -44,7 +45,11 @@ _PERF_DOWN: tuple[str, str] = ("●", "down")
 _PERF_HORIZONS: tuple[str, ...] = ("1D", "1M", "YTD", "1Y", "max")
 
 _CHART_ID = "perf-chart"
+_CHART_LEGEND_ID = "perf-chart-legend"
 _CHART_LINE_ID = "perf-chart-line"
+_LEGEND_DOT = "●"
+_LEGEND_LABEL_CHARS = 24
+_REBASED_NOTE = " · rebased to 100"
 # Below this many rows the holdings table needs the room more than a curve does.
 _CHART_MIN_ROWS = 24
 # A curve needs a segment to draw, so one mark is a count and not a chart.
@@ -146,6 +151,25 @@ def _chart_line(nav: NavSeries | None, error: str | None, chart_shown: bool) -> 
     return "; ".join(parts)
 
 
+def _legend_text(spec: ChartSpec) -> Text:
+    """Name the lines of the chart's first pane, each with a dot in its own colour.
+
+    The entries come from the spec the chart draws, so the names and the colours cannot
+    drift from the lines, and a benchmark that was left out of the spec is left out
+    here. The word beside each dot is what tells the lines apart where colour does not.
+    """
+    pane = spec.panes[0]
+    legend = Text()
+    for index, series in enumerate(pane.series):
+        if index:
+            legend.append("  ")
+        legend.append(_LEGEND_DOT, style=style_for(series.style))
+        legend.append(f" {clean_text(series.label, _LEGEND_LABEL_CHARS)}")
+    if pane.rebase:
+        legend.append(_REBASED_NOTE)
+    return legend
+
+
 @dataclass(frozen=True)
 class _PerformanceRead:
     """One poll tick's Performance reads, each failing independently.
@@ -195,6 +219,8 @@ class PerformanceView(ShellView):
         summary: The last-read :class:`~fund.performance.PerformanceSummary`, or
             ``None`` — a headless-test hook.
         summary_text: Mirror of the rendered metrics strip — a headless-test hook.
+        legend_text: Mirror of the chart legend, empty while there is no chart to name
+            — a headless-test hook.
         detail_text: Mirror of the rendered holding drill-down — a headless-test hook.
         selected_ticker: The drilled-into holding's ticker, or ``None``.
         holdings_error: Why the last holdings read failed (e.g. an FX gap), or ``None``
@@ -205,6 +231,7 @@ class PerformanceView(ShellView):
 
     DEFAULT_CSS = f"""
     PerformanceView #{_CHART_ID} {{ height: 40%; min-height: 8; }}
+    PerformanceView #{_CHART_LEGEND_ID} {{ height: auto; }}
     PerformanceView #{_CHART_LINE_ID} {{ height: auto; color: $accent; }}
     """
 
@@ -212,6 +239,7 @@ class PerformanceView(ShellView):
         super().__init__(view_key, view_title, **kwargs)
         self.summary: PerformanceSummary | None = None
         self.summary_text: str = ""
+        self.legend_text: str = ""
         self.detail_text: str = ""
         self.selected_ticker: str | None = None
         self.holdings_error: str | None = None
@@ -234,6 +262,8 @@ class PerformanceView(ShellView):
             markup=False,
         )
         yield Static("", id="perf-risk", classes="perf-risk")
+        # Built from series labels, never from database text; no markup all the same.
+        yield Static("", id=_CHART_LEGEND_ID, markup=False)
         yield ChartView(id=_CHART_ID)
         # The base currency comes from the database, so the line is never markup.
         yield Static("", id=_CHART_LINE_ID, markup=False)
@@ -357,6 +387,7 @@ class PerformanceView(ShellView):
     def _set_chart_spec(self) -> None:
         nav = self._nav
         spec = None
+        legend = Text()
         if _has_curve(nav):
             spec = nav_spec(
                 nav.dates,
@@ -365,11 +396,15 @@ class PerformanceView(ShellView):
                 base_currency=nav.base_currency,
                 asof=nav.asof,
             )
+            legend = _legend_text(spec)
+        self.legend_text = legend.plain
+        self.query_one(f"#{_CHART_LEGEND_ID}", Static).update(legend)
         self.query_one(f"#{_CHART_ID}", ChartView).set_spec(spec)
 
     def _layout_chart(self) -> None:
-        """Show the chart when it fits, else the line that stands in for it."""
+        """Show the chart and its legend when they fit, else the line that stands in."""
         shown = _has_curve(self._nav) and self.size.height >= _CHART_MIN_ROWS
+        self.query_one(f"#{_CHART_LEGEND_ID}", Static).display = shown
         self.query_one(f"#{_CHART_ID}", ChartView).display = shown
         text = _chart_line(self._nav, self._nav_error, shown)
         line = self.query_one(f"#{_CHART_LINE_ID}", Static)

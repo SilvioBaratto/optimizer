@@ -30,7 +30,7 @@ from fund.audit import MandateRepository
 from fund.audit.nav_history_repository import NavHistoryRepository
 from fund.tui._views.performance import PerformanceView
 from fund.tui.app import ShellApp
-from fund.tui.charts import ChartView, SeriesKind
+from fund.tui.charts import ChartView, SeriesKind, style_for
 
 # Letter-bearing: an all-digit hex id is stored as REAL by the SQLite test engine.
 _PID = uuid.UUID("aaaa0016-0000-4000-8000-000000000016")
@@ -126,8 +126,24 @@ def _line_text(app: ShellApp) -> str:
     return _line(app).visual.plain
 
 
+def _legend(app: ShellApp) -> Static:
+    return app.query_one("#perf-chart-legend", Static)
+
+
 def _screen_text(app: ShellApp) -> str:
     return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+
+
+def _legend_dot_colors(app: ShellApp) -> list[Any]:
+    """The colour of each dot painted on the legend's screen row, left to right."""
+    for strip in app.screen._compositor.render_strips():
+        if "NAV" in strip.text and "rebased" in strip.text:
+            return [
+                segment.style.color
+                for segment in strip
+                if segment.text == "●" and segment.style is not None
+            ]
+    raise AssertionError("the legend is not on screen")
 
 
 async def _open_performance(app: ShellApp, pilot: Any, rows: int) -> PerformanceView:
@@ -199,15 +215,74 @@ async def test_the_chart_follows_the_panel_when_it_is_resized(perf_env) -> None:
         await _open_performance(app, pilot, 30)
         assert _chart(app).display
 
+        assert _legend(app).display
+
         await pilot.resize_terminal(*_size_for(20))
         await pilot.pause()
         assert not _chart(app).display
+        assert not _legend(app).display
         assert "NAV " in _line_text(app)
 
         await pilot.resize_terminal(*_size_for(30))
         await pilot.pause()
         assert _chart(app).display
+        assert _legend(app).display
         assert not _line(app).display
+
+
+@pytest.mark.asyncio
+async def test_the_legend_names_the_lines_without_hovering(perf_env) -> None:
+    _seed_navs(perf_env, _walk(40))
+    app = _shell(perf_env)
+    async with app.run_test(size=_size_for(30)) as pilot:
+        view = await _open_performance(app, pilot, 30)
+
+        assert _legend(app).display
+        assert view.legend_text == "● NAV  ● Benchmark · rebased to 100"
+        assert view.legend_text in _screen_text(app)
+        # Each dot has the colour of the line it names, and the word beside it keeps
+        # the colour from being the only cue.
+        assert _legend_dot_colors(app) == [
+            style_for("price").color,
+            style_for("benchmark").color,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_the_legend_lists_only_the_nav_when_there_is_no_benchmark(
+    perf_env,
+) -> None:
+    _seed_navs(perf_env, _walk(40), benchmark=False)
+    app = _shell(perf_env)
+    async with app.run_test(size=_size_for(30)) as pilot:
+        view = await _open_performance(app, pilot, 30)
+
+        assert _legend(app).display
+        assert view.legend_text == "● NAV · rebased to 100"
+        assert _legend_dot_colors(app) == [style_for("price").color]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("navs", "rows"),
+    [
+        (_walk(40), 20),
+        ([100_000.0], 30),
+        ([], 30),
+    ],
+    ids=["too-short-a-view", "one-nav-point", "no-nav-points"],
+)
+async def test_the_legend_is_absent_when_the_chart_is_hidden(
+    perf_env, navs, rows
+) -> None:
+    _seed_navs(perf_env, navs)
+    app = _shell(perf_env)
+    async with app.run_test(size=_size_for(rows)) as pilot:
+        await _open_performance(app, pilot, rows)
+
+        assert not _chart(app).display
+        assert not _legend(app).display
+        assert "Benchmark" not in _screen_text(app)
 
 
 @pytest.mark.asyncio

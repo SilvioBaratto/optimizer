@@ -11,6 +11,7 @@ from fund.performance import NavPoint, portfolio_metrics
 from fund.tui.charts.builders import BarData, PriceStyle, nav_spec, price_spec
 from fund.tui.charts.model import SeriesKind, Window, XAxis, YScale
 from fund.tui.charts.raster import FLOOR_WIDTH, render, render_text, summary_line
+from fund.tui.charts.readout import build_readout
 from fund.tui.charts.theme import style_for
 
 _FIRST_DAY = dt.date(2026, 11, 2)
@@ -353,7 +354,25 @@ def test_nav_drawdown_minimum_equals_portfolio_metrics_max_drawdown(
     deepest = -min(value for value in curve if value is not None)
     summary = portfolio_metrics(_PID, points)
     assert summary.max_drawdown is not None
-    assert deepest == pytest.approx(summary.max_drawdown, abs=1e-9)
+    # The curve is in percent, the shipped figure is a fraction.
+    assert deepest == pytest.approx(summary.max_drawdown * 100.0, abs=1e-7)
+
+
+def test_nav_drawdown_pane_reads_in_percent() -> None:
+    days = _days(3)
+    day_of_the_low = float(days[1].toordinal())
+
+    spec = nav_spec(days, [100.0, 75.0, 90.0], [], base_currency="EUR", asof=None)
+
+    pane = spec.panes[1]
+    assert pane.unit == "%"
+    assert pane.series[0].y == pytest.approx((0.0, -25.0, -10.0))
+    assert "Drawdown -25.00%" in build_readout(spec, day_of_the_low).text
+    rows = render_text(render(spec, _WIDE_WINDOW, 80, 24)).splitlines()
+    labels = [row.split()[0] for row in rows if row.split()]
+    assert "-25%" in labels
+    assert "0%" in labels
+    assert not any(label.startswith("-0.") for label in labels)
 
 
 def test_fewer_than_two_nav_points_render_as_the_summary_line() -> None:

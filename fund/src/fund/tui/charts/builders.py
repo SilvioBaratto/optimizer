@@ -41,6 +41,8 @@ _PRICE_STYLE = "price"
 _BENCHMARK_STYLE = "benchmark"
 _VOLUME_STYLE = "volume"
 _DRAWDOWN_STYLE = "drawdown"
+_PERCENT_UNIT = "%"
+_PERCENT_SCALE = 100.0
 _PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
 
 
@@ -171,6 +173,14 @@ def _nav_lines(
     return tuple(lines)
 
 
+def _drawdown_percent(nav: Sequence[float]) -> tuple[float | None, ...]:
+    # A pane unit only labels the values, so the percent sign needs percent values; the
+    # strip beside the chart prints the same drawdown as a percentage.
+    return tuple(
+        None if level is None else level * _PERCENT_SCALE for level in drawdown(nav)
+    )
+
+
 def price_spec(
     bars: BarData,
     *,
@@ -245,7 +255,8 @@ def nav_spec(
         A spec whose NAV pane (the NAV and the benchmark, both rebased to 100 at the
         first visible mark) is three times as tall as the drawdown pane, which is
         dropped first when the chart is short. The drawdown is each value against its
-        running peak, a fraction of at most 0. Fewer than two points still give a valid
+        running peak, in percent and at most 0 (``-25.0`` is 25 percent below the
+        peak), and its pane's unit is ``%``. Fewer than two points still give a valid
         spec: the engine draws a single dot or, with none, says there is not enough
         data.
 
@@ -263,9 +274,13 @@ def nav_spec(
         rebase=True,
     )
     curve = Series(
-        SeriesKind.AREA, _DRAWDOWN_LABEL, _DRAWDOWN_STYLE, x, y=drawdown(nav)
+        SeriesKind.AREA, _DRAWDOWN_LABEL, _DRAWDOWN_STYLE, x, y=_drawdown_percent(nav)
     )
     drawdown_pane = Pane(
-        (curve,), weight=_LOWER_WEIGHT, title=_DRAWDOWN_LABEL, priority=_DROPPED_FIRST
+        (curve,),
+        weight=_LOWER_WEIGHT,
+        title=_DRAWDOWN_LABEL,
+        unit=_PERCENT_UNIT,
+        priority=_DROPPED_FIRST,
     )
     return ChartSpec((nav_pane, drawdown_pane), XAxis.DATE, _NAV_LABEL, asof)
