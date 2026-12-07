@@ -114,12 +114,17 @@ The entries under Security affect privacy or configuration and come first.
   bars and candles as block glyphs, heatmaps as coloured cells; all colours come from one
   theme, and long series are reduced to what the width can show. The package stays
   import-light (standard library, Rich and Textual only; guard
-  `test_import_fund_tui_charts_is_light`). Nothing in the cockpit shows a chart yet.
+  `test_import_fund_tui_charts_is_light`). The cockpit now has a `GP` price chart
+  function (group Markets, opened on an instrument, one panel at a time): candles, line
+  or area over a volume pane, a log scale, a comparison with the portfolio's benchmark
+  rebased to 100, and the range buttons, drawn from the stored daily bars, which are
+  split and dividend adjusted. It opens on the linked instrument's Yahoo symbol and
+  reads five years of bars, or every stored bar on `MAX`.
 - **fund**: the cockpit can read the stored daily bars of one listing, oldest first, and
   the benchmark symbol of a portfolio's mandate, through `fund.observe.price_series` and
   `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
-  `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. Nothing
-  in the cockpit shows the series yet.
+  `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. The
+  `GP` price chart draws the series.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
   `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
   title and a group; a layout model that fits a requested arrangement (one panel, two

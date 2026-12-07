@@ -116,7 +116,7 @@ from fund.tui.views import (
     build_views,
 )
 from fund.tui.workspace import (
-    LEGACY_KEYS,
+    FUNCTIONS,
     CommandBar,
     LayoutStore,
     MenuBar,
@@ -147,6 +147,9 @@ _HEADER_BREAKPOINTS: list[tuple[int, str]] = [
 
 DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
+# Every function, not only the ten views a handoff can name: a saved layout that holds
+# the price chart must survive a restart.
+_FUNCTION_KEYS = frozenset(function.key for function in FUNCTIONS)
 
 _V = TypeVar("_V", bound=ShellView)
 
@@ -420,7 +423,7 @@ class ShellApp(
         # it always did and keeps no layout.
         backing = getattr(self._persistence, "store", None)
         self._layout_store = (
-            None if backing is None else LayoutStore(backing, frozenset(LEGACY_KEYS))
+            None if backing is None else LayoutStore(backing, _FUNCTION_KEYS)
         )
         # Every layout read and write runs here, one at a time and in order, so a slow
         # store never freezes the screen and the last change is the one that is kept.

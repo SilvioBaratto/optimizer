@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from langgraph.store.memory import InMemoryStore
 
-from fund.tui.workspace import LEGACY_KEYS, Arrangement, LayoutSpec
+from fund.tui.workspace import FUNCTIONS, LEGACY_KEYS, Arrangement, LayoutSpec
 from fund.tui.workspace.store import MAX_NAMED_LAYOUTS, LayoutStore
 
 _KNOWN_KEYS = frozenset(LEGACY_KEYS)
@@ -107,6 +107,20 @@ def test_a_store_failure_is_logged_as_a_warning_without_the_layout_name(
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
     assert "store down" in caplog.text
     assert "risk desk" not in caplog.text
+
+
+def test_a_stored_layout_naming_gp_round_trips_through_the_store() -> None:
+    known = frozenset(function.key for function in FUNCTIONS)
+    layout = LayoutSpec(
+        "prices", Arrangement.SIDE_BY_SIDE, ("gp", "posture"), (True, False), "ABC.L"
+    )
+    layouts = LayoutStore(InMemoryStore(), known)
+
+    assert layouts.save_last(layout) is True
+
+    assert layouts.load_last() == layout
+    assert "gp" in known
+    assert "gp" not in LEGACY_KEYS
 
 
 def test_unknown_function_keys_are_replaced_on_load() -> None:
