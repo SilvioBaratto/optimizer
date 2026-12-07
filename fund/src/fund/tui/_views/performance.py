@@ -369,10 +369,7 @@ class PerformanceView(ShellView):
         marks leaves the window the user zoomed to alone.
         """
         exc = read.series_exc
-        if exc is None:
-            self._read_recovered("nav")
-        else:
-            self._read_failed("nav", exc)
+        self._failure("nav", exc)
         # The type alone: the message of a database error can carry connection details.
         self._nav_error = None if exc is None else type(exc).__name__
         series = read.series

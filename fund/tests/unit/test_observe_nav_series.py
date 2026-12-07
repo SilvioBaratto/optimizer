@@ -122,7 +122,7 @@ def test_nav_series_drops_the_levels_of_a_previous_benchmark(db_session):
     assert series.benchmark == (None, None, 100.0, 101.0)
 
 
-def test_benchmark_gap_is_forward_filled_as_in_performance_summary(db_session):
+def test_benchmark_gap_is_forward_filled_as_in_the_macro_attribution(db_session):
     """An interior hole takes the last level before it, the way the attribution does.
 
     ``performance_summary`` leaves a gap as ``None`` and trims to the sub-series that
