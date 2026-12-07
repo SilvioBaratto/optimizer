@@ -23,6 +23,7 @@ from fund.tui.charts.model import (
     XAxis,
     YScale,
 )
+from fund.tui.charts.readout import VOLUME_LABEL
 from fund.tui.charts.scales import drawdown
 
 __all__ = ["NO_FX_NOTE", "BarData", "PriceStyle", "nav_spec", "price_spec"]
@@ -33,8 +34,6 @@ _MAIN_WEIGHT = 3
 _LOWER_WEIGHT = 1
 # A pane with a higher priority is the first one dropped when the chart gets short.
 _DROPPED_FIRST = 1
-# The readout folds a series with this label (any case) into the candle's line.
-_VOLUME_LABEL = "Volume"
 _NAV_LABEL = "NAV"
 _BENCHMARK_LABEL = "Benchmark"
 _DRAWDOWN_LABEL = "Drawdown"
@@ -125,13 +124,13 @@ def _price_series(bars: BarData, style: PriceStyle) -> Series:
 def _volume_pane(bars: BarData) -> Pane:
     volume = Series(
         SeriesKind.BAR,
-        _VOLUME_LABEL,
+        VOLUME_LABEL,
         _VOLUME_STYLE,
         _ordinals(bars.dates),
         y=bars.volume,
     )
     return Pane(
-        (volume,), weight=_LOWER_WEIGHT, title=_VOLUME_LABEL, priority=_DROPPED_FIRST
+        (volume,), weight=_LOWER_WEIGHT, title=VOLUME_LABEL, priority=_DROPPED_FIRST
     )
 
 

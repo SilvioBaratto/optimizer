@@ -150,7 +150,8 @@ def _bar_data(series: PriceSeries) -> BarData:
 
 
 def _no_bars_message(series: PriceSeries, symbol: str, years: int | None) -> str:
-    status = "is delisted and has" if series.status == "delisted" else "has"
+    delisted = series.status is observe.PriceStatus.DELISTED
+    status = "is delisted and has" if delisted else "has"
     window = "" if years is None else f" in the last {years} years"
     hint = "" if years is None else "; MAX reads all stored bars"
     return f"{symbol} {status} no stored daily bars{window}{hint}"
@@ -163,7 +164,7 @@ def _no_chart_message(series: PriceSeries, years: int | None) -> str | None:
     dates are what is tested.
     """
     symbol = _plain(series.symbol, _SYMBOL_CHARS)
-    if series.status == "no_instrument":
+    if series.status is observe.PriceStatus.NO_INSTRUMENT:
         return f"no instrument in the universe has the symbol {symbol}"
     if not series.dates:
         return _no_bars_message(series, symbol, years)
@@ -176,7 +177,7 @@ def _benchmark_problem(benchmark: PriceSeries | None) -> str | None:
     """Why a benchmark cannot be compared, in words, or ``None`` when it can."""
     if benchmark is None:
         return "is this instrument itself"
-    if benchmark.status == "no_instrument":
+    if benchmark.status is observe.PriceStatus.NO_INSTRUMENT:
         return "is not in the universe"
     if not benchmark.dates:
         return "has no stored daily bars"
@@ -198,7 +199,7 @@ def _join_header(
     if series.asof is not None:
         parts.append(f"as of {series.asof.isoformat()}")
     parts.append(adjustment)
-    if series.status == "delisted":
+    if series.status is observe.PriceStatus.DELISTED:
         parts.append("delisted")
     if compared is not None:
         parts.append(f"vs {_plain(compared.symbol, _SYMBOL_CHARS)}, rebased to 100")

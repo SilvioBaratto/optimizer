@@ -34,6 +34,7 @@ import logging
 import uuid
 from collections import Counter
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -268,6 +269,15 @@ class DataJobRow:
     request_message: str
 
 
+class PriceStatus(str, Enum):
+    """Why a :class:`PriceSeries` has the bars it has."""
+
+    OK = "ok"
+    NO_INSTRUMENT = "no_instrument"
+    NO_BARS = "no_bars"
+    DELISTED = "delisted"
+
+
 @dataclass(frozen=True)
 class PriceSeries:
     """The stored daily bars of one listing, oldest first, as the GP chart reads them.
@@ -281,11 +291,11 @@ class PriceSeries:
         symbol: The Yahoo symbol that was asked for.
         name: The listing's stored name, or ``None`` when it has none or the symbol
             matches no instrument.
-        status: ``"ok"`` for a listing with bars, ``"no_instrument"`` when no
-            instrument carries the symbol, ``"no_bars"`` when the listing has no bar
-            in the window, ``"delisted"`` for a listing marked delisted. A delisted
-            listing still carries its bars, and none when the window holds none, so
-            test ``dates`` for emptiness whatever the status.
+        status: ``OK`` for a listing with bars, ``NO_INSTRUMENT`` when no instrument
+            carries the symbol, ``NO_BARS`` when the listing has no bar in the
+            window, ``DELISTED`` for a listing marked delisted. A delisted listing
+            still carries its bars, and none when the window holds none, so test
+            ``dates`` for emptiness whatever the status.
         price_unit: The most common price unit of the bars, the newest bar's winning
             a tie, or ``None`` when no bar names one.
         asof: Date of the newest bar, or ``None`` when there is none.
@@ -299,7 +309,7 @@ class PriceSeries:
 
     symbol: str
     name: str | None
-    status: str
+    status: PriceStatus
     price_unit: str | None
     asof: dt.date | None
     dates: tuple[dt.date, ...]
@@ -812,18 +822,18 @@ def price_series(
     reader = price_reader(session)
     instrument = reader.instrument_for(symbol)
     if instrument is None:
-        return _price_series_from_bars(symbol, "no_instrument", None, [])
+        return _price_series_from_bars(symbol, PriceStatus.NO_INSTRUMENT, None, [])
     start = None if years is None else _years_before(today or dt.date.today(), years)
     bars = reader.price_bars_for(instrument.id, start_date=start, ascending=True)
     if instrument.delisted_at is not None:
-        status = "delisted"
+        status = PriceStatus.DELISTED
     else:
-        status = "ok" if bars else "no_bars"
+        status = PriceStatus.OK if bars else PriceStatus.NO_BARS
     return _price_series_from_bars(symbol, status, instrument.name, bars)
 
 
 def _price_series_from_bars(
-    symbol: str, status: str, name: str | None, bars: Sequence[PriceBar]
+    symbol: str, status: PriceStatus, name: str | None, bars: Sequence[PriceBar]
 ) -> PriceSeries:
     return PriceSeries(
         symbol=symbol,
@@ -1754,6 +1764,7 @@ __all__ = [
     "EventDigest",
     "PortfolioState",
     "PriceSeries",
+    "PriceStatus",
     "ReprofileStatus",
     "RunSummary",
     "TranscriptEntry",

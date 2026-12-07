@@ -15,7 +15,8 @@ _LABEL_LIMIT = 40
 _UNIT_LIMIT = 8
 _TEXT_LIMIT = 500
 _MISSING = "n/a"
-_VOLUME_LABEL = "volume"
+# The label the price chart gives its volume series; the readout matches it in any case.
+VOLUME_LABEL = "Volume"
 _PRICE_STEP = 0.01
 _PRICE_DECIMALS = 2
 _PERCENT_DECIMALS = 1
@@ -58,7 +59,7 @@ class _Point:
 
     @property
     def is_volume(self) -> bool:
-        return self.series.label.casefold() == _VOLUME_LABEL
+        return self.series.label.casefold() == VOLUME_LABEL.casefold()
 
     @property
     def is_candle(self) -> bool:
