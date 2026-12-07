@@ -12,7 +12,8 @@ paints itself onto the plot area of its pane, which the layout, the axes and the
 geometry define independently of the series kind. A heatmap pane has no y scale: its row
 labels fill the gutter, and when every drawn pane is one the row under the plots holds
 their column labels in place of the x axis. A pane with ``rebase`` set shows its series
-as 100 at the first bar of the window, and a logarithmic pane leaves out the values at
+as 100 at the first bar of the window, with side labels that carry no unit, and a
+logarithmic pane leaves out the values at
 or below zero and says how many. Panes that do not fit the height are dropped by
 priority first (:mod:`fund.tui.charts.layout`), then the side labels shrink to a
 minimum and a maximum.

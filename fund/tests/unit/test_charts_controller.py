@@ -414,6 +414,17 @@ def test_readout_applies_the_pane_unit_to_prices_and_the_change() -> None:
     assert controller.readout().text == "2026-01-02 · Close 101.00$ · ▲ +1.00$ (+1.0%)"
 
 
+def test_readout_of_a_rebased_pane_keeps_the_raw_figures_and_their_unit() -> None:
+    pane = Pane(series=(_line(values=(100.0, 101.0)),), unit="GBp", rebase=True)
+    controller = ChartController(ChartSpec(panes=(pane,), x_axis=XAxis.DATE))
+
+    controller.hover(_FIRST + 1)
+
+    assert controller.readout().text == (
+        "2026-01-02 · Close 101.00GBp · ▲ +1.00GBp (+1.0%)"
+    )
+
+
 def test_readout_lists_every_visible_series_with_a_point_at_the_cursor() -> None:
     nav = _line("NAV", count=10)
     short = Series(SeriesKind.LINE, "Index", "benchmark", x=_days(5), y=(1.0,) * 5)

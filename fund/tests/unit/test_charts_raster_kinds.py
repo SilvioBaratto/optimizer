@@ -564,8 +564,18 @@ def test_a_rebased_pane_shows_rebased_numbers() -> None:
     assert all(90.0 <= float(label) <= 130.0 for label in labels)
 
 
-def test_a_rebased_pane_keeps_its_unit_on_the_labels() -> None:
-    frame = _render(_rebase_spec(unit="%"), 60, 14)
+def test_a_rebased_pane_labels_are_plain_index_numbers_without_the_unit() -> None:
+    frame = _render(_rebase_spec(unit="GBp"), 60, 14)
+    labels = [label for label in _gutter_labels(frame)[:13] if label]
+
+    assert len(labels) >= 2
+    assert all(float(label) > 0 for label in labels)
+    assert {"110", "120"} <= set(labels)
+    assert "GBp" not in render_text(frame)
+
+
+def test_a_pane_without_rebase_keeps_its_unit_on_the_labels() -> None:
+    frame = _render(_rebase_spec(rebase=False, unit="%"), 60, 14)
     labels = [label for label in _gutter_labels(frame)[:13] if label]
 
     assert len(labels) >= 2

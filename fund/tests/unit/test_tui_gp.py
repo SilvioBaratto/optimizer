@@ -51,6 +51,8 @@ _SYMBOL = "ABC.L"
 _OTHER = "DEF.L"
 _LONG = "OLD.L"
 _BENCHMARK = "^FTSE"
+_WIDE_NAMED = "LNG.L"
+_WIDE_NAME = "Abc Holdings International Group plc"
 _HOSTILE_NAME = "Evil [red]x[/] \x1b[31mred\x1b[0m plc"
 
 
@@ -214,6 +216,23 @@ async def _press_toggle(app: ShellApp, pilot: Pilot, label: str) -> None:
 async def _press_range(app: ShellApp, pilot: Pilot, key: str) -> None:
     app.query_one(f"#range-{key}", Button).press()
     await _settle(app, pilot)
+
+
+def _active_ranges(app: ShellApp) -> list[str]:
+    """The keys of the range buttons that show the active mark."""
+    buttons = _chart(app).query(".chart-button")
+    return [
+        str(button.id).removeprefix("range-")
+        for button in buttons
+        if isinstance(button, Button)
+        and str(button.id).startswith("range-")
+        and button.label.plain.startswith("●")
+    ]
+
+
+def _window_days(app: ShellApp) -> float:
+    window = _chart(app).controller.window
+    return window.x1 - window.x0
 
 
 # --- what GP draws ----------------------------------------------------------------
@@ -532,6 +551,84 @@ async def test_a_hostile_linked_symbol_is_shown_as_plain_text(gp_env) -> None:
         assert not any("\x1b" in row for row in rows)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [60, 80])
+@pytest.mark.parametrize("compare", [False, True])
+async def test_the_header_stays_on_one_line_and_names_the_listing_first(
+    gp_env, width, compare
+) -> None:
+    _seed(
+        gp_env,
+        _WIDE_NAMED,
+        name=_WIDE_NAME,
+        bars=random_walk_bars(_BARS, end=_TODAY, seed=8),
+    )
+    app = _shell(gp_env)
+    async with app.run_test(size=(width, 30)) as pilot:
+        view = await _open_gp(app, pilot, _WIDE_NAMED)
+        await _load(app, pilot)
+        if compare:
+            await _press_toggle(app, pilot, "vs benchmark")
+
+        header = app.query_one("#gp-header", Static)
+        rows = _screen_lines(app)
+        line = next(i for i, row in enumerate(rows) if f"({_WIDE_NAMED})" in row)
+        assert header.size.height == 1
+        assert view.header_text.startswith(f"{_WIDE_NAME} ({_WIDE_NAMED})")
+        assert "1M" in rows[line + 1]
+
+
+@pytest.mark.asyncio
+async def test_a_header_too_long_for_the_width_uses_the_short_adjustment_wording(
+    gp_env,
+) -> None:
+    _seed(
+        gp_env,
+        _WIDE_NAMED,
+        name="Abc Holdings plc",
+        bars=random_walk_bars(_BARS, end=_TODAY, seed=8),
+    )
+    app = _shell(gp_env)
+    async with app.run_test(size=(80, 30)) as pilot:
+        view = await _open_gp(app, pilot, _WIDE_NAMED)
+        await _load(app, pilot)
+
+        narrow = view.header_text
+        assert "split+div adjusted" in narrow
+        assert "split and dividend adjusted" not in narrow
+        assert len(narrow) <= app.query_one("#gp-header", Static).size.width
+
+        await pilot.resize_terminal(140, 30)
+        await _settle(app, pilot)
+
+        assert "split and dividend adjusted" in view.header_text
+        assert "split+div adjusted" not in view.header_text
+
+
+@pytest.mark.asyncio
+async def test_the_compare_header_drops_the_unit_and_the_axis_shows_index_numbers(
+    gp_env,
+) -> None:
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_gp(app, pilot)
+        await _load(app, pilot)
+        assert "GBp" in view.header_text
+
+        await _press_toggle(app, pilot, "vs benchmark")
+
+        header = view.header_text
+        assert "GBp" not in header
+        assert "split and dividend adjusted" in header
+        assert f"vs {_BENCHMARK}, rebased to 100" in header
+        assert not any("GBp" in row for row in _screen_lines(app))
+
+        await _press_toggle(app, pilot, "vs benchmark")
+
+        assert "GBp" in view.header_text
+        assert any("GBp" in row for row in _screen_lines(app))
+
+
 # --- ranges -----------------------------------------------------------------------
 
 
@@ -564,14 +661,117 @@ async def test_the_other_ranges_only_change_the_window(gp_env, monkeypatch) -> N
         await _open_gp(app, pilot)
         await _load(app, pilot)
         reads = len(log.calls)
-        full = _chart(app).controller.window
+        opening = _chart(app).controller.window
 
-        await _press_range(app, pilot, "1Y")
+        await _press_range(app, pilot, "3M")
         await _load(app, pilot)
 
         window = _chart(app).controller.window
-        assert window.x1 - window.x0 <= 366
-        assert window.x1 - window.x0 < full.x1 - full.x0
+        assert window.x1 - window.x0 <= 92
+        assert window.x1 - window.x0 < opening.x1 - opening.x0
+        assert len(log.calls) == reads
+
+        await _press_range(app, pilot, "5Y")
+        await _load(app, pilot)
+
+        assert _window_days(app) > opening.x1 - opening.x0
+        assert len(log.calls) == reads
+
+
+@pytest.mark.asyncio
+async def test_opening_gp_shows_one_year_and_marks_the_one_year_button(
+    gp_env, monkeypatch
+) -> None:
+    log = _ReadLog(monkeypatch)
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_gp(app, pilot, _LONG)
+        await _load(app, pilot)
+
+        assert _active_ranges(app) == ["1Y"]
+        assert _window_days(app) == pytest.approx(365)
+        assert {years for _symbol, years in log.calls} == {5}
+        window = _chart(app).controller.window
+        last = _chart(app).controller.spec.panes[0].series[0].x[-1]
+        assert window.x1 == last
+
+
+@pytest.mark.asyncio
+async def test_a_new_symbol_opens_on_one_year_again(gp_env) -> None:
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_gp(app, pilot, _LONG)
+        await _load(app, pilot)
+        await _press_range(app, pilot, "3M")
+        assert _active_ranges(app) == ["3M"]
+
+        app.workspace.set_ticker(_OTHER)
+        await _load(app, pilot)
+
+        assert _active_ranges(app) == ["1Y"]
+        assert _window_days(app) == pytest.approx(365)
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_read_keeps_the_range_the_user_chose(
+    gp_env, monkeypatch
+) -> None:
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_gp(app, pilot)
+        await _load(app, pilot)
+        await _press_range(app, pilot, "3M")
+        window = _chart(app).controller.window
+
+        monkeypatch.setattr(gp_module, "_clock", lambda: time.monotonic() + 10_000.0)
+        await _load(app, pilot)
+
+        assert _active_ranges(app) == ["3M"]
+        assert _chart(app).controller.window == window
+
+
+@pytest.mark.asyncio
+async def test_max_reads_every_bar_ends_with_max_marked_and_shows_everything(
+    gp_env, monkeypatch
+) -> None:
+    log = _ReadLog(monkeypatch)
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_gp(app, pilot, _LONG)
+        await _load(app, pilot)
+        assert _active_ranges(app) == ["1Y"]
+
+        await _press_range(app, pilot, "MAX")
+        await _load(app, pilot)
+
+        assert (_LONG, None) in log.calls
+        assert _active_ranges(app) == ["MAX"]
+        chart = _chart(app)
+        series = chart.controller.spec.panes[0].series[0]
+        assert len(series.ohlc) == _LONG_HISTORY_BARS
+        assert (chart.controller.window.x0, chart.controller.window.x1) == (
+            series.x[0],
+            series.x[-1],
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_toggles_keep_the_range_and_the_window(gp_env, monkeypatch) -> None:
+    log = _ReadLog(monkeypatch)
+    app = _shell(gp_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_gp(app, pilot)
+        await _load(app, pilot)
+        reads = len(log.calls)
+        for chosen in ("1Y", "3M"):
+            await _press_range(app, pilot, chosen)
+            window = _chart(app).controller.window
+
+            for label in ("Line", "Log", "vs benchmark", "vs benchmark", "Candles"):
+                await _press_toggle(app, pilot, label)
+
+                assert _active_ranges(app) == [chosen]
+                assert _chart(app).controller.window == window
         assert len(log.calls) == reads
 
 
@@ -662,9 +862,15 @@ async def test_gp_vs_benchmark_toggle_rebases_both_lines(gp_env) -> None:
             (SeriesKind.LINE, _SYMBOL),
             (SeriesKind.LINE, _BENCHMARK),
         ]
-        shown = rebase_pane(price, chart.controller.window)
+        window = chart.controller.window
+        shown = rebase_pane(price, window)
         for series in shown.series:
-            assert next(v for v in series.y if v is not None) == pytest.approx(100.0)
+            first_visible = next(
+                y
+                for x, y in zip(series.x, series.y, strict=True)
+                if x >= window.x0 and y is not None
+            )
+            assert first_visible == pytest.approx(100.0)
         assert _BENCHMARK in view.header_text
         assert "rebased to 100" in view.header_text
         assert "local currency, no FX adjustment" in chart.controller.spec.notes

@@ -108,8 +108,10 @@ class Pane:
         weight: Share of the chart height relative to the other panes.
         scale: How values map to rows.
         title: Short heading drawn in the band.
-        unit: Suffix for the values on the side labels.
-        rebase: Whether the series start at 100 at the first visible bar.
+        unit: Suffix for the raw values: on the side labels of a pane that is not
+            rebased, and on the figures of the readout.
+        rebase: Whether the series start at 100 at the first visible bar. The side
+            labels of such a pane are plain index numbers with no unit.
         priority: Order in which a pane is dropped when the chart is too small;
             a higher number goes first.
     """

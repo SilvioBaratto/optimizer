@@ -211,6 +211,20 @@ class ChartView(Widget, can_focus=True):
         self._sync_toggles()
         self._touched()
 
+    def show_range(self, key: RangeKey) -> None:
+        """Show a trailing range and mark its button, as if the user had pressed it.
+
+        Unlike a press this posts no :class:`RangeChosen`, so a host that opens its
+        chart on a range does not take its own choice for the user's.
+
+        Args:
+            key: The range, with the meaning it has for the controller's
+                :meth:`~fund.tui.charts.controller.ChartController.set_range`.
+        """
+        self.controller.set_range(key)
+        self._range_key, self._range_window = key, self.controller.window
+        self._touched()
+
     def flush(self) -> None:
         """Paint what input changed since the last call; do nothing when nothing did.
 
@@ -378,11 +392,9 @@ class ChartView(Widget, can_focus=True):
         self._sync_range_mark()
 
     def _choose_range(self, key: RangeKey) -> None:
-        self.controller.set_range(key)
         if key is RangeKey.MAX:
             self.controller.pinned_x = None
-        self._range_key, self._range_window = key, self.controller.window
-        self._touched()
+        self.show_range(key)
         self.post_message(self.RangeChosen(key))
 
     def _flip_toggle(self, button: ToggleButton) -> None:

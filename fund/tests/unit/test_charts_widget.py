@@ -352,6 +352,18 @@ async def test_a_second_click_on_the_same_range_button_is_not_swallowed() -> Non
 
 
 @pytest.mark.asyncio
+async def test_show_range_applies_and_marks_a_range_without_telling_the_host() -> None:
+    async with _shown(_spec()) as (host, view, pilot):
+        view.show_range(RangeKey.M3)
+        await pilot.pause()
+
+        assert _width(view) == pytest.approx(91)
+        assert _label(view, "#range-3M").startswith("●")
+        assert not _label(view, "#range-MAX").startswith("●")
+        assert host.ranges == []
+
+
+@pytest.mark.asyncio
 async def test_zooming_clears_the_range_mark() -> None:
     async with _shown(_spec()) as (_host, view, pilot):
         await pilot.click("#range-3M")

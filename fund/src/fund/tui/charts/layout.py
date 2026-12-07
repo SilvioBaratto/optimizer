@@ -127,7 +127,9 @@ def choose_layout(
 
 def _axis_of(pane: Pane, plan: PanePlan, rows: int) -> YAxis:
     if plan.scale is not None:
-        return build_y_axis(plan.scale, (plan.low, plan.high), rows, pane.unit)
+        # Rebased labels are index points; the unit belongs to the raw values.
+        unit = "" if pane.rebase else pane.unit
+        return build_y_axis(plan.scale, (plan.low, plan.high), rows, unit)
     scaleless = first_scaleless(plan.items) if plan.scaleless else None
     # A pane with no scale has no value labels; one that draws cells names its rows.
     return YAxis(scaleless.row_labels(rows), ()) if scaleless else _NO_AXIS

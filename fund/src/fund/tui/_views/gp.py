@@ -5,7 +5,9 @@ tick reads the bars of that symbol, and those of the focused portfolio's benchma
 worker through ``fund.observe``; the pure builders in ``fund.tui.charts.builders`` turn
 them into a spec and a :class:`~fund.tui.charts.ChartView` draws it. Switching the
 style, the scale or the comparison rebuilds the spec from the bars already read, without
-a new read; only the ``MAX`` range, a new ticker or a new portfolio reads again.
+a new read; only the ``MAX`` range, a new ticker or a new portfolio reads again. A new
+ticker opens on the ``1Y`` range although five years are read, so the longer ranges need
+no second read.
 
 At module scope this imports Textual, the chart engine, the stdlib and the
 agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light.
@@ -18,6 +20,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from textual import events
 from textual.app import ComposeResult
 from textual.css.query import NoMatches
 from textual.widgets import Static
@@ -38,12 +41,15 @@ if TYPE_CHECKING:
     from fund.observe import PriceSeries
     from fund.tui.charts.model import ChartSpec
 
-__all__ = ["DEFAULT_YEARS", "REFRESH_SECONDS", "GpView"]
+__all__ = ["DEFAULT_YEARS", "OPENING_RANGE", "REFRESH_SECONDS", "GpView"]
 
 # The bars change once a day, so a chart that stays open reads again only now and then.
 REFRESH_SECONDS = 300.0
 # "5Y" is the longest button short of MAX, so one read of five years serves them all.
 DEFAULT_YEARS = 5
+# A year of daily bars fills a chart without crowding it; the five years read stay a
+# button away.
+OPENING_RANGE = RangeKey.Y1
 
 _CHART_ID = "gp-chart"
 _NAME_CHARS = 60
@@ -51,6 +57,8 @@ _SYMBOL_CHARS = 32
 _UNIT_CHARS = 12
 _MIN_BARS = 2
 _ADJUSTED_NOTE = "split and dividend adjusted"
+# For a header that would otherwise run past the width of the view.
+_ADJUSTED_SHORT = "split+div adjusted"
 _LINK_MESSAGE = "no instrument linked: link an instrument in the command bar (press /)"
 
 # The keys carry a prefix so that none can equal the label of a series, which the chart
@@ -177,22 +185,42 @@ def _benchmark_problem(benchmark: PriceSeries | None) -> str | None:
     return None
 
 
-def _header_text(series: PriceSeries, compared: PriceSeries | None) -> str:
-    """The header line: name and symbol, unit, newest bar, adjustment, status."""
+def _join_header(
+    series: PriceSeries, compared: PriceSeries | None, adjustment: str
+) -> str:
     symbol = _plain(series.symbol, _SYMBOL_CHARS)
     name = _plain(series.name, _NAME_CHARS)
     parts = [f"{name} ({symbol})" if name else symbol]
     unit = _plain(series.price_unit, _UNIT_CHARS)
-    if unit:
+    # A compared chart counts index points, so a unit would name a scale it lacks.
+    if unit and compared is None:
         parts.append(unit)
     if series.asof is not None:
         parts.append(f"as of {series.asof.isoformat()}")
-    parts.append(_ADJUSTED_NOTE)
+    parts.append(adjustment)
     if series.status == "delisted":
         parts.append("delisted")
     if compared is not None:
         parts.append(f"vs {_plain(compared.symbol, _SYMBOL_CHARS)}, rebased to 100")
     return " · ".join(parts)
+
+
+def _header_text(series: PriceSeries, compared: PriceSeries | None, width: int) -> str:
+    """The header line: name and symbol, unit, newest bar, adjustment, status.
+
+    The name and the symbol come first so the listing is named even when the view cuts
+    the line. The adjustment note is worded short when the full line would not fit.
+
+    Args:
+        series: The listing drawn.
+        compared: The benchmark drawn against it, or ``None``. A compared chart is
+            rebased to 100, so the header leaves out the price unit.
+        width: Columns the line may take; zero or less means no limit is known yet.
+    """
+    text = _join_header(series, compared, _ADJUSTED_NOTE)
+    if width <= 0 or len(text) <= width:
+        return text
+    return _join_header(series, compared, _ADJUSTED_SHORT)
 
 
 class GpView(ShellView):
@@ -217,8 +245,12 @@ class GpView(ShellView):
 
     primary_focus: ClassVar[str | None] = f"#{_CHART_ID}"
 
+    # The header is one line whatever the width: a wrapped second line would cost the
+    # plot a row, and the ellipsis shows that the line was cut.
     DEFAULT_CSS = """
-    GpView .gp-header { height: auto; color: $accent; }
+    GpView .gp-header {
+        height: auto; color: $accent; text-wrap: nowrap; text-overflow: ellipsis;
+    }
     GpView .gp-note { height: auto; color: $warning; }
     """
 
@@ -235,9 +267,13 @@ class GpView(ShellView):
         self._failure: str | None = None
         self._read_at = 0.0
         self._dirty = True
+        self._drawn = False
         self._toggles_shown: tuple[ToggleSpec, ...] | None = ()
         # Set by a MAX request: the full extent only exists once the read is answered.
         self._show_all_on_arrival = False
+        # Cleared once a symbol's first chart is drawn; a refresh or a toggle after that
+        # must not move a window the user chose.
+        self._open_on_default_range = True
 
     def compose(self) -> ComposeResult:
         """Yield the header line, the note line and the chart."""
@@ -267,7 +303,13 @@ class GpView(ShellView):
         self._data = None
         self._failure = None
         self._show_all_on_arrival = False
+        self._open_on_default_range = True
         self._dirty = True
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Word the header again for the new width."""
+        if self._data is not None:
+            self._show_texts(self._drawn)
 
     def refresh_view(self) -> None:
         """Repaint the chart when something it shows changed since the last paint."""
@@ -378,8 +420,12 @@ class GpView(ShellView):
         self._dirty = False
         spec, message = self._spec_or_message()
         chart.set_spec(spec, message=message)
-        self._show_toggles(chart, spec is not None)
-        self._show_texts(spec is not None)
+        self._drawn = spec is not None
+        if self._drawn and self._open_on_default_range:
+            self._open_on_default_range = False
+            chart.show_range(OPENING_RANGE)
+        self._show_toggles(chart, self._drawn)
+        self._show_texts(self._drawn)
 
     def _spec_or_message(self) -> tuple[ChartSpec | None, str]:
         data = self._data
@@ -434,7 +480,7 @@ class GpView(ShellView):
             header = _plain(self.symbol, _SYMBOL_CHARS)
             note = ""
         else:
-            header = _header_text(data.series, self._compared(data))
+            header = _header_text(data.series, self._compared(data), self.size.width)
             note = self._note(data)
         self.header_text, self.note_text = header, note
         self._set_line("#gp-header", header)
