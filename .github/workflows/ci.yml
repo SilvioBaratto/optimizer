@@ -48,7 +48,7 @@ jobs:
       - run: uv run ruff format --check packages/portopt-core/optimizer/ tests/ ingestion/ fund/ packages/portopt-db/ scripts/
       - run: uv run python scripts/ci/check_complexity_ratchet.py
       # The entrypoints run inside the images and the installers on user machines.
-      - run: shellcheck $(git ls-files '*.sh') scripts/optimizer
+      - run: shellcheck $(git ls-files '*.sh')
       # pip-audit the resolved third-party set. The three editable workspace
       # members (portopt-core/-db/-fund) aren't on PyPI, so auditing the live env
       # trips --strict on "not found on PyPI". Export the locked deps WITHOUT the
@@ -141,8 +141,9 @@ jobs:
 
   fund-test:
     runs-on: ubuntu-latest
-    # 25 to 29 minutes normally; push and pull-request runs compete for runners.
-    timeout-minutes: 45
+    # 29 to 45 minutes depending on runner load; push and pull-request runs compete for
+    # runners, and a run cancelled at the limit blocks a pull request until a manual rerun.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

@@ -41,6 +41,11 @@ fund-tui      # watch terminal -> fund.tui.app:main
 fund-worker   # daemon         -> fund.worker:main
 ```
 
+These three are the fund container's own entry points; a machine that installed `portopt`
+alone (the tool install) has `portopt` and `optimizer` instead. `portopt fund <command>` runs
+`fund <command>` in the container and `optimizer [<portfolio-uuid>]` opens `fund-tui` there,
+so the commands in this file are typed as `portopt fund ...` on the host.
+
 ## Eligible universe
 
 `PortfolioMandate.eligible_tickers` is a hard per-portfolio allowlist; empty means
@@ -52,7 +57,7 @@ outside ticker, `risk_check` records a `not_eligible` violation and `place_order
 a weight edit refuse it. `get_prices` and `get_regime_stats` stay unrestricted. The
 benchmark is not automatically eligible.
 
-Set it with `fund mandate set <portfolio_id> --eligible T [--eligible T ...]`
+Set it with `portopt fund mandate set <portfolio_id> --eligible T [--eligible T ...]`
 (`--clear-eligible` to lift it) or the Constraints view's "eligible tickers" field. Saving
 goes through `apply_action`, which warns once about tickers without a priced instrument
 and syncs the portfolio's `mandate:<id>` pins in `pinned_instruments`, so the weekly
@@ -70,22 +75,49 @@ their sector data is sparse.
 
 ## TUI (`fund-tui`)
 
-A read-first oversight cockpit (Textual): a left nav rail over one
-content pane. Launch fund-wide or focused on a portfolio:
+A read-first oversight cockpit (Textual): a menu bar and a command bar (`/`) over a
+workspace of one to four panels, each with its actions as buttons under its title (the
+same actions as the keys, with the same confirmations). From the host, `optimizer` starts the stack and opens
+it in the fund container, fund-wide or on one portfolio (`optimizer <portfolio-uuid>`).
+Inside the container it is launched directly:
 
 ```bash
 fund-tui                 # fund-wide landing (Posture)
 fund-tui <portfolio-id>  # focus one portfolio
+fund-tui --view audit    # open on a view: posture, deliberation, decisions, mandate,
+                         # audit, performance, ask, brief, data or stack
 ```
 
-**Eight views** (sidebar order): **Posture** (roster + fund strip + focused detail,
+**Ten views** (menu order): **Posture** (roster + fund strip + focused detail,
 incl. the real NAV tile) · **Deliberation** (run replay + live stream) · **Decisions**
 (cross-portfolio HITL inbox; a rebalance gate lists its four candidates in id order,
 and `a` approves the feasible row you selected behind a confirm naming it) ·
 **Constraints** (run settings + risk limits + saved instructions) · **Audit**
-(filterable decision timeline, CSV export) · **Performance** (metrics strip + holdings
-table + drill-down, chart-free) · **Ask** (NL Q&A) · **Daily brief** (per-day recap,
-markdown export).
+(filterable decision timeline, CSV export) · **Performance** (metrics strip + NAV and
+drawdown chart + holdings table + drill-down; the chart needs 24 rows and two NAV marks,
+else one line of text stands in) · **Ask** (NL Q&A) · **Daily brief** (per-day recap,
+markdown export) · **Data** (one row per ingestion job with its last run, progress and
+newest start request; `l` launches the selected job and `d` adds an instrument, each
+behind a confirm that names the command, and a job with options opens a form first; the
+job runs in the scheduler while the cockpit stays open, the keys are write actions that
+are disabled while the database breaker is open, and Ask has no data-job action) ·
+**Stack** (the database state and how the cockpit was launched; `s`
+start, `h` stop, `m` migrate, `c` setup, `i` status, each behind a confirm: the cockpit
+closes, `optimizer` runs the matching `portopt` command in the same terminal and
+reopens it (not after a stop), and a cockpit opened any other way says which `portopt`
+command to run).
+
+**GP** (price chart) is an eleventh function, in the menu's Markets group. Type `GP NVDA`
+in the command bar, or link an instrument first: the chart follows the workspace's
+linked ticker (the Yahoo symbol of the listing you picked) and shows one panel at a time.
+It draws the stored daily bars, split and dividend adjusted, as candles over a volume
+pane or as a line or an area, with a log scale and a comparison with the portfolio's
+benchmark, both rebased to 100. It reads five years, opens on `1Y`, and `MAX` reads
+every stored bar. Charts, GP's and the Performance NAV chart alike: the wheel zooms about
+the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→` move it,
+`+`/`-` zoom, `0` shows everything, and the buttons above the plot set the range
+(`1M 3M 6M 1Y 5Y MAX`). A chart smaller than 24 columns by 6 rows is replaced by one line of
+text. Charts only read and draw.
 
 **Ask** classifies each turn `query | action`. A query is answered from `fund.observe`
 reads summarized by a **lazily-built** model on a worker thread (no model ⇒ a status

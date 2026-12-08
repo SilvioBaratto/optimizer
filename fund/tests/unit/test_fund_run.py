@@ -622,8 +622,9 @@ class TestRunInstruction:
         assert "Since last rebalance" not in seed
 
     def test_states_the_mandates_no_trade_band(self) -> None:
-        """The executor binds no tool, so the PM can only relay the band if the run
-        instruction states it; the figure is the mandate's L1 drift threshold."""
+        """The executor's one tool reads the candidate set, not the band, so the PM can
+        only relay the band if the run instruction states it; the figure is the
+        mandate's L1 drift threshold."""
         seed = _run_instruction(_mandate(), str(_PORTFOLIO_ID), _ASOF)
 
         assert "no-trade band" in seed.lower()
@@ -1131,12 +1132,18 @@ def test_reject_places_no_order_and_records_hitl(db_session) -> None:
 # --- missing ConstraintSet → RuntimeError routing to the profiler ------------
 
 
+@pytest.mark.criterion("REQ-ING-040")
 def test_missing_constraint_set_raises(db_session) -> None:
+    """Validates ``fund.agents.graph.run_fund`` (``_prepare_fund_run``): with no active
+    ConstraintSet it raises a RuntimeError that tells the user to run
+    ``portopt fund profile``, before any run row is opened."""
     _seed_panel(db_session)
     model = ScriptedFundModel(universe=_UNIVERSE, weights={"AAA": 1.0})
 
     # An empty store has no active ConstraintSet for the portfolio.
-    with pytest.raises(RuntimeError, match="optimisation inputs"):
+    with pytest.raises(
+        RuntimeError, match=r"optimisation inputs first \(portopt fund profile\)"
+    ):
         _run(model, db_session, store=InMemoryStore())
 
     # Fail-fast before any run row is opened.

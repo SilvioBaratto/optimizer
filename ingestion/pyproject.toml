@@ -53,7 +53,8 @@ dependencies = [
     "prompt-toolkit==3.0.53",
     "rich==15.0.0",
     "cryptography==50.0.2",
-    # PATH install for the `optimizer` launcher: userpath edits the User PATH via
+    # PATH step of `portopt setup` (it keeps the tool's bin directory, where uv puts
+    # `portopt` and `optimizer`, on PATH): userpath edits the User PATH via
     # shell rc / registry (never `setx`, which truncates PATH at 1024 chars).
     "userpath==1.9.2",
     # Shared DB package (workspace). Owns SQLAlchemy/psycopg2/alembic + the schema;
@@ -73,9 +74,11 @@ test = [
 ]
 
 # The ingestion daemon ships the unified `portopt` CLI (setup wizard + manual
-# ingestion triggers). `app.cli:app` is the callable Typer instance.
+# ingestion triggers). `app.cli:main` forwards a data command to the scheduler
+# container and otherwise runs the Typer instance `app.cli:app`.
 [project.scripts]
-portopt = "app.cli:app"
+portopt = "app.cli:main"
+optimizer = "app.optimizer_cli:main"
 
 # Resolve portopt-db from the workspace (local path), not PyPI.
 [tool.uv.sources]

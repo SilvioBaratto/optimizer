@@ -69,6 +69,46 @@ class TestOrphanStrategySettings:
         assert Settings().scheduler_orphan_max_reclaim_attempts == 3
 
 
+@pytest.mark.criterion("REQ-ING-049")
+class TestDataRequestSettings:
+    """The poller's three knobs, named after their fields in the environment."""
+
+    def test_defaults(self) -> None:
+        settings = Settings()
+        assert settings.scheduler_data_request_poll_seconds == 5
+        assert settings.scheduler_data_request_max_age_seconds == 120
+        assert settings.scheduler_data_request_max_children == 3
+
+    def test_each_value_is_read_from_its_upper_cased_field_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SCHEDULER_DATA_REQUEST_POLL_SECONDS", "10")
+        monkeypatch.setenv("SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS", "90")
+        monkeypatch.setenv("SCHEDULER_DATA_REQUEST_MAX_CHILDREN", "2")
+        settings = Settings()
+        assert settings.scheduler_data_request_poll_seconds == 10
+        assert settings.scheduler_data_request_max_age_seconds == 90
+        assert settings.scheduler_data_request_max_children == 2
+
+    @pytest.mark.parametrize(
+        ("variable", "value"),
+        [
+            ("SCHEDULER_DATA_REQUEST_POLL_SECONDS", "0"),
+            ("SCHEDULER_DATA_REQUEST_POLL_SECONDS", "61"),
+            ("SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS", "0"),
+            ("SCHEDULER_DATA_REQUEST_MAX_CHILDREN", "0"),
+        ],
+    )
+    def test_a_value_outside_its_range_is_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+    ) -> None:
+        from pydantic import ValidationError
+
+        monkeypatch.setenv(variable, value)
+        with pytest.raises(ValidationError):
+            Settings()
+
+
 class TestWorkerForwardsTimeout:
     def test_when_worker_reconciles_then_settings_timeout_is_forwarded(self) -> None:
         """app.worker forwards settings.scheduler_orphan_heartbeat_timeout_seconds."""

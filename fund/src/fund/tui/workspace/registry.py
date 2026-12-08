@@ -1,0 +1,248 @@
+"""Function registry of the cockpit workspace.
+
+A workspace panel hosts one *function*: a named screen the user opens by its code. The
+ten existing cockpit views are the first ten functions, derived from
+:data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
+price chart ``GP`` follows them; its key and title are in
+:data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
+
+Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
+importing this module pulls no ``deepagents``, ``langgraph``, ``optimizer`` or
+``skfolio`` (guard: ``test_import_workspace_is_light``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from fund.tui.views import VIEW_SPECS
+
+GROUP_MARKETS = "Markets"
+GROUP_PORTFOLIO = "Portfolio"
+GROUP_RESEARCH = "Research"
+GROUP_ANALYTICS = "Analytics"
+GROUP_FUND = "Fund"
+GROUP_ADMIN = "Admin"
+
+GROUPS: tuple[str, ...] = (
+    GROUP_MARKETS,
+    GROUP_PORTFOLIO,
+    GROUP_RESEARCH,
+    GROUP_ANALYTICS,
+    GROUP_FUND,
+    GROUP_ADMIN,
+)
+
+# Every legacy view sits in Fund except the two operator screens.
+_ADMIN_KEYS = frozenset({"data", "stack"})
+
+# A view whose key is not its best command word gets an explicit code; every other
+# view uses its upper-cased key.
+_CODE_OVERRIDES: dict[str, str] = {"mandate": "CONSTRAINTS"}
+
+
+class Accepts(str, Enum):
+    """What a function can be pointed at when it is opened."""
+
+    NONE = "none"
+    INSTRUMENT = "instrument"
+    PORTFOLIO = "portfolio"
+
+
+@dataclass(frozen=True)
+class ActionChip:
+    """One action a panel offers as a button under its title bar.
+
+    A chip only names the action: pressing it runs the same action, through the same
+    checks and confirms, as the key.
+
+    Attributes:
+        label: What the button says, such as ``Approve``.
+        action: The Textual action string of the binding it mirrors. ``app.`` marks an
+            action of the app (``app.decide_approve``); a bare name is an action of the
+            function's own view (``follow_live``).
+        key_hint: The key that runs the same action, shown beside the label.
+    """
+
+    label: str
+    action: str
+    key_hint: str
+
+
+@dataclass(frozen=True)
+class FunctionSpec:
+    """One function of the workspace.
+
+    Attributes:
+        key: Stable identifier. For a legacy function it is the ``VIEW_SPECS`` key
+            and the id fragment of its view (``view-<key>``).
+        code: Upper-case word the user types in the command bar to open it.
+        title: Human title shown in panel headers and the function list.
+        group: One of :data:`GROUPS`.
+        accepts: The kind of argument the function can be opened on.
+        singleton: True when at most one panel may show the function at a time.
+        actions: The buttons its panel shows under the title bar, one per binding that
+            acts on the function's view; empty when it has none.
+    """
+
+    key: str
+    code: str
+    title: str
+    group: str
+    accepts: Accepts
+    singleton: bool
+    actions: tuple[ActionChip, ...] = ()
+
+
+# The chips of each legacy function: its view's own bindings plus the app-level
+# bindings that act on it. Help, Quit and the command bar belong to no function, and the
+# Daily brief's Escape (a keyboard hop to the menu bar) and its scroll keys need no
+# button, because the mouse reaches the menu bar and the wheel scrolls.
+_LEGACY_ACTIONS: dict[str, tuple[ActionChip, ...]] = {
+    "posture": (
+        ActionChip("New portfolio", "app.new_portfolio", "n"),
+        ActionChip("Inputs", "app.profile_portfolio", "p"),
+        ActionChip("Run now", "app.run_portfolio", "u"),
+        ActionChip("Daily brief", "app.open_brief", "d"),
+    ),
+    "deliberation": (
+        ActionChip("Run now", "app.run_portfolio", "u"),
+        ActionChip("Barge in", "app.barge_in", "b"),
+        ActionChip("Follow live", "follow_live", "f"),
+        ActionChip("Expand read-out", "app.expand_readout", "x"),
+    ),
+    "decisions": (
+        ActionChip("Approve", "app.decide_approve", "a"),
+        ActionChip("Reject", "app.decide_reject", "r"),
+        ActionChip("Edit weights", "app.edit_decision", "e"),
+        ActionChip("Steer", "app.steer_decision", "s"),
+        ActionChip("Killswitch", "app.decide_killswitch", "k"),
+        ActionChip("Re-arm", "app.rearm", "K"),
+    ),
+    "mandate": (
+        ActionChip("Save constraints", "app.save_mandate", "ctrl+s"),
+        ActionChip("Override limit", "app.override_guardrail", "o"),
+        ActionChip("Remove instruction", "remove_directive", "x"),
+    ),
+    "audit": (
+        ActionChip("Actor filter", "app.audit_cycle_actor", "t"),
+        ActionChip("Overrides", "app.audit_toggle_overrides", "f"),
+        ActionChip("This portfolio", "app.audit_toggle_scope", "g"),
+        ActionChip("Export", "app.export_audit", "e"),
+    ),
+    "ask": (ActionChip("Export", "app.export_ask", "e"),),
+    "brief": (
+        ActionChip("Previous day", "prev_day", "←"),
+        ActionChip("Next day", "next_day", "→"),
+        ActionChip("Deliberation", "app.open_deliberation", "↵"),
+        ActionChip("Export", "app.export_brief", "e"),
+    ),
+    "data": (
+        ActionChip("Launch", "app.data_launch", "l"),
+        ActionChip("Add instrument", "app.data_add_instrument", "d"),
+    ),
+    "stack": (
+        ActionChip("Start", "app.stack_start", "s"),
+        ActionChip("Stop", "app.stack_stop", "h"),
+        ActionChip("Migrate", "app.stack_migrate", "m"),
+        ActionChip("Setup", "app.stack_setup", "c"),
+        ActionChip("Status", "app.stack_status", "i"),
+    ),
+}
+
+
+def _legacy_function(key: str, title: str) -> FunctionSpec:
+    return FunctionSpec(
+        key=key,
+        code=_CODE_OVERRIDES.get(key, key.upper()),
+        title=title,
+        group=GROUP_ADMIN if key in _ADMIN_KEYS else GROUP_FUND,
+        accepts=Accepts.NONE,
+        singleton=True,
+        actions=_LEGACY_ACTIONS.get(key, ()),
+    )
+
+
+# Opened on an instrument, so the command bar can name the listing it shows.
+_PRICE_CHART = FunctionSpec(
+    key="gp",
+    code="GP",
+    title="Price chart",
+    group=GROUP_MARKETS,
+    accepts=Accepts.INSTRUMENT,
+    singleton=True,
+)
+
+FUNCTIONS: tuple[FunctionSpec, ...] = (
+    *(_legacy_function(key, title) for key, title in VIEW_SPECS),
+    _PRICE_CHART,
+)
+
+LEGACY_KEYS: tuple[str, ...] = tuple(key for key, _title in VIEW_SPECS)
+
+_BY_KEY: dict[str, FunctionSpec] = {function.key: function for function in FUNCTIONS}
+
+
+def get_function(key: str) -> FunctionSpec:
+    """Return the function registered under ``key``.
+
+    Args:
+        key: A :attr:`FunctionSpec.key`, matched exactly.
+
+    Returns:
+        The registered function.
+
+    Raises:
+        ValueError: When no function has that key.
+    """
+    try:
+        return _BY_KEY[key]
+    except KeyError:
+        raise ValueError(f"unknown function: {key}") from None
+
+
+def chips_for(key: str) -> tuple[ActionChip, ...]:
+    """Return the action chips of the function registered under ``key``.
+
+    Args:
+        key: A function key. One that is not registered is allowed, so a panel can host
+            a view the registry does not know.
+
+    Returns:
+        The function's chips, or an empty tuple when it has none or is unknown.
+    """
+    function = _BY_KEY.get(key)
+    return () if function is None else function.actions
+
+
+def find_function(text: str) -> FunctionSpec | None:
+    """Resolve what the user typed to a function.
+
+    Args:
+        text: A code, key or title, in any case. Surrounding whitespace is ignored.
+
+    Returns:
+        The first function (in registry order) whose code, key or title equals
+        ``text`` case-insensitively, or ``None`` when nothing matches.
+    """
+    needle = text.strip().casefold()
+    for function in FUNCTIONS:
+        names = (function.code, function.key, function.title)
+        if needle in (name.casefold() for name in names):
+            return function
+    return None
+
+
+def functions_by_group() -> dict[str, tuple[FunctionSpec, ...]]:
+    """Group the registry for a function list.
+
+    Returns:
+        Mapping of group name to its functions in registry order. Only groups with at
+        least one function appear, in :data:`GROUPS` order.
+    """
+    grouped = {
+        group: tuple(function for function in FUNCTIONS if function.group == group)
+        for group in GROUPS
+    }
+    return {group: members for group, members in grouped.items() if members}

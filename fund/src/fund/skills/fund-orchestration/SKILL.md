@@ -47,8 +47,9 @@ inputs/universe are fixed for the whole run.
    If the run instruction carries an eligible universe block, relay it verbatim in the
    allocator's brief (the tools enforce it and `list_universe` returns exactly that
    set), and tell the economist to keep its views to that set.
-   The executor binds no tool, so for it also read `current_holdings` with
-   `get_portfolio_history` and pass them with the candidates' weights.
+   The executor reads the candidates' weights itself with `get_candidates`, so never
+   copy a weight into a brief. For it, read `current_holdings` with
+   `get_portfolio_history` and pass them with the drift band.
 3. Respect the round cap (`max_pm_rounds` / `recursion_limit`): when it is hit the
    harness finalises the run INCOMPLETE with no ticket, on its own. There is no
    escalation tool, so never loop to dodge the cap and never call `place_orders` to
@@ -75,7 +76,8 @@ inputs/universe are fixed for the whole run.
   chosen weights whose newest recorded risk verdict is missing or failed.
 - The risk checker's `risk_check` and `backtest` take a candidate id, never weights;
   they judge that candidate's audited weights, so never relay or retype a weight
-  vector to risk.
+  vector to risk, and likewise not to the executor, which reads the stored set with
+  `get_candidates`.
 - Never accept a subagent report that carries hand-made weights or that chooses a
   candidate — reject and re-task.
 

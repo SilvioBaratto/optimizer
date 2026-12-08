@@ -41,6 +41,8 @@ from sqlalchemy import (
     CursorResult,
     Integer,
     Result,
+    Select,
+    and_,
     exists,
     func,
     insert,
@@ -73,6 +75,57 @@ class StartedJob:
     status: str
     started_at: datetime
     finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class JobProgress:
+    """How far the newest ``background_jobs`` row of one job type has got.
+
+    Attributes:
+        job_type: The row's ``job_type``.
+        status: The row's ``status`` as stored.
+        current: Units of work done, as the job reported them.
+        total: Units of work expected, ``0`` while the job has not said.
+        finished_at: The stored finish time, or ``None`` when none is stored.
+    """
+
+    job_type: str
+    status: str
+    current: int
+    total: int
+    finished_at: datetime | None
+
+
+def _newest_row_per_type(
+    job_types: Sequence[str],
+) -> Select[str, str, int, int, datetime | None]:
+    """Select the progress columns of the newest row of each of ``job_types``."""
+    newest = (
+        select(
+            BackgroundJob.job_type,
+            func.max(BackgroundJob.started_at).label("started_at"),
+        )
+        .where(BackgroundJob.job_type.in_(job_types))
+        .group_by(BackgroundJob.job_type)
+        .subquery()
+    )
+    return (
+        select(
+            BackgroundJob.job_type,
+            BackgroundJob.status,
+            BackgroundJob.current,
+            BackgroundJob.total,
+            BackgroundJob.finished_at,
+        )
+        .join(
+            newest,
+            and_(
+                BackgroundJob.job_type == newest.c.job_type,
+                BackgroundJob.started_at == newest.c.started_at,
+            ),
+        )
+        .order_by(BackgroundJob.started_at, BackgroundJob.id)
+    )
 
 
 def _rows_affected(result: Result[Any]) -> int:
@@ -370,8 +423,34 @@ class FundJobRepository(RepositoryBase):
             for row in rows
         ]
 
+    def latest_progress(self, job_types: Sequence[str]) -> dict[str, JobProgress]:
+        """Read the newest row of each of ``job_types``, whatever its status.
+
+        Reads any job type, an ingestion one included, so the cockpit can show how
+        far a data job has got. Read-only: nothing is written or committed.
+
+        Args:
+            job_types: The ``job_type`` values to read.
+
+        Returns:
+            The newest row per job type, by ``started_at``; a type with no row is
+            absent.
+        """
+        rows = self.session.execute(_newest_row_per_type(job_types)).all()
+        # Two rows of one type sharing a start time resolve to the later id.
+        return {
+            row.job_type: JobProgress(
+                job_type=row.job_type,
+                status=row.status,
+                current=row.current,
+                total=row.total,
+                finished_at=row.finished_at,
+            )
+            for row in rows
+        }
+
     def get(self, job_id: uuid.UUID) -> BackgroundJob | None:
         return self.session.get(BackgroundJob, job_id)
 
 
-__all__ = ["FUND_JOB_TYPES", "FundJobRepository", "StartedJob"]
+__all__ = ["FUND_JOB_TYPES", "FundJobRepository", "JobProgress", "StartedJob"]

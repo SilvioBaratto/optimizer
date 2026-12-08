@@ -40,25 +40,61 @@ load_dotenv(find_dotenv(usecwd=True))
 import importlib
 import logging
 import os
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from enum import Enum
 from pathlib import Path
 from typing import NoReturn
 
 import typer
+from typer.models import CommandInfo
 
 from app.config import settings
+from app.data_detach import report_database_unreachable, request_detached
 from app.database import init_db
 from app.setup import terms
 from app.utils.log_redaction import install_secret_redaction
 
 logger = logging.getLogger(__name__)
 
+_OPEN_THE_APP = "Open the app: optimizer"
+_DETACH_HELP = "Start the job in the scheduler and return."
+_TYPED_ON_THE_COMMAND_LINE = "COMMANDLINE"
+
 app = typer.Typer(
     add_completion=False,
-    help="Manual triggers for the ingestion pipeline.",
+    invoke_without_command=True,
+    help="Run the stack, the data-ingestion steps and the fund commands.",
+    # The cockpit is a separate program, so no command in the panels leads to it.
+    epilog=_OPEN_THE_APP,
 )
+
+# The three groups `portopt --help` shows; a command with no panel would fall into
+# an unlabelled default group, which the panel test forbids.
+_STACK_PANEL = "Stack"
+_DATA_PANEL = "Data"
+_FUND_PANEL = "Fund"
+_PANEL_ORDER = (_STACK_PANEL, _DATA_PANEL, _FUND_PANEL)
+
+_START_HERE = f"""\
+portopt: market-data ingestion and the fund engine.
+
+  First time:   portopt setup
+  {_OPEN_THE_APP}
+  All commands: portopt --help"""
+
+
+@app.callback()
+def _start_here(ctx: typer.Context) -> None:
+    """Print where to start when `portopt` is run with no command.
+
+    Does no booting (no logging, no database): it must answer instantly on a
+    machine where nothing is set up yet, and it must leave every subcommand alone.
+    """
+    if ctx.invoked_subcommand is None:
+        typer.echo(_START_HERE)
+        raise typer.Exit(0)
 
 
 class FetchMode(str, Enum):
@@ -68,18 +104,24 @@ class FetchMode(str, Enum):
     FULL = "full"
 
 
+_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+
 def _boot() -> None:
     """Configure logging, yfinance and the DB engine — every command needs them."""
     from app.services.market_data.yfinance import configure_yfinance
 
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper()),
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
+    logging.basicConfig(level=_log_level(), format=_LOG_FORMAT)
     install_secret_redaction()
     configure_yfinance(log_level=settings.yfinance_log_level)
     init_db()
 
+
+# The two loggers whose records carry the driver's first message line (it can name the
+# host and port): the engine's session ERROR and initialisation failure, and the
+# boot's own failure record. A `--detach` run prints one line, so these stay off the
+# terminal unless LOG_LEVEL=DEBUG, set to diagnose, keeps everything.
+_DETACH_QUIET_LOGGERS = ("app.database", "portopt_db.engine")
 
 # Alembic logs at INFO every plugin it registers when first imported and the
 # migration context of every state check, and the lifecycle commands do both on the
@@ -91,6 +133,57 @@ _LIBRARY_LOGGERS = ("alembic", "sqlalchemy.engine")
 def _log_level() -> int:
     level: int = getattr(logging, settings.log_level.upper())
     return level
+
+
+def _boot_detach_logging() -> None:
+    """Configure the console for a ``--detach`` run: warnings only, no database noise.
+
+    The request is one line, so the INFO notes of the boot and the driver text of a
+    database fault stay off the terminal. ``LOG_LEVEL=DEBUG`` keeps every record. A
+    logger's level hides a record without swallowing the exception behind it, so the
+    circuit breaker still sees every fault.
+    """
+    level = _log_level()
+    diagnosing = level <= logging.DEBUG
+    logging.basicConfig(
+        level=level if diagnosing else max(level, logging.WARNING),
+        format=_LOG_FORMAT,
+    )
+    install_secret_redaction()
+    if diagnosing:
+        return
+    for name in _DETACH_QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+
+
+def _detach(name: str, request: Mapping[str, object]) -> bool:
+    """Leave the scheduler a start request for ``name`` and report what became of it."""
+    _boot_detach_logging()
+    try:
+        init_db()
+    except Exception as exc:
+        # In production init_db raises; in development it has already swallowed the
+        # fault and the request below meets it again. Either way the person gets the
+        # one fixed line, never the driver's text or a traceback.
+        return report_database_unreachable(name, exc)
+    return request_detached(name, request)
+
+
+def _detach_or_boot(name: str, request: Mapping[str, object], *, detach: bool) -> None:
+    """Hand a ``--detach`` run to the scheduler and exit, or boot for a local run.
+
+    Args:
+        name: The data job's CLI name.
+        request: The arguments a detached request carries; unused for a local run.
+        detach: Whether ``--detach`` was typed.
+
+    Raises:
+        typer.Exit: When ``detach`` is set, with status 0 if the scheduler started the
+            job and 1 otherwise.
+    """
+    if detach:
+        _exit(_detach(name, request))
+    _boot()
 
 
 def _quiet_library_logs() -> None:
@@ -131,19 +224,23 @@ def _exit(ok: bool) -> NoReturn:
     raise typer.Exit(code=0 if ok else 1)
 
 
-@app.command()
-def daily() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def daily(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Run the full daily pipeline: fx, yfinance, fred, news, digest."""
-    _boot()
+    _detach_or_boot("daily", {}, detach=detach)
     from app.services.jobs.scheduler import run_daily_pipeline
 
     run_daily_pipeline()
 
 
-@app.command(name="refetch-all")
-def refetch_all() -> None:
+@app.command(name="refetch-all", rich_help_panel=_DATA_PANEL)
+def refetch_all(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Full rebuild: universe, then yfinance (5y), then FRED."""
-    _boot()
+    _detach_or_boot("refetch-all", {}, detach=detach)
     from app.services.jobs.scheduler import (
         run_fred_step,
         run_universe_build,
@@ -155,17 +252,38 @@ def refetch_all() -> None:
     run_fred_step(incremental=False)
 
 
-@app.command()
-def universe() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def universe(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Rebuild the instrument universe from the yfinance Screener (exchanges + instruments)."""
-    _boot()
+    _detach_or_boot("universe", {}, detach=detach)
     from app.services.jobs.scheduler import run_universe_step
 
     _exit(run_universe_step())
 
 
-@app.command()
+def _yfinance_request(
+    ctx: typer.Context, mode: FetchMode, period: str, workers: int
+) -> dict[str, object]:
+    """Build the request ``yfinance --detach`` sends.
+
+    ``workers`` joins it only when it was typed: the option's own default is this
+    host's ``YFINANCE_FETCH_WORKERS``, which must not override the scheduler
+    container's.
+    """
+    request: dict[str, object] = {"mode": mode.value, "period": period}
+    source = ctx.get_parameter_source("workers")
+    # Typer ships its own copy of click, whose ParameterSource is not the one
+    # `click.core` exports, so an identity check against the latter never matches.
+    if source is not None and source.name == _TYPED_ON_THE_COMMAND_LINE:
+        request["workers"] = workers
+    return request
+
+
+@app.command(rich_help_panel=_DATA_PANEL)
 def yfinance(
+    ctx: typer.Context,
     mode: FetchMode = typer.Option(
         FetchMode.INCREMENTAL,
         help="'incremental' fetches only what is missing; 'full' re-downloads.",
@@ -184,24 +302,29 @@ def yfinance(
         max=16,
         help="Parallel fetch workers. 1 uses the serial path.",
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Fetch prices, fundamentals, holders, and news for every instrument."""
-    _boot()
+    _detach_or_boot(
+        "yfinance", _yfinance_request(ctx, mode, period, workers), detach=detach
+    )
     from app.services.jobs.scheduler import run_yfinance_step
 
     _exit(run_yfinance_step(mode=mode.value, period=period, workers=workers))
 
 
-@app.command()
-def fx() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def fx(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch daily FX rates for the universe's currencies into fx_rates."""
-    _boot()
+    _detach_or_boot("fx", {}, detach=detach)
     from app.services.jobs.scheduler import run_fx_step
 
     _exit(run_fx_step())
 
 
-@app.command()
+@app.command(rich_help_panel=_DATA_PANEL)
 def fred(
     incremental: bool = typer.Option(
         True,
@@ -210,54 +333,65 @@ def fred(
             "up restated values) instead of the full history."
         ),
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Fetch FRED economic series into fred_observations."""
-    _boot()
+    _detach_or_boot("fred", {"incremental": incremental}, detach=detach)
     from app.services.jobs.scheduler import run_fred_step
 
     _exit(run_fred_step(incremental=incremental))
 
 
-@app.command()
-def news() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def news(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch macro news articles into macro_news."""
-    _boot()
+    _detach_or_boot("news", {}, detach=detach)
     from app.services.jobs.scheduler import run_news_step
 
     _exit(run_news_step())
 
 
-@app.command(name="market-structure")
-def market_structure() -> None:
+@app.command(name="market-structure", rich_help_panel=_DATA_PANEL)
+def market_structure(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch sector/industry rollups across regions into sector_* tables."""
-    _boot()
+    _detach_or_boot("market-structure", {}, detach=detach)
     from app.services.jobs.scheduler import run_market_structure_step
 
     _exit(run_market_structure_step())
 
 
-@app.command()
-def calendars() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def calendars(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch market-wide earnings/IPO/splits/economic calendars."""
-    _boot()
+    _detach_or_boot("calendars", {}, detach=detach)
     from app.services.jobs.scheduler import run_calendars_step
 
     _exit(run_calendars_step())
 
 
-@app.command(name="market-summary")
-def market_summary() -> None:
+@app.command(name="market-summary", rich_help_panel=_DATA_PANEL)
+def market_summary(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch regional market summaries into market_summaries."""
-    _boot()
+    _detach_or_boot("market-summary", {}, detach=detach)
     from app.services.jobs.scheduler import run_market_summary_step
 
     _exit(run_market_summary_step())
 
 
-@app.command()
-def options() -> None:
+@app.command(rich_help_panel=_DATA_PANEL)
+def options(
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
+) -> None:
     """Fetch full option chains into options_chain (own staleness gate)."""
-    _boot()
+    _detach_or_boot("options", {}, detach=detach)
     from app.services.jobs.scheduler import run_options_step
 
     _exit(run_options_step())
@@ -277,7 +411,7 @@ _MIGRATE_HELP = (
 )
 
 
-@app.command(name="daily-events")
+@app.command(name="daily-events", rich_help_panel=_DATA_PANEL)
 def daily_events(
     backfill: str | None = typer.Option(
         None,
@@ -289,9 +423,14 @@ def daily_events(
         "--force",
         help=f"Allow a backfill wider than {_BACKFILL_SESSION_CAP} trading sessions.",
     ),
+    detach: bool = typer.Option(False, "--detach", help=_DETACH_HELP),
 ) -> None:
     """Build the global daily digest (market_journal) for today, or a range."""
-    _boot()
+    # `--force` without a range is dropped, as it is on a local run.
+    request: dict[str, object] = (
+        {} if backfill is None else {"backfill": backfill, "force": force}
+    )
+    _detach_or_boot("daily-events", request, detach=detach)
     if backfill is None:
         from app.services.jobs.scheduler import run_daily_events_step
 
@@ -432,7 +571,7 @@ def _choice_check(enum_path: str, label: str) -> Callable[[str | None], str | No
 _ENUMS = "app.services.universe.builder.enums"
 
 
-@app.command(name="add-instrument")
+@app.command(name="add-instrument", rich_help_panel=_DATA_PANEL)
 def add_instrument_command(
     yahoo_ticker: str = typer.Argument(
         ..., metavar="YAHOO_TICKER", help="Yahoo symbol, e.g. VWCE.DE or EGLN.L."
@@ -590,7 +729,7 @@ def _run_add_instrument(
     return not price_errors
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def setup(
     non_interactive: bool = typer.Option(
         False,
@@ -640,7 +779,12 @@ def setup(
     skip_path_install: bool = typer.Option(
         False,
         "--skip-path-install",
-        help="Do not install the `optimizer` launcher onto PATH (CI / manual PATH setup).",
+        help=(
+            "Do not touch PATH: skip adding the tool's bin directory to PATH and "
+            "removing an old optimizer launcher link (CI / manual PATH setup). The "
+            "checkout is still recorded as repo_path, so `optimizer` finds it from "
+            "any directory."
+        ),
     ),
     skip_validation: bool = typer.Option(
         False,
@@ -674,8 +818,8 @@ def setup(
     from app.setup.prompts import PromptError, make_prompter
     from app.setup.validators import ValidationNetworkError
 
-    # Non-interactive/CI must never silently mutate the User PATH:
-    # `--non-interactive` implies skip unless the operator opts in via interactive setup.
+    # CI must not silently edit PATH or ~/.local/bin, so `--non-interactive` implies the
+    # skip; the checkout is still recorded, which `optimizer` needs in a new terminal.
     effective_skip_path_install = skip_path_install or non_interactive
     try:
         if corp_ca:
@@ -745,13 +889,10 @@ def _print_post_install_note() -> None:
         "to your encrypted secrets."
     )
     typer.echo("  - Adminer: http://localhost:18081   metrics: http://localhost:9000")
-    typer.echo(
-        "  - Open a new terminal (or run `hash -r`) so the `optimizer` launcher "
-        "resolves on PATH, then run `optimizer <portfolio_id>`."
-    )
+    typer.echo("  - Open a new terminal and run `optimizer` to open the app.")
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def start(
     rebuild: bool = typer.Option(
         False,
@@ -785,7 +926,7 @@ def start(
     typer.echo("portopt is running.")
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def stop(
     all_services: bool = typer.Option(
         False,
@@ -795,8 +936,8 @@ def stop(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Stop even while a fund run, approval or TUI is running in the fund "
-        "container (it is killed mid-flight).",
+        help="Stop even while a fund run, approval or the cockpit is running in the "
+        "fund container (it is killed mid-flight).",
     ),
 ) -> None:
     """Stop the fund decision engine (the ingestion daemon + db keep running)."""
@@ -815,7 +956,7 @@ def stop(
         typer.echo("fund stopped (ingestion daemon still running).")
 
 
-@app.command(help=_MIGRATE_HELP)
+@app.command(help=_MIGRATE_HELP, rich_help_panel=_STACK_PANEL)
 def migrate(
     backup_dir: Path | None = typer.Option(
         None,
@@ -863,7 +1004,7 @@ def migrate(
         raise typer.Exit(code=_SIGNAL_EXIT_BASE + exc.signum) from exc
 
 
-@app.command()
+@app.command(rich_help_panel=_STACK_PANEL)
 def status() -> None:
     """Report Docker + service health (exit non-zero if anything is not ok).
 
@@ -883,6 +1024,73 @@ def status() -> None:
     if lifecycle.STATUS_DISABLED in report.values():
         typer.echo(lifecycle.FUND_DISABLED_HINT)
     _exit(lifecycle.status_ok(report))
+
+
+# Everything after `fund` belongs to the fund command, including `--help` and options
+# portopt has never heard of. Parsing stops at the first word so that a later `--`,
+# which the parser would otherwise drop, still reaches a value that starts with a dash.
+_FUND_PASSTHROUGH_CONTEXT = {
+    "allow_extra_args": True,
+    "ignore_unknown_options": True,
+    "allow_interspersed_args": False,
+    "help_option_names": [],
+}
+
+
+@app.command(
+    "fund", rich_help_panel=_FUND_PANEL, context_settings=_FUND_PASSTHROUGH_CONTEXT
+)
+def fund(ctx: typer.Context) -> None:
+    """Run a fund command in the fund container: `portopt fund --help` lists them."""
+    from app.fund_passthrough import run_fund
+
+    stdin_tty, stdout_tty = sys.stdin.isatty(), sys.stdout.isatty()
+    status = run_fund(ctx.args, stdin_is_tty=stdin_tty, stdout_is_tty=stdout_tty)
+    raise typer.Exit(status)
+
+
+def _order_commands_by_panel() -> None:
+    """Register the commands panel by panel: Stack, Data, Fund.
+
+    Typer lists the help panels in the order their first command was registered,
+    and the Data commands are defined first in this file. A first-time user needs
+    `setup` and `start` before any ingestion step, so the Stack panel has to lead.
+    The sort is stable, so each panel keeps its commands in definition order, and
+    a command in no known panel goes last (the panel test flags it).
+    """
+    rank = {panel: position for position, panel in enumerate(_PANEL_ORDER)}
+
+    def position(info: CommandInfo) -> int:
+        panel = info.rich_help_panel
+        return rank[panel] if isinstance(panel, str) and panel in rank else len(rank)
+
+    app.registered_commands.sort(key=position)
+
+
+_order_commands_by_panel()
+
+
+def main() -> None:
+    """Console entry point of ``portopt``.
+
+    A data command typed on the host runs in the scheduler container, which holds
+    the database and the secrets; everything else, and any command under
+    ``PORTOPT_RUN_LOCAL``, runs the Typer app in this process. ``python -m app.cli``
+    calls ``app`` directly and so never forwards: it is how the container and the
+    ``scheduler/*.sh`` wrappers run a step.
+    """
+    from app import data_passthrough
+
+    argv = sys.argv[1:]
+    if data_passthrough.should_forward(argv, os.environ):
+        raise SystemExit(
+            data_passthrough.run_data_job(
+                argv,
+                stdin_is_tty=sys.stdin.isatty(),
+                stdout_is_tty=sys.stdout.isatty(),
+            )
+        )
+    app()
 
 
 if __name__ == "__main__":

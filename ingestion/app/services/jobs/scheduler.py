@@ -23,6 +23,10 @@ Scheduled jobs:
      universe.
   7. **orphan_reaper** (IntervalTrigger) — fails jobs whose worker died without
      a terminal status, so a wedged run does not block its type forever.
+  8. **data_request_poller** (IntervalTrigger, default every 5 s) — claims the
+     requests to start a data job that the cockpit leaves in ``background_jobs``
+     and starts each as a ``python -m app.cli`` child process (see
+     ``app.services.jobs.data_requests``).
 
 All cron schedules are configurable via environment variables.
 Jobs are persisted in PostgreSQL via ``SQLAlchemyJobStore`` so misfired runs
@@ -53,6 +57,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import STATE_PAUSED, STATE_STOPPED
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
+from portopt_db.data_jobs import REQUEST_JOB_PREFIX
 from portopt_db.repositories.universe.universe_repository import UniverseRepository
 from portopt_db.resilience import DatabaseUnavailableError
 
@@ -63,6 +68,7 @@ from app.services.jobs.background_job import (
     BackgroundJobService,
     JobAlreadyRunningError,
 )
+from app.services.jobs.data_requests import run_data_request_poller
 from app.services.macro.macro_regime_service import (
     run_bulk_fred_fetch,
     run_macro_news_fetch,
@@ -999,7 +1005,10 @@ def _emit_reap_metrics(reaped: list[dict[str, Any]]) -> None:
 
     for entry in reaped:
         domain = entry["job_type"]
-        metrics.jobs_in_progress.labels(domain=domain).dec()
+        # A start request is not run by a job service, so nothing incremented the
+        # gauge for it and a decrement would push its series below zero.
+        if not domain.startswith(REQUEST_JOB_PREFIX):
+            metrics.jobs_in_progress.labels(domain=domain).dec()
         metrics.jobs_failed_total.labels(domain=domain).inc()
 
 
@@ -1068,6 +1077,30 @@ class ScheduleDefinition:
     replace_existing: bool = True
 
 
+def _interval_schedules(misfire_grace_time: int) -> list[ScheduleDefinition]:
+    """Build the entries that fire on a short interval instead of a cron."""
+    return [
+        ScheduleDefinition(
+            job_id="orphan_reaper",
+            name="Periodic orphan job reaper",
+            func=run_orphan_reaper,
+            trigger=IntervalTrigger(
+                seconds=settings.scheduler_orphan_heartbeat_timeout_seconds,
+            ),
+            misfire_grace_time=misfire_grace_time,
+        ),
+        ScheduleDefinition(
+            job_id="data_request_poller",
+            name="Data job request poller",
+            func=run_data_request_poller,
+            trigger=IntervalTrigger(
+                seconds=settings.scheduler_data_request_poll_seconds,
+            ),
+            misfire_grace_time=misfire_grace_time,
+        ),
+    ]
+
+
 def _build_schedule_registry() -> list[ScheduleDefinition]:
     """Build the full list of schedules from current settings."""
     grace = settings.scheduler_misfire_grace_time_seconds
@@ -1133,15 +1166,7 @@ def _build_schedule_registry() -> list[ScheduleDefinition]:
             ),
             misfire_grace_time=grace,
         ),
-        ScheduleDefinition(
-            job_id="orphan_reaper",
-            name="Periodic orphan job reaper",
-            func=run_orphan_reaper,
-            trigger=IntervalTrigger(
-                seconds=settings.scheduler_orphan_heartbeat_timeout_seconds,
-            ),
-            misfire_grace_time=grace // 4,
-        ),
+        *_interval_schedules(grace // 4),
     ]
 
 

@@ -80,10 +80,13 @@ services:
     logging: *default-logging
     profiles: ["ingestion"]
     command: ["python", "-m", "app.worker"]
-    # Sized above SCHEDULER_SHUTDOWN_DRAIN_TIMEOUT_SECONDS (default 30s) so the
-    # daemon's in-process drain + forced-exit completes before Docker SIGKILLs
-    # it (compose default is only 10s). Raise both together to drain long
-    # fetches cleanly. See app/worker.py::_drain_and_shutdown (§5.5).
+    # Sized above SCHEDULER_SHUTDOWN_DRAIN_TIMEOUT_SECONDS (default 30s) plus the
+    # time to stop the data job children first (10s, and about 2s more for each one
+    # that has to be killed: 16s with the default 3 children), so the daemon's
+    # in-process drain + forced-exit completes before Docker SIGKILLs it (compose
+    # default is only 10s): 46s worst case against 60s. Raise both together to
+    # drain long fetches cleanly, and add 2s here per child above 3. See
+    # app/worker.py::_drain_and_shutdown (§5.5).
     stop_grace_period: 60s
     env_file:
       # Optional: the canonical wizard install keeps secrets in the encrypted
@@ -111,6 +114,10 @@ services:
       # and 52 s and then about once a minute, and it starts by itself once the
       # database reaches head.
       PORTOPT_AUTO_MIGRATE: "${PORTOPT_AUTO_MIGRATE:-false}"
+      # On the host, `portopt <job>` execs the job into this container; typed inside
+      # it, the same command must run the step itself, because there is no Docker
+      # here to forward it to.
+      PORTOPT_RUN_LOCAL: "1"
     # Secrets are mounted read-only at /run/secrets/<name>; app.config reads them
     # (see PORTOPT_SECRETS_DIR). `portopt start` renders ./secrets/<name> from the
     # encrypted store before `docker compose up`; the files are git-ignored.
@@ -137,8 +144,8 @@ services:
   # Fund bridge — deepagents/langgraph decision engine + drift-monitor daemon.
   # The one member that imports both `optimizer` and `portopt_db`; deepagents/
   # langgraph live only here. Long-lived command is the `fund-worker` daemon
-  # (mirrors how `scheduler` runs `app.worker`): the container stays up and the
-  # `optimizer` launcher execs a decision round + the cockpit into it.
+  # (mirrors how `scheduler` runs `app.worker`): the container stays up, `portopt
+  # fund <command>` execs the fund commands into it and `optimizer` execs the cockpit.
   #   docker compose exec -d fund fund run <PID> --asof <ISO date>   # driver
   #   docker compose exec    fund fund-tui <PID>                      # cockpit
   # No HTTP API, no metrics port (out of scope for the fund daemon).

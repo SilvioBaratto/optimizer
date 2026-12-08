@@ -37,7 +37,7 @@ from app.setup import terms
 runner = CliRunner()
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status", "migrate"})
+_LIFECYCLE_COMMANDS = frozenset({"setup", "start", "stop", "status", "migrate", "fund"})
 
 SCHED = "app.services.jobs.scheduler"
 
@@ -260,6 +260,35 @@ class TestSetupCommand:
             result = runner.invoke(app, ["setup", "--non-interactive"])
         assert result.exit_code == 0
         assert "PORTOPT_PASSPHRASE" in result.stdout
+
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_the_post_install_note_names_the_optimizer_command(self) -> None:
+        """Validates ``app.cli._print_post_install_note``: the note says to open a new
+        terminal and run ``optimizer``, and no longer mentions a portfolio id or
+        ``hash -r``, because the command exists after every tool install."""
+        with patch("app.setup.wizard.run_setup_noninteractive"):
+            result = runner.invoke(app, ["setup", "--non-interactive"])
+
+        note = " ".join(result.stdout.split())
+        assert result.exit_code == 0
+        assert "Open a new terminal and run `optimizer`" in note
+        assert "<portfolio_id>" not in note
+        assert "hash -r" not in note
+        assert "launcher" not in note
+
+    @pytest.mark.criterion("REQ-ING-038")
+    def test_skip_path_install_help_says_the_checkout_is_still_recorded(self) -> None:
+        """Validates ``app.cli.setup``: ``--skip-path-install`` says it skips the PATH
+        edit and the removal of an old launcher link, and that the checkout
+        (``repo_path``) is still recorded."""
+        command = typer.main.get_command(app).commands["setup"]  # type: ignore[attr-defined]
+        option = next(p for p in command.params if p.name == "skip_path_install")
+
+        help_text = " ".join((option.help or "").split())
+        assert "PATH" in help_text
+        assert "launcher" in help_text
+        assert "still recorded" in help_text
+        assert "repo_path" in help_text
 
     def test_interactive_invokes_wizard(self) -> None:
         with (
@@ -562,6 +591,17 @@ class TestLifecycleCommands:
         assert result.exit_code == 0
         mock_run.assert_called_once_with(all_services=False, force=True)
 
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_stop_force_help_says_cockpit_not_tui(self) -> None:
+        """Validates ``app.cli.stop``: the ``--force`` help names the cockpit, the word
+        the user sees, not the container's ``TUI``."""
+        command = typer.main.get_command(app).commands["stop"]  # type: ignore[attr-defined]
+        option = next(p for p in command.params if p.name == "force")
+
+        help_text = " ".join((option.help or "").split())
+        assert "cockpit" in help_text
+        assert "TUI" not in help_text
+
     def test_stop_without_a_checkout_exits_nonzero(self) -> None:
         from app.setup.lifecycle import LifecycleError
 
@@ -716,6 +756,14 @@ class TestLibraryLogNoise:
         from tests.unit import conftest
 
         assert conftest._LIFECYCLE_QUIETED_LOGGERS == _LIBRARY_LOGGERS
+
+    @pytest.mark.criterion("REQ-ING-034")
+    def test_the_suite_restores_every_logger_a_detach_run_quiets(self) -> None:
+        """Validates ``app.cli._DETACH_QUIET_LOGGERS`` against the unit conftest's copy."""
+        from app.cli import _DETACH_QUIET_LOGGERS
+        from tests.unit import conftest
+
+        assert conftest._DETACH_QUIETED_LOGGERS == _DETACH_QUIET_LOGGERS
 
     @pytest.mark.criterion("REQ-ING-034")
     @pytest.mark.parametrize(
@@ -1406,6 +1454,143 @@ class TestAddInstrument:
         job_service.assert_not_called()
 
 
+_HELP_PANELS: dict[str, tuple[str, ...]] = {
+    "Stack": ("setup", "start", "stop", "status", "migrate"),
+    "Data": (
+        "daily",
+        "refetch-all",
+        "universe",
+        "yfinance",
+        "fx",
+        "fred",
+        "news",
+        "market-structure",
+        "calendars",
+        "market-summary",
+        "options",
+        "daily-events",
+        "add-instrument",
+    ),
+    "Fund": ("fund",),
+}
+
+
+@pytest.fixture
+def plain_help_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render Typer help as 120-column plain text, whatever the host environment.
+
+    Typer reads GITHUB_ACTIONS, FORCE_COLOR, PY_COLORS and TERMINAL_WIDTH once, at
+    import, to force a terminal (ANSI around every border) and a width; CI sets the
+    first, so a test that parses the panel borders must override the module values.
+    """
+    monkeypatch.setattr("typer.rich_utils.FORCE_TERMINAL", False)
+    monkeypatch.setattr("typer.rich_utils.MAX_WIDTH", 120)
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("COLUMNS", "120")
+
+
+class TestHelpPanelsAndBareCommand:
+    """``portopt --help`` groups the commands and bare ``portopt`` says where to start."""
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_every_command_is_in_a_panel(self) -> None:
+        """Validates ``app.cli.app``: each command sits in its Stack, Data or Fund panel."""
+        expected = {
+            command: panel
+            for panel, commands in _HELP_PANELS.items()
+            for command in commands
+        }
+
+        registered = typer.main.get_command(app).commands  # type: ignore[attr-defined]
+        actual = {name: command.rich_help_panel for name, command in registered.items()}
+
+        assert actual == expected
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_commands_are_registered_panel_by_panel_in_help_order(self) -> None:
+        """Validates ``app.cli._order_commands_by_panel``: Stack, Data, Fund, each in order."""
+        panels = [info.rich_help_panel for info in app.registered_commands]
+        commands = typer.main.get_command(app).commands  # type: ignore[attr-defined]
+
+        assert list(dict.fromkeys(panels)) == ["Stack", "Data", "Fund"]
+        # Definition order in cli.py (migrate is defined before status), which is
+        # the order the help shows; `_HELP_PANELS` only records panel membership.
+        assert [(c.rich_help_panel, name) for name, c in commands.items()] == [
+            *(
+                ("Stack", name)
+                for name in ("setup", "start", "stop", "migrate", "status")
+            ),
+            *(("Data", name) for name in _HELP_PANELS["Data"]),
+            ("Fund", "fund"),
+        ]
+
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_help_lists_the_panels_stack_data_fund(self) -> None:
+        """Validates ``app.cli._order_commands_by_panel``: ``--help`` shows Stack first."""
+        result = runner.invoke(app, ["--help"])
+
+        headings = re.findall(r"^╭─ (\w+) ─", result.output, flags=re.MULTILINE)
+        assert result.exit_code == 0, result.output
+        assert [h for h in headings if h in _HELP_PANELS] == ["Stack", "Data", "Fund"]
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_bare_portopt_says_where_to_start(self) -> None:
+        """Validates ``app.cli._start_here``: bare ``portopt`` prints the start-here text."""
+        with patch("app.cli._boot") as boot:
+            result = runner.invoke(app, [])
+
+        boot.assert_not_called()
+        assert result.exit_code == 0, result.output
+        assert "First time:   portopt setup" in result.output
+        assert "Open the app: optimizer" in result.output
+        assert "All commands: portopt --help" in result.output
+        assert "Usage:" not in result.output
+
+    @pytest.mark.criterion("REQ-ING-037")
+    def test_a_subcommand_still_runs_after_the_callback(self) -> None:
+        """Validates ``app.cli._start_here``: a subcommand runs and the callback prints nothing."""
+        from app.setup import lifecycle
+
+        with patch.object(
+            lifecycle, "run_status", return_value={"db": lifecycle.STATUS_OK}
+        ) as run_status:
+            result = runner.invoke(app, ["status"])
+
+        run_status.assert_called_once_with()
+        assert result.exit_code == 0, result.output
+        assert result.output == "db: ok\n"
+
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_daily_help_is_unchanged(self) -> None:
+        """Validates ``app.cli.daily``: ``portopt daily --help`` still shows the command's help."""
+        result = runner.invoke(app, ["daily", "--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "daily pipeline" in result.output.lower()
+
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_help_points_to_the_optimizer_command(self) -> None:
+        """Validates ``app.cli.app``: ``portopt --help`` closes with the line that names
+        ``optimizer``, so the program that opens the app is findable from the help."""
+        result = runner.invoke(app, ["--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "Open the app: optimizer" in result.output
+
+    @pytest.mark.criterion("REQ-ING-037")
+    @pytest.mark.usefixtures("plain_help_output")
+    def test_a_command_help_does_not_carry_the_epilog(self) -> None:
+        """Validates ``app.cli.app``: the pointer to ``optimizer`` belongs to the top
+        level help only, not to every command's own help."""
+        result = runner.invoke(app, ["daily", "--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "Open the app" not in result.output
+
+
 def _registered_commands() -> set[str]:
     return set(typer.main.get_command(app).commands)  # type: ignore[attr-defined]
 
@@ -1417,14 +1602,17 @@ _COMMAND_TOKEN = re.compile(r"[a-z][a-z-]*")
 def _documented_commands(doc: Path) -> set[str]:
     """Collect the CLI commands a doc advertises, in any of the forms it uses.
 
-    Covers ``python -m app.cli <cmd>`` invocations, ``# also: a | b`` summary
-    comments, and the backticked list under "Full CLI surface". A trailing
+    Covers ``python -m app.cli <cmd>`` invocations, ``# Data: a | b``, ``# Stack:``
+    and ``# Fund:`` summary comments (``# also:`` and ``# lifecycle:`` before the
+    three groups), and the backticked list under "Full CLI surface". A trailing
     parenthetical (``(there is NO ...)``) is prose, not a command list.
     """
     text = doc.read_text(encoding="utf-8")
     found = set(_INVOCATION.findall(text))
     for line in text.splitlines():
-        match = re.match(r"#\s*(?:also|lifecycle):\s*(.+)", line)
+        match = re.match(
+            r"#\s*(?:also|lifecycle|stack|data|fund):\s*(.+)", line, flags=re.IGNORECASE
+        )
         if match:
             summary = match.group(1).split("(", 1)[0]
             found |= {
@@ -1478,7 +1666,7 @@ class TestCliSurfaceMatchesTooling:
         required = _registered_commands()
         if doc.parent.name == "ingestion":
             # The manual-run list drives `docker compose exec scheduler`; the
-            # lifecycle commands run on the host, not inside that container.
+            # lifecycle commands and `fund` run on the host, not inside that container.
             required -= _LIFECYCLE_COMMANDS
 
         missing = required - _documented_commands(doc)

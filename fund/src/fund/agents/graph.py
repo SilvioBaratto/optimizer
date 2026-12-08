@@ -283,8 +283,8 @@ def build_executor_subagent(
 ) -> dict[str, Any]:
     """The executor subagent (step 4) — proposes the rebalance; critical role.
 
-    Binds no tool from the frozen eight (``place_orders`` is the PM's tool, behind
-    the HITL gate): the executor *proposes*, the PM *commits*.
+    Binds only the read-only ``get_candidates`` (``place_orders`` is the PM's tool,
+    behind the HITL gate): the executor *proposes*, the PM *commits*.
     """
     return _subagent(
         "executor",
@@ -725,7 +725,7 @@ def _prepare_fund_run(
     if constraint_set is None:
         raise RuntimeError(
             f"No active ConstraintSet for portfolio {pid_str}; enter its "
-            f"optimisation inputs first (fund profile) to set its risk limits."
+            f"optimisation inputs first (portopt fund profile) to set its risk limits."
         )
 
     # 31 bits: ``agent_runs.seed`` is a signed 32-bit INTEGER on PostgreSQL, so a full
@@ -1253,7 +1253,7 @@ def resume_fund(
     if constraint_set is None:
         raise RuntimeError(
             f"No active ConstraintSet for portfolio {pid_str}; enter its "
-            f"optimisation inputs first (fund profile) to set its risk limits."
+            f"optimisation inputs first (portopt fund profile) to set its risk limits."
         )
 
     # Re-read the mandate so a gate set edited since the run opened takes effect on

@@ -1,10 +1,9 @@
 """View bodies for the multi-view shell + the data-view context seam.
 
-Each view is a panel the :class:`~fund.tui.app.ShellApp` mounts in its
-``ContentSwitcher``. Phase 0 renders labeled placeholders exposing a ``render_count``
-test counter (mirroring the cockpit panels' ``entry_count`` / ``event_count`` hooks);
-later phases fill them with real content — Deliberation with the live transcript,
-Decisions with the HITL queue, and so on.
+Each view is a function the :class:`~fund.tui.app.ShellApp` hosts in its
+:class:`~fund.tui.workspace.Workspace`. A view exposes a ``render_count`` test counter
+(mirroring the cockpit panels' ``entry_count`` / ``event_count`` hooks); a key with no
+view class of its own renders the labeled placeholder :class:`ShellView`.
 
 Data-views reach the App's injected collaborators through the
 :class:`ShellView` context seam — the narrowed :attr:`ShellView.shell` accessor and
@@ -16,7 +15,7 @@ model, so ``import fund.tui.app`` stays agent-stack-light (the import-hygiene gu
 inside method bodies.
 
 The view classes and their helpers live in :mod:`fund.tui._views`, one module
-per view. This module holds the sidebar specs and :func:`build_views`, and
+per view. This module holds the view specs and :func:`build_views`, and
 re-exports every name the view modules define so imports from
 ``fund.tui.views`` resolve. Patching ``fund.tui.views.<name>`` reaches only
 :func:`build_views`; a test that patches a view's helper (``_read_brief``, say)
@@ -62,6 +61,7 @@ from fund.tui._views.daily_brief import _read_brief as _read_brief
 from fund.tui._views.daily_brief import _render_brief_detail as _render_brief_detail
 from fund.tui._views.daily_brief import _render_brief_markdown as _render_brief_markdown
 from fund.tui._views.daily_brief import _sorted_contributions as _sorted_contributions
+from fund.tui._views.data import DataView
 from fund.tui._views.decisions import _NO_PICK as _NO_PICK
 from fund.tui._views.decisions import _RISK_GATE_LABELS as _RISK_GATE_LABELS
 from fund.tui._views.decisions import DecisionsView
@@ -74,6 +74,7 @@ from fund.tui._views.deliberation import DeliberationView
 from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
+from fund.tui._views.gp import GpView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -123,9 +124,10 @@ from fund.tui._views.shell import _ShellContext as _ShellContext
 from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
+from fund.tui._views.stack import StackView
 
-# The shell views in sidebar order: (key, human title). The key is the id
-# fragment for both the sidebar entry (``nav-<key>``) and the view (``view-<key>``).
+# The shell views in menu order: (key, human title). The key is the id fragment of the
+# view (``view-<key>``) and the key of its function in the workspace registry.
 VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("posture", "Posture"),
     ("deliberation", "Deliberation"),
@@ -135,21 +137,13 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("performance", "Performance"),
     ("ask", "Ask"),
     ("brief", "Daily brief"),
+    ("data", "Data"),
+    ("stack", "Stack"),
 )
 
-# Two-letter nav labels for the collapsed rail, keyed by view key. Leading letters
-# collide (Deliberation / Decisions / Daily brief), and the Decisions entry is the
-# approve/kill gate, so every view needs its own.
-RAIL_LABELS: dict[str, str] = {
-    "posture": "Po",
-    "deliberation": "Dl",
-    "decisions": "Dc",
-    "mandate": "Co",
-    "audit": "Au",
-    "performance": "Pf",
-    "ask": "As",
-    "brief": "Br",
-}
+# The functions after the ten above. They are not views the host can reopen the cockpit
+# on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
+EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (("gp", "Price chart"),)
 
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
@@ -162,32 +156,39 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "performance": PerformanceView,
     "ask": AskView,
     "brief": DailyBriefView,
+    "data": DataView,
+    "stack": StackView,
+    "gp": GpView,
 }
 
 
 def build_views() -> list[ShellView]:
-    """Build one view per :data:`VIEW_SPECS`, id'd ``view-<key>``.
+    """Build one view per :data:`VIEW_SPECS`, then one per :data:`EXTRA_VIEW_SPECS`.
 
-    Picks the real view class for keys in :data:`_VIEW_CLASSES` (currently
-    ``decisions``); every other key still renders the placeholder ``ShellView``.
+    Each is id'd ``view-<key>``. Picks the real view class for each key in
+    :data:`_VIEW_CLASSES`; a key with no class there renders the placeholder
+    ``ShellView``.
     """
     return [
         (_VIEW_CLASSES.get(key) or ShellView)(key, title, id=f"view-{key}")
-        for key, title in VIEW_SPECS
+        for key, title in (*VIEW_SPECS, *EXTRA_VIEW_SPECS)
     ]
 
 
 __all__ = [
-    "RAIL_LABELS",
+    "EXTRA_VIEW_SPECS",
     "VIEW_SPECS",
     "AskView",
     "AuditView",
     "DailyBriefView",
+    "DataView",
     "DecisionsView",
     "DeliberationView",
+    "GpView",
     "MandateView",
     "PerformanceView",
     "PostureView",
     "ShellView",
+    "StackView",
     "build_views",
 ]

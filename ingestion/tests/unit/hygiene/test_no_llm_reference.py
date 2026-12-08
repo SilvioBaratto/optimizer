@@ -88,10 +88,17 @@ _LLM_WORD_PATTERN = re.compile(r"\bllm\b", re.IGNORECASE)
 # code (``app/setup/`` + ``app/cli.py``) AND its tests (``tests/unit/setup/`` +
 # ``tests/unit/test_cli.py``), which must name providers / ``--llm-*`` flags to
 # exercise the config — the SDK-import + library checks still run there, so a
-# real ``import openai`` in any of them is still caught. Paths are POSIX,
-# relative to ingestion/.
+# real ``import openai`` in any of them is still caught. The ``optimizer`` front
+# door (``app/optimizer_cli.py``) joins them because its refusal message sends the
+# person back to ``portopt setup --reconfigure`` to configure the LLM backend.
+# Paths are POSIX, relative to ingestion/.
 _WIZARD_LLM_CONFIG_PREFIXES = ("app/setup/", "tests/unit/setup/")
-_WIZARD_LLM_CONFIG_FILES = ("app/cli.py", "tests/unit/test_cli.py")
+_WIZARD_LLM_CONFIG_FILES = (
+    "app/cli.py",
+    "tests/unit/test_cli.py",
+    "app/optimizer_cli.py",
+    "tests/unit/test_optimizer_cli.py",
+)
 
 
 def _is_wizard_llm_config(relative_path: str) -> bool:

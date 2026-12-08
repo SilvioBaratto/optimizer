@@ -76,21 +76,51 @@ def _no_host_database_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.setup.host_database.inspect_migration_state", _refuse)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_home_path_edits(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the PATH step of ``portopt setup`` away from the developer's real home.
+
+    ``path_install.remove_legacy_launcher`` deletes the old ``optimizer`` link from
+    ``~/.local/bin`` and ``ensure_bin_dir_on_path`` appends that directory to the
+    shell startup files (the Windows User PATH on Windows) through ``userpath``. A
+    wizard test that forgets to patch either would change the machine it runs on. The
+    bin directory is therefore a throwaway one and the ``userpath`` calls are inert:
+    the directory already counts as on PATH, and an append reports success without
+    writing. They are inert rather than refusing because ``ensure_bin_dir_on_path``
+    turns every exception into a warning, which would hide a refusal. Tests of the
+    PATH step itself install their own fakes over these.
+    """
+    import userpath
+
+    from app.setup import path_install
+
+    monkeypatch.setattr(path_install, "_BIN_DIR", tmp_path_factory.mktemp("bin"))
+    monkeypatch.setattr(userpath, "in_current_path", lambda location: True)
+    monkeypatch.setattr(userpath, "in_new_path", lambda location: True)
+    monkeypatch.setattr(userpath, "append", lambda location, app_name=None: True)
+
+
 # The loggers `app.cli._LIBRARY_LOGGERS` names, spelled out so this conftest does not
 # import the CLI (whose import loads the `.env` of the working directory).
 _LIFECYCLE_QUIETED_LOGGERS = ("alembic", "sqlalchemy.engine")
+# The same for `app.cli._DETACH_QUIET_LOGGERS`.
+_DETACH_QUIETED_LOGGERS = ("app.database", "portopt_db.engine")
 
 
 @pytest.fixture(autouse=True)
 def _restore_library_log_levels() -> Iterator[None]:
-    """Undo the library log levels a lifecycle command sets for its whole process.
+    """Undo the library log levels a command sets for its whole process.
 
     ``portopt start``, ``setup``, ``stop`` and ``status`` hold Alembic and
-    SQLAlchemy at WARNING for the rest of the process, which in the test session
-    would silence them for every later test.
+    SQLAlchemy at WARNING, and a ``--detach`` run holds the database layer's own
+    loggers at CRITICAL, for the rest of the process, which in the test session would
+    silence them for every later test.
     """
     levels = {
-        name: logging.getLogger(name).level for name in _LIFECYCLE_QUIETED_LOGGERS
+        name: logging.getLogger(name).level
+        for name in (*_LIFECYCLE_QUIETED_LOGGERS, *_DETACH_QUIETED_LOGGERS)
     }
     yield
     for name, level in levels.items():

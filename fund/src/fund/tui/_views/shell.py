@@ -58,6 +58,10 @@ class _ShellContext(Protocol):
         """Focus the shell on ``portfolio_id`` (set the header context from a view)."""
         ...
 
+    def focus_navigation(self) -> None:
+        """Give the keyboard to the menu bar, so a view can hand it back."""
+        ...
+
     def ask_submit(self, turn: str) -> None:
         """Handle a submitted Ask turn: resolve a pending action, else route it."""
         ...
@@ -72,6 +76,10 @@ class _ShellContext(Protocol):
 
     def ask_turn_refused(self) -> bool:
         """Whether a typed turn must wait (the history is being deleted); says why."""
+        ...
+
+    def _db_write_refusal(self) -> str | None:
+        """Why the database refuses writes as of the last poll, or ``None``."""
         ...
 
 
@@ -145,14 +153,15 @@ class ShellView(Vertical):
     """A dumb placeholder view: a title line, a body line, and a refresh counter.
 
     Attributes:
-        view_key: Stable id fragment, shared with the sidebar entry key.
+        view_key: Stable id fragment, shared with the function key of the registry.
         view_title: Human label shown at the top of the view.
         render_count: Incremented by :meth:`refresh_view` — a headless-test hook so a
             test can prove the active view was repainted without scraping the DOM.
     """
 
-    # CSS selector of the control a sidebar pick lands on. Views are not focusable
-    # themselves, so their view-scoped keys only fire once focus is inside them.
+    # CSS selector of the control a menu or command bar choice lands on. Views are not
+    # focusable themselves, so their view-scoped keys only fire once focus is inside
+    # them.
     primary_focus: ClassVar[str | None] = None
 
     def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:

@@ -6,8 +6,8 @@ rem   setup.cmd
 rem
 rem Razor-thin funnel — no logic lives here. It ensures uv, installs the `portopt`
 rem CLI from THIS checkout (the `ingestion` member provides the `portopt` dist; not
-rem PyPI), sets OPTIMIZER_REPO so the out-of-repo tool venv can still locate
-rem scripts\optimizer, then hands off to the tested core `portopt setup` with args.
+rem PyPI), sets OPTIMIZER_REPO so the out-of-repo tool venv can still locate the
+rem checkout, then hands off to the tested core `portopt setup` with args.
 setlocal
 set "OPTIMIZER_REPO=%~dp0"
 
@@ -20,6 +20,8 @@ set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 
 cd /d "%~dp0"
 echo Installing the portopt CLI from this checkout...
-uv tool install --reinstall --from ./ingestion portopt || exit /b 1
+rem --force: the tool's `optimizer` executable collides with the optimizer file an older
+rem setup left in ~/.local/bin, and uv will not overwrite a file it does not own.
+uv tool install --reinstall --force --from ./ingestion portopt || exit /b 1
 
 portopt setup %*

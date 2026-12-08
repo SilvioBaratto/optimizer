@@ -41,9 +41,10 @@ echo "==> [fund] Database ready."
 
 # Public schema is owned by the single portopt-db Alembic tree (same as the
 # ingestion image). fund reads/writes portfolio_mandates, agent_runs, fund_jobs,
-# the MiFID tables — all in `public`. Bringing up `db + fund` alone (the
-# `optimizer` launcher's path) is self-sufficient without the scheduler container:
-# an empty database is migrated here, and one already at head is left as it is.
+# the MiFID tables — all in `public`. Bringing up `db + fund` alone
+# (`docker compose --profile fund up`) is self-sufficient without the scheduler
+# container: an empty database is migrated here, and one already at head is left
+# as it is.
 #
 # Some revisions delete data, so a database that holds data and has pending
 # revisions is not migrated: the check exits 3 with the reason, and `portopt

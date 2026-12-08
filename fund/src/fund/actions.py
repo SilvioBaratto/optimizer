@@ -129,6 +129,7 @@ class ActionKind(str, Enum):
     NEW_PORTFOLIO = "new_portfolio"
     PROFILE = "profile"
     RUN = "run"
+    DATA_JOB = "data_job"
 
 
 @dataclass(frozen=True)
@@ -288,8 +289,9 @@ def apply_action(
 
     Args:
         action: The action kind; the resume actions, ``"edit"``, ``"mandate_edit"``,
-            ``"guardrail_override"``, or a drive flow (``"new_portfolio"`` /
-            ``"profile"`` / ``"run"``).
+            ``"guardrail_override"``, a drive flow (``"new_portfolio"`` /
+            ``"profile"`` / ``"run"``), or ``"data_job"``, which requests an ingestion
+            data job: ``target`` is the job name and ``new_value`` its arguments.
         session: Injected sync session; not owned here (no commit).
         run_id: The run to act on; required for the resume actions.
         portfolio_id: The affected portfolio; derived from the run when omitted.
@@ -307,9 +309,12 @@ def apply_action(
         asof: Decision bar for a ``profile`` / ``run`` drive; a ``run`` defaults to
             the newest bar with a stored close after it (``default_decision_bar``).
         base_currency: Reporting currency override for the ``profile`` drive.
-        target: The field or guardrail the action touched (edit/override).
+        target: The field or guardrail the action touched (edit/override), or the
+            name of the ingestion job a ``data_job`` requests.
         prev_value: Prior value recorded on the audit row (edit/override).
-        new_value: New value recorded on the audit row (edit/override).
+        new_value: New value recorded on the audit row (edit/override); for a
+            ``data_job`` the job's arguments, ``None`` when it takes none. The audit
+            row keeps them as checked, next to the request id.
         actor: Who acted; defaults to ``"human"``.
         source: Provenance recorded on the audit row.
         override_flag: ⚑ a guardrail edited past its MiFID band.
@@ -338,9 +343,11 @@ def apply_action(
             ``portfolio_id`` for ``profile`` / ``run``); or the approve of a
             rebalance gate names no candidate, an unknown or infeasible one, or one
             the current mandate refuses, the run has no candidate set, or a
-            candidate is named where none belongs. Nothing is committed: every
-            refusal but the mandate re-check comes before the audit row, and for that
-            one the caller's rollback drops the audit row already appended.
+            candidate is named where none belongs; or a ``data_job`` names no
+            ingestion job, its arguments are refused, or a request for that job is
+            already pending or running. Nothing is committed: every refusal but the
+            mandate re-check comes before the audit row, and for that one the
+            caller's rollback drops the audit row already appended.
         LookupError: ``run_id`` names no run (propagated from ``resume_run``).
         RuntimeError: ``run`` on a portfolio with no active ``ConstraintSet``
             (propagated from ``run_fund`` — profile it first); or ``approve`` /
@@ -562,6 +569,20 @@ def _handle_run(request: ActionRequest) -> ActionResult:
     )
 
 
+def _handle_data_job(request: ActionRequest) -> ActionResult:
+    """Request an ingestion data job."""
+    payload = request.payload
+    return _apply_data_job(
+        session=request.deps.session,
+        target=payload.target,
+        new_value=payload.new_value,
+        actor=payload.actor,
+        source=payload.source,
+        idempotency_key=payload.idempotency_key,
+        rationale=payload.rationale,
+    )
+
+
 # Exactly one handler per kind: a kind left out would only fail once a user used it.
 ACTION_HANDLERS: dict[ActionKind, ActionHandler] = {
     ActionKind.APPROVE: partial(_handle_resume, ActionKind.APPROVE),
@@ -576,6 +597,7 @@ ACTION_HANDLERS: dict[ActionKind, ActionHandler] = {
     ActionKind.NEW_PORTFOLIO: _handle_new_portfolio,
     ActionKind.PROFILE: _handle_profile,
     ActionKind.RUN: _handle_run,
+    ActionKind.DATA_JOB: _handle_data_job,
 }
 _KINDS_BY_NAME: dict[str, ActionKind] = {kind.value: kind for kind in ActionKind}
 
@@ -1973,6 +1995,82 @@ _BAND_RANK = {
     "growth": 3,
     "aggressive": 4,
 }
+
+
+def _submit_data_job(
+    session: Session, name: str, arguments: Any | None, requested_by: str
+) -> tuple[dict[str, object], uuid.UUID]:
+    """Check a data job's arguments and queue its request; return both.
+
+    Raises:
+        ValueError: The job or its arguments are refused, or a request for the job
+            is already pending or running; nothing is written then.
+    """
+    from portopt_db.data_job_requests import RequestAlreadyActiveError
+    from portopt_db.data_jobs import DataJobError, validate_args
+    from portopt_db.repositories.jobs.data_job_request_repository import (
+        DataJobRequestRepository,
+    )
+
+    try:
+        checked = validate_args(name, {} if arguments is None else arguments)
+        request_id = DataJobRequestRepository(session).submit(
+            name, checked, requested_by=requested_by
+        )
+    except (DataJobError, RequestAlreadyActiveError) as refusal:
+        raise ValueError(str(refusal)) from None
+    return checked, request_id
+
+
+def _apply_data_job(
+    *,
+    session: Session,
+    target: str | None,
+    new_value: Any | None,
+    actor: str,
+    source: str | None,
+    idempotency_key: str | None,
+    rationale: str | None,
+) -> ActionResult:
+    """Leave a start request for an ingestion data job and log it.
+
+    The cockpit does not own the scheduler, so the request is a pending
+    ``background_jobs`` row its poller picks up. ``new_value``, the job's arguments,
+    is checked before anything is written and the audit row records the checked
+    mapping, so the log shows what the job runs with; an argument the user left out
+    stays out (``yfinance`` ``workers`` has no default to inject). Neither the
+    repository nor this function commits.
+
+    Raises:
+        ValueError: ``target`` is missing or names no data job, the arguments are not
+            valid for it, or a request for it is already pending or running. No audit
+            row is written then.
+    """
+    if target is None:
+        raise ValueError("'data_job' requires a job name as its target")
+    checked, request_id = _submit_data_job(session, target, new_value, actor)
+    row = _append_audit(
+        session,
+        action="data_job",
+        run_id=None,
+        portfolio_id=None,
+        actor=actor,
+        target=target,
+        new_value={"args": checked, "request_id": str(request_id)},
+        source=source,
+        override_flag=False,
+        suitability_flag=False,
+        idempotency_key=idempotency_key,
+        rationale=rationale,
+    )
+    return ActionResult(
+        action="data_job",
+        run_id=None,
+        portfolio_id=None,
+        audit_id=row.id,
+        message=f"{target} requested; the scheduler starts it within a few seconds",
+        detail={"request_id": str(request_id)},
+    )
 
 
 def is_within_suitability_band(proposed_band: str, suitability_band: str) -> bool:

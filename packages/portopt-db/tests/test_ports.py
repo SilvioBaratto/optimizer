@@ -29,6 +29,7 @@ from portopt_db.ports import (
     FxRatePoint,
     FxRateReader,
     InstrumentClass,
+    InstrumentSearchReader,
     InstrumentSummary,
     PriceBar,
     PriceReader,
@@ -43,6 +44,7 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (PriceReader, YFinanceRepository),
     (FxRateReader, FxRatesRepository),
     (UniverseReader, UniverseRepository),
+    (InstrumentSearchReader, UniverseRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.

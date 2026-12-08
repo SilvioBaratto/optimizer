@@ -93,8 +93,591 @@ The entries under Security affect privacy or configuration and come first.
   endpoint, `markdown-it-py` 4.3.0 and `mdit-py-plugins` 0.7.0 carry security releases (unused
   here), and `wcmatch` 12.0.4 keeps the fix for the ReDoS in 11.x.
 
+### Fixed
+
+- **fund**: the executor now reads the run's candidate weights itself with a read-only
+  `get_candidates` tool, instead of receiving them retyped in the orchestrator's brief. A
+  garbled copy made the executor report transcription defects and the orchestrator send the
+  allocator back for a re-report that could not recover the original universe; the re-run
+  replaced a 32-name candidate set with a 12-name one and the run ended incomplete at its
+  step limit. The tool takes no argument, so the model can name neither another run nor a
+  weight, and it records nothing and picks nothing. What a paper ticket places is unchanged:
+  only the candidate the user names at the gate reaches it, with the weights of the stored set.
+
 ### Added
 
+- **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
+  widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
+  area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a
+  window with range buttons, zoom and pan on the wheel and the keyboard, a hover and pinned
+  crosshair with a readout, and series toggles. Lines and areas draw as braille dots,
+  bars and candles as block glyphs, heatmaps as coloured cells; all colours come from one
+  theme, and long series are reduced to what the width can show. In a window where every
+  candle has at least four columns to itself, a one-month range for instance, a candle is
+  three cells wide with its wick in the middle one; a denser window draws one-cell
+  candles. The side labels of a rebased pane carry no unit, because they count index
+  points, and the readout keeps the unit of each series' own figure. The package stays
+  import-light (standard library, Rich, Textual and `fund.text_safety` only; guard
+  `test_import_fund_tui_charts_is_light`). The cockpit now has a `GP` price chart
+  function (group Markets, opened on an instrument, one panel at a time): candles, line
+  or area over a volume pane, a log scale, a comparison with the portfolio's benchmark
+  rebased to 100, and the range buttons, drawn from the stored daily bars, which are
+  split and dividend adjusted. It follows the linked instrument, which is the Yahoo
+  symbol of the listing picked, reads five years of bars and opens on the `1Y` range;
+  `MAX` reads every stored bar. One header line above the chart gives the name and
+  symbol, the price unit, the date of the newest bar and the adjustment (worded
+  "split+div adjusted" when the full note would not fit the width); in the comparison it
+  leaves the unit out and names the benchmark.
+- **fund**: the cockpit can read the stored daily bars of one listing, oldest first, and
+  the benchmark symbol of a portfolio's mandate, through `fund.observe.price_series` and
+  `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
+  `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. The
+  `GP` price chart draws the series.
+- **fund**: the NAV and drawdown chart in the Performance view. Under the return and risk
+  strip it draws the stored NAV and the mandate's benchmark, both rebased to 100 at the
+  first visible mark, over a drawdown pane; the readout beside the crosshair keeps the NAV
+  in the mandate's base currency, while the side labels of the rebased pane carry no unit.
+  A legend above the chart names each line with a dot in the line's colour and says the
+  chart is rebased to 100, and the drawdown axis and readout are in percent like the
+  strip's `max-dd`; a short chart drops the drawdown pane first. The chart shows when the
+  view has at least 24 rows and
+  takes about 40 percent of its height, and the holdings table keeps the rest. Below 24
+  rows, or with fewer than two NAV marks, one line of text takes its place: the last NAV,
+  the change over the window and the as-of date, or how many marks exist, since the daily
+  mark adds one a day. A failed NAV read says so on that line and leaves the strip and the
+  table working. The marks come from the new `fund.observe.nav_series`, which reads the
+  rows `performance_summary` measures, drops a benchmark level taken from another
+  benchmark and fills a hole between two benchmark levels with the one before it.
+- **fund**: building blocks of a cockpit workspace of up to four panels, in
+  `fund.tui.workspace`: a registry of functions, the ten existing views and the `GP`
+  price chart (above), each with a code, a title and a group; a layout model that fits a requested arrangement (one panel, two
+  side by side, two stacked, four) to the terminal size and repairs a stored layout on
+  load instead of trusting it; a layout store that keeps the last and the named
+  layouts in the LangGraph store, as the Ask history does; a panel widget with a title
+  bar, a link toggle, a close button and a row of action buttons (below); and a grid
+  host that shows one to four panels and keeps the hidden views mounted so their state
+  survives. The cockpit now shows its
+  ten views through the workspace, with no change in what the views do: the menu bar and
+  the command bar (below) open a view, and each view keeps its state while another is
+  shown. The cockpit can show one to four panels at once, chosen from a layout selector in the
+  header or from the menu bar's Layout menu (one panel, two side by side, two stacked,
+  four panels; the selector follows a choice made in the menu) and refitted to the
+  terminal size: a window too small for the request shows fewer panels and a wider one
+  brings the rest back. Every visible panel is repainted on each tick, a slow read in
+  one view does not hold up the others, and the keys (approve, reject, killswitch,
+  save and the rest) act only on the active panel. The workspace can also carry one
+  instrument ticker, shown in the header as `ticker: <SYMBOL>` or `ticker: -` on a
+  terminal at least 100 columns wide (a narrower one has no room for it), that every
+  panel whose link toggle is on hands to its view, hidden panels included; a view opts in
+  by defining `set_ticker`, so none of the ten existing views changes. Unlinking a panel
+  stops its updates and linking it again brings it to the current ticker. The command
+  bar (below) sets the ticker today, and later screens will set it too. The cockpit
+  reopens the way it was left: it
+  restores the last layout (panels, link toggles and ticker) when it starts, saves it in
+  the LangGraph store, as the Ask history is kept, each time the panels change, and
+  saves it again before it hands over to `optimizer` for a stack command and when it
+  is quit normally, so the reopened cockpit shows the same panels. The store is read
+  and written on a background thread: until the saved layout has been read the default
+  layout shows, and a layout chosen in that time is kept. Leaving waits at most two
+  seconds for the queued writes, so a store that stalls cannot hold the exit. The wait
+  ends when the store has answered, not when the cockpit has handled the answer, so a
+  quit or handoff while the saved layout or a named layout is still being read or
+  written no longer costs the whole wait, and the layout chosen is the one saved. A
+  store that is down, or a saved layout that cannot be read, leaves the cockpit on its
+  default layout (one panel, Posture), with nothing on the status line; a layout that
+  cannot be saved is not retried until the next change.
+  `fund-tui --view <key>`, which `optimizer` passes on each reopening, now only picks
+  which panel is active: a view already shown is made active, and any other takes the
+  active panel's place in the restored layout. Without `--view` the cockpit no longer
+  opens on Posture when a layout was saved. The handoff still names one of the ten view
+  keys. A clickable menu bar sits under the header, on one row with the command bar
+  (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
+  `Menu` button below 80 columns). The menu bar has a button for each group that has
+  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  `Enter` on a button reached with `Tab`, opens one list under the button: the group's
+  functions as `CODE  Title`, which open in the active panel and take focus, or the
+  four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the
+  button, a click elsewhere or leaving the list closes it with no choice. `Save layout...`
+  asks for a name (cleaned and cut to 40 characters; an empty one is refused in the
+  dialog) and keeps the panels on screen under it, 20 at most, with the outcome on the
+  status line (`layout "x" saved`, `layout not saved: 20 named layouts is the limit`,
+  `layout not saved`). `Open layout...` lists the kept layouts, `Enter` or Open shows
+  one, and Delete forgets one after a confirmation; with none kept it says
+  `no saved layouts`. Without a layout store both say `layouts are not available here`.
+  The store is read and written on the layout thread, never on the event loop, and a
+  layout opened by name is also saved as the last one. Under 80 columns the groups fold
+  into one `Menu` button that lists every group's functions under group headings, and
+  `Layout` stays. The command bar takes the rest of that row and one line: a function
+  name or code, an instrument or both (`audit`, `NVDA`, `NVDA decisions`), read as a
+  function plus an instrument query (cut to 80 characters, control characters removed).
+  `/` focuses it from anywhere except a text field, where it stays a typed slash, and an
+  open menu list, which ignores it; `Esc` clears it and
+  returns focus to where it was. A list of suggestions floats over the panels, the
+  matching functions first and the instruments after, and `Enter` or a click chooses:
+  a function opens in the active panel, an instrument sets the workspace ticker, and
+  `NVDA decisions` offers `Open Decisions on NVDA` to do both. With nothing to choose
+  `Enter` changes nothing and the status line says nothing matched. The instrument
+  search reads the active instruments by ticker or name, an exact ticker first, with no
+  write (`fund.readers.instrument_search_reader`, over
+  `UniverseRepository.search_instruments` and the `InstrumentSearchReader` port in
+  `portopt_db.ports`). It runs on a worker thread 150 ms after the last keystroke and
+  lists 8 at most; an answer for text that has since changed is dropped, and a search
+  that fails shows `instrument search failed` on the status line and leaves the bar
+  usable. The bar only reads and changes what is on screen: it records no audit row.
+  Every panel shows its function's actions as a row of buttons directly under its title
+  bar, one for each key that acts on that function's view and labelled with the key
+  (`Approve  a`): Approve, Reject, Edit weights, Steer, Killswitch and Re-arm under
+  Decisions; Save constraints, Override limit and Remove instruction under Constraints;
+  New portfolio, Inputs, Run now and Daily brief under Posture; Run now, Barge in,
+  Follow live and Expand read-out under Deliberation; the three Audit filters and
+  Export; Previous day, Next day, Deliberation and Export under the Daily brief; Export
+  under Ask; Launch and Add instrument under Data; and the five Stack actions. A
+  function with no keys, such as Performance, shows no row. A button makes its panel
+  the active one, moves the keyboard into it, and then runs the very action its key
+  runs, so every confirm and the rule that an approve needs a selected candidate apply
+  unchanged, and a button never acts on another panel's view. The keys all keep
+  working. While the database gate is shut a button is greyed out, as its key is, with
+  the reason as its tooltip and its label unchanged, and it comes back with the keys. A
+  button never takes Tab focus. Where a panel is too narrow for one line (50 columns
+  side by side at 100 columns) the buttons wrap onto more lines, so every one stays on
+  screen and can be clicked. The help overlay (`?` or `F1`) now mentions the mouse, the
+  buttons, the menu bar and the command bar, and fits a 24-row, 80-column terminal with
+  its Close button beside the title, where its last lines and the button had been cut
+  off.
+- **portopt-db**: `portopt_db.data_jobs` is the table of the 13 ingestion data jobs a
+  person may start from the cockpit (REQ-ING-047). Each entry names the CLI command, the
+  job slot its scheduler step claims, the arguments it takes and whether the CLI command
+  takes `--detach` (`DataJob.detachable`; nothing reads it at run time, and
+  `tests/test_data_jobs_in_step.py` holds it to the command's options).
+  - `validate_args` checks a request against its entry and returns it normalised: types,
+    ranges, patterns, choice lists and the cross-argument rules of `daily-events` and
+    `add-instrument`. Text with a control, format, surrogate, line-separator or
+    paragraph-separator character is refused rather than cleaned (a space is allowed).
+    `is_hidden_character` and `TEXT_MAX_LENGTH` are that rule and the 100-character limit
+    of free text, which the request repository also uses for the requester label it
+    stores. `workers` has no default, so the daemon setting
+    `YFINANCE_FETCH_WORKERS` applies unless the requester sets it.
+  - `build_argv` turns a validated request into the command line that follows
+    `python -m app.cli`, with no shell involved, and `slot_for` names the job slot a run
+    claims.
+  - The module imports only the standard library, because `portopt_db` must not import
+    `app`. `tests/test_data_jobs_in_step.py` reads it and the ingestion CLI with `ast`
+    and fails when the command names, option keys and flags, fetch modes, choice lists,
+    period pattern or job slots differ between them.
+- **portopt-db**: a request to start a data job is one `background_jobs` row of job type
+  `data_request:<name>`, kept by `DataJobRequestRepository` in
+  `portopt_db.repositories.jobs` (REQ-ING-048). This is the storage layer. A request comes
+  from `portopt <job> --detach` (see the **ingestion** entry on `--detach`) or from the
+  cockpit's Data view (see the **fund** entries), and the ingestion scheduler claims the
+  requests (see the **ingestion** entry for the poller).
+  - `submit` validates the request and refuses a second pending or running request for
+    the same job with `RequestAlreadyActiveError`, which carries the existing id and
+    status. The insert runs in a SAVEPOINT, so losing a race on the active-slot unique
+    index leaves the caller's session usable. The row is stamped with a heartbeat when it
+    is inserted, because the ingestion orphan reaper fails any pending or running row
+    without a fresh one.
+  - `claim_next` fails the requests nobody took within a maximum age (message starting
+    `expired`), then claims the oldest remaining one with an `UPDATE` guarded on
+    `status = 'pending'`, so two claimers never get the same request. `heartbeat` and
+    `finish` act only on request rows; `finish` cuts the message at 300 characters,
+    replaces each control, format, surrogate, line-separator or paragraph-separator
+    character with a space and writes the outcome whatever status the row has.
+  - `get` and `latest_by_name` return `RequestRecord`. A damaged row reads back with an
+    empty `name` instead of raising, for the poller to refuse.
+  - `RequestRecord`, `RequestAlreadyActiveError` and the `DataJobRequestPort` protocol
+    live in the stdlib-only `portopt_db.data_job_requests`, so the cockpit can type
+    against the queue without importing SQLAlchemy.
+    `tests/test_data_job_request_port.py` holds the repository to the port's signatures.
+- **ingestion**: the scheduler now serves start requests for the data jobs (REQ-ING-049).
+  A new interval job, `data_request_poller`, in `app.services.jobs.data_requests` looks
+  for a request every `SCHEDULER_DATA_REQUEST_POLL_SECONDS` seconds (default 5, from 1 to
+  60) and starts the job as a child process, `python -m app.cli <job> ...`, so the job
+  claims its own slot and writes its own progress as a manual run does. A request comes
+  from `portopt <job> --detach` or from the cockpit's Data view.
+  - A claimed request is checked again before anything starts, because the row is not
+    trusted. A damaged row, a name or argument that `validate_args` refuses and a stored
+    request over 4096 bytes are failed with a message that starts `refused`. A job whose
+    slot a scheduler run already holds is failed with the slot's own message, `A job is
+    already in progress (id=...)`. The argument list comes from `build_argv`, is passed
+    without a shell and with no standard input, and a `Popen` that cannot start fails the
+    request with `could not start the job; see the scheduler log`.
+  - The claim is committed before the child starts, so a crash after the spawn cannot
+    leave a request `pending` while its child runs. Every output line of a child reaches
+    the daemon log at INFO as `data-request <job>: <line>`. While a child lives its row's
+    lease is renewed on every tick; when it exits the row is `completed`, or `failed`.
+    A `daily` or `refetch-all` request, which exits 0 whatever its steps did and owns no
+    slot row, stores `finished; see the rows of its steps` as its message instead of
+    `completed` (its status is still `completed`), so that a reader is pointed at the
+    rows of the steps rather than told that everything went well.
+    A failed row shows the child's last output line only when it is a message the CLI
+    wrote for a person, and `add-instrument` is the one job whose CLI does: a line shaped
+    `add-instrument: <text>` (its `AddInstrumentError` texts are written for a reader), at
+    most 1000 characters long, with no traceback in the last 20 lines and nothing in it
+    that a pattern check takes for an exception name, a URL, a host, a port, an address or
+    a path. The check is a pattern match, not a guarantee: the stored text is that CLI's
+    own line or a generic status line, and a reader shows it as it is. Any other last line
+    (a log record, a library error, a line under another job's name, which could be
+    anything the child printed) stays out of the row, which then reads `exited with status
+    <N>; see the scheduler log`, and goes into the failure's log record instead, with
+    credentials masked.
+  - `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS` (default 120) fails a request that nobody
+    picked up in time as `expired`, so a request made while the daemon was down never
+    starts long afterwards. Only the poller expires a request: with the scheduler stopped,
+    as on a stack brought up with `--profile fund` alone, the row stays `pending`, the Data
+    view shows it pending and the job refuses a new request until the scheduler runs again.
+    `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` (default 3) caps the
+    children alive at once; a further request stays `pending` until a place is free or it
+    expires. Keep both well below `SCHEDULER_ORPHAN_HEARTBEAT_TIMEOUT_SECONDS`. The three
+    settings are listed in `ingestion/.env.example`.
+  - On SIGTERM the daemon sends SIGTERM to the children, kills those still alive after
+    `CHILD_STOP_TIMEOUT_SECONDS` and then drains the scheduler as before; it claims no
+    further request once it has begun. No tick follows the shutdown, so it also settles the rows of those
+    children before it drains: a child it stopped is failed with `stopped: the scheduler
+    is shutting down`, and one that had already exited keeps its real outcome. A database
+    fault at that moment is logged as a WARNING and leaves the rows to the orphan reaper.
+    The stop takes up to `CHILD_STOP_TIMEOUT_SECONDS` plus `_KILL_REAP_SECONDS` for each
+    child that has to be killed, ahead of the drain. The `stop_grace_period` of the
+    scheduler service in `docker-compose.yml` must stay above the drain timeout plus that
+    sum for as many children as `SCHEDULER_DATA_REQUEST_MAX_CHILDREN` allows; the comment
+    above it works the sum out for the defaults.
+  - Every failed request is logged at WARNING with the job name and the request id (ERROR,
+    with the traceback, when the child could not be started) and counted in `jobs_failed_total` under the label `data_request:<job>`,
+    or `data_request:unknown` for a row with no valid job name. A fault of the poller
+    itself, a tick that failed or rows it could not settle at shutdown, is logged with its
+    traceback and counted under `data_request:poller`. Credential query values
+    (`api_key`, `token`, `access_token`) and the password of a `scheme://user:password@`
+    URL are masked in anything stored or logged from a child's last line, and the child
+    runs with `PYTHONUNBUFFERED=1` so that last line is the last thing it wrote.
+  - A running request whose lease has run out is failed by the orphan reaper like any
+    job. The reaper never re-runs it, under `SCHEDULER_ORPHAN_STRATEGY=reclaim` either,
+    the outcome of a child that is still alive replaces that failure, and the reaper no
+    longer decrements `jobs_in_progress` for such a row, which never incremented it.
+- **ingestion**: the 13 data commands (`daily`, `refetch-all`, `yfinance`, `universe`,
+  `fx`, `fred`, `news`, `market-structure`, `calendars`, `market-summary`, `options`,
+  `add-instrument` and `daily-events`) now run in the scheduler container when typed as
+  `portopt <job>` on the host, the way `portopt fund <command>` runs in the fund
+  container (REQ-ING-050). `app.data_passthrough` runs `python -m app.cli <job> ...` there
+  with `docker compose exec`, in the foreground, hands the arguments over untouched and
+  returns the command's exit status. A terminal is allocated only when both stdin and
+  stdout are terminals, so piped output carries no carriage returns.
+  - The console entry of `portopt` is now `app.cli:main` instead of the Typer instance
+    `app.cli:app`, and only `app.cli:main` forwards. A host install needs a reinstall to
+    pick it up (`uv tool install --reinstall-package portopt ...`: the version number is
+    unchanged, so uv otherwise reuses its cached build); an install made before keeps its
+    old entry script and still runs every job in the host process. `portopt <job> --help`
+    is still answered on the host. `-h` also stays on the host, where Typer refuses it as
+    an unknown option. Every other command runs as before. `python -m app.cli <job>`,
+    which the scheduler's request poller and `scheduler/*.sh` use, calls `app` directly
+    and never forwards.
+  - A forwarded run takes its environment from the scheduler container, not from the
+    host shell: `YFINANCE_FETCH_WORKERS`, `LOG_LEVEL` and the other variables set on the
+    host no longer reach the job.
+  - `portopt add-instrument` is forwarded too, so it needs the scheduler container, which
+    `portopt start` always brings up. A stack started by hand with `docker compose --profile
+    fund up -d` has none, and the command exits 1 there with the stopped-scheduler message;
+    `PORTOPT_RUN_LOCAL=1` runs it in the host process against `DATABASE_URL` instead.
+  - With no checkout to be found, the scheduler stopped or Docker unusable, the command
+    prints a short message on stderr and exits 1; for a stopped scheduler the message ends
+    with ``Run `portopt start` to start it.`` Ctrl-C exits 130.
+  - `PORTOPT_RUN_LOCAL` set to `1`, `true` or `yes` (any case) makes `portopt <job>` run
+    the step in the current process instead of forwarding it. The `scheduler` service of
+    `docker-compose.yml` sets it to `1`, so the same command typed inside the container
+    runs the step itself and does not look for Docker.
+- **ingestion**: the 12 job commands, every data command but `add-instrument`, take
+  `--detach`: `portopt <job> --detach` asks the scheduler to run the job and returns
+  instead of following it (REQ-ING-051). The host writes one start request through
+  `DataJobRequestRepository` (`app.data_detach.request_detached`), waits up to 15 seconds
+  for the scheduler's poller to take it and prints one line. `add-instrument` has no
+  `--detach`: it claims no job slot and takes seconds, so there is nothing to detach.
+  - `<job>: started in the scheduler (request <id>)` goes to stdout, with exit status 0,
+    once the request is `running` or `completed`. Every other outcome prints one line on
+    stderr and exits 1: the job already has a pending or running request (the line names
+    its id); the scheduler failed the request, in which case the line is its own message
+    (a refused argument, `A job is already in progress (id=...)` when a scheduler run holds
+    the job's slot, `expired`, or `exited with status <N>; see the scheduler log` for a
+    child that failed, printed once and never with the job name twice); the scheduler did
+    not pick the request up within the 15 seconds; or the
+    database fails. A failure before the request is written prints `<job>: the database is
+    not reachable`; one while its outcome is awaited prints ``<job>: the request was
+    written but its outcome could not be read; check `portopt status`.``, since the
+    scheduler may still start the job. A dropped or unmigrated database (a driver
+    `ProgrammingError` or `InterfaceError`) gets those two lines too, never a traceback.
+  - A request that the wait leaves `pending` stays in the table and the poller expires it
+    when it is older than `SCHEDULER_DATA_REQUEST_MAX_AGE_SECONDS`, so a scheduler that was
+    down never starts it long afterwards. Until then a new request for the same job is
+    refused as already pending.
+  - `yfinance --detach` sends `--workers` only when it was typed, so the host's own
+    `YFINANCE_FETCH_WORKERS` never overrides the scheduler container's. `daily-events
+    --detach` sends `--backfill` and `--force` together, and `--force` alone is dropped as
+    it is on a local run. The option's own checks (a malformed `--period`, `--workers`
+    out of range) still run first, and the request is validated again before it is stored.
+  - On the terminal, next to that line, a refusal or failure also shows one WARNING record
+    (the CLI logs to stderr) that names the job, and the request id when one exists. The
+    command's own records carry no driver text above DEBUG, where the stored message of a
+    failed request, the status of a blocking request and the driver's text go.
+  - `--detach` boots quietly in all 12 commands (one shared helper, `_detach_or_boot`,
+    replaces the 12 copies of the branch): the console logs at WARNING, and the
+    `app.database` and `portopt_db.engine` loggers are held at CRITICAL, so the boot's
+    INFO notes, the engine's own ERROR record for a fault inside a session (it carries the
+    driver's first message line, which can name the host and port) and the failure to
+    initialise the database stay off the terminal. A logger's level hides a record
+    without swallowing the exception behind it, so the circuit breaker still sees every
+    fault. A database that cannot be initialised, in development (which tolerates it) as
+    in production (which raises), ends in the one `<job>: the database is not reachable`
+    line, with no driver text and no traceback. `LOG_LEVEL=DEBUG` keeps every record. An
+    ordinary refusal adds no engine record.
+  - The line printed when the job started now points to the cockpit's Data view, not to
+    `portopt status`, which reports Docker and service health and never a job's progress.
+- **fund**: the cockpit's request to run an ingestion data job, and the read model its
+  Data view shows (REQ-ING-052, REQ-ING-053). The Data view's keys call the action, and
+  its table is read through `data_jobs_summary` (see the entry on the view below).
+  - `apply_action("data_job", target=<job name>, new_value=<arguments>)` checks the
+    arguments with `portopt_db.data_jobs.validate_args`, queues one pending
+    `data_request:<name>` row through `DataJobRequestRepository`, appends one audit row
+    (job name, checked arguments, request id; no portfolio and no run) and returns the
+    request id in `ActionResult.detail`. An argument the user left out stays out: a
+    `yfinance` run with no `workers` takes the scheduler's own `YFINANCE_FETCH_WORKERS`.
+    An unknown job, a refused argument or a request that is already pending or running
+    raises `ValueError` and writes neither row. The action never commits, and a repeated
+    idempotency key returns the first result without a second request.
+  - `fund.observe.data_jobs_summary` returns one `DataJobRow` per data job, in the CLI's
+    order: the progress of the job's scheduler slot (status, units done and expected,
+    finish time) and the status and stored message of its newest request. The composite
+    jobs (`daily`, `refetch-all`, `add-instrument`) claim no slot and carry no progress.
+    The slot is read by the new `FundJobRepository.latest_progress`, which gives the
+    newest `background_jobs` row of each job type it is asked about and writes nothing.
+- **fund**: the cockpit has a Data view that lists the 13 ingestion jobs and starts one in
+  the background (REQ-ING-053). It is the ninth of the ten views, between Daily brief and
+  Stack, and `fund-tui --view data` opens the cockpit on it.
+  - Each row shows the job, its last run (the status of the job's scheduler slot and when
+    it ended), its progress (units done over units expected) and the newest start request
+    with the message stored on it, left off when it only repeats the status word (a plain
+    completed request reads `● completed`, not `● completed: completed`). A finished
+    `daily` or `refetch-all` reads `● completed: finished; see the rows of its steps`. A
+    status is a dot and a label, never a colour alone. The table is read on a worker
+    thread at each poll tick; a failed read keeps the last rows and says why on a line
+    above the table.
+  - `l` launches the selected job and `d` adds an instrument, both through
+    `apply_action("data_job")`. A job with arguments opens a form first: a blank field is
+    left out, so the job's own default or the scheduler's setting applies, and a value the
+    job refuses keeps the form open with the reason shown under the fields. A confirm
+    follows. It names the command, as `portopt <job> ...`, and says that the job runs in
+    the background, in the scheduler, while the cockpit stays open; for `daily`,
+    `refetch-all` and `yfinance` it adds that a first full run can take many hours. A job
+    that already has a request pending or running is refused with that message on the
+    status line.
+  - Both keys write to the database, so they are write actions: while the database
+    breaker is open they are disabled and refuse with the gate's reason, and they refuse
+    while another action holds the action lock. They hand nothing to the host and close
+    nothing, so they work however the cockpit was started.
+  - The Ask agent has no data-job verb, so a start request can only come from these keys
+    or from `portopt <job> --detach`.
+  - `app.handoff.VIEW_KEYS`, the view keys the host accepts in a cockpit request, lists
+    `data`, as `tests/test_handoff_protocol_in_step.py` requires of every view key.
+- **docs**: `README.md`, `CLAUDE.md`, `fund/README.md`, `ingestion/README.md` and
+  `packages/portopt-db/README.md` describe the data jobs as they run now: `portopt <job>`
+  in the scheduler container, `--detach`, the Data view and its keys, the eight scheduled
+  jobs with `data_request_poller`, the request channel, `PORTOPT_RUN_LOCAL`, and the
+  scheduler container that `portopt add-instrument` now needs.
+- **ingestion**: `app.handoff` is the host half of the channel through which the cockpit
+  asks `optimizer` to run a stack command (REQ-ING-041). `read_request` reads the
+  request file the cockpit writes into the bind-mounted `exports` directory and returns it
+  only when it is a regular file (not a symlink) of at most 4096 bytes, a JSON object with
+  exactly the keys `version`, `nonce`, `action`, `view` and `portfolio`, version 1, the
+  nonce issued for that cockpit launch, an action from a fixed table (each action name maps
+  to one fixed `portopt` argument list), a cockpit view key and a canonical lowercase UUID
+  or null. Anything else is refused and nothing runs.
+  - The file is removed whatever the outcome, and a valid request whose file cannot be
+    removed is refused too, so a request never runs twice.
+  - Each refusal and each failed removal is logged with a fixed reason. The log never holds
+    the nonce or a value from the file, which the container writes.
+  - The cockpit half is `fund.tui.handoff` (REQ-ING-042), a stdlib-only module that
+    carries the same constants, because the import guards forbid a module shared with
+    `app`. `write_request` accepts only the six fixed action names and writes a temporary
+    file in the exports directory that it renames onto `.handoff-request.json`, owner-only,
+    so the host never reads a partial file and a failed write leaves nothing behind. A
+    request over the 4096-byte cap is refused before anything is written. It writes only
+    when `PORTOPT_HANDOFF_NONCE` holds 32 lowercase hex digits, which `optimizer` sets
+    for the cockpit it launches; a cockpit opened any other way raises
+    `HandoffUnavailable`. The request holds no credential: the nonce is a token issued for
+    each cockpit launch and is kept out of the logs.
+  - `tests/test_handoff_protocol_in_step.py` reads both modules with `ast` and fails when
+    the exit status, file name, nonce variable, protocol version, size cap, request keys,
+    action names or view keys (the host's `VIEW_KEYS` against the keys of the cockpit's
+    `VIEW_SPECS`) differ between them, or when the command a stack dialog names differs
+    from the argv the host runs for that action.
+  - Only the cockpit's stack actions (below) call `fund.tui.handoff`, and the keys of the
+    Stack view call them. The `optimizer` command is the only caller of the host half (see
+    below).
+- **fund**: `fund-tui` takes `--view <key>` and opens the cockpit on that view instead of
+  Posture, with focus inside it (REQ-ING-044). The
+  keys are the views' own (`posture`, `deliberation`, `decisions`, `mandate`, `audit`,
+  `performance`, `ask`, `brief`, `data`, `stack`) and the match is exact: a key in another case, with a space
+  around it or empty is a usage error (exit status 2) that lists the valid keys, raised
+  before the database or the shell is touched. `fund-tui [<portfolio>] --view <key>` accepts
+  the two in either order.
+  - `launch` and `resolve_view` are public functions of `fund.tui.app` (`launch` was local
+    to `main`), and `ShellApp` takes `initial_view`, refused with `ValueError` when it is
+    not a view key.
+- **ingestion**: the `optimizer` command is installed with `portopt` as a second console
+  script of the same package (REQ-ING-035). It starts the stack as `portopt start` does,
+  run from the checkout so that the checkout's `.env` is read, then opens the cockpit
+  (`fund-tui`) in the fund container: `optimizer` for the fund-wide cockpit,
+  `optimizer <portfolio-uuid>` for one portfolio (the UUID in its hyphenated or 32-digit
+  form). The stack commands (`setup`, `start`, `stop`, `status`, `migrate`) stay under
+  `portopt`.
+  - Anything that is not one portfolio id is refused before the stack starts and before the
+    passphrase is asked for: a word meant for `portopt` (`optimizer status`), an option
+    such as `--help`, or a second argument. The command prints the usage and exits 2.
+  - The exit status is 0, or the cockpit's own status after a session, and 1 for any
+    failure: no checkout found (set `OPTIMIZER_REPO`), `portopt start` failed, a Docker
+    error, the fund engine not running (the message names `portopt setup --reconfigure`), or
+    a cockpit request that was refused. Ctrl-C while the stack starts ends it with 130 and
+    one line, not a traceback.
+  - A relative `OPTIMIZER_REPO` works: the command reads it against the directory it was
+    typed in and makes it absolute before it moves into the checkout.
+- **ingestion**: `optimizer` runs the host command a cockpit asks for and then reopens the
+  cockpit (REQ-ING-043). A cockpit that exits with status 75 has recorded a request
+  (`app.handoff`); `optimizer` runs the matching `portopt` command in the same terminal,
+  with its prompts and output, and opens `fund-tui` again on the view and portfolio the
+  request names. In the cockpit only the five keys of the Stack view record a request, so
+  any other session still ends with the cockpit's own status.
+  - Every cockpit launch is given its own nonce (`docker compose exec -e
+    PORTOPT_HANDOFF_NONCE=...`), and the request file is removed before each launch and
+    after a cockpit that did not ask for anything. A request that is missing, a symlink,
+    over 4096 bytes, written for another launch or for an action outside the fixed table is
+    not run: `optimizer` prints its own line and exits 1, and one logged warning names the
+    reason (a fixed text, never a value from the file). Only fixed `portopt` argument lists
+    run, started without a shell (`app.handoff.run_host_action`): the action's entry of the
+    table, or, for a refused stop the person agreed to force, its entry of
+    `FORCED_HOST_ACTIONS`. Each command run is logged at debug level with the action key and
+    the exit status, so a session that configured logging prints nothing extra before the
+    Enter prompt; a forced stop is logged as a warning. Nothing from the request file is
+    logged.
+  - After a `stop` that succeeded, `optimizer` says the fund engine is stopped and how to
+    start the stack again, exits 0 and does not reopen the cockpit.
+  - A `stop` that was refused because fund commands are still running is offered again with
+    `--force`, on a terminal only. The forced argument list is a fixed table entry, not a
+    flag the supervisor adds. Any answer but yes, end of input, a pipe, or a refusal for
+    another reason (a failed stop may have stopped part of the stack) runs nothing more and
+    carries on as after any other failed command, below.
+  - `portopt migrate` stops the scheduler and fund daemons and leaves them stopped. After a
+    migrate that succeeded and left the fund engine off, `optimizer` runs the start path
+    before it reopens the cockpit, as it does at launch, so it asks for the passphrase
+    again; a start that fails ends the session with its status. A migrate that found
+    nothing to do leaves the engine running, and a failed migrate is never followed by a
+    start.
+  - `portopt setup --reconfigure` restarts nothing, so the fund container would keep the
+    old provider and secrets. After a setup that succeeded, `optimizer` runs the start path
+    whether the engine runs or not, which renders the new configuration and recreates the
+    fund container, before it reopens the cockpit; a start that fails ends the session with
+    its status. A setup that leaves no LLM backend configured leaves the engine off, and
+    `optimizer` prints the fund-off lines and exits 1 instead of reopening. A setup the
+    person aborted (non-zero status) starts nothing.
+  - After any other command the cockpit reopens while the fund engine runs, once the person
+    has pressed Enter on a terminal (end of input carries on). When the engine is not
+    running, `optimizer` exits 1 without reopening: after a `setup`, `start` or `migrate`
+    that succeeded it prints the fund-off lines (configure a backend with
+    `portopt setup --reconfigure`); after a command that failed, or after any other command
+    (`stop`, `status`), it says the engine is not running and to run `optimizer` again.
+  - Ctrl-C during the command reaches it as well as `optimizer`, which waits for the command
+    to finish instead of ending it, so `portopt migrate` can restart the daemons it stopped
+    and remove its partial dump; the session then ends with 130 and one line.
+- **ingestion**: `optimizer` asks before it starts a stack that is not running
+  (REQ-ING-046). With no `db` service running, on a terminal, it prints "The stack is not
+  running. Start it now? [Y/n]" and starts only on Enter, `y` or `yes`, in any case. Any other
+  answer, or end of input, starts nothing, prints "optimizer: not started." and exits 1.
+  - With stdin or stdout piped, nobody can answer, so it starts as before and reads no input.
+    A running `db` service means no question, whatever else is stopped, and so does a stack
+    that stops during the session (after a migrate): the question is asked once, before the
+    first start.
+  - If Docker cannot say what runs, the stack counts as stopped and the question is asked;
+    the start then reports Docker's own failure. Ctrl-C at the question ends with 130 and one
+    line, not a traceback.
+- **fund**: the cockpit can ask `optimizer` to run a stack command, from a new Stack view
+  (REQ-ING-045). Stack is the last of the ten views (opened by
+  `fund-tui --view stack`) and binds `s` start, `h` stop, `m` migrate, `c` setup and `i` status to the
+  actions `ShellApp` gains: `action_stack_start`, `action_stack_stop`,
+  `action_stack_migrate`, `action_stack_setup` and `action_stack_status`. Each confirms,
+  records a host request (`stack.start`, `stack.stop` or `stack.stop_all`, `stack.migrate`,
+  `stack.setup`, `stack.status`) through `fund.tui.handoff` and exits with status 75, so
+  `optimizer` runs the command in the same terminal and reopens the cockpit on the view and
+  portfolio it was on.
+  - The view reads out the database (`● Database: reachable`, or `○ Database:` with the
+    refusal text of the write gate), the fund engine and the launch mode (`● Launched by
+    optimizer`, or `○ Launched directly` with the `portopt` command to use in a terminal),
+    and says that the ingestion daemon and the other containers are not visible from the
+    cockpit and that `i` runs `portopt status` on the host. The help overlay lists the keys.
+    While a stack dialog is open the view's keys do not reach the view, so pressing one
+    again opens no second dialog.
+  - Every action confirms first, because closing the cockpit ends what it is doing. The
+    dialog says the cockpit closes, the command runs in this terminal and the cockpit
+    reopens here (not after a stop), and names a run, an inputs save or an Ask question
+    in flight. A stop is one dialog that offers the fund engine (`portopt stop`) or the
+    whole stack (`portopt stop --all`). While an approval or another gate change is being
+    applied, the actions refuse with a status line and open no dialog.
+  - A cockpit that `optimizer` did not start (no valid nonce, as with `docker compose exec
+    fund fund-tui`) writes nothing, stays open and names the `portopt` command to run in a
+    terminal instead. A request that cannot be written also leaves the cockpit open, with a
+    status line and a log record that holds only the exception class.
+  - The Ask agent has no stack verb: its action table holds only decision verbs.
+- **ingestion**: `portopt fund <command>` runs `fund <command>` in the fund container
+  (REQ-ING-036), so the eight fund commands (`profile`, `run`, `approve`, `reject`,
+  `status`, `report`, `nav-mark` and `mandate`) are reachable from the host, where only
+  `portopt` and `optimizer` are installed. `portopt fund --help` lists them, but only
+  while the fund engine is running: the `fund` CLI exists only in the container, so with
+  the engine stopped the help is the stopped-engine message below, not the list.
+  - Everything after `fund` reaches the container as typed: no shell and no splitting, and
+    an option such as `--help` or a value after `--` belongs to the fund command, not to
+    `portopt`.
+  - A terminal is allocated in the container only when both stdin and stdout are terminals.
+    With either piped (`portopt fund ... > report.csv`) the command runs without one, so the
+    output carries no carriage returns. Under Git Bash (mintty) on Windows stdin is often a
+    pipe, so the command runs there without a terminal and its output is plain text.
+  - The exit status is the command's own, or 1 with a message and no traceback when no
+    checkout is found (set `OPTIMIZER_REPO`), Docker cannot be run, or the fund engine is not
+    running. The stopped-engine message has two lines. The first says "portopt fund: the
+    fund engine is not running." and the second says that `portopt start` starts it, and
+    that it starts only when a model backend is configured (see
+    `portopt setup --reconfigure`). Ctrl-C ends the command with 130.
+- **ingestion**: `portopt --help` groups the commands in three panels, Stack (`setup`,
+  `start`, `stop`, `status`, `migrate`), Data (the ingestion steps and `add-instrument`) and
+  Fund (`fund`), and bare `portopt` prints where to start (`portopt setup` the first time,
+  `optimizer` to open the app, `portopt --help` for the rest) and exits 0 where it used to
+  print a usage error (REQ-ING-037). `portopt --help` ends with the same
+  `Open the app: optimizer` line. Every command keeps its name and its own help:
+  `python -m app.cli daily` and `portopt daily --help` are unchanged.
+- **tests**: a manifest keeps the `portopt` commands and the cockpit in step (REQ-ING-039).
+  `tests/command_parity.toml` lists every user action once, with its `portopt` command,
+  its cockpit view and key, where it runs, the `ActionKind` it applies and, while one
+  side is missing, a gap that names the part of the plan that closes it (or, for barge-in
+  on a live round, a permanent exemption). `tests/test_command_parity.py` reads
+  `ingestion/app/cli.py`, `fund/src/fund/cli.py`, the cockpit and `ActionKind` with `ast`,
+  without importing `app` or `fund`, and fails on:
+  - a command or a cockpit view that no entry lists, or an entry that names one that no
+    longer exists;
+  - an `ActionKind` member that no entry names as its `kind`, or a `kind` that names no
+    member;
+  - a cockpit key that an entry names and that is not bound in that view;
+  - an entry with neither both sides nor a reason, an entry with both sides and still a
+    gap or an exemption, a command listed twice, a view that an action places and the
+    manifest lists again;
+  - a number of gaps different from `MAX_GAPS` (13 today: `portopt fund nav-mark`, which
+    only the command line has, and the 8 actions and 4 views that only the cockpit has).
+    Closing a gap lowers the constant in the same change; the five Stack commands (`setup`,
+    `start`, `stop`, `migrate`, `status`) have their cockpit places, the keys `c`, `s`, `h`,
+    `m` and `i` of the Stack view, and the 13 Data commands have the keys `l` and `d` of the
+    Data view (`kind = "data_job"`), so none of them counts.
+
+  A contributor who adds a `portopt` command, a `portopt fund` command, a cockpit view or
+  an `ActionKind` adds or edits its `[[action]]` or `[[view]]` entry: both the command and
+  the cockpit place when the feature exists on both sides, otherwise a gap that says what is
+  missing. A new key binding that no entry names, and the view a key acts in, are not
+  checked.
+- **tests**: the ingestion unit suite can no longer reach the real `~/.local/bin` or the
+  shell startup files (REQ-ING-038). An autouse fixture points `path_install`'s default bin
+  directory at a throwaway one and makes the `userpath` calls inert, so a setup test that
+  forgets to patch them cannot delete the old `optimizer` link or edit a shell `rc` file.
 - **ingestion**: `portopt start` shows its progress while it builds the images and waits
   for the services, where it used to print "Rebuilding images..." and then nothing for
   minutes (REQ-ING-034).
@@ -272,6 +855,44 @@ Behaviour changes to know about:
   `restart: unless-stopped` Docker retries a refusing container with a growing delay
   (measured at 3, 7, 13, 25 and 52 s, then about once a minute), and it starts by itself
   once the database reaches head.
+- **ingestion**: `portopt setup` no longer installs a launcher script (REQ-ING-038).
+  `optimizer` is a command shipped with the tool, so the step that used to link
+  `scripts/optimizer` (or copy `optimizer.cmd` on Windows) into `~/.local/bin` now records
+  the checkout (`repo_path`), removes a leftover launcher and keeps `~/.local/bin` on PATH.
+  `repo_path` is recorded as an absolute path, and only when a real checkout is found: a
+  tool install with no clone has none, and the fallback path inside the installed package
+  is never stored. Setup logs the launcher paths it removed. `--skip-path-install`
+  (implied by `--non-interactive`) skips the removal of the leftover launcher and the PATH
+  edit, which change `~/.local/bin` and the PATH, but not the recording of the checkout,
+  which is a config write: after a `--non-interactive` setup, `optimizer` typed in a new
+  terminal still finds the checkout. The note that ends a setup now says to
+  open a new terminal and run `optimizer`. The removal takes `~/.local/bin/optimizer` only
+  when it is a symlink that points at a `scripts/optimizer` (a dangling one too), and
+  `~/.local/bin/optimizer.cmd` only when it runs `scripts\optimizer`; a link that points
+  anywhere else, such as the tool's own, is never touched. A failure in any of these steps
+  is a warning and does not fail the setup. Re-run the installer to pick up the change:
+  `setup.sh`, `setup.ps1` or `setup.cmd` in the checkout, or `install.sh` /
+  `install.ps1`. The three setup scripts now pass
+  `--force` to `uv tool install`, as the install scripts already did, because uv refuses to
+  create `~/.local/bin/optimizer` over the link an older setup made, while the link still
+  points at an existing script ("Executable already exists"); the by-hand
+  `uv tool install` commands in `README.md` and `ingestion/README.md` carry it too.
+- **fund**: `fund-tui` now exits with the status the app returned (0 for a plain quit, any
+  other status as it was set), where it used to exit 0 whatever the app returned
+  (REQ-ING-044). The persistence pool is still closed first, whatever the app does. Only
+  the five keys of the Stack view end the cockpit with status 75, the one status
+  `optimizer` reads as a request; any other status, a crash included, is the session's
+  own.
+- **fund**: the messages that name a fund command now give the host command:
+  `portopt fund mandate set`, `portopt fund approve`, `portopt fund reject` and
+  `portopt fund profile`. The cockpit's help overlay is titled `optimizer — keymap` where
+  it said `fund-tui — keymap`.
+- **docs**: `README.md`, `CLAUDE.md` and `fund/README.md` name `portopt` and `optimizer` as
+  the two commands. The README has a quick start (`portopt setup`, then `optimizer`), lists
+  the commands in the three groups of `portopt --help` (Stack, Data, Fund), writes
+  `portopt fund <command>` where it wrote `fund <command>`, and keeps `fund`, `fund-tui` and
+  `fund-worker`, which exist only in the fund container, in one section.
+  `tests/test_command_names_in_docs.py` holds the README to that.
 - **portopt-db (tests)**: the PostgreSQL integration suite fails before connecting when
   `PORTOPT_TEST_DATABASE_URL` names a database not ending in `_test`, port 54320 (the
   compose stack's database) or the same host, port and database as `DATABASE_URL`. It
@@ -368,7 +989,7 @@ Behaviour changes to know about:
   or "the client". Visible renames: the onboarding form "MiFID suitability
   questionnaire" is now "Optimisation inputs", and its ESG list is labelled "Sectors to
   exclude (optional)" (none ticked is valid); the TUI view "Mandate" is now
-  "Constraints" (rail `Co`), with the sections RUN SETTINGS, RISK LIMITS (from your
+  "Constraints", with the sections RUN SETTINGS, RISK LIMITS (from your
   inputs), HITL GATES and SAVED INSTRUCTIONS, the gate box "Save inputs (always on)"
   and the keys "save constraints", "override risk limit", "remove instruction" and
   "steer the run"; an out-of-band override reads "⚠ outside the risk-limit band";
@@ -558,6 +1179,20 @@ Behaviour changes to know about:
   prompt. The `alembic` and `sqlalchemy.engine` loggers stay at WARNING in these
   commands, so their warnings and errors still show; with `LOG_LEVEL=DEBUG` they print
   everything as before. `portopt migrate` and the daemons log as before (REQ-ING-034).
+- **fund, portopt-db**: the cockpit command bar's instrument search now lists one line
+  per listing, where it listed one per ticker and hid the other venues of a ticker that
+  trades on several (`ENI` on Milan and on Frankfurt, say). A line shows the ticker, then
+  the Yahoo symbol in dim text when it differs (`IBCI  IBCI.L`), then name, exchange and
+  type. Choosing a line links the Yahoo symbol of that listing (`IBCI.L`), not the
+  exchange-native ticker, so the workspace points at the listing you picked; a row with
+  no Yahoo symbol links its ticker as before. `Open <function> on <symbol>` names the
+  symbol it links. A layout saved earlier keeps the ticker it holds. The search stays
+  read-only (`InstrumentHit` gains a last field, `yfinance_ticker`, that defaults to
+  `None`).
+- **ci**: the `fund-test` job timeout goes from 45 to 75 minutes. The suite grew to
+  about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
+  jobs of one pull-request run were cancelled at the 45-minute limit although the tests
+  were passing. Splitting or parallelising the suite is the lasting fix and is not done.
 
 Wording only, no behaviour change:
 
@@ -643,6 +1278,15 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 
 ### Removed
 
+- **The bash launcher `scripts/optimizer` and its Windows twin `scripts/optimizer.cmd`
+  (BREAKING for upgrades)** (REQ-ING-038), with `path_install.install_launcher` that put
+  them on PATH. `optimizer` now starts from the Python console script that `portopt`
+  installs next to itself. The launcher's `.gitattributes` line and its `shellcheck` step
+  in CI went with it. On an existing install `~/.local/bin/optimizer` still links to the
+  deleted script (and the Windows `optimizer.cmd` still calls it), so `optimizer` fails
+  until the installer is run again: `setup.sh`, `setup.ps1` or `setup.cmd` in the
+  checkout, or `install.sh` / `install.ps1`. That reinstalls the tool with `--force`,
+  which replaces the link, and the setup that follows removes any leftover.
 - **The `docs/` folder is no longer published.** The architecture and decision records
   (`ARCHITECTURE.md`, `DECISIONS.md`, `SPEC-RECONCILIATION.md`, `VALIDATION.md`,
   `WRITE-PATH-AUDIT.md`), the ADRs, `integrations.md`, `nfr.md`, `test-plan.md` and the
@@ -741,6 +1385,9 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
   a `Note: ...` sentence after the eligible-universe block; no seed changes, because the
   sentence only appeared when a note was set. `Eligibility(...)` no longer accepts a
   `notes=` argument (REQ-FUND-005, REQ-FUND-052).
+- **fund**: the cockpit's side list of views, with its narrow two-letter rail and
+  `fund.tui.views.RAIL_LABELS`. The menu bar and the command bar replace it: each of the
+  ten views opens from either, and the Daily brief's `Esc` returns focus to the menu bar.
 
 ### Removed (BREAKING — ingestion CLI, scheduler and settings)
 

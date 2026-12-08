@@ -32,10 +32,16 @@ import datetime as dt
 import json
 import logging
 import uuid
+from collections import Counter
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from portopt_db.ports import PriceBar
+
     # Annotation-only import: ``fund.schemas.mandate`` is agent-stack-free, but with
     # ``from __future__ import annotations`` the return type is a string, so guarding
     # it under TYPE_CHECKING keeps the module's *runtime* imports minimal while still
@@ -231,6 +237,114 @@ class AuditEntry:
     suitability_flag: bool
     target: str | None = None
     rationale: str | None = None
+
+
+@dataclass(frozen=True)
+class DataJobRow:
+    """One ingestion data job as the Data view shows it.
+
+    Attributes:
+        name: The job's CLI name.
+        description: One line saying what the job does.
+        slot_status: ``pending``, ``running``, ``completed`` or ``failed`` for the
+            newest ``background_jobs`` row of the job's scheduler slot; ``None`` when
+            the slot has no row or the job (a composite) claims none.
+        current: Units of work that row reports done, ``0`` without a row.
+        total: Units of work it expects, ``0`` without a row or before it knows.
+        finished_at: When that row finished (UTC), or ``None`` while it is active or
+            without a row.
+        request_status: The newest start request's status, or ``None`` when the job
+            was never requested.
+        request_message: The message stored on that request: the CLI's own result
+            or a generic status line, ``""`` when there is none.
+    """
+
+    name: str
+    description: str
+    slot_status: str | None
+    current: int
+    total: int
+    finished_at: dt.datetime | None
+    request_status: str | None
+    request_message: str
+
+
+class PriceStatus(str, Enum):
+    """Why a :class:`PriceSeries` has the bars it has."""
+
+    OK = "ok"
+    NO_INSTRUMENT = "no_instrument"
+    NO_BARS = "no_bars"
+    DELISTED = "delisted"
+
+
+@dataclass(frozen=True)
+class PriceSeries:
+    """The stored daily bars of one listing, oldest first, as the GP chart reads them.
+
+    The price columns are parallel to ``dates`` and stay in ``price_unit``, which can
+    be a minor unit such as ``GBp``: nothing here converts a currency. A bar that
+    lacks an open, high, low or close keeps ``None`` there rather than zero, which a
+    chart would draw as a price of nothing.
+
+    Attributes:
+        symbol: The Yahoo symbol that was asked for.
+        name: The listing's stored name, or ``None`` when it has none or the symbol
+            matches no instrument.
+        status: ``OK`` for a listing with bars, ``NO_INSTRUMENT`` when no instrument
+            carries the symbol, ``NO_BARS`` when the listing has no bar in the
+            window, ``DELISTED`` for a listing marked delisted. A delisted listing
+            still carries its bars, and none when the window holds none, so test
+            ``dates`` for emptiness whatever the status.
+        price_unit: The most common price unit of the bars, the newest bar's winning
+            a tie, or ``None`` when no bar names one.
+        asof: Date of the newest bar, or ``None`` when there is none.
+        dates: Bar dates, ascending.
+        open: Opening prices, one per date.
+        high: Highest prices, one per date.
+        low: Lowest prices, one per date.
+        close: Closing prices, one per date.
+        volume: Traded volumes, one per date.
+    """
+
+    symbol: str
+    name: str | None
+    status: PriceStatus
+    price_unit: str | None
+    asof: dt.date | None
+    dates: tuple[dt.date, ...]
+    open: tuple[float | None, ...]
+    high: tuple[float | None, ...]
+    low: tuple[float | None, ...]
+    close: tuple[float | None, ...]
+    volume: tuple[int | None, ...]
+
+
+@dataclass(frozen=True)
+class NavSeries:
+    """The stored NAV marks of one portfolio, oldest first, for the Performance chart.
+
+    The columns are parallel to ``dates``. The NAV is the persisted base-currency value,
+    unconverted; the benchmark level is the one ``performance_summary`` measures
+    against.
+
+    Attributes:
+        dates: Mark dates, ascending.
+        nav: Portfolio value on each date, in ``base_currency``.
+        benchmark: The benchmark level on each date. ``None`` where the row carries
+            none, where it was taken from another benchmark than the mandate's current
+            one, and on a leading or trailing run of such rows; a hole between two
+            levels takes the level before it.
+        base_currency: The mandate's base currency, ``"EUR"`` for a portfolio without
+            a mandate.
+        asof: Date of the newest mark, or ``None`` when the portfolio has none.
+    """
+
+    dates: tuple[dt.date, ...]
+    nav: tuple[float, ...]
+    benchmark: tuple[float | None, ...]
+    base_currency: str
+    asof: dt.date | None
 
 
 def drift_l1(current: dict[str, float], target: dict[str, float]) -> float:
@@ -600,6 +714,21 @@ def mandate_warnings(session: Any, portfolio_id: uuid.UUID) -> list[str]:
     return [] if mandate is None else mandate.stored_value_warnings()
 
 
+def benchmark_symbol(session: Any, portfolio_id: uuid.UUID) -> str | None:
+    """The Yahoo symbol of the portfolio's benchmark, for the price chart's overlay.
+
+    Args:
+        session: A read-only session.
+        portfolio_id: The portfolio to read.
+
+    Returns:
+        The mandate's benchmark symbol; ``None`` for an unmandated portfolio or a
+        mandate without a benchmark, an empty string included.
+    """
+    mandate = get_mandate(session, portfolio_id)
+    return None if mandate is None else mandate.benchmark or None
+
+
 def performance_summary(
     session: Any,
     portfolio_id: uuid.UUID,
@@ -635,6 +764,44 @@ def performance_summary(
         for row, level in zip(rows, levels, strict=True)
     ]
     return portfolio_metrics(portfolio_id, points)
+
+
+def nav_series(
+    session: Any,
+    portfolio_id: uuid.UUID,
+    *,
+    asof: dt.date | None = None,
+) -> NavSeries:
+    """Read the persisted NAV marks of a portfolio, with a benchmark level for each.
+
+    Reads the ``nav_history`` rows :func:`performance_summary` measures, and drops a
+    benchmark level taken from another benchmark than the mandate's current one the
+    same way, so the chart and the strip describe one series. An interior hole in the
+    benchmark takes the level before it, as in :func:`macro_attribution_summary`: the
+    chart draws one line, and a hole would split it. Reads only; never commits. The
+    repository is imported lazily so ``import fund.observe`` stays free of it.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        portfolio_id: The portfolio to read.
+        asof: Upper date bound for the series; ``None`` uses all persisted points.
+
+    Returns:
+        A :class:`NavSeries`; every column empty when no NAV has been persisted.
+    """
+    from fund.audit.nav_history_repository import NavHistoryRepository
+
+    rows = NavHistoryRepository(session).get_navs(portfolio_id, end=asof)
+    levels = _bridge_interior_gaps(
+        _current_benchmark_levels(rows, get_mandate(session, portfolio_id))
+    )
+    return NavSeries(
+        dates=tuple(row.date for row in rows),
+        nav=tuple(float(row.nav) for row in rows),
+        benchmark=tuple(levels),
+        base_currency=_base_currency(session, portfolio_id),
+        asof=rows[-1].date if rows else None,
+    )
 
 
 def holdings_summary(
@@ -680,6 +847,90 @@ def holdings_summary(
         asof=asof,
         capital=float(mandate.capital) if mandate is not None else None,
     )
+
+
+def price_series(
+    session: Any,
+    symbol: str,
+    *,
+    years: int | None = 5,
+    today: dt.date | None = None,
+) -> PriceSeries:
+    """Read the stored daily bars of one listing, oldest first, for the GP chart.
+
+    Looks the symbol up through the ``fund.readers`` price port, which picks the active
+    listing over a delisted one. The match is exact: a lower-case symbol finds nothing,
+    so the caller passes the symbol as Yahoo spells it. Reads only; never commits.
+    ``fund.readers`` is imported lazily so ``import fund.observe`` stays free of the
+    database layer.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read.
+        years: How many calendar years back from ``today`` the window opens, its first
+            day included; ``None`` reads every stored bar.
+        today: The date the window is counted back from; ``None`` uses the current
+            date. The window has no upper bound: an exchange east of this machine
+            stamps its newest bar with tomorrow's date.
+
+    Returns:
+        A :class:`PriceSeries`; its ``status`` says why there is nothing to draw when
+        ``dates`` is empty.
+
+    Raises:
+        ValueError: ``years`` is below one.
+    """
+    from fund.readers import price_reader
+
+    if years is not None and years < 1:
+        raise ValueError(f"years must be at least 1 or None, got {years}")
+    reader = price_reader(session)
+    instrument = reader.instrument_for(symbol)
+    if instrument is None:
+        return _price_series_from_bars(symbol, PriceStatus.NO_INSTRUMENT, None, [])
+    start = None if years is None else _years_before(today or dt.date.today(), years)
+    bars = reader.price_bars_for(instrument.id, start_date=start, ascending=True)
+    if instrument.delisted_at is not None:
+        status = PriceStatus.DELISTED
+    else:
+        status = PriceStatus.OK if bars else PriceStatus.NO_BARS
+    return _price_series_from_bars(symbol, status, instrument.name, bars)
+
+
+def _price_series_from_bars(
+    symbol: str, status: PriceStatus, name: str | None, bars: Sequence[PriceBar]
+) -> PriceSeries:
+    return PriceSeries(
+        symbol=symbol,
+        name=name,
+        status=status,
+        price_unit=_most_common_price_unit(bars),
+        asof=bars[-1].date if bars else None,
+        dates=tuple(bar.date for bar in bars),
+        open=tuple(bar.open for bar in bars),
+        high=tuple(bar.high for bar in bars),
+        low=tuple(bar.low for bar in bars),
+        close=tuple(bar.close for bar in bars),
+        volume=tuple(bar.volume for bar in bars),
+    )
+
+
+def _years_before(day: dt.date, years: int) -> dt.date:
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:
+        # 29 February has no counterpart in a common year; the 28th keeps the window
+        # at least as wide as asked.
+        return day.replace(year=day.year - years, day=28)
+
+
+def _most_common_price_unit(bars: Sequence[PriceBar]) -> str | None:
+    # Walking newest first makes a tie go to the newest bar's unit: ``most_common``
+    # keeps the first key it met among equal counts.
+    units = Counter(
+        bar.price_unit for bar in reversed(bars) if bar.price_unit is not None
+    )
+    return units.most_common(1)[0][0] if units else None
 
 
 def macro_attribution_summary(
@@ -942,6 +1193,58 @@ def daily_brief(
         economist_read_date=read_date,
         deliberation_run_id=run_id,
         fund_events=digest.portfolio_events,
+    )
+
+
+def data_jobs_summary(session: Any) -> list[DataJobRow]:
+    """List the ingestion data jobs with their progress and newest request.
+
+    Progress comes from the newest ``background_jobs`` row of each job's scheduler
+    slot, so it shows a run the scheduler started as well as one the cockpit
+    requested. The composite jobs (``daily``, ``refetch-all``, ``add-instrument``)
+    claim no slot of their own and show none. The request columns come from the newest
+    ``data_request:<name>`` row. Both repositories are imported here, not at module
+    level, so ``import fund.observe`` stays agent-stack-free; nothing is committed.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+
+    Returns:
+        One :class:`DataJobRow` per data job, in the order of the ingestion CLI.
+    """
+    from portopt_db.data_jobs import DATA_JOBS
+    from portopt_db.repositories.jobs.data_job_request_repository import (
+        DataJobRequestRepository,
+    )
+
+    from fund.audit.fund_job_repository import FundJobRepository
+
+    requests = DataJobRequestRepository(session).latest_by_name()
+    slots = FundJobRepository(session).latest_progress(
+        [job.slot for job in DATA_JOBS if job.slot is not None]
+    )
+    return [
+        _data_job_row(
+            job,
+            slots.get(job.slot) if job.slot is not None else None,
+            requests.get(job.name),
+        )
+        for job in DATA_JOBS
+    ]
+
+
+def _data_job_row(job: Any, progress: Any | None, request: Any | None) -> DataJobRow:
+    """Join one job's table entry with its slot progress and newest request."""
+    finished = progress.finished_at if progress is not None else None
+    return DataJobRow(
+        name=job.name,
+        description=job.description,
+        slot_status=progress.status if progress is not None else None,
+        current=progress.current if progress is not None else 0,
+        total=progress.total if progress is not None else 0,
+        finished_at=_as_utc(finished) if finished is not None else None,
+        request_status=request.status if request is not None else None,
+        request_message=request.message if request is not None else "",
     )
 
 
@@ -1522,14 +1825,20 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 __all__ = [
     "AuditEntry",
     "DailyBrief",
+    "DataJobRow",
     "EventDigest",
+    "NavSeries",
     "PortfolioState",
+    "PriceSeries",
+    "PriceStatus",
     "ReprofileStatus",
     "RunSummary",
     "TranscriptEntry",
     "audit_timeline",
+    "benchmark_symbol",
     "candidate_set",
     "daily_brief",
+    "data_jobs_summary",
     "default_decision_bar",
     "drift_l1",
     "get_mandate",
@@ -1542,9 +1851,11 @@ __all__ = [
     "load_run_transcript",
     "macro_attribution_summary",
     "mandate_warnings",
+    "nav_series",
     "pending_hitl",
     "performance_summary",
     "portfolio_state",
+    "price_series",
     "recent_events",
     "reprofile_status",
     "run_metrics",

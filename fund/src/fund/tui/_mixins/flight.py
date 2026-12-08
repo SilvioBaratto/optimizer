@@ -53,7 +53,7 @@ def _single_flight(
         @functools.wraps(body)
         def guarded(self: ShellApp, *args: _P.args, **kwargs: _P.kwargs) -> None:
             if not self._action_lock.acquire(blocking=False):
-                message = "another action is still in progress — wait for it to finish"
+                message = _ACTION_BUSY
                 if refused is not None:
                     message += f" ({refused(self, *args, **kwargs)})"
                 self.call_from_thread(self._set_status, message)
@@ -101,3 +101,4 @@ def _round_flight(
 
 
 _ROUND_BUSY = "a run or an inputs save is already in progress — wait for it to finish"
+_ACTION_BUSY = "another action is still in progress — wait for it to finish"

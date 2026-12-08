@@ -3,7 +3,8 @@
 Reads through the shell's ``session_factory`` need no database gate: the breaker
 refuses them at once. A write would be refused the same way, but only after the
 user had read a run's approval gate and answered a confirm, so the bindings that
-start one are disabled instead and the status bar says why. A key-binding confirm
+start one, and the action chips that mirror them, are disabled instead and the status
+bar says why. A key-binding confirm
 already open when the database gate shut is not checked again; its worker meets the
 breaker when it opens a session.
 """
@@ -35,6 +36,8 @@ DB_WRITE_ACTIONS = frozenset(
         "barge_in",
         "edit_decision",
         "steer_decision",
+        "data_launch",
+        "data_add_instrument",
     }
 )
 
@@ -103,6 +106,7 @@ class DbGateMixin(ShellHost):
         if not flipped:
             return
         self.refresh_bindings()
+        self._refresh_chips()
         self._set_status(self._db_write_refusal() or _RECOVERED)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:

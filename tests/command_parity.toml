@@ -1,0 +1,406 @@
+# Every user action, once: the command typed after `portopt` and the cockpit place
+# (`optimizer`, which opens fund-tui) that does the same thing. tests/test_command_parity.py
+# reads this file against the code and fails when they drift apart.
+#
+# [[action]]
+#   id       unique and dotted
+#   portopt  the command as typed after `portopt` ("fund approve"); "" when none. Each
+#            command belongs to one entry.
+#   cockpit  "<view-key>:<key>", or "<view-key>" when the action has no key of its own
+#            (a read-only place); "" when none. A key is the one the code binds
+#            (BINDINGS of the app or of that view), so "ctrl+s" and "K" are spelled as
+#            Textual spells them. The test checks that the view and the key exist; which
+#            view a key acts in was checked by hand against the handlers' guards, because
+#            the app-level keys are live in every view. `K` (re-arm) has no guard and
+#            works from any view, although it is listed on Decisions beside the
+#            killswitch.
+#   runs     where the action executes. "host" is the portopt process on the user's
+#            machine (it needs docker, the terminal and the passphrase prompt, so the
+#            cockpit reaches it through a hand-off). "container" is a stack container:
+#            the fund container for `fund ...`, the scheduler container for the data
+#            jobs. A job always runs in the scheduler container: `portopt <job>` typed
+#            on the host forwards to it (`app.cli:main` does that; `python -m app.cli
+#            <job>` never forwards), and the cockpit's Data view queues a request the
+#            scheduler picks up.
+#   kind     the ActionKind value (fund/src/fund/actions.py) the cockpit key applies
+#            through apply_action. Every ActionKind member must be the kind of some
+#            entry. It is "" only for: Stack (its keys hand the command to the host, not
+#            through apply_action), read-only places, `nav-mark` (no cockpit place yet),
+#            `remove-directive` (it only edits the list the next `mandate_edit` saves)
+#            and barge-in (its directive is sent as `respond`, whose place is
+#            fund.respond). `n` has `new_portfolio`; it also runs `profile`, whose
+#            place is fund.profile.
+#   gap      what is missing today and which later part closes it; "" when both the
+#            command and the cockpit place exist. An entry with both sides and a gap
+#            fails: remove the gap and lower MAX_GAPS.
+#   exempt   why the action never needs both sides; "" otherwise. Never set together
+#            with `gap`.
+#
+# [[view]]
+#   a cockpit view that no [[action]] points at (a read-only view) and the `portopt`
+#   command that shows the same data. `portopt` is "" while there is none, and then
+#   `gap` says which part adds it. A view an [[action]] already places is not listed
+#   again.
+#
+# The number of non-empty `gap` fields is MAX_GAPS in the test: closing a gap lowers it.
+# Adding a command, a view or an ActionKind means adding or changing an entry here.
+
+# --- Stack: the host commands --------------------------------------------------------
+
+[[action]]
+id = "stack.setup"
+portopt = "setup"
+cockpit = "stack:c"
+runs = "host"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "stack.start"
+portopt = "start"
+cockpit = "stack:s"
+runs = "host"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "stack.stop"
+portopt = "stop"
+cockpit = "stack:h"
+runs = "host"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "stack.migrate"
+portopt = "migrate"
+cockpit = "stack:m"
+runs = "host"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "stack.status"
+portopt = "status"
+cockpit = "stack:i"
+runs = "host"
+kind = ""
+gap = ""
+exempt = ""
+
+# --- Data: the 13 ingestion jobs -----------------------------------------------------
+
+[[action]]
+id = "data.daily"
+portopt = "daily"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.refetch-all"
+portopt = "refetch-all"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.universe"
+portopt = "universe"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.yfinance"
+portopt = "yfinance"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.fx"
+portopt = "fx"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.fred"
+portopt = "fred"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.news"
+portopt = "news"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.market-structure"
+portopt = "market-structure"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.calendars"
+portopt = "calendars"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.market-summary"
+portopt = "market-summary"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.options"
+portopt = "options"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.daily-events"
+portopt = "daily-events"
+cockpit = "data:l"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "data.add-instrument"
+portopt = "add-instrument"
+cockpit = "data:d"
+runs = "container"
+kind = "data_job"
+gap = ""
+exempt = ""
+
+# --- Fund: commands that exist on both sides -----------------------------------------
+
+[[action]]
+id = "fund.profile"
+portopt = "fund profile"
+cockpit = "posture:p"
+runs = "container"
+kind = "profile"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.run"
+portopt = "fund run"
+cockpit = "posture:u"
+runs = "container"
+kind = "run"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.approve"
+portopt = "fund approve"
+cockpit = "decisions:a"
+runs = "container"
+kind = "approve"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.reject"
+portopt = "fund reject"
+cockpit = "decisions:r"
+runs = "container"
+kind = "reject"
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.mandate-set"
+portopt = "fund mandate set"
+cockpit = "mandate:ctrl+s"
+runs = "container"
+kind = "mandate_edit"
+gap = ""
+exempt = ""
+
+# `status`, `report` and `mandate show` read data the cockpit shows on a whole view
+# rather than behind a key, so the place is the view.
+[[action]]
+id = "fund.status"
+portopt = "fund status"
+cockpit = "decisions"
+runs = "container"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.report"
+portopt = "fund report"
+cockpit = "deliberation"
+runs = "container"
+kind = ""
+gap = ""
+exempt = ""
+
+[[action]]
+id = "fund.mandate-show"
+portopt = "fund mandate show"
+cockpit = "mandate"
+runs = "container"
+kind = ""
+gap = ""
+exempt = ""
+
+# --- Fund: only the command line has it ----------------------------------------------
+
+[[action]]
+id = "fund.nav-mark"
+portopt = "fund nav-mark"
+cockpit = ""
+runs = "container"
+kind = ""
+gap = "no cockpit place; part 4 (CLI parity) adds a Performance key, with --rebuild behind a confirm"
+exempt = ""
+
+# --- Fund: only the cockpit has it ---------------------------------------------------
+
+[[action]]
+id = "fund.killswitch"
+portopt = ""
+cockpit = "decisions:k"
+runs = "container"
+kind = "killswitch"
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund killswitch` (the run scope of `k`)"
+exempt = ""
+
+[[action]]
+id = "fund.freeze"
+portopt = ""
+cockpit = "decisions:k"
+runs = "container"
+kind = "freeze"
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund freeze` (the portfolio and fund scopes of `k`)"
+exempt = ""
+
+[[action]]
+id = "fund.rearm"
+portopt = ""
+cockpit = "decisions:K"
+runs = "container"
+kind = "rearm"
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund rearm`"
+exempt = ""
+
+[[action]]
+id = "fund.edit"
+portopt = ""
+cockpit = "decisions:e"
+runs = "container"
+kind = "edit"
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund edit`"
+exempt = ""
+
+[[action]]
+id = "fund.respond"
+portopt = ""
+cockpit = "decisions:s"
+runs = "container"
+kind = "respond"
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund respond`"
+exempt = ""
+
+[[action]]
+id = "fund.new-portfolio"
+portopt = ""
+cockpit = "posture:n"
+runs = "container"
+kind = "new_portfolio"
+gap = "no typed command; part 4 (CLI parity) adds the onboarding flow of `n`, the questionnaire and the profiler in one step (`mandate set` on a new id creates the portfolio but has neither)"
+exempt = ""
+
+[[action]]
+id = "fund.guardrail-override"
+portopt = ""
+cockpit = "mandate:o"
+runs = "container"
+kind = "guardrail_override"
+gap = "no typed command; part 4 (CLI parity) adds the risk-limit override"
+exempt = ""
+
+[[action]]
+id = "fund.remove-directive"
+portopt = ""
+cockpit = "mandate:x"
+runs = "container"
+kind = ""
+gap = "no typed command; part 4 (CLI parity) adds removing a remembered directive"
+exempt = ""
+
+# --- Fund: exempt for good -----------------------------------------------------------
+
+[[action]]
+id = "fund.barge-in"
+portopt = ""
+cockpit = "deliberation:b"
+runs = "container"
+kind = ""
+gap = ""
+exempt = "a live round has no typed analogue; `respond` answers a paused run"
+
+# --- Cockpit views that read data the command line cannot show yet -------------------
+
+[[view]]
+key = "audit"
+portopt = ""
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund audit`, with --csv to stdout for the cockpit's `e` export"
+
+[[view]]
+key = "performance"
+portopt = ""
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund performance`"
+
+[[view]]
+key = "ask"
+portopt = ""
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund ask \"<question>\"`, stateless and read-only"
+
+[[view]]
+key = "brief"
+portopt = ""
+gap = "no typed command; part 4 (CLI parity) adds `portopt fund brief`, with --export for the cockpit's `e` export"

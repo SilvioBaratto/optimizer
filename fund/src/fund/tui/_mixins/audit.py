@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from textual.css.query import NoMatches
-from textual.widgets import ContentSwitcher
-
 from fund.tui._mixins.host import ShellHost
 from fund.tui.exports import export_path
-from fund.tui.views import AuditView, ShellView
+from fund.tui.views import AuditView
 
 
 class AuditMixin(ShellHost):
@@ -55,11 +52,5 @@ class AuditMixin(ShellHost):
         self._set_status(f"exported audit to {written}")
 
     def _active_audit_view(self) -> AuditView | None:
-        """The Audit view when it is the active content pane, else ``None``."""
-        try:
-            if self.query_one(ContentSwitcher).current != "view-audit":
-                return None
-            view = self.query_one("#view-audit", ShellView)
-        except NoMatches:
-            return None
-        return view if isinstance(view, AuditView) else None
+        """The Audit view when it is the active panel, else ``None``."""
+        return self._active_view_of("audit", AuditView)
