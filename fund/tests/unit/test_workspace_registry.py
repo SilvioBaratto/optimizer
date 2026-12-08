@@ -12,16 +12,19 @@ import sys
 
 import pytest
 
-from fund.tui.views import VIEW_SPECS
+from fund.tui.views import EXTRA_VIEW_SPECS, VIEW_SPECS
 from fund.tui.workspace import (
     FUNCTIONS,
     GROUPS,
     LEGACY_KEYS,
     Accepts,
+    FunctionSpec,
     find_function,
     functions_by_group,
     get_function,
 )
+
+_LEGACY_COUNT = 10
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -36,9 +39,31 @@ _FUND_GROUP_KEYS = [
 
 
 def test_registry_keys_match_view_specs_in_order() -> None:
-    assert tuple(f.key for f in FUNCTIONS) == tuple(key for key, _ in VIEW_SPECS)
-    assert tuple(f.title for f in FUNCTIONS) == tuple(t for _, t in VIEW_SPECS)
+    legacy = FUNCTIONS[: len(VIEW_SPECS)]
+    assert tuple(f.key for f in legacy) == tuple(key for key, _ in VIEW_SPECS)
+    assert tuple(f.title for f in legacy) == tuple(t for _, t in VIEW_SPECS)
     assert tuple(key for key, _ in VIEW_SPECS) == LEGACY_KEYS
+    assert len(LEGACY_KEYS) == _LEGACY_COUNT
+
+
+def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
+    assert len(FUNCTIONS) == _LEGACY_COUNT + 1
+    gp = FUNCTIONS[-1]
+
+    assert gp == FunctionSpec(
+        key="gp",
+        code="GP",
+        title="Price chart",
+        group="Markets",
+        accepts=Accepts.INSTRUMENT,
+        singleton=True,
+    )
+    assert "gp" not in LEGACY_KEYS
+    assert get_function("gp") is gp
+    assert find_function("price chart") is gp
+    assert tuple((f.key, f.title) for f in FUNCTIONS[_LEGACY_COUNT:]) == (
+        EXTRA_VIEW_SPECS
+    )
 
 
 def test_codes_are_unique_uppercase_and_resolvable() -> None:
@@ -62,6 +87,7 @@ def test_every_function_has_a_known_group_and_legacy_ones_are_singletons() -> No
     for function in FUNCTIONS:
         assert function.group in GROUPS
         assert function.singleton is True
+    for function in FUNCTIONS[:_LEGACY_COUNT]:
         assert function.accepts is Accepts.NONE
 
     fund_keys = [f.key for f in FUNCTIONS if f.group == "Fund"]
@@ -79,8 +105,9 @@ def test_get_function_rejects_an_unknown_key() -> None:
 def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None:
     grouped = functions_by_group()
 
-    assert tuple(grouped) == ("Fund", "Admin")
+    assert tuple(grouped) == ("Markets", "Fund", "Admin")
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
+    assert [f.key for f in grouped["Markets"]] == ["gp"]
     assert [f.key for f in grouped["Admin"]] == ["data", "stack"]
     assert sum(len(members) for members in grouped.values()) == len(FUNCTIONS)
 

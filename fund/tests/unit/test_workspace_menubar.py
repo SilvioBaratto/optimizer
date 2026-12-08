@@ -34,6 +34,8 @@ from fund.tui.workspace import (
     CommandBar,
     FunctionSpec,
     functions_by_group,
+    parse_command,
+    suggest_functions,
 )
 from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
@@ -137,6 +139,26 @@ async def test_a_group_button_lists_its_functions_as_code_and_title(menu_env) ->
             assert _rows(app) == _function_rows(group)
             await pilot.press("escape")
             await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        assert _shown_labels(app)[0] == "Markets"
+        await _open(pilot, "Markets")
+        assert _rows(app) == ["GP  Price chart"]
+        await pilot.press("escape")
+        await pilot.pause()
+
+    for typed in ("GP", "gp", "pri", "price"):
+        suggested = suggest_functions(typed)
+        assert [function.key for function in suggested] == ["gp"], typed
+    parsed = parse_command("GP abc.l")
+    assert parsed.function is not None
+    assert (parsed.function.key, parsed.query) == ("gp", "abc.l")
 
 
 @pytest.mark.asyncio
@@ -590,6 +612,9 @@ async def test_a_view_opens_with_the_keyboard_alone(menu_env) -> None:
         target = functions_by_group()["Fund"][2]
 
         app.focus_navigation()
+        await pilot.pause()
+        assert app.focused is _button(app, "Markets")
+        await pilot.press("tab")
         await pilot.pause()
         assert app.focused is _button(app, "Fund")
         await pilot.press("tab")

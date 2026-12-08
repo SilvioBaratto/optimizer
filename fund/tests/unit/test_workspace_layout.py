@@ -171,6 +171,19 @@ def test_from_record_allows_a_repeated_key_that_is_not_a_legacy_view() -> None:
     assert layout.slots == ("chart", "chart")
 
 
+def test_from_record_keeps_gp_once_and_repairs_a_repeat_of_it() -> None:
+    known = _KNOWN_KEYS | {"gp"}
+
+    layout = layout_from_record({"arrangement": "side", "slots": ["gp", "gp"]}, known)
+
+    assert layout is not None
+    assert layout.slots[0] == "gp"
+    assert layout.slots[1] in LEGACY_KEYS
+    assert layout_from_record({"arrangement": "one", "slots": ["gp"]}, known) == (
+        LayoutSpec("layout", Arrangement.ONE, ("gp",), (True,), None)
+    )
+
+
 def test_from_record_treats_non_string_slots_and_non_bool_links_as_damaged() -> None:
     layout = layout_from_record(
         {

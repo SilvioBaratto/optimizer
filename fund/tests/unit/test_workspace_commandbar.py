@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from _workspace_helpers import open_view
 from portopt_db.ports import InstrumentHit
+from rich.text import Text
 from sqlalchemy.orm import Session
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (used by ``bar_env``)
 from textual import events
@@ -27,10 +28,13 @@ from textual.widgets import Input, OptionList, Static
 from fund.tui.app import ShellApp
 from fund.tui.workspace import (
     COMMAND_CHARS,
+    LEGACY_KEYS,
     Accepts,
     FunctionSpec,
     Workspace,
     functions_by_group,
+    layout_from_record,
+    layout_to_record,
 )
 from fund.tui.workspace import commandbar as commandbar_module
 from fund.tui.workspace.commandbar import CommandBar
@@ -40,6 +44,12 @@ _WAIT_SECONDS = 10.0
 
 _NVDA = InstrumentHit("NVDA", "NVIDIA Corporation", "NasdaqGS", "EQUITY")
 _NVDY = InstrumentHit("NVDY", "YieldMax NVDA Option Income", "Cboe BZX", "ETF")
+# The exchange-native ticker and the symbol Yahoo knows the same listing by differ.
+_IBCI_LONDON = InstrumentHit(
+    "IBCI", "iShares Inflation Linked Govt Bond", "LSE", "ETF", "IBCI.L"
+)
+_LINKED_SYMBOL_LIMIT = 24
+_KNOWN_KEYS = frozenset(LEGACY_KEYS)
 
 
 @pytest.fixture
@@ -414,6 +424,136 @@ async def test_a_missing_exchange_and_type_are_left_out_of_the_row(bar_env) -> N
         await _type_and_list(pilot, app, "nvda")
 
         assert _rows(app) == ["NVDA  NVIDIA Corporation"]
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_hit_links_its_yahoo_symbol(bar_env) -> None:
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"ibci": [_IBCI_LONDON]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _focus_bar(pilot)
+        await _type(pilot, "ibci")
+        await _until(pilot, lambda: _lists(app, "IBCI"))
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.workspace.snapshot().ticker == "IBCI.L"
+        assert str(app.query_one("#hdr-ticker", Static).render()) == "ticker: IBCI.L"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("yahoo_symbol", [None, "", "\x1b"])
+async def test_choosing_a_hit_without_a_yahoo_symbol_links_its_ticker(
+    bar_env, yahoo_symbol: str | None
+) -> None:
+    hit = InstrumentHit("IBCI", "iShares", "LSE", "ETF", yahoo_symbol)
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"ibci": [hit]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _focus_bar(pilot)
+        await _type(pilot, "ibci")
+        await _until(pilot, lambda: _lists(app, "IBCI"))
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.workspace.snapshot().ticker == "IBCI"
+
+
+@pytest.mark.asyncio
+async def test_suggestion_shows_both_symbols_when_they_differ(bar_env) -> None:
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"ibci": [_IBCI_LONDON]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _focus_bar(pilot)
+        await _type(pilot, "ibci")
+        await _until(pilot, lambda: _lists(app, "IBCI"))
+
+        (row,) = _rows(app)
+        assert row == "IBCI  IBCI.L  iShares Inflation Linked Govt Bond  LSE  ETF"
+        prompt = _suggestions(app).options[0].prompt
+        assert isinstance(prompt, Text)
+        dimmed = [
+            prompt.plain[span.start : span.end]
+            for span in prompt.spans
+            if span.style == "dim"
+        ]
+        assert dimmed == ["IBCI.L"]
+
+
+@pytest.mark.asyncio
+async def test_suggestion_shows_one_symbol_when_they_match(bar_env) -> None:
+    same = InstrumentHit("NVDA", "NVIDIA Corporation", "NasdaqGS", "EQUITY", "NVDA")
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"nvda": [same]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _type_and_list(pilot, app, "nvda")
+
+        assert _rows(app) == ["NVDA  NVIDIA Corporation  NasdaqGS  EQUITY"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("symbol", ["^GSPC", "EURUSD=X", "BRK-B", "0700.HK", "IBCI.L"])
+async def test_yahoo_symbols_with_punctuation_survive_the_linked_ticker(
+    bar_env, symbol: str
+) -> None:
+    app = _make_shell(bar_env, instrument_search=_FakeSearch())
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        app.workspace.set_ticker(symbol)
+        await pilot.pause()
+
+        snapshot = app.workspace.snapshot()
+        assert snapshot.ticker == symbol
+        restored = layout_from_record(layout_to_record(snapshot), _KNOWN_KEYS)
+        assert restored is not None
+        assert restored.ticker == symbol
+
+
+@pytest.mark.asyncio
+async def test_hostile_yahoo_symbol_is_cleaned(bar_env) -> None:
+    hostile = InstrumentHit("IBCI", "iShares", "LSE", "ETF", "IBCI\x1b.L\n[red]x[/]")
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"ibci": [hostile]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _focus_bar(pilot)
+        await _type(pilot, "ibci")
+        await _until(pilot, lambda: _lists(app, "IBCI"))
+
+        (row,) = _rows(app)
+        assert row.startswith("IBCI  IBCI.L [red]x[/]  iShares")
+        prompt = _suggestions(app).options[0].prompt
+        assert isinstance(prompt, Text)
+        assert not any("red" in str(span.style) for span in prompt.spans)
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        linked = app.workspace.snapshot().ticker
+        assert linked == "IBCI.L [RED]X[/]"
+        assert "\x1b" not in linked
+        assert "\n" not in linked
+        assert len(linked) <= _LINKED_SYMBOL_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_the_combined_row_names_the_symbol_it_links(bar_env) -> None:
+    app = _make_shell(bar_env, instrument_search=_FakeSearch({"ibci": [_IBCI_LONDON]}))
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+        await _focus_bar(pilot)
+        await _type(pilot, "ibci decisions")
+        await _until(pilot, lambda: _lists(app, "Open"))
+
+        assert _rows(app)[0] == "Open Decisions on IBCI.L"
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.workspace.snapshot().ticker == "IBCI.L"
+        assert app.workspace.active_key == "decisions"
 
 
 @pytest.mark.asyncio

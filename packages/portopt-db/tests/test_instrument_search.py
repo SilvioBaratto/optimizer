@@ -1,9 +1,10 @@
 """Tests for ``UniverseRepository.search_instruments``, the cockpit's instrument search.
 
 The search ranks an exact ticker, then a ticker prefix, then a ticker that contains the
-text, then a name that contains it, and orders inside a rank by ticker. These tests pin
-that order, the literal handling of ``LIKE`` wildcards, the de-duplication by ticker and
-the cases where the database must not be touched at all.
+text, then a name that contains it, and orders inside a rank by ticker, then by Yahoo
+symbol. A hit is one listing, the Yahoo symbol or, without one, the ticker. These tests
+pin that order, the literal handling of ``LIKE`` wildcards, the one-hit-per-listing
+rule and the cases where the database must not be touched at all.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ def _listing(
     exchange: str = "NASDAQ",
     instrument_type: str | None = "STOCK",
     delisted_at: dt.date | None = None,
+    yfinance_ticker: str | None = None,
 ) -> Instrument:
     return add_and_flush(
         session,
@@ -40,6 +42,7 @@ def _listing(
             name=name,
             instrument_type=instrument_type,
             delisted_at=delisted_at,
+            yfinance_ticker=yfinance_ticker,
             exchange=get_or_create_exchange(session, exchange),
         ),
     )
@@ -128,8 +131,10 @@ def test_a_search_that_cannot_match_never_reaches_the_database(
     assert session.mock_calls == []
 
 
-def test_results_are_deduplicated_by_ticker(db_session: Session) -> None:
-    """A ticker listed on two exchanges is one hit, and it does not use up the limit."""
+def test_rows_of_one_ticker_without_a_yahoo_symbol_are_one_hit(
+    db_session: Session,
+) -> None:
+    """Rows of one ticker without a Yahoo symbol are one hit, not several."""
     _listing(db_session, "NVDA", name="NVIDIA Corp", exchange="NASDAQ")
     _listing(db_session, "NVDA", name="NVIDIA Corp", exchange="Deutsche Boerse Xetra")
     _listing(db_session, "NVDL", name="Long NVDA")
@@ -139,6 +144,106 @@ def test_results_are_deduplicated_by_ticker(db_session: Session) -> None:
 
     assert _tickers(hits) == ["NVDA", "NVDL", "NVDS"]
     assert hits[0].exchange == "Deutsche Boerse Xetra"
+
+
+def test_hit_carries_the_yahoo_symbol(db_session: Session) -> None:
+    """The hit names the symbol Yahoo knows the listing by, not only the ticker."""
+    _listing(
+        db_session,
+        "IBCI",
+        name="iShares Treasury Bond 7-10yr",
+        exchange="LSE",
+        yfinance_ticker="IBCI.L",
+    )
+
+    hits = UniverseRepository(db_session).search_instruments("ibci")
+
+    assert [(hit.ticker, hit.yfinance_ticker, hit.exchange) for hit in hits] == [
+        ("IBCI", "IBCI.L", "LSE")
+    ]
+
+
+def test_one_hit_per_listing_when_a_ticker_sits_on_two_venues(
+    db_session: Session,
+) -> None:
+    """One ticker on two venues is two listings, each with its own symbol and venue."""
+    _listing(
+        db_session, "ENI", name="Eni SpA", exchange="Milan", yfinance_ticker="ENI.MI"
+    )
+    _listing(
+        db_session,
+        "ENI",
+        name="Eni SpA",
+        exchange="Frankfurt",
+        yfinance_ticker="ENI.F",
+    )
+
+    hits = UniverseRepository(db_session).search_instruments("eni")
+
+    assert [(hit.ticker, hit.yfinance_ticker, hit.exchange) for hit in hits] == [
+        ("ENI", "ENI.F", "Frankfurt"),
+        ("ENI", "ENI.MI", "Milan"),
+    ]
+
+
+def test_two_rows_with_one_yahoo_symbol_give_one_hit(db_session: Session) -> None:
+    """Rows that share a Yahoo symbol are one listing; the first venue by name stands."""
+    _listing(
+        db_session, "ENI", name="Eni SpA", exchange="Milan", yfinance_ticker="ENI.MI"
+    )
+    _listing(
+        db_session,
+        "ENI",
+        name="Eni SpA",
+        exchange="Borsa Italiana",
+        yfinance_ticker="ENI.MI",
+    )
+
+    hits = UniverseRepository(db_session).search_instruments("eni")
+
+    assert [(hit.yfinance_ticker, hit.exchange) for hit in hits] == [
+        ("ENI.MI", "Borsa Italiana")
+    ]
+
+
+def test_a_row_without_a_yahoo_symbol_appears_once_with_none(
+    db_session: Session,
+) -> None:
+    """Two rows of one ticker with no symbol are one listing, and its symbol is None."""
+    _listing(db_session, "ABC", name="Abc Corp", exchange="Milan")
+    _listing(db_session, "ABC", name="Abc Corp", exchange="Frankfurt")
+
+    hits = UniverseRepository(db_session).search_instruments("abc")
+
+    assert len(hits) == 1
+    assert hits[0].yfinance_ticker is None
+    assert hits[0].exchange == "Frankfurt"
+
+
+def test_a_listing_without_a_symbol_sorts_before_one_with_a_symbol(
+    db_session: Session,
+) -> None:
+    """Inside one ticker the order is the same on SQLite and PostgreSQL."""
+    _listing(db_session, "ENI", exchange="Milan", yfinance_ticker="ENI.MI")
+    _listing(db_session, "ENI", exchange="Frankfurt")
+
+    hits = UniverseRepository(db_session).search_instruments("eni")
+
+    assert [hit.yfinance_ticker for hit in hits] == [None, "ENI.MI"]
+
+
+def test_limit_counts_listings(db_session: Session) -> None:
+    """The limit applies to listings, so one ticker on three venues fills it alone."""
+    for exchange, symbol in (
+        ("Milan", "ENI.MI"),
+        ("Frankfurt", "ENI.F"),
+        ("Xetra", "ENI.DE"),
+    ):
+        _listing(db_session, "ENI", exchange=exchange, yfinance_ticker=symbol)
+
+    hits = UniverseRepository(db_session).search_instruments("eni", limit=2)
+
+    assert [hit.yfinance_ticker for hit in hits] == ["ENI.DE", "ENI.F"]
 
 
 def test_only_active_listings_are_searched(db_session: Session) -> None:

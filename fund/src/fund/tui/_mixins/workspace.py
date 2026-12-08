@@ -260,8 +260,8 @@ class WorkspaceMixin(ShellHost):
     def on_command_bar_instrument_chosen(
         self, message: CommandBar.InstrumentChosen
     ) -> None:
-        """Point the workspace at the chosen instrument and give focus back."""
-        self.workspace.set_ticker(message.hit.ticker)
+        """Point the workspace at the chosen listing's Yahoo symbol, give focus back."""
+        self.workspace.set_ticker(message.symbol)
         self._restore_focus()
 
     def on_command_bar_dismissed(self, message: CommandBar.Dismissed) -> None:

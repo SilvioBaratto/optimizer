@@ -74,6 +74,7 @@ from fund.tui._views.deliberation import DeliberationView
 from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
+from fund.tui._views.gp import GpView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -140,6 +141,10 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("stack", "Stack"),
 )
 
+# The functions after the ten above. They are not views the host can reopen the cockpit
+# on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
+EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (("gp", "Price chart"),)
+
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
 _VIEW_CLASSES: dict[str, type[ShellView]] = {
@@ -153,22 +158,25 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "brief": DailyBriefView,
     "data": DataView,
     "stack": StackView,
+    "gp": GpView,
 }
 
 
 def build_views() -> list[ShellView]:
-    """Build one view per :data:`VIEW_SPECS`, id'd ``view-<key>``.
+    """Build one view per :data:`VIEW_SPECS`, then one per :data:`EXTRA_VIEW_SPECS`.
 
-    Picks the real view class for each key in :data:`_VIEW_CLASSES`; a key with no
-    class there renders the placeholder ``ShellView``.
+    Each is id'd ``view-<key>``. Picks the real view class for each key in
+    :data:`_VIEW_CLASSES`; a key with no class there renders the placeholder
+    ``ShellView``.
     """
     return [
         (_VIEW_CLASSES.get(key) or ShellView)(key, title, id=f"view-{key}")
-        for key, title in VIEW_SPECS
+        for key, title in (*VIEW_SPECS, *EXTRA_VIEW_SPECS)
     ]
 
 
 __all__ = [
+    "EXTRA_VIEW_SPECS",
     "VIEW_SPECS",
     "AskView",
     "AuditView",
@@ -176,6 +184,7 @@ __all__ = [
     "DataView",
     "DecisionsView",
     "DeliberationView",
+    "GpView",
     "MandateView",
     "PerformanceView",
     "PostureView",

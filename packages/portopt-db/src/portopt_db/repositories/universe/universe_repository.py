@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import (
     ColumnElement,
     Select,
+    Subquery,
     and_,
     case,
     delete,
@@ -139,26 +140,24 @@ def _search_filter(escaped: str) -> ColumnElement[bool]:
     )
 
 
-def _search_statement(escaped: str, limit: int) -> Select[str, str, str | None, str]:
-    """Build the search of active listings, one per ticker, best match first.
+def _ranked_listings(escaped: str) -> Subquery:
+    """Select the active rows matching ``escaped``, numbered within their listing.
 
-    The window numbers the rows of one ticker so the outer query can keep the first
-    and apply the limit to distinct tickers, which ``DISTINCT ON`` would do only on
-    PostgreSQL. Rows of one ticker share one rank, so the exchange name alone decides
-    which listing stands for the ticker.
+    A listing is the Yahoo symbol, or the ticker for a row without one: one ticker on
+    two venues is two listings, while two rows with the same symbol are one. The
+    exchange name then the id decide which row of a listing is numbered first.
     """
-    ranked = (
+    listing = func.coalesce(Instrument.yfinance_ticker, Instrument.ticker)
+    return (
         select(
             Instrument.ticker.label("ticker"),
             func.coalesce(Instrument.name, Instrument.short_name).label("name"),
             Exchange.name.label("exchange"),
             func.coalesce(Instrument.instrument_type, "").label("instrument_type"),
+            Instrument.yfinance_ticker.label("yfinance_ticker"),
             _search_rank(escaped).label("match_rank"),
             func.row_number()
-            .over(
-                partition_by=Instrument.ticker,
-                order_by=(Exchange.name, Instrument.id),
-            )
+            .over(partition_by=listing, order_by=(Exchange.name, Instrument.id))
             .label("listing_order"),
         )
         .select_from(Instrument)
@@ -166,15 +165,33 @@ def _search_statement(escaped: str, limit: int) -> Select[str, str, str | None, 
         .where(_search_filter(escaped))
         .subquery()
     )
+
+
+def _search_statement(
+    escaped: str, limit: int
+) -> Select[str, str, str | None, str, str | None]:
+    """Build the search of active listings, one hit per listing, best match first.
+
+    The window of :func:`_ranked_listings` lets the outer query keep the first row of
+    each listing and apply the limit to distinct listings, which ``DISTINCT ON`` would
+    do only on PostgreSQL. A missing Yahoo symbol sorts first, because SQLite and
+    PostgreSQL otherwise disagree on where NULL goes.
+    """
+    ranked = _ranked_listings(escaped)
     return (
         select(
             ranked.c.ticker,
             ranked.c.name,
             ranked.c.exchange,
             ranked.c.instrument_type,
+            ranked.c.yfinance_ticker,
         )
         .where(ranked.c.listing_order == 1)
-        .order_by(ranked.c.match_rank, ranked.c.ticker)
+        .order_by(
+            ranked.c.match_rank,
+            ranked.c.ticker,
+            ranked.c.yfinance_ticker.asc().nulls_first(),
+        )
         .limit(limit)
     )
 
@@ -524,12 +541,14 @@ class UniverseRepository(RepositoryBase):
             limit: Most hits to return.
 
         Returns:
-            One hit per ticker, an exact ticker before a ticker prefix before a ticker
-            that contains the text before a name that contains it, and by ticker
-            inside one of those groups; at most ``limit`` hits. When a ticker sits on
-            several exchanges the hit names the exchange that sorts first by name.
-            Empty, without a database call, when ``query`` has no character left after
-            the cleaning or ``limit`` is below 1.
+            One hit per listing, where a listing is the Yahoo symbol or, for a row
+            without one, the ticker, so a ticker on two venues gives two hits. An
+            exact ticker comes before a ticker prefix before a ticker that contains
+            the text before a name that contains it, and inside one of those groups
+            the order is by ticker, then by Yahoo symbol with a missing one first; at
+            most ``limit`` hits. When rows share a listing the hit names the exchange
+            that sorts first by name. Empty, without a database call, when ``query``
+            has no character left after the cleaning or ``limit`` is below 1.
         """
         cleaned = _clean_search_text(query)
         if not cleaned or limit < 1:
@@ -544,8 +563,9 @@ class UniverseRepository(RepositoryBase):
                 name=name,
                 exchange=exchange,
                 instrument_type=instrument_type,
+                yfinance_ticker=yfinance_ticker,
             )
-            for ticker, name, exchange, instrument_type in rows
+            for ticker, name, exchange, instrument_type, yfinance_ticker in rows
         ]
 
     def get_active_instruments(self) -> Sequence[Instrument]:

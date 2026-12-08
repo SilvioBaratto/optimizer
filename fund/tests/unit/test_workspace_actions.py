@@ -27,7 +27,7 @@ from test_tui import tui_env  # noqa: F401  (used by ``gate_env``)
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``empty_env``)
 from textual.actions import parse
 from textual.app import App, ComposeResult
-from textual.binding import Binding
+from textual.binding import Binding, BindingType
 from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
@@ -35,6 +35,7 @@ from fund import observe
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
 from fund.tui._mixins.dbgate import DB_WRITE_ACTIONS
 from fund.tui.app import ConfirmScreen, HelpScreen, ScopePickScreen, ShellApp
+from fund.tui.charts import ChartView
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.views import VIEW_SPECS, build_views
 from fund.tui.workspace import (
@@ -786,3 +787,25 @@ async def test_help_overlay_mentions_the_mouse_and_the_command_bar(empty_env) ->
 
 def test_every_line_of_the_help_fits_the_dialog_without_wrapping() -> None:
     assert max(len(line) for line in _HELP_TEXT.splitlines()) <= _HELP_CONTENT_WIDTH
+
+
+def test_the_help_lists_the_mouse_and_key_controls_of_the_charts() -> None:
+    """The overlay names the pointer and key controls ``ChartView`` answers to.
+
+    The words are pinned together with the bindings they describe, so renaming a chart
+    key without the help, or the reverse, fails here instead of misleading a user.
+    """
+    for words in (
+        "CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair",
+        "←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons",
+        "the NAV chart takes the CHARTS keys",
+    ):
+        assert words in _HELP_TEXT
+
+    keys = {key for binding in ChartView.BINDINGS for key in _binding_keys(binding)}
+    assert {"left", "right", "plus", "minus", "0"} <= keys
+
+
+def _binding_keys(binding: BindingType) -> list[str]:
+    assert isinstance(binding, Binding)
+    return binding.key.split(",")

@@ -106,9 +106,51 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
+  widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
+  area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a
+  window with range buttons, zoom and pan on the wheel and the keyboard, a hover and pinned
+  crosshair with a readout, and series toggles. Lines and areas draw as braille dots,
+  bars and candles as block glyphs, heatmaps as coloured cells; all colours come from one
+  theme, and long series are reduced to what the width can show. In a window where every
+  candle has at least four columns to itself, a one-month range for instance, a candle is
+  three cells wide with its wick in the middle one; a denser window draws one-cell
+  candles. The side labels of a rebased pane carry no unit, because they count index
+  points, and the readout keeps the unit of each series' own figure. The package stays
+  import-light (standard library, Rich, Textual and `fund.text_safety` only; guard
+  `test_import_fund_tui_charts_is_light`). The cockpit now has a `GP` price chart
+  function (group Markets, opened on an instrument, one panel at a time): candles, line
+  or area over a volume pane, a log scale, a comparison with the portfolio's benchmark
+  rebased to 100, and the range buttons, drawn from the stored daily bars, which are
+  split and dividend adjusted. It follows the linked instrument, which is the Yahoo
+  symbol of the listing picked, reads five years of bars and opens on the `1Y` range;
+  `MAX` reads every stored bar. One header line above the chart gives the name and
+  symbol, the price unit, the date of the newest bar and the adjustment (worded
+  "split+div adjusted" when the full note would not fit the width); in the comparison it
+  leaves the unit out and names the benchmark.
+- **fund**: the cockpit can read the stored daily bars of one listing, oldest first, and
+  the benchmark symbol of a portfolio's mandate, through `fund.observe.price_series` and
+  `fund.observe.benchmark_symbol`. A bar that lacks an open, high, low or close keeps
+  `None` there, never zero, and a minor price unit such as `GBp` is kept as stored. The
+  `GP` price chart draws the series.
+- **fund**: the NAV and drawdown chart in the Performance view. Under the return and risk
+  strip it draws the stored NAV and the mandate's benchmark, both rebased to 100 at the
+  first visible mark, over a drawdown pane; the readout beside the crosshair keeps the NAV
+  in the mandate's base currency, while the side labels of the rebased pane carry no unit.
+  A legend above the chart names each line with a dot in the line's colour and says the
+  chart is rebased to 100, and the drawdown axis and readout are in percent like the
+  strip's `max-dd`; a short chart drops the drawdown pane first. The chart shows when the
+  view has at least 24 rows and
+  takes about 40 percent of its height, and the holdings table keeps the rest. Below 24
+  rows, or with fewer than two NAV marks, one line of text takes its place: the last NAV,
+  the change over the window and the as-of date, or how many marks exist, since the daily
+  mark adds one a day. A failed NAV read says so on that line and leaves the strip and the
+  table working. The marks come from the new `fund.observe.nav_series`, which reads the
+  rows `performance_summary` measures, drops a benchmark level taken from another
+  benchmark and fills a hole between two benchmark levels with the one before it.
 - **fund**: building blocks of a cockpit workspace of up to four panels, in
-  `fund.tui.workspace`: a registry of the ten existing views as functions with a code, a
-  title and a group; a layout model that fits a requested arrangement (one panel, two
+  `fund.tui.workspace`: a registry of functions, the ten existing views and the `GP`
+  price chart (above), each with a code, a title and a group; a layout model that fits a requested arrangement (one panel, two
   side by side, two stacked, four) to the terminal size and repairs a stored layout on
   load instead of trusting it; a layout store that keeps the last and the named
   layouts in the LangGraph store, as the Ask history does; a panel widget with a title
@@ -151,7 +193,7 @@ The entries under Security affect privacy or configuration and come first.
   keys. A clickable menu bar sits under the header, on one row with the command bar
   (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
   `Menu` button below 80 columns). The menu bar has a button for each group that has
-  functions (today Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
   four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the
@@ -1137,6 +1179,20 @@ Behaviour changes to know about:
   prompt. The `alembic` and `sqlalchemy.engine` loggers stay at WARNING in these
   commands, so their warnings and errors still show; with `LOG_LEVEL=DEBUG` they print
   everything as before. `portopt migrate` and the daemons log as before (REQ-ING-034).
+- **fund, portopt-db**: the cockpit command bar's instrument search now lists one line
+  per listing, where it listed one per ticker and hid the other venues of a ticker that
+  trades on several (`ENI` on Milan and on Frankfurt, say). A line shows the ticker, then
+  the Yahoo symbol in dim text when it differs (`IBCI  IBCI.L`), then name, exchange and
+  type. Choosing a line links the Yahoo symbol of that listing (`IBCI.L`), not the
+  exchange-native ticker, so the workspace points at the listing you picked; a row with
+  no Yahoo symbol links its ticker as before. `Open <function> on <symbol>` names the
+  symbol it links. A layout saved earlier keeps the ticker it holds. The search stays
+  read-only (`InstrumentHit` gains a last field, `yfinance_ticker`, that defaults to
+  `None`).
+- **ci**: the `fund-test` job timeout goes from 45 to 75 minutes. The suite grew to
+  about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
+  jobs of one pull-request run were cancelled at the 45-minute limit although the tests
+  were passing. Splitting or parallelising the suite is the lasting fix and is not done.
 
 Wording only, no behaviour change:
 

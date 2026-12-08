@@ -102,8 +102,25 @@ def _function_prompt(function: FunctionSpec) -> Text:
     )
 
 
+def _linked_symbol(hit: InstrumentHit) -> str:
+    """The symbol the workspace is pointed at when ``hit`` is chosen, cleaned.
+
+    The Yahoo symbol, because the charts and the market reads key on it and the
+    exchange-native ticker alone does not tell the listings of one ticker apart. A row
+    with no Yahoo symbol, or none left after cleaning, links its ticker.
+    """
+    return clean_label(hit.yfinance_ticker, TICKER_CHARS) or clean_label(
+        hit.ticker, TICKER_CHARS
+    )
+
+
 def _hit_prompt(hit: InstrumentHit) -> Text:
-    text = Text(clean_label(hit.ticker, TICKER_CHARS), style="bold")
+    ticker = clean_label(hit.ticker, TICKER_CHARS)
+    text = Text(ticker, style="bold")
+    yahoo_symbol = clean_label(hit.yfinance_ticker, TICKER_CHARS)
+    if yahoo_symbol and yahoo_symbol != ticker:
+        text.append(_FIELD_GAP)
+        text.append(yahoo_symbol, style="dim")
     details = (
         (hit.name, _NAME_CHARS),
         (hit.exchange, _EXCHANGE_CHARS),
@@ -121,7 +138,7 @@ def _combined_prompt(function: FunctionSpec, hit: InstrumentHit) -> Text:
         "Open ",
         (clean_label(function.title, _NAME_CHARS), "bold"),
         " on ",
-        (clean_label(hit.ticker, TICKER_CHARS), "bold"),
+        (_linked_symbol(hit), "bold"),
     )
 
 
@@ -192,6 +209,11 @@ class CommandBar(Vertical):
         def __init__(self, hit: InstrumentHit) -> None:
             super().__init__()
             self.hit = hit
+
+        @property
+        def symbol(self) -> str:
+            """The cleaned symbol to link: the Yahoo symbol, else the ticker."""
+            return _linked_symbol(self.hit)
 
     class Dismissed(Message):
         """The user cleared the bar with ``Escape`` and focus should go back."""

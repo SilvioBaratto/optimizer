@@ -21,6 +21,7 @@ def test_instrument_search_reader_is_composed_from_the_session(
             short_name="NVIDIA",
             name="NVIDIA Corp",
             instrument_type="STOCK",
+            yfinance_ticker="NVDA",
             exchange=venue,
         )
     )
@@ -35,5 +36,6 @@ def test_instrument_search_reader_is_composed_from_the_session(
             name="NVIDIA Corp",
             exchange="NASDAQ",
             instrument_type="STOCK",
+            yfinance_ticker="NVDA",
         )
     ]

@@ -2,7 +2,9 @@
 
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
-:data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart.
+:data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
+price chart ``GP`` follows them; its key and title are in
+:data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
 importing this module pulls no ``deepagents``, ``langgraph``, ``optimizer`` or
@@ -162,8 +164,19 @@ def _legacy_function(key: str, title: str) -> FunctionSpec:
     )
 
 
-FUNCTIONS: tuple[FunctionSpec, ...] = tuple(
-    _legacy_function(key, title) for key, title in VIEW_SPECS
+# Opened on an instrument, so the command bar can name the listing it shows.
+_PRICE_CHART = FunctionSpec(
+    key="gp",
+    code="GP",
+    title="Price chart",
+    group=GROUP_MARKETS,
+    accepts=Accepts.INSTRUMENT,
+    singleton=True,
+)
+
+FUNCTIONS: tuple[FunctionSpec, ...] = (
+    *(_legacy_function(key, title) for key, title in VIEW_SPECS),
+    _PRICE_CHART,
 )
 
 LEGACY_KEYS: tuple[str, ...] = tuple(key for key, _title in VIEW_SPECS)

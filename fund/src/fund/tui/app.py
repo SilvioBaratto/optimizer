@@ -1,12 +1,12 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A ten-view mission-control shell (Posture · Deliberation · Decisions · Constraints ·
-Audit · Performance · Ask · Daily brief · Data · Stack), hosted one to four panels at
-a time in a :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused
-on one portfolio. A menu bar and a command bar open the functions, and each panel
-carries a row of action chips that run the same actions as the keys. Every data
-surface is read from the model-free read model (``fund.observe``); the App owns all
-side effects:
+A mission-control shell of ten views (Posture · Deliberation · Decisions · Constraints ·
+Audit · Performance · Ask · Daily brief · Data · Stack) and the ``GP`` price chart,
+hosted one to four panels at a time in a :class:`~fund.tui.workspace.Workspace`, that
+can land fund-wide or focused on one portfolio. A menu bar and a command bar open the
+functions, and each panel carries a row of action chips that run the same actions as
+the keys. Every data surface is read from the model-free read model
+(``fund.observe``); the App owns all side effects:
 
 * **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
   timer (``poll_interval``, ~2s) and repaints every visible view the way
@@ -24,11 +24,16 @@ side effects:
   on a background thread when the shell starts and written there, in order, as the
   panels change and before a host handoff; a store that cannot be read or written
   leaves the default layout and never reaches the status line.
-* **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual + the
-  agent-stack-free read model — no ``deepagents`` / ``langgraph`` / model at
-  module scope. The chat model is built lazily via the injected ``model_factory``
-  only when the user acts; the persistence handles (checkpointer + store) are
-  built in ``launch``.
+* **Charts read and draw.** ``GP`` and the Performance NAV chart are drawn by the
+  engine in :mod:`fund.tui.charts`: a view reads the bars or the marks through
+  ``fund.observe`` on a worker, builds a ``ChartSpec`` and hands it to a ``ChartView``,
+  which holds no session and runs no action. Mouse input is coalesced onto a redraw
+  timer, so a flood of moves costs one repaint per tick.
+* **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual, Rich, the
+  chart engine and the agent-stack-free read model — no ``deepagents`` /
+  ``langgraph`` / model at module scope. The chat model is built lazily via the
+  injected ``model_factory`` only when the user acts; the persistence handles
+  (checkpointer + store) are built in ``launch``.
 
 Every collaborator is injected (``session_factory`` / ``persistence`` /
 ``model_factory``), so ``App.run_test`` can drive the whole cockpit headlessly
@@ -116,7 +121,7 @@ from fund.tui.views import (
     build_views,
 )
 from fund.tui.workspace import (
-    LEGACY_KEYS,
+    FUNCTIONS,
     CommandBar,
     LayoutStore,
     MenuBar,
@@ -147,6 +152,9 @@ _HEADER_BREAKPOINTS: list[tuple[int, str]] = [
 
 DEFAULT_VIEW = "posture"
 _VIEW_KEYS = tuple(key for key, _title in VIEW_SPECS)
+# Every function, not only the ten views a handoff can name: a saved layout that holds
+# the price chart must survive a restart.
+_FUNCTION_KEYS = frozenset(function.key for function in FUNCTIONS)
 
 _V = TypeVar("_V", bound=ShellView)
 
@@ -420,7 +428,7 @@ class ShellApp(
         # it always did and keeps no layout.
         backing = getattr(self._persistence, "store", None)
         self._layout_store = (
-            None if backing is None else LayoutStore(backing, frozenset(LEGACY_KEYS))
+            None if backing is None else LayoutStore(backing, _FUNCTION_KEYS)
         )
         # Every layout read and write runs here, one at a time and in order, so a slow
         # store never freezes the screen and the last change is the one that is kept.
