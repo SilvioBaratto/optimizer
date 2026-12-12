@@ -166,7 +166,8 @@ The entries under Security affect privacy or configuration and come first.
   newer read was started is dropped.
 - **fund**: opening a table in the `TABLE` function shows its rows in a grid in the same
   panel, fifty to a page, read by key and never by offset. A line above the grid gives the
-  table, its size, its order and `page N` (the total is not known). `Previous` and `Next`
+  table, its size, `page N` (the total is not known) and its order; the date of the newest
+  row goes on a second line when the first has no room for it. `Previous` and `Next`
   walk the pages and are greyed out on the first and the last one, and `← Tables` returns
   to the list with its search and cursor as they were. A table with an indexed, non-empty
   date column opens newest first; any other opens in key order, and a table whose

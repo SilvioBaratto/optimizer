@@ -948,7 +948,7 @@ async def test_opening_a_table_shows_its_first_page(table_env, grid_reader) -> N
         assert view.query_one(_GRID_SCREEN).display is True
         assert _grid_ids(view) == list(range(1, _PAGE + 1))
         assert _grid_labels(view) == ["id", "title", "price", "rank", "payload"]
-        assert view.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert view.header_text == "public.bars  ~120 rows  page 1  key order"
         assert view.header_text in "\n".join(_screen_lines(app))
         assert view.status_text == "50 rows"
         assert view.grid_state is not None
@@ -1071,7 +1071,7 @@ async def test_a_header_click_sorts_when_allowed_and_explains_when_not(
 
         await _click_header(app, pilot, view, "price")
         assert _grid_ids(view)[:3] == [120, 119, 118]
-        assert view.header_text == "public.bars  ~120 rows  sorted by price ↑  page 1"
+        assert view.header_text == "public.bars  ~120 rows  page 1  sorted by price ↑"
         assert _grid_labels(view)[2] == "price ↑"
         request = _page_requests(grid_reader)[-1]
         assert (request.sort, request.direction, request.after) == (
@@ -1504,7 +1504,7 @@ async def test_the_grid_reads_pages_and_asks_to_go_back_without_a_list(
         await app.workers.wait_for_complete()
         await pilot.pause()
 
-        assert grid.header.text == "public.bars  ~120 rows  key order  page 1"
+        assert grid.header.text == "public.bars  ~120 rows  page 1  key order"
         assert grid.status_text == "50 rows"
         assert grid.page is not None
         assert len(grid.page.rows) == _PAGE
@@ -1971,8 +1971,76 @@ async def test_this_instrument_filters_to_the_linked_symbol(
         assert _filters(view) == (wanted,)
         assert {row[_INSTRUMENT_COLUMN] for row in _grid_rows(view)} == {"ABC"}
         assert len(_grid_rows(view)) == _POSITION_ROWS // len(_HOLDERS)
-        # The filter line cuts a long value; the request above carries the whole id.
-        assert _chips(view) == [f"✕ instrument_id = {str(_ABC)[:23]}…"]
+        # The chip names the instrument; the request above carries the whole id.
+        assert _chips(view) == ["✕ instrument_id = ABC"]
+
+
+@pytest.mark.asyncio
+async def test_the_instrument_chip_is_readable_at_80x24(table_env, monkeypatch) -> None:
+    fake = _patch_positions(monkeypatch)
+    _patch_instrument_ids(monkeypatch, {"ABC.L": _ABC})
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+        reads = len(_page_requests(fake))
+
+        await pilot.click(_THIS_INSTRUMENT)
+        await _until_read(pilot, fake, reads)
+
+        chip = view.query_one(_CHIP_CLASS)
+        assert chip.region.height == 1
+        assert "✕ instrument_id = ABC" in _screen_lines(app)[chip.region.y]
+        assert _filters(view) == (
+            ColumnFilter("instrument_id", FilterOp.EQUALS, str(_ABC)),
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_chip_of_an_instrument_with_no_rows_still_names_it(
+    table_env, monkeypatch
+) -> None:
+    idle = uuid.UUID("dddddddd-0000-0000-0000-00000000000d")
+    fake = FakeTableReader(
+        [_positions()], labels={**_LABELS, idle: InstrumentLabel("IDLE", "IDLE.L")}
+    )
+    _patch_reader(monkeypatch, fake)
+    _patch_instrument_ids(monkeypatch, {"IDLE.L": idle})
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("IDLE.L")
+        await pilot.pause()
+        reads = len(_page_requests(fake))
+
+        await pilot.click(_THIS_INSTRUMENT)
+        await _until_read(pilot, fake, reads)
+
+        assert _grid_rows(view) == []
+        assert _chips(view) == ["✕ instrument_id = IDLE"]
+        assert _filters(view) == (
+            ColumnFilter("instrument_id", FilterOp.EQUALS, str(idle)),
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_chip_of_an_instrument_nobody_knows_shows_the_start_of_its_id(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+
+        await _apply_filter(
+            app, pilot, fake, "instrument_id", FilterOp.EQUALS, str(_GHOST)
+        )
+
+        assert _chips(view) == [f"✕ instrument_id = {str(_GHOST)[:_SHORT_ID]}"]
+        assert _filters(view) == (
+            ColumnFilter("instrument_id", FilterOp.EQUALS, str(_GHOST)),
+        )
 
 
 @pytest.mark.asyncio
@@ -2294,6 +2362,34 @@ async def test_the_filter_buttons_look_right_at_120x40(table_env, monkeypatch) -
         shown = "\n".join(_screen_lines(app))
         for text in ("Columns", "Filter", "This instrument"):
             assert text in shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [_SIZE, _NARROW], ids=["120x40", "80x24"])
+@pytest.mark.parametrize(
+    ("button", "title"),
+    [(_FILTER_BUTTON, "Filter rows"), (_COLUMNS_BUTTON, "Columns to show")],
+    ids=["filter", "columns"],
+)
+async def test_the_dialogs_open_in_the_middle_of_the_shell_with_their_title(
+    table_env, monkeypatch, button: str, title: str, size: tuple[int, int]
+) -> None:
+    _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=size) as pilot:
+        await _open_grid(app, pilot, _POSITIONS)
+        dialog_type = FilterScreen if button == _FILTER_BUTTON else ColumnChooserScreen
+        await _press(app, pilot, button)
+        await _until(pilot, lambda: isinstance(app.screen, dialog_type))
+        await pilot.pause()
+
+        screen = app.screen.region
+        dialog = app.screen.query_one(".table-dialog").region
+        assert abs((dialog.x - screen.x) - (screen.right - dialog.right)) <= 1, dialog
+        assert abs((dialog.y - screen.y) - (screen.bottom - dialog.bottom)) <= 1, dialog
+        heading = app.screen.query_one(".table-dialog-title")
+        rows = [strip.text for strip in app.screen._compositor.render_strips()]
+        assert title in rows[heading.region.y]
 
 
 class _SlowLookup:

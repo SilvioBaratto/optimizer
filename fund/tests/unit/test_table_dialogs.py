@@ -293,6 +293,51 @@ async def test_the_filter_dialog_fits_80x24() -> None:
         assert app.screen.query_one(_REASON).region.height >= 2
 
 
+# --- where the dialogs sit and whether their title shows ---------------------------
+
+_DIALOG = ".table-dialog"
+_TITLE = ".table-dialog-title"
+# A margin of an odd number of cells cannot split evenly.
+_CENTRE_TOLERANCE = 1
+
+
+def _painted(app: _Host) -> list[str]:
+    """The text the compositor paints, one string per terminal row."""
+    return [strip.text for strip in app.screen._compositor.render_strips()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [_SIZE, _NARROW], ids=["120x40", "80x24"])
+@pytest.mark.parametrize(
+    ("make_dialog", "title"),
+    [
+        pytest.param(_filter_dialog, "Filter rows", id="filter"),
+        pytest.param(lambda: _chooser(), "Columns to show", id="columns"),
+    ],
+)
+async def test_a_dialog_is_centred_and_its_title_is_painted(
+    make_dialog: Any, title: str, size: tuple[int, int]
+) -> None:
+    app = _Host(make_dialog())
+    async with app.run_test(size=size) as pilot:
+        await _open(app, pilot)
+
+        screen = app.screen.region
+        dialog = app.screen.query_one(_DIALOG).region
+        assert screen.contains_region(dialog)
+        left, right = dialog.x - screen.x, screen.right - dialog.right
+        above, below = dialog.y - screen.y, screen.bottom - dialog.bottom
+        assert abs(left - right) <= _CENTRE_TOLERANCE, dialog
+        assert abs(above - below) <= _CENTRE_TOLERANCE, dialog
+        assert min(left, above) > 0, dialog
+
+        # A title with no content row is laid out but never drawn.
+        heading = app.screen.query_one(_TITLE)
+        assert heading.region.height >= 1
+        assert heading.content_size.height >= 1
+        assert title in _painted(app)[heading.region.y]
+
+
 # --- the column chooser ------------------------------------------------------------
 
 

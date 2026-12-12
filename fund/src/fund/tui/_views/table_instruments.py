@@ -3,8 +3,9 @@
 A few tables hold an ``instruments.id`` in one column (the table notes name it), which
 reads as a UUID nobody can recognise. For each page the grid collects the distinct ids
 of that column, looks their tickers up once, and draws the ticker; a click on one then
-follows the instrument in the workspace. The rules for that are here, in plain Python,
-apart from any widget or database.
+follows the instrument in the workspace. The chip of a filter by instrument shows the
+ticker too, and its id goes into the same lookup. The rules for that are here, in plain
+Python, apart from any widget or database.
 
 This imports only the standard library and ``portopt_db.table_browser``, itself standard
 library only.
@@ -13,11 +14,13 @@ library only.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from portopt_db.table_browser import (
     PAGE_SIZE,
+    ColumnFilter,
+    FilterOp,
     InstrumentLabel,
     TableDetail,
     TablePage,
@@ -48,24 +51,48 @@ def as_instrument_id(value: object) -> uuid.UUID | None:
         return None
 
 
-def instrument_ids(detail: TableDetail, page: TablePage) -> tuple[uuid.UUID, ...]:
-    """Collect the distinct instrument ids of one page, in order of appearance.
+def _is_instrument_filter(
+    condition: ColumnFilter, instrument_column: str | None
+) -> bool:
+    """Whether the filter is an equality on the instrument column."""
+    return (
+        instrument_column is not None
+        and condition.column == instrument_column
+        and condition.op is FilterOp.EQUALS
+    )
+
+
+def instrument_ids(
+    detail: TableDetail, page: TablePage, filters: Sequence[ColumnFilter] = ()
+) -> tuple[uuid.UUID, ...]:
+    """Collect the distinct instrument ids to look up for one page.
+
+    The ids that instrument filters name come first, so a full page cannot push one out;
+    then the ids of the page's cells, in order of appearance.
 
     Args:
         detail: The table the page belongs to, which names its instrument column.
         page: The page read; it may have left the instrument column out.
+        filters: The filters in force. Looking up the id of an instrument filter lets
+            its chip show a ticker even when no row of the page belongs to it.
 
     Returns:
-        At most one page's worth of ids: ``()`` for a table with no instrument column or
-        a page without it, so no lookup is made.
+        At most one page's worth of ids: ``()`` for a table with no instrument column.
     """
     column = detail.instrument_column
-    if column is None or column not in page.columns:
+    if column is None:
         return ()
-    position = page.columns.index(column)
-    found = (as_instrument_id(row[position]) for row in page.rows)
+    named = (
+        as_instrument_id(condition.value)
+        for condition in filters
+        if _is_instrument_filter(condition, column)
+    )
+    shown: Iterable[uuid.UUID | None] = ()
+    if column in page.columns:
+        position = page.columns.index(column)
+        shown = (as_instrument_id(row[position]) for row in page.rows)
     distinct = dict.fromkeys(
-        identifier for identifier in found if identifier is not None
+        identifier for identifier in (*named, *shown) if identifier is not None
     )
     return tuple(distinct)[:PAGE_SIZE]
 
@@ -111,3 +138,23 @@ class InstrumentLabels:
         if label is None:
             return None
         return label.yfinance_ticker or label.ticker
+
+    def filter_value(
+        self, condition: ColumnFilter, instrument_column: str | None
+    ) -> str | None:
+        """Say what a filter's chip shows in place of an instrument id.
+
+        The filter itself keeps the id: only the chip's text changes.
+
+        Args:
+            condition: The filter in force.
+            instrument_column: The table's instrument column, or ``None`` for none.
+
+        Returns:
+            The ticker, or the first characters of the id when no instrument has it;
+            ``None`` for any filter that is not an equality on the instrument column
+            with an id, so the chip shows the value as it is.
+        """
+        if not _is_instrument_filter(condition, instrument_column):
+            return None
+        return self.cell_text(condition.value)

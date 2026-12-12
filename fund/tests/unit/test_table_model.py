@@ -24,7 +24,7 @@ from portopt_db.table_browser import (
 )
 
 from fund.tui._views.table_model import FilterOffer, GridState
-from fund.tui._views.table_text import filter_text
+from fund.tui._views.table_text import filter_text, one_line
 
 _BIG_ESTIMATE = 5_000_000
 _FILTERS = (ColumnFilter("price", FilterOp.GREATER, "10"),)
@@ -559,6 +559,20 @@ def test_can_sort_refuses_a_column_hidden_by_default_whatever_its_index(
 )
 def test_a_filter_reads_as_one_short_line(condition: ColumnFilter, text: str) -> None:
     assert filter_text(condition) == text
+
+
+def test_a_filter_can_spell_another_value_than_its_own() -> None:
+    by_id = ColumnFilter("instrument_id", FilterOp.EQUALS, "aaaaaaaa-0000-0000-0000-0a")
+    is_empty = ColumnFilter("rank", FilterOp.IS_NULL, None)
+
+    assert filter_text(by_id, "ABC") == "instrument_id = ABC"
+    assert filter_text(by_id, "A\nB") == "instrument_id = A B"
+    # A filter with no value has nothing to replace.
+    assert filter_text(is_empty, "ABC") == "rank is empty"
+
+
+def test_text_from_the_catalog_is_made_to_fit_one_row() -> None:
+    assert one_line("a\nb\tc\x1b[2J") == "a b c[2J"
 
 
 def test_a_long_filter_value_is_cut_in_its_line() -> None:

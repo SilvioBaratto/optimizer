@@ -19,6 +19,7 @@ __all__ = [
     "clip",
     "estimate_text",
     "filter_text",
+    "one_line",
     "rows_text",
     "size_text",
 ]
@@ -132,7 +133,19 @@ def clip(text: str, limit: int) -> str:
     return text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
 
 
-def filter_text(condition: ColumnFilter) -> str:
+def one_line(text: str) -> str:
+    """Make text from the catalog fit one row: escapes removed, line breaks as spaces.
+
+    Args:
+        text: A table, column or value nobody here wrote.
+
+    Returns:
+        The text, still to be drawn literally, never parsed as markup.
+    """
+    return strip_control(text).translate(_ONE_LINE)
+
+
+def filter_text(condition: ColumnFilter, shown_value: str | None = None) -> str:
     """Spell one filter on one line, as ``price > 10`` or ``rank is empty``.
 
     The column and the value are text nobody here wrote, so terminal escapes are
@@ -140,13 +153,15 @@ def filter_text(condition: ColumnFilter) -> str:
 
     Args:
         condition: The filter to spell.
+        shown_value: What to spell in place of the filter's value, such as the ticker
+            of an instrument id; ``None`` spells the value itself.
 
     Returns:
         The line, which still has to be drawn literally, never parsed as markup.
     """
-    column = strip_control(condition.column).translate(_ONE_LINE)
+    column = one_line(condition.column)
     symbol = _OP_SYMBOLS[condition.op]
     if condition.value is None:
         return f"{column} {symbol}"
-    value = strip_control(condition.value).translate(_ONE_LINE)
+    value = one_line(condition.value if shown_value is None else shown_value)
     return f"{column} {symbol} {clip(value, _FILTER_VALUE_CHARS) or _EMPTY_VALUE}"

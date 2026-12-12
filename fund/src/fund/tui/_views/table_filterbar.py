@@ -25,6 +25,7 @@ from textual.widget import Widget
 from textual.widgets import Button
 
 from fund.tui._views.table_dialogs import ColumnChooserScreen, FilterScreen
+from fund.tui._views.table_instruments import InstrumentLabels
 from fund.tui._views.table_model import GridState
 from fund.tui._views.table_text import filter_text
 from fund.tui._views.table_widgets import toolbar_button
@@ -49,10 +50,12 @@ _REMOVE_TIP = "Remove this filter"
 class _Chip(Button):
     """A filter in force, drawn as a button that removes it."""
 
-    def __init__(self, index: int, condition: ColumnFilter) -> None:
+    def __init__(
+        self, index: int, condition: ColumnFilter, shown_value: str | None
+    ) -> None:
         # ``Content`` keeps a value such as ``[red]x[/]`` from being read as markup.
         super().__init__(
-            Content(f"✕ {filter_text(condition)}"),
+            Content(f"✕ {filter_text(condition, shown_value)}"),
             id=f"table-filter-remove-{index}",
             classes=_CHIP_CLASS,
             compact=True,
@@ -77,18 +80,28 @@ class FilterChips(Widget):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._filters: tuple[ColumnFilter, ...] = ()
+        self._shown: tuple[str | None, ...] = ()
 
-    def show(self, filters: tuple[ColumnFilter, ...]) -> None:
-        """Draw one chip per filter, unless the filters are the ones already drawn."""
-        if filters == self._filters:
+    def show(
+        self, filters: tuple[ColumnFilter, ...], shown: tuple[str | None, ...]
+    ) -> None:
+        """Draw one chip per filter, unless they are the chips already drawn.
+
+        Args:
+            filters: The filters in force, in order.
+            shown: For each filter the text to show in place of its value, such as a
+                ticker for an instrument id, or ``None`` to show the value itself.
+        """
+        if (filters, shown) == (self._filters, self._shown):
             return
-        self._filters = filters
+        self._filters, self._shown = filters, shown
         self.refresh(recompose=True)
 
     def compose(self) -> ComposeResult:
         """Yield a chip for each filter."""
-        for index, condition in enumerate(self._filters):
-            yield _Chip(index, condition)
+        pairs = zip(self._filters, self._shown, strict=True)
+        for index, (condition, shown) in enumerate(pairs):
+            yield _Chip(index, condition, shown)
 
 
 def _remove(index: int, condition: ColumnFilter) -> StateEdit:
@@ -161,15 +174,25 @@ class FilterBar(Vertical):
             yield self._instrument
         yield self._chips
 
-    def sync(self, state: GridState | None) -> None:
+    def sync(
+        self, state: GridState | None, labels: InstrumentLabels | None = None
+    ) -> None:
         """Show what the grid shows now.
 
         Args:
             state: The state of the table on screen, or ``None`` while no table is
                 described; the buttons are off and no filter is drawn then.
+            labels: The tickers read for the page, which a filter by instrument shows
+                in place of the id; ``None`` for none.
         """
         self._state = state
-        self._chips.show(() if state is None else state.filters)
+        if state is None:
+            self._chips.show((), ())
+        else:
+            known = labels or InstrumentLabels()
+            column = state.detail.instrument_column
+            shown = tuple(known.filter_value(f, column) for f in state.filters)
+            self._chips.show(state.filters, shown)
         self._sync_buttons()
 
     def set_symbol(self, symbol: str | None) -> None:

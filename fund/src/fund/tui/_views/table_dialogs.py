@@ -48,13 +48,16 @@ _NONE_CHOSEN = "Keep at least one column."
 # stay on a 24-row terminal.
 _LIST_ROWS = 10
 
+# A screen's own CSS is scoped under its class, so ``align`` must name the two screens:
+# a bare ``ModalScreen`` selector matches nothing and the dialog opens in the corner.
+# The title's gap is a margin, since padding in a one-row widget leaves no row to draw.
 _DIALOG_CSS = f"""
-ModalScreen {{ align: center middle; }}
+FilterScreen, ColumnChooserScreen {{ align: center middle; }}
 .table-dialog {{
     width: 60; max-width: 100%; height: auto; max-height: 100%; padding: 1 2;
     border: thick $accent; background: $surface;
 }}
-.table-dialog-title {{ height: 1; text-style: bold; padding-bottom: 1; }}
+.table-dialog-title {{ height: 1; text-style: bold; margin-bottom: 1; }}
 .table-dialog Select, .table-dialog Input {{ margin-bottom: 1; }}
 .table-dialog-note {{ height: auto; color: $text-muted; }}
 .table-dialog-error {{ height: auto; color: $error; }}

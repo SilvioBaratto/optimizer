@@ -14,7 +14,9 @@ import pytest
 from _table_fakes import make_table
 from portopt_db.table_browser import (
     PAGE_SIZE,
+    ColumnFilter,
     ColumnKind,
+    FilterOp,
     InstrumentLabel,
     TableDetail,
     TablePage,
@@ -111,6 +113,67 @@ def test_a_cell_that_is_not_an_id_is_left_to_the_ordinary_cell() -> None:
 
     assert labels.cell_text(None) is None
     assert labels.cell_text("not an id") is None
+
+
+def _equals(value: str, column: str = "instrument_id") -> ColumnFilter:
+    return ColumnFilter(column, FilterOp.EQUALS, value)
+
+
+def test_a_filter_by_instrument_names_its_ticker_or_the_start_of_its_id() -> None:
+    labels = InstrumentLabels({_FIRST: InstrumentLabel("ABC", "ABC.L")})
+
+    assert labels.filter_value(_equals(str(_FIRST)), "instrument_id") == "ABC"
+    assert labels.filter_value(_equals(str(_FIRST).upper()), "instrument_id") == "ABC"
+    unknown = labels.filter_value(_equals(str(_SECOND)), "instrument_id")
+    assert unknown == str(_SECOND)[:SHORT_ID_CHARS]
+
+
+def test_any_other_filter_is_drawn_with_its_own_value() -> None:
+    labels = InstrumentLabels({_FIRST: InstrumentLabel("ABC", None)})
+    is_empty = ColumnFilter("instrument_id", FilterOp.IS_NULL, None)
+    contains = ColumnFilter("instrument_id", FilterOp.CONTAINS, str(_FIRST))
+
+    assert labels.filter_value(is_empty, "instrument_id") is None
+    assert labels.filter_value(contains, "instrument_id") is None
+    assert labels.filter_value(_equals("not an id"), "instrument_id") is None
+    assert labels.filter_value(_equals(str(_FIRST), "other"), "instrument_id") is None
+    assert labels.filter_value(_equals(str(_FIRST)), None) is None
+
+
+def test_the_ids_that_filters_name_are_looked_up_with_the_page_ids() -> None:
+    page = _page(_SECOND, _SECOND)
+    named = (_equals(str(_FIRST)), _equals(str(_SECOND)))
+
+    assert instrument_ids(_detail(), page, named) == (_FIRST, _SECOND)
+
+
+def test_a_filter_the_page_cannot_show_still_has_its_id_looked_up() -> None:
+    no_column = _page(1, columns=("id", "close"))
+
+    assert instrument_ids(_detail(), no_column, (_equals(str(_FIRST)),)) == (_FIRST,)
+    assert instrument_ids(_detail(), _page(), (_equals(str(_FIRST)),)) == (_FIRST,)
+
+
+def test_filters_that_name_no_instrument_add_no_id() -> None:
+    page = _page(_SECOND)
+    ignored = (
+        ColumnFilter("instrument_id", FilterOp.IS_NULL, None),
+        ColumnFilter("instrument_id", FilterOp.CONTAINS, str(_FIRST)),
+        _equals("not an id"),
+        _equals(str(_FIRST), "other"),
+    )
+
+    assert instrument_ids(_detail(), page, ignored) == (_SECOND,)
+    assert instrument_ids(_detail(instrument_column=None), page, ignored) == ()
+
+
+def test_the_ids_of_filters_come_first_when_a_page_is_full() -> None:
+    many = [uuid.UUID(int=number) for number in range(1, PAGE_SIZE + 6)]
+
+    ids = instrument_ids(_detail(), _page(*many), (_equals(str(_FIRST)),))
+
+    assert ids[0] == _FIRST
+    assert len(ids) == PAGE_SIZE
 
 
 def test_the_symbol_to_follow_is_the_yahoo_symbol_else_the_ticker() -> None:

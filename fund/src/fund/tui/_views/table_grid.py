@@ -34,7 +34,6 @@ from portopt_db.table_browser import (
     PageRequest,
     Refusal,
     SortDirection,
-    TableDetail,
     TableInfo,
     TablePage,
     TableRef,
@@ -108,12 +107,13 @@ def _header_parts(
 ) -> tuple[str, str]:
     """The line above the grid in two parts, with the table's date to go between.
 
-    The first part is the table and its size, the second its order and the page.
+    The first part is the table and its size, the second the page and its order. The
+    page comes first because a narrow screen must never lose it.
     """
     if state is None:
         return ref.qualified, ""
     lead = f"{ref.qualified}  {_rows_label(state.detail.info, exact)}"
-    return lead, f"{state.order_label()}  page {state.page_number}"
+    return lead, f"page {state.page_number}  {state.order_label()}"
 
 
 def _page_summary(page: TablePage, state: GridState) -> str:
@@ -200,11 +200,9 @@ def _link_instrument(session: Any, state: GridState, symbol: str) -> TablePage |
     return None
 
 
-def _read_labels(
-    session: Any, detail: TableDetail, page: TablePage
-) -> InstrumentLabels:
-    """Look up the tickers of the page's instrument ids in one batch, if it has any."""
-    ids = instrument_ids(detail, page)
+def _read_labels(session: Any, state: GridState, page: TablePage) -> InstrumentLabels:
+    """Look up the tickers of the page and of its instrument filters in one batch."""
+    ids = instrument_ids(state.detail, page, state.filters)
     if not ids:
         return InstrumentLabels()
     return InstrumentLabels(observe.table_instrument_labels(session, ids))
@@ -260,7 +258,7 @@ def _fetch_grid(
     if missing is not None:
         return _GridRead(request, ref, candidate, missing)
     page, note = _read_page(session, candidate)
-    labels = _read_labels(session, candidate.detail, page)
+    labels = _read_labels(session, candidate, page)
     return _GridRead(request, ref, candidate, page, note, labels=labels)
 
 
@@ -290,7 +288,7 @@ class TableGrid(Vertical):
         page: The page on screen, or ``None`` when none has been read.
         filter_bar: The row with the column and filter buttons, which the host tells the
             workspace's linked ticker.
-        header: The line above the grid: table, size, date, order and page number.
+        header: The line above the grid: table, size, page number, order and date.
         status_text: The line under the grid: how many rows, or why a page could not be
             shown.
     """
@@ -312,9 +310,7 @@ class TableGrid(Vertical):
     TableGrid #{_TOOLBAR_ID} {{ height: 1; }}
     TableGrid #{_TOOLBAR_ID} Button {{ width: auto; min-width: 0; margin-right: 1; }}
     TableGrid #{_TOOLBAR_ID} Button.{OFF_CLASS} {{ text-style: dim; }}
-    TableGrid #{_HEADER_ID} {{
-        height: 1; text-style: bold; text-wrap: nowrap; text-overflow: ellipsis;
-    }}
+    TableGrid #{_HEADER_ID} {{ height: auto; text-style: bold; }}
     TableGrid #{_STATUS_ID} {{
         height: 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis;
     }}
@@ -611,7 +607,7 @@ class TableGrid(Vertical):
         state, page = self.state, self.page
         self.header.show(*_header_parts(ref, state, self._exact_rows))
         self.query_one(f"#{_GRID_ID}", GridTable).show(state, page, self._labels)
-        self.filter_bar.sync(state)
+        self.filter_bar.sync(state, self._labels)
         self._tools.sync(state)
         previous = self.query_one(f"#{_PREVIOUS_ID}", Button)
         previous.disabled = state is None or state.on_first_page

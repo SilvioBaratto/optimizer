@@ -23,6 +23,10 @@ from portopt_db.table_browser import (
 from test_tui import _screen_lines
 from test_tui_table import (
     _BARS,
+    _GRID,
+    _GRID_HEADER,
+    _HEADER_ROWS,
+    _NARROW,
     _PAGE,
     _SIZE,
     _WAIT_SECONDS,
@@ -46,7 +50,7 @@ from textual.pilot import Pilot
 
 from fund import observe
 from fund.tui._views.table import TableView
-from fund.tui._views.table_asof import as_of_text
+from fund.tui._views.table_asof import as_of_text, header_rows
 from fund.tui.app import ShellApp
 
 _LOGGER = "fund.tui.views"
@@ -114,6 +118,32 @@ def test_a_stale_flag_without_a_session_date_still_shows_the_date() -> None:
     )
 
 
+_HEAD = "public.series  ~50 rows  page 1  sorted by date ↓"
+_CURRENT = "● latest 2026-12-10"
+_ONE_ROW = f"{_HEAD}  {_CURRENT}"
+
+
+def test_the_header_is_one_row_while_everything_fits() -> None:
+    width = len(_ONE_ROW)
+
+    assert header_rows(_HEAD, _CURRENT, width) == (_ONE_ROW,)
+    assert header_rows(_HEAD, _CURRENT, width + 40) == (_ONE_ROW,)
+
+
+def test_the_date_takes_a_row_of_its_own_one_column_short_of_fitting() -> None:
+    assert header_rows(_HEAD, _CURRENT, len(_ONE_ROW) - 1) == (_HEAD, _CURRENT)
+
+
+def test_the_header_stays_one_row_until_it_has_a_width() -> None:
+    assert header_rows(_HEAD, _CURRENT, 0) == (_ONE_ROW,)
+
+
+def test_a_header_without_a_date_or_without_a_head_is_one_row() -> None:
+    assert header_rows(_HEAD, "", 10) == (_HEAD,)
+    assert header_rows("", _CURRENT, 5) == (_CURRENT,)
+    assert header_rows("", "", 5) == ("",)
+
+
 @pytest.mark.asyncio
 async def test_the_header_shows_the_latest_date_and_flags_a_stale_table(
     table_env, monkeypatch
@@ -126,9 +156,8 @@ async def test_the_header_shows_the_latest_date_and_flags_a_stale_table(
         await _until(pilot, lambda: _has_date(view))
 
         assert view.header_text == (
-            "public.series  ~50 rows  "
-            "! latest 2026-12-01 · stale (10 days behind the newest price bar)  "
-            "sorted by date ↓  page 1"
+            "public.series  ~50 rows  page 1  sorted by date ↓  "
+            "! latest 2026-12-01 · stale (10 days behind the newest price bar)"
         )
         assert "stale (10 days behind the newest price bar)" in "\n".join(
             _screen_lines(app)
@@ -175,7 +204,7 @@ async def test_a_table_without_a_date_column_shows_no_date_and_reads_none(
         view, fake = await _open(app, pilot, monkeypatch, _bars(), key=_BARS)
         await _settle(app, pilot)
 
-        assert view.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert view.header_text == "public.bars  ~120 rows  page 1  key order"
         assert _calls(fake, "latest_value") == []
 
 
@@ -196,6 +225,94 @@ async def test_the_date_stays_while_paging_and_sorting(table_env, monkeypatch) -
 
         assert "sorted by volume ↑" in view.header_text
         assert "! latest 2026-12-01" in view.header_text
+
+
+_STALE_SENTENCE = "! latest 2026-12-01 · stale (10 days behind the newest price bar)"
+# At 80x24 the grid keeps its header row and ten rows of data at the least.
+_MIN_DATA_ROWS = 10
+
+
+def _header_rows(app: ShellApp, view: TableView) -> list[str]:
+    """The painted rows the header covers, one string each."""
+    region = view.query_one(_GRID_HEADER).region
+    return _screen_lines(app)[region.y : region.bottom]
+
+
+@pytest.mark.asyncio
+async def test_the_header_is_one_line_at_120x40(table_env, monkeypatch) -> None:
+    stale = _dated_until(dt.date(2026, 12, 1), daily=True)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view, _fake = await _open(app, pilot, monkeypatch, stale)
+        await _until(pilot, lambda: _has_date(view))
+        await pilot.pause()
+
+        rows = _header_rows(app, view)
+        assert len(rows) == 1
+        assert "page 1" in rows[0]
+        assert _STALE_SENTENCE in rows[0]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_note_that_does_not_fit_wraps_whole_onto_a_second_row(
+    table_env, monkeypatch
+) -> None:
+    stale = _dated_until(dt.date(2026, 12, 1), daily=True)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view, _fake = await _open(app, pilot, monkeypatch, stale)
+        await _until(pilot, lambda: _has_date(view))
+        await pilot.pause()
+
+        first, second = _header_rows(app, view)
+        assert "public.series" in first
+        assert "page 1" in first
+        assert _STALE_SENTENCE in second
+        data_rows = view.query_one(_GRID).region.height - _HEADER_ROWS
+        assert data_rows >= _MIN_DATA_ROWS
+
+
+@pytest.mark.asyncio
+async def test_the_page_number_stays_in_view_at_80_columns(
+    table_env, monkeypatch
+) -> None:
+    table = _dated_until(dt.date(2026, 12, 1), daily=True, days=_FOUR_MONTHS)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view, _fake = await _open(app, pilot, monkeypatch, table)
+        await _until(pilot, lambda: _has_date(view))
+
+        await _press(app, pilot, _NEXT)
+        await pilot.pause()
+
+        first, second = _header_rows(app, view)
+        assert "page 2" in first
+        assert _STALE_SENTENCE in second
+
+        await _click_header(app, pilot, view, "volume")
+        await pilot.pause()
+
+        first, second = _header_rows(app, view)
+        assert "page 1" in first
+        assert "sorted by volume ↑" in first + second
+        assert _STALE_SENTENCE in second
+
+
+@pytest.mark.asyncio
+async def test_the_header_takes_a_second_row_only_when_the_date_does_not_fit(
+    table_env, monkeypatch
+) -> None:
+    fresh = _dated_until(_NEWEST_BAR - dt.timedelta(days=1), daily=True)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view, _fake = await _open(app, pilot, monkeypatch, fresh)
+        await _until(pilot, lambda: _has_date(view))
+        await pilot.pause()
+
+        rows = _header_rows(app, view)
+        assert len(rows) == 1
+        assert "page 1" in rows[0]
+        assert "● latest 2026-12-10" in rows[0]
 
 
 class _LatestFailsReader(FakeTableReader):
@@ -297,7 +414,7 @@ async def test_a_date_that_arrives_after_another_table_opened_is_not_shown_on_it
         slow.release.set()
         await _settle(app, pilot)
 
-        assert view.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert view.header_text == "public.bars  ~120 rows  page 1  key order"
 
 
 def _hollow() -> FakeTable:

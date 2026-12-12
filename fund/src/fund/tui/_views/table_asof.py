@@ -1,6 +1,6 @@
 """The line above the TABLE grid, and the date the table it shows is current to.
 
-:class:`HeaderLine` draws the table's name, size, order and page together with the date
+:class:`HeaderLine` draws the table's name, size, page and order together with the date
 of its newest row. :class:`AsOfReader` reads that date on a worker after the first page
 is on screen, so a slow answer never holds the grid back. A table that is behind the
 newest price bar says so in words and with a marker, so the state is not told by colour
@@ -19,15 +19,16 @@ from functools import partial
 from typing import Any
 
 from portopt_db.table_browser import TableDetail, TableRef
+from rich.cells import cell_len
 from textual.widget import Widget
 from textual.widgets import Static
 
 from fund import observe
-from fund.text_safety import strip_control
 from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_reads import READ_GROUP, SessionScope
+from fund.tui._views.table_text import one_line
 
-__all__ = ["AsOfReader", "HeaderLine", "as_of_text"]
+__all__ = ["AsOfReader", "HeaderLine", "as_of_text", "header_rows"]
 
 _FRESH_MARK = "●"
 _STALE_MARK = "!"
@@ -54,14 +55,34 @@ def as_of_text(asof: observe.TableAsOf) -> str:
     return f"{_STALE_MARK} {text} · stale ({behind} days behind the newest price bar)"
 
 
-class HeaderLine(Static):
-    """One line: the table, its size, how current it is, its order and its page.
+def header_rows(head: str, as_of: str, width: int) -> tuple[str, ...]:
+    """Lay the grid's header out in rows.
 
-    The date comes second, right after the size, so a narrow screen that cuts the line
-    cuts the order and the page number, not the staleness.
+    Args:
+        head: The table, its size, its page and its order, on one line.
+        as_of: The text from :func:`as_of_text`; empty when no date is known.
+        width: The columns the header has; zero or less before it is laid out.
+
+    Returns:
+        One row when everything fits, or while the width is not known; otherwise the
+        head and the date text, each on a row, so that the date text is not cut.
+    """
+    joined = _PART_SEPARATOR.join(part for part in (head, as_of) if part)
+    if not (head and as_of) or width <= 0 or cell_len(joined) <= width:
+        return (joined,)
+    return (head, as_of)
+
+
+class HeaderLine(Static):
+    """The table, its size, its page and order, and how current it is.
+
+    The page number comes right after the size, so it stays in view whatever the width.
+    The date text goes last, on the same line when it fits and on a line of its own when
+    it does not, so it is never cut; a panel too narrow even for that wraps it.
 
     Attributes:
-        text: The line as drawn, with terminal escapes removed.
+        text: The header as drawn, with terminal escapes removed; its rows are joined
+            by a line feed.
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -77,17 +98,17 @@ class HeaderLine(Static):
         self._as_of = ""
 
     def show(self, lead: str, trail: str = "") -> None:
-        """Draw the line from the part before the date and the part after it.
+        """Draw the header from the part that leads and the part that follows it.
 
         Args:
-            lead: What leads the line: the table's name and its size.
-            trail: What follows the date: the order and the page; may be empty.
+            lead: What leads: the table's name and its size.
+            trail: What follows the lead: the page and the order; may be empty.
         """
         self._lead, self._trail = lead, trail
         self._redraw()
 
     def set_as_of(self, as_of: str) -> None:
-        """Put the date text between the two parts, or take it out when empty.
+        """Put the date text after the other parts, or take it out when empty.
 
         Args:
             as_of: The text from :func:`as_of_text`.
@@ -95,11 +116,18 @@ class HeaderLine(Static):
         self._as_of = as_of
         self._redraw()
 
+    def on_resize(self) -> None:
+        """Lay the rows out again: whether the date fits depends on the width."""
+        self._redraw()
+
     def _redraw(self) -> None:
-        parts = (self._lead, self._as_of, self._trail)
+        head = _PART_SEPARATOR.join(p for p in (self._lead, self._trail) if p)
         # The name comes from the catalog, so terminal escapes are removed.
-        self.text = strip_control(_PART_SEPARATOR.join(p for p in parts if p))
-        self.update(self.text)
+        rows = header_rows(one_line(head), one_line(self._as_of), self.size.width)
+        text = "\n".join(rows)
+        if text != self.text:
+            self.text = text
+            self.update(text)
 
 
 @dataclass(frozen=True)
