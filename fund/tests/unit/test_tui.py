@@ -4591,16 +4591,17 @@ async def test_audit_export_includes_rationale_and_target(shell_env, tmp_path) -
 
 def test_audit_csv_cells_neutralise_formula_injection() -> None:
     """Agent-generated cells starting with a spreadsheet trigger are de-fanged."""
-    from fund.tui.views import _audit_cell, _csv_safe
+    from fund.tui.exports import csv_safe
+    from fund.tui.views import _audit_cell
 
-    assert (
-        _csv_safe("=HYPERLINK('http://evil','x')") == "'=HYPERLINK('http://evil','x')"
-    )
-    assert _csv_safe("+1") == "'+1"
-    assert _csv_safe("-2") == "'-2"
-    assert _csv_safe("@cmd") == "'@cmd"
-    assert _csv_safe("safe") == "safe"
-    assert _csv_safe("") == ""
+    assert csv_safe("=HYPERLINK('http://evil','x')") == "'=HYPERLINK('http://evil','x')"
+    assert csv_safe("+1") == "'+1"
+    assert csv_safe("-2") == "'-2"
+    assert csv_safe("@cmd") == "'@cmd"
+    assert csv_safe("\tx") == "'\tx"
+    assert csv_safe("\rx") == "'\rx"
+    assert csv_safe("safe") == "safe"
+    assert csv_safe("") == ""
     # Scalars route through the same guard; a JSON object renders as {...} (safe).
     assert _audit_cell("=evil") == "'=evil"
     assert _audit_cell({"k": "=v"}) == '{"k": "=v"}'

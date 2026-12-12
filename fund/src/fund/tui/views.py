@@ -29,13 +29,11 @@ from fund.tui._views.ask import CLEAR_COMMAND as CLEAR_COMMAND
 from fund.tui._views.ask import AskView
 from fund.tui._views.audit import _AUDIT_CSV_HEADER as _AUDIT_CSV_HEADER
 from fund.tui._views.audit import _AUDIT_VIEW_LIMIT as _AUDIT_VIEW_LIMIT
-from fund.tui._views.audit import _CSV_FORMULA_TRIGGERS as _CSV_FORMULA_TRIGGERS
 from fund.tui._views.audit import AuditView
 from fund.tui._views.audit import _audit_cell as _audit_cell
 from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
-from fund.tui._views.audit import _csv_safe as _csv_safe
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
