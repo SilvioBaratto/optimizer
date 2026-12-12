@@ -106,6 +106,19 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit has a `TABLE` function (title `Tables`, a new group `Research`
+  in the menu bar, one panel at a time) that lists every table of the database under a
+  heading for its domain group, in the order of the table notes. Each row gives the
+  table's qualified name, its row count, its size on disk with binary units (`64 kB`,
+  `812 MB`, `10 GB`) and a one-line description. The count is the planner's estimate and
+  always starts with `~` (`~33.0M`, `~756k`, `~412`); a table never analysed shows its
+  exact count while it is small and `unknown` otherwise, never `-1`. A search box above
+  the list filters by name or description as you type and reads nothing. One click, or
+  Enter, on a table asks to open it; a table that is not browsable or not described yet
+  says why on the line under the box instead. The list is read when the function is first
+  shown and again on `Reload` or `r`; a failed read leaves the list on screen with a
+  message that names only the class of the error, and an answer that arrives after a
+  newer read was started is dropped.
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a

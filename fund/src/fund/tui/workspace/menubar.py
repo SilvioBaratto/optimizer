@@ -58,6 +58,13 @@ _COLLAPSED_CLASS = "-collapsed"
 _ALL_GROUPS_LABEL = "Menu"
 _LAYOUT_LABEL = "Layout"
 _POPUP_ID = "menu-popup"
+_POPUP_BORDER_ROWS = 2
+# The folded menu lists every group heading and every function, the longest list the
+# popup shows; capping it lower would hide the last functions behind a scroll.
+_POPUP_MAX_HEIGHT = (
+    sum(1 + len(members) for members in functions_by_group().values())
+    + _POPUP_BORDER_ROWS
+)
 
 
 @dataclass(frozen=True)
@@ -172,7 +179,7 @@ class MenuBar(Horizontal):
         min-width: 24;
         max-width: 60;
         height: auto;
-        max-height: 16;
+        max-height: {_POPUP_MAX_HEIGHT};
         border: round $accent;
         background: $surface;
     }}

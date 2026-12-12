@@ -47,8 +47,8 @@ def test_registry_keys_match_view_specs_in_order() -> None:
 
 
 def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
-    assert len(FUNCTIONS) == _LEGACY_COUNT + 1
-    gp = FUNCTIONS[-1]
+    assert len(FUNCTIONS) == _LEGACY_COUNT + 2
+    gp = FUNCTIONS[_LEGACY_COUNT]
 
     assert gp == FunctionSpec(
         key="gp",
@@ -64,6 +64,29 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
     assert tuple((f.key, f.title) for f in FUNCTIONS[_LEGACY_COUNT:]) == (
         EXTRA_VIEW_SPECS
     )
+
+
+def test_registry_lists_table_after_gp() -> None:
+    table = FUNCTIONS[-1]
+
+    assert table == FunctionSpec(
+        key="table",
+        code="TABLE",
+        title="Tables",
+        group="Research",
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+    assert FUNCTIONS[-2].key == "gp"
+    assert "table" not in LEGACY_KEYS
+    assert get_function("table") is table
+
+
+def test_find_function_resolves_table_in_every_spelling() -> None:
+    table = get_function("table")
+
+    for spelling in ("TABLE", "table", "Tables", "tables", " Table "):
+        assert find_function(spelling) is table, spelling
 
 
 def test_codes_are_unique_uppercase_and_resolvable() -> None:
@@ -105,9 +128,10 @@ def test_get_function_rejects_an_unknown_key() -> None:
 def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None:
     grouped = functions_by_group()
 
-    assert tuple(grouped) == ("Markets", "Fund", "Admin")
+    assert tuple(grouped) == ("Markets", "Research", "Fund", "Admin")
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
     assert [f.key for f in grouped["Markets"]] == ["gp"]
+    assert [f.key for f in grouped["Research"]] == ["table"]
     assert [f.key for f in grouped["Admin"]] == ["data", "stack"]
     assert sum(len(members) for members in grouped.values()) == len(FUNCTIONS)
 

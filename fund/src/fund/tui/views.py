@@ -123,6 +123,7 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
+from fund.tui._views.table import TableView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -141,7 +142,10 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
 
 # The functions after the ten above. They are not views the host can reopen the cockpit
 # on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
-EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (("gp", "Price chart"),)
+EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
+    ("gp", "Price chart"),
+    ("table", "Tables"),
+)
 
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
@@ -157,6 +161,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
+    "table": TableView,
 }
 
 
@@ -188,5 +193,6 @@ __all__ = [
     "PostureView",
     "ShellView",
     "StackView",
+    "TableView",
     "build_views",
 ]
