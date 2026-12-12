@@ -77,6 +77,9 @@ class TableNote:
             table is not per instrument.
         hidden_columns: Free-text columns hidden by default on top of the JSON and
             binary columns, which :func:`is_hidden` hides by kind.
+        daily: True when the table gains a row on every trading day, so a latest date
+            several days behind the price bars means stale data; period, event and
+            forward-looking tables stay False.
     """
 
     group: str
@@ -84,6 +87,7 @@ class TableNote:
     date_column: str | None = None
     instrument_column: str | None = None
     hidden_columns: frozenset[str] = frozenset()
+    daily: bool = False
 
 
 RUNTIME_CREATED: frozenset[str] = frozenset(
@@ -114,6 +118,7 @@ TABLE_NOTES: dict[str, TableNote] = {
         "Daily OHLCV bar per instrument, with the dividend and split of the day",
         date_column="date",
         instrument_column=_INSTRUMENT_ID,
+        daily=True,
     ),
     "public.dividends": TableNote(
         _PRICES_AND_FX,
@@ -131,6 +136,7 @@ TABLE_NOTES: dict[str, TableNote] = {
         _PRICES_AND_FX,
         "Daily exchange rate between two currencies",
         date_column="date",
+        daily=True,
     ),
     # Fundamentals
     "public.financial_statements": TableNote(
@@ -348,11 +354,13 @@ TABLE_NOTES: dict[str, TableNote] = {
         _MACRO,
         "FRED series observations: spreads, VIX, Treasury rates, indicators",
         date_column="date",
+        daily=True,
     ),
     "public.market_journal": TableNote(
         _MACRO,
         "Daily macro, market and news digest, built from stored rows without an LLM",
         date_column="as_of",
+        daily=True,
     ),
     "public.market_summaries": TableNote(
         _MACRO,

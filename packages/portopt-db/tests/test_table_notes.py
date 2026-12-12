@@ -35,6 +35,37 @@ EXPECTED_RUNTIME_CREATED = frozenset(
 )
 ORM_TABLES = {f"public.{name}": table for name, table in Base.metadata.tables.items()}
 MAX_DESCRIPTION_LENGTH = 100
+# The tables the daily pipeline advances every run: yfinance bars, FX, the daily FRED
+# series and the digest it builds last.
+EXPECTED_DAILY_TABLES = {
+    "public.price_history",
+    "public.fx_rates",
+    "public.fred_observations",
+    "public.market_journal",
+}
+NOT_DAILY_BY_NAME = (
+    "financial_statements",
+    "earnings_history",
+    "institutional_holders",
+    "mutual_fund_holders",
+    "sec_filings",
+    "analyst_actions",
+    "insider_transactions",
+    "earnings_calendar",
+    "earnings_dates",
+    "economic_event_calendar",
+    "ipo_calendar",
+    "split_calendar",
+    "dividends",
+    "stock_splits",
+    "options_chain",
+    "market_summaries",
+    "agent_decisions",
+    "agent_runs",
+    "human_audit_log",
+    "paper_orders",
+    "nav_history",
+)
 
 
 def test_every_orm_table_has_a_note() -> None:
@@ -147,6 +178,39 @@ def test_a_mapped_table_gets_its_own_note() -> None:
 
     assert note is TABLE_NOTES["public.price_history"]
     assert (note.date_column, note.instrument_column) == ("date", "instrument_id")
+
+
+def test_daily_flag_is_set_on_price_history_and_fx_rates() -> None:
+    assert note_for("public", "price_history").daily
+    assert note_for("public", "fx_rates").daily
+
+
+def test_the_daily_pipeline_tables_are_the_only_daily_ones() -> None:
+    daily = {key for key, note in TABLE_NOTES.items() if note.daily}
+
+    assert daily == EXPECTED_DAILY_TABLES
+
+
+def test_period_and_event_tables_are_not_daily() -> None:
+    named = [TABLE_NOTES[f"public.{name}"] for name in NOT_DAILY_BY_NAME]
+    nullable_dated = [
+        key
+        for key, table in ORM_TABLES.items()
+        if (column := TABLE_NOTES[key].date_column) is not None
+        and table.c[column].nullable
+    ]
+
+    assert not any(note.daily for note in named)
+    assert nullable_dated
+    assert [key for key in nullable_dated if TABLE_NOTES[key].daily] == []
+
+
+def test_a_daily_table_has_a_date_column() -> None:
+    daily_without_date = [
+        key for key, note in TABLE_NOTES.items() if note.daily and not note.date_column
+    ]
+
+    assert daily_without_date == []
 
 
 def test_every_orm_binary_or_json_column_is_hidden_by_kind() -> None:
