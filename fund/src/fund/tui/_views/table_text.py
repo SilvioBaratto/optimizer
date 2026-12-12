@@ -1,18 +1,56 @@
-"""How the TABLE function spells sizes, row counts and clipped text.
+"""How the TABLE function spells sizes, row counts, filters and clipped text.
 
 The list and the grid both show a table's row count, and both cut long text to fit, so
-the spelling lives here once. This imports only the standard library and
-``portopt_db.table_browser`` (itself standard library only).
+the spelling lives here once; so does the wording of a filter, which the filter dialog
+and the grid's filter line share. This imports only the standard library,
+``fund.text_safety`` (itself standard library only) and ``portopt_db.table_browser``
+(also standard library only).
 """
 
 from __future__ import annotations
 
-from portopt_db.table_browser import TableInfo
+from portopt_db.table_browser import ColumnFilter, FilterOp, TableInfo
 
-__all__ = ["UNKNOWN", "clip", "estimate_text", "rows_text", "size_text"]
+from fund.text_safety import strip_control
+
+__all__ = [
+    "OP_WORDS",
+    "UNKNOWN",
+    "clip",
+    "estimate_text",
+    "filter_text",
+    "rows_text",
+    "size_text",
+]
 
 UNKNOWN = "unknown"
 
+# What the filter dialog lists, in the words a person would say it.
+OP_WORDS: dict[FilterOp, str] = {
+    FilterOp.EQUALS: "equals",
+    FilterOp.LESS: "is less than",
+    FilterOp.LESS_EQUAL: "is at most",
+    FilterOp.GREATER: "is greater than",
+    FilterOp.GREATER_EQUAL: "is at least",
+    FilterOp.PREFIX: "starts with",
+    FilterOp.CONTAINS: "contains",
+    FilterOp.IS_NULL: "is empty",
+}
+# What the filter line shows, short enough for several filters to share a row.
+_OP_SYMBOLS: dict[FilterOp, str] = {
+    **OP_WORDS,
+    FilterOp.EQUALS: "=",
+    FilterOp.LESS: "<",
+    FilterOp.LESS_EQUAL: "≤",
+    FilterOp.GREATER: ">",
+    FilterOp.GREATER_EQUAL: "≥",
+}
+_FILTER_VALUE_CHARS = 24
+# Two quote characters, as a cell spells an empty string, so a filter on "" is not
+# mistaken for one with no value.
+_EMPTY_VALUE = '""'
+# A filter shows in a one-line button, so a line break in its value would break it.
+_ONE_LINE = str.maketrans({"\n": " ", "\t": " "})
 _ELLIPSIS = "…"
 _THOUSAND = 1_000
 _MILLION = 1_000_000
@@ -92,3 +130,23 @@ def clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
+
+
+def filter_text(condition: ColumnFilter) -> str:
+    """Spell one filter on one line, as ``price > 10`` or ``rank is empty``.
+
+    The column and the value are text nobody here wrote, so terminal escapes are
+    removed and line breaks become spaces; a value past 24 characters is cut.
+
+    Args:
+        condition: The filter to spell.
+
+    Returns:
+        The line, which still has to be drawn literally, never parsed as markup.
+    """
+    column = strip_control(condition.column).translate(_ONE_LINE)
+    symbol = _OP_SYMBOLS[condition.op]
+    if condition.value is None:
+        return f"{column} {symbol}"
+    value = strip_control(condition.value).translate(_ONE_LINE)
+    return f"{column} {symbol} {clip(value, _FILTER_VALUE_CHARS) or _EMPTY_VALUE}"

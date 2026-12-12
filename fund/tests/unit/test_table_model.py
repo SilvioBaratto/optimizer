@@ -20,9 +20,11 @@ from portopt_db.table_browser import (
     TableDetail,
     TablePage,
     TableRef,
+    operators_for,
 )
 
-from fund.tui._views.table_model import GridState
+from fund.tui._views.table_model import FilterOffer, GridState
+from fund.tui._views.table_text import filter_text
 
 _BIG_ESTIMATE = 5_000_000
 _FILTERS = (ColumnFilter("price", FilterOp.GREATER, "10"),)
@@ -360,6 +362,203 @@ def test_a_copy_does_not_share_its_cursors_with_the_original() -> None:
     assert state.sort == "day"
     assert twin.sort == "price"
     assert twin.detail is state.detail
+
+
+# --- filters ------------------------------------------------------------------------
+
+_DAY_FILTER = ColumnFilter("day", FilterOp.GREATER_EQUAL, "2026-01-01")
+_SYMBOL_FILTER = ColumnFilter("symbol", FilterOp.EQUALS, "ABC.L")
+
+
+def _filterable(*, estimated_rows: int | None = 10) -> TableDetail:
+    """A table with a leading-index text and date column, plain ones and hidden ones."""
+    return make_table(
+        "public",
+        "listings",
+        [
+            ("id", ColumnKind.NUMBER),
+            ("symbol", ColumnKind.TEXT),
+            ("day", ColumnKind.DATE),
+            ("name", ColumnKind.TEXT),
+            ("price", ColumnKind.NUMBER),
+            ("note", ColumnKind.TEXT),
+            ("payload", ColumnKind.JSON),
+            ("shape", ColumnKind.OTHER),
+        ],
+        [],
+        primary_key=("id",),
+        indexed=("symbol", "day", "note", "payload"),
+        hidden=("note", "payload"),
+        estimated_rows=estimated_rows,
+    ).detail
+
+
+def test_filter_offer_on_a_large_table_is_equality_and_range_on_leading_index_columns() -> (  # noqa: E501
+    None
+):
+    state = GridState(_filterable(estimated_rows=_BIG_ESTIMATE))
+
+    symbol = state.filter_offer("symbol")
+    day = state.filter_offer("day")
+    key = state.filter_offer("id")
+
+    assert symbol == FilterOffer((FilterOp.EQUALS, FilterOp.IS_NULL), None)
+    assert day.ops == operators_for(ColumnKind.DATE, large=True)
+    assert key.ops == operators_for(ColumnKind.NUMBER, large=True)
+    assert FilterOp.CONTAINS not in symbol.ops
+    assert FilterOp.PREFIX not in symbol.ops
+    assert {symbol.reason, day.reason, key.reason} == {None}
+
+
+@pytest.mark.parametrize(
+    ("column", "fragment"),
+    [
+        ("name", "index"),
+        ("price", "index"),
+        ("note", "hidden"),
+        ("payload", "hidden"),
+        ("shape", "cannot be filtered"),
+        ("nope", "not a column"),
+    ],
+    ids=[
+        "unindexed text",
+        "unindexed number",
+        "hidden",
+        "hidden json",
+        "other",
+        "unknown",
+    ],
+)
+def test_filter_offer_names_the_reason_for_an_off_column(
+    column: str, fragment: str
+) -> None:
+    # ``note`` and ``payload`` lead an index, so only their being hidden keeps them off.
+    state = GridState(_filterable(estimated_rows=_BIG_ESTIMATE))
+
+    offer = state.filter_offer(column)
+
+    assert offer.ops == ()
+    assert offer.reason is not None
+    assert column in offer.reason
+    assert fragment in offer.reason
+
+
+def test_a_small_table_offers_every_column() -> None:
+    state = GridState(_filterable())
+
+    for column in ("id", "symbol", "day", "name", "price"):
+        kind = state.column(column).kind
+        offer = state.filter_offer(column)
+        assert offer == FilterOffer(operators_for(kind, large=False), None), column
+    assert FilterOp.CONTAINS in state.filter_offer("name").ops
+    # What no operator suits, or the table hides, is still not offered.
+    for column in ("note", "payload", "shape"):
+        assert state.filter_offer(column).ops == (), column
+        assert state.filter_offer(column).reason is not None, column
+
+
+def test_adding_a_filter_resets_paging() -> None:
+    state = GridState(_filterable())
+    state.advance(_page((1,)))
+    state.advance(_page((2,)))
+
+    state.add_filter(_DAY_FILTER)
+
+    assert state.filters == (_DAY_FILTER,)
+    assert state.cursors == [None]
+    assert state.request().filters == (_DAY_FILTER,)
+
+
+def test_removing_a_filter_restores_the_request() -> None:
+    state = GridState(_filterable())
+    unfiltered = state.request()
+    state.add_filter(_DAY_FILTER)
+    state.add_filter(_SYMBOL_FILTER)
+    state.advance(_page((1,)))
+
+    state.remove_filter(0)
+
+    assert state.filters == (_SYMBOL_FILTER,)
+    assert state.cursors == [None]
+    state.remove_filter(0)
+    assert state.request() == unfiltered
+
+
+def test_removing_a_filter_that_is_not_there_is_an_error() -> None:
+    state = GridState(_filterable())
+    state.add_filter(_DAY_FILTER)
+
+    with pytest.raises(IndexError):
+        state.remove_filter(1)
+
+    assert state.filters == (_DAY_FILTER,)
+
+
+def test_replacing_a_filter_swaps_the_one_on_the_same_column_and_operator() -> None:
+    state = GridState(_filterable())
+    state.add_filter(_DAY_FILTER)
+    state.add_filter(ColumnFilter("symbol", FilterOp.EQUALS, "OLD"))
+    state.add_filter(ColumnFilter("symbol", FilterOp.IS_NULL, None))
+    state.advance(_page((1,)))
+
+    state.replace_filter(_SYMBOL_FILTER)
+
+    assert state.filters == (
+        _DAY_FILTER,
+        ColumnFilter("symbol", FilterOp.IS_NULL, None),
+        _SYMBOL_FILTER,
+    )
+    assert state.cursors == [None]
+
+
+def test_filters_belong_to_the_state_and_a_new_state_has_none() -> None:
+    detail = _filterable()
+    state = GridState(detail)
+    state.add_filter(_DAY_FILTER)
+
+    assert GridState(detail).filters == ()
+    twin = state.copy()
+    twin.add_filter(_SYMBOL_FILTER)
+    assert state.filters == (_DAY_FILTER,)
+
+
+@pytest.mark.parametrize("column", ["note", "payload"])
+def test_can_sort_refuses_a_column_hidden_by_default_whatever_its_index(
+    column: str,
+) -> None:
+    state = GridState(_filterable(estimated_rows=_BIG_ESTIMATE))
+    state.show_hidden = True
+
+    allowed, reason = state.can_sort(column)
+
+    assert allowed is False
+    assert column in reason
+    assert "hidden" in reason
+
+
+@pytest.mark.parametrize(
+    ("condition", "text"),
+    [
+        (ColumnFilter("price", FilterOp.GREATER, "10"), "price > 10"),
+        (ColumnFilter("price", FilterOp.LESS_EQUAL, "1.5"), "price ≤ 1.5"),
+        (ColumnFilter("symbol", FilterOp.EQUALS, "ABC.L"), "symbol = ABC.L"),
+        (ColumnFilter("name", FilterOp.PREFIX, "Ap"), "name starts with Ap"),
+        (ColumnFilter("name", FilterOp.CONTAINS, "pl"), "name contains pl"),
+        (ColumnFilter("rank", FilterOp.IS_NULL, None), "rank is empty"),
+        (ColumnFilter("name", FilterOp.EQUALS, ""), 'name = ""'),
+        (ColumnFilter("name", FilterOp.EQUALS, "a\nb\x1b[2J"), "name = a b[2J"),
+    ],
+)
+def test_a_filter_reads_as_one_short_line(condition: ColumnFilter, text: str) -> None:
+    assert filter_text(condition) == text
+
+
+def test_a_long_filter_value_is_cut_in_its_line() -> None:
+    line = filter_text(ColumnFilter("name", FilterOp.EQUALS, "x" * 500))
+
+    assert line.startswith("name = xxx")
+    assert line.endswith("…")
+    assert len(line) < 60
 
 
 def test_the_model_and_the_text_helpers_import_no_widget_database_or_agent_stack() -> (

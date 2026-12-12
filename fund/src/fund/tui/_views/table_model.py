@@ -13,18 +13,21 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from portopt_db.table_browser import (
     ColumnFilter,
     ColumnInfo,
     ColumnKind,
+    FilterOp,
     PageRequest,
     SortDirection,
     TableDetail,
     TablePage,
+    operators_for,
 )
 
-__all__ = ["GridState"]
+__all__ = ["FilterOffer", "GridState"]
 
 # These kinds have no order a user could read, whatever an index says.
 _UNORDERED_KINDS = frozenset({ColumnKind.JSON, ColumnKind.BINARY, ColumnKind.OTHER})
@@ -49,8 +52,43 @@ def _default_order(
     return _KEY_ORDER
 
 
+@dataclass(frozen=True)
+class FilterOffer:
+    """What one column may be filtered with, and why it may not.
+
+    Attributes:
+        ops: The operators the column is offered, in the order a dialog lists them;
+            empty when the column is not offered.
+        reason: A sentence a user can read that says why the column is not offered,
+            ``None`` when it is.
+    """
+
+    ops: tuple[FilterOp, ...]
+    reason: str | None = None
+
+
+def _unfilterable_reason(column: ColumnInfo, *, large: bool) -> str | None:
+    """The sentence that says why ``column`` cannot be filtered, or ``None``."""
+    if column.hidden:
+        return f"{column.name}'s values are hidden, so it cannot be filtered."
+    if not operators_for(column.kind, large=large):
+        return (
+            f"{column.name} is a {column.type_name} column, which cannot be filtered."
+        )
+    if large and not column.indexed:
+        return (
+            f"{column.name} does not lead an index, so filtering on it would scan "
+            "the whole table."
+        )
+    return None
+
+
 def _unsortable_reason(column: ColumnInfo, *, large: bool) -> str | None:
     """The sentence that says why ``column`` cannot be sorted, or ``None``."""
+    if column.hidden:
+        return (
+            f"{column.name}'s values are hidden, so the table cannot be sorted by it."
+        )
     if column.kind in _UNORDERED_KINDS:
         return f"{column.name} is a {column.type_name} column, which cannot be sorted."
     # Keyset paging over NULLs is ambiguous, so the reader refuses them too.
@@ -231,6 +269,64 @@ class GridState:
     def reset_paging(self) -> None:
         """Return to the first page."""
         self.cursors = [None]
+
+    def filter_offer(self, column: str) -> FilterOffer:
+        """Say what ``column`` may be filtered with.
+
+        A column is offered the operators of its kind when the table is small, and on a
+        large table only when it leads an index, because any other filter would scan
+        the table. A column hidden by default is never offered, nor is one whose kind
+        has no comparison (JSON, binary, unrecognised types).
+
+        Args:
+            column: The column the user wants to filter on.
+
+        Returns:
+            The operators, or no operators and a sentence the user can read.
+        """
+        info = self._columns.get(column)
+        if info is None:
+            return FilterOffer((), f"{column} is not a column of this table.")
+        large = self.detail.info.is_large
+        reason = _unfilterable_reason(info, large=large)
+        if reason is not None:
+            return FilterOffer((), reason)
+        return FilterOffer(operators_for(info.kind, large=large))
+
+    def add_filter(self, condition: ColumnFilter) -> None:
+        """Add a condition after the others and return to the first page.
+
+        Args:
+            condition: The filter to add. Whether the table can answer it is for the
+                reader to say; see :meth:`filter_offer` for what a dialog offers.
+        """
+        self.filters = (*self._filters, condition)
+
+    def remove_filter(self, index: int) -> None:
+        """Remove the condition at ``index`` and return to the first page.
+
+        Args:
+            index: The condition's place in :attr:`filters`, counted from 0.
+
+        Raises:
+            IndexError: If there is no filter at ``index``.
+        """
+        if not 0 <= index < len(self._filters):
+            raise IndexError(f"there is no filter {index}")
+        self.filters = (*self._filters[:index], *self._filters[index + 1 :])
+
+    def replace_filter(self, condition: ColumnFilter) -> None:
+        """Add a condition, dropping any other on the same column and operator.
+
+        Args:
+            condition: The filter to put in place of its counterpart.
+        """
+        kept = (
+            other
+            for other in self._filters
+            if (other.column, other.op) != (condition.column, condition.op)
+        )
+        self.filters = (*kept, condition)
 
     def can_sort(self, column: str) -> tuple[bool, str]:
         """Say whether the table can be ordered by ``column``.
