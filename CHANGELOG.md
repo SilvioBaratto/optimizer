@@ -106,6 +106,39 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **portopt-db**: a read-only reader of the database's own tables, for the cockpit's
+  `TABLE` function (see the **fund** entries). It adds no table and no migration.
+  - `portopt_db.table_browser` is the public read port and imports only the standard
+    library. It holds the value types a view needs (`TableRef`, `TableInfo`,
+    `TableDetail`, `ColumnInfo`, `PageRequest`, `TablePage`, `ColumnFilter`, `Refusal`
+    and the enums behind them), the limits (`PAGE_SIZE` 50, `CHART_ROW_LIMIT` 5,000,
+    `EXPORT_ROW_CAP` 100,000, `STATEMENT_TIMEOUT_MS` 5,000, and the size of a large table:
+    `LARGE_TABLE_ROWS` 1,000,000 estimated rows, or 50 MB on disk for a table the planner
+    never analysed), `operators_for` (the filter operators a column kind may be given,
+    fewer on a large table) and the `TableBrowserReader` protocol, so a view or a test can
+    name the types and fake the reader without importing SQLAlchemy.
+  - `portopt_db.table_notes` is the curated map `"<schema>.<name>"` to a group, a one-line
+    description, the date column, the instrument column, whether the table gains a row on
+    every trading day, and the columns hidden by default. It covers all 71 tables, in 15
+    groups, and `tests/test_table_notes.py` fails when a model gains a table without a
+    note. Every `bytea`, `json` and `jsonb` column is hidden by default, plus the
+    free-text columns the notes name.
+  - `TableBrowserRepository` (`portopt_db.repositories.catalog`) implements the port over
+    one session for the `public` and `langgraph` schemas, and never writes. Every method
+    first makes the transaction `READ ONLY` and sets a 5-second `statement_timeout` local
+    to the transaction; a read the server cancels comes back as a page with
+    `Refusal.TIMED_OUT`, not as an exception. Pages are read by key, never by offset, and
+    a cursor holds the sort value and the primary key, so a composite key or tied values
+    skip and repeat no row. On a large table only a column that leads a valid, non-partial
+    btree index can be filtered or sorted, and a plain `EXPLAIN` must show no sequential
+    scan and a total cost under 100,000 before the page runs, else the page is refused
+    with `Refusal.WOULD_SCAN`. A nullable column cannot be sorted (`Refusal.NOT_SORTABLE`).
+    Table and column names reach SQL only after they match the catalog description, every
+    value is a bound parameter, and a value of the wrong type is refused as
+    `Refusal.BAD_VALUE`. `read_page`, `latest_value` and `exact_row_count` take a
+    description the caller already holds, so they check only that its schema is browsable
+    and raise `UnknownTableError` for another, such as `pg_catalog`, before any statement
+    runs.
 - **fund**: the cockpit has a `TABLE` function (title `Tables`, a new group `Research`
   in the menu bar, one panel at a time) that lists every table of the database under a
   heading for its domain group, in the order of the table notes. Each row gives the
@@ -127,8 +160,10 @@ The entries under Security affect privacy or configuration and come first.
   date column opens newest first; any other opens in key order, and a table whose
   reader refuses the date order is shown in key order with the reason on the status line.
   Clicking a column header sorts ascending, then descending, then back to the opening
-  order, from page 1; a column that is empty in some rows, has no order (JSON, binary), or
-  has no index on a table of over a million rows says why it cannot be sorted. Columns
+  order, from page 1. A column that can hold empty values (any nullable column, whatever
+  its data, because paging by key over empty values is ambiguous), has no order (JSON,
+  binary), or has no index on a table of over a million rows says why it cannot be
+  sorted. Columns
   hidden by default (payloads and free text) read `(hidden)` and are not fetched until
   `Show hidden` is on. A cell is cut at 40 characters, shows `NULL` for an empty value,
   and draws markup or terminal escapes literally. A page the reader refuses keeps the last
