@@ -30,6 +30,8 @@ __all__ = ["GridState"]
 _UNORDERED_KINDS = frozenset({ColumnKind.JSON, ColumnKind.BINARY, ColumnKind.OTHER})
 _KEY_ORDER: tuple[str | None, SortDirection] = (None, SortDirection.ASC)
 _ARROWS = {SortDirection.ASC: "↑", SortDirection.DESC: "↓"}
+# The stack holds only the first page's ``None`` while the user is on page 1.
+_ONE_CURSOR = 1
 _KEY_ORDER_LABEL = "key order"
 
 
@@ -131,6 +133,11 @@ class GridState:
         """The number of the page on screen, counted from 1."""
         return len(self.cursors)
 
+    @property
+    def on_first_page(self) -> bool:
+        """Whether the page on screen is the first one."""
+        return len(self.cursors) == _ONE_CURSOR
+
     def copy(self) -> GridState:
         """Return a state that can change without touching this one.
 
@@ -216,7 +223,7 @@ class GridState:
         Returns:
             ``True`` when the state moved back, ``False`` on the first page.
         """
-        if len(self.cursors) == 1:
+        if self.on_first_page:
             return False
         self.cursors.pop()
         return True

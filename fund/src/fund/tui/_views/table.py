@@ -8,11 +8,9 @@ A row count that the planner could not estimate is counted exactly while the tab
 small and shown as ``unknown`` otherwise, and an estimate always carries a ``~`` because
 it is one.
 
-Opening a table replaces the list, in the same panel, with a grid of its rows, fifty to
-a page. A page, a sort or the hidden columns is tried on a copy of the grid's state and
-kept only once the page has been read, so the screen and the state never disagree about
-what is shown. Cells are drawn through ``fund.tui.table_format``, so text nobody here
-wrote shows literally.
+Opening a table replaces the list, in the same panel, with a
+:class:`~fund.tui._views.table_grid.TableGrid` of its rows. The view owns the switch
+between the two screens and the list; everything about a table's rows lives in the grid.
 
 At module scope this imports Textual, Rich, the stdlib, the standard-library-only
 ``portopt_db`` port modules and the agent-stack-free ``fund.observe``, so ``import
@@ -21,21 +19,13 @@ fund.tui.app`` stays light.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, ClassVar, Literal
 
-from portopt_db.table_browser import (
-    ColumnKind,
-    PageRequest,
-    Refusal,
-    SortDirection,
-    TableInfo,
-    TablePage,
-    TableRef,
-)
+from portopt_db.table_browser import TableInfo, TablePage, TableRef
 from portopt_db.table_notes import TABLE_GROUPS, UNMAPPED_NOTE
 from rich.text import Text
 from textual import events
@@ -43,14 +33,19 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
-from textual.widget import Widget
 from textual.widgets import Button, DataTable, Input, Static
 
 from fund import observe
 from fund.text_safety import strip_control
 from fund.tui._views.shell import ShellView, _keep_cursor, logger
+from fund.tui._views.table_grid import (
+    READ_GROUP,
+    ReadCounter,
+    TableGrid,
+    toolbar_button,
+)
 from fund.tui._views.table_model import GridState
-from fund.tui.table_format import as_text, format_cell
+from fund.tui._views.table_text import clip, rows_text, size_text
 
 __all__ = ["TableView"]
 
@@ -61,18 +56,7 @@ _STATUS_ID = "table-status"
 _TOOLBAR_ID = "table-toolbar"
 _LIST_SCREEN_ID = "table-list-screen"
 _GRID_SCREEN_ID = "table-grid-screen"
-_GRID_ID = "table-grid"
-_GRID_TOOLBAR_ID = "table-grid-toolbar"
-_GRID_HEADER_ID = "table-grid-header"
-_GRID_STATUS_ID = "table-grid-status"
-_GRID_RELOAD_ID = "table-grid-reload"
-_BACK_ID = "table-back"
-_PREVIOUS_ID = "table-prev"
-_NEXT_ID = "table-next"
-_HIDDEN_ID = "table-hidden"
-_READ_GROUP = "table-read"
 _READ_SOURCE = "tables"
-_GRID_SOURCE = "grid"
 # A group heading shares the row keys with the tables; no table name starts like this
 # because a qualified name begins with its schema.
 _GROUP_KEY = "group:"
@@ -87,13 +71,8 @@ _CELL_PADDING = 8
 _SCROLLBAR = 2
 _MIN_DESCRIPTION_CHARS = 12
 _UNLIMITED_CHARS = 1_000
-_ELLIPSIS = "…"
-
-_THOUSAND = 1_000
-_MILLION = 1_000_000
-_KIBI = 1_024
-_SIZE_UNITS = ("B", "kB", "MB", "GB", "TB")
-_UNKNOWN = "unknown"
+# ``Click.chain`` counts the clicks in a row; the first one selects, the rest repeat it.
+_FIRST_CLICK = 1
 
 _SEARCH_HINT = "Search tables by name or description"
 _READING = "Reading the tables…"
@@ -102,59 +81,6 @@ _NO_TABLES = "no tables found"
 _NO_MATCH = 'no table matches "{search}"'
 _UNBROWSABLE = "{name} is not browsable"
 _UNDESCRIBED = "{name} is not described yet, so it cannot be opened"
-
-_GRID_CELL_CHARS = 40
-_HIDDEN_CELL = "(hidden)"
-_GRID_READING = "Reading {table}…"
-_GRID_FAILED = "Could not read {table} ({kind}). Press Reload."
-_NOT_READ = "The page could not be read."
-_NO_ROWS = "no rows on this page"
-_KEY_ORDER_NOTE = "Shown in key order. {reason}"
-_BACK_LABEL = "← Tables"
-_HIDDEN_LABELS = {False: "○ Show hidden", True: "● Show hidden"}
-# The date order is the table's own choice, so a refusal of it is retried in key order;
-# a refusal of an order the user picked is theirs to see.
-_FALLBACK_REFUSALS = frozenset(
-    {Refusal.WOULD_SCAN, Refusal.COLUMN_NOT_INDEXED, Refusal.NOT_SORTABLE}
-)
-
-
-def _estimate_text(rows: int) -> str:
-    """Spell a planner estimate as ``~33.0M``, ``~756k`` or ``~412``."""
-    thousands = round(rows / _THOUSAND)
-    if thousands >= _THOUSAND:
-        return f"~{rows / _MILLION:.1f}M"
-    if rows >= _THOUSAND:
-        return f"~{thousands}k"
-    return f"~{rows}"
-
-
-def _rows_text(info: TableInfo, exact: int | None) -> str:
-    """The Rows cell: the estimate, else the exact count, else ``unknown``."""
-    if info.estimated_rows is not None and info.estimated_rows >= 0:
-        return _estimate_text(info.estimated_rows)
-    return _UNKNOWN if exact is None else f"{exact:,}"
-
-
-def _size_text(size_bytes: int) -> str:
-    """Spell a size on disk with binary units, as ``64 kB``, ``812 MB`` or ``10 GB``."""
-    value = float(max(size_bytes, 0))
-    unit = 0
-    # Rounding first keeps 1023.9 kB from showing as ``1024 kB``.
-    while round(value) >= _KIBI and unit < len(_SIZE_UNITS) - 1:
-        value /= _KIBI
-        unit += 1
-    if value >= 10 or unit == 0:
-        number = f"{value:.0f}"
-    else:
-        number = f"{value:.1f}".removesuffix(".0")
-    return f"{number} {_SIZE_UNITS[unit]}"
-
-
-def _clip(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    return text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
 
 
 def _description_text(info: TableInfo) -> str:
@@ -219,9 +145,9 @@ def _table_cells(
 ) -> tuple[Text, ...]:
     return (
         Text(info.ref.qualified),
-        Text(_rows_text(info, exact), justify="right"),
-        Text(_size_text(info.size_bytes), justify="right"),
-        Text(_clip(_description_text(info), description_chars)),
+        Text(rows_text(info, exact), justify="right"),
+        Text(size_text(info.size_bytes), justify="right"),
+        Text(clip(_description_text(info), description_chars)),
     )
 
 
@@ -278,134 +204,6 @@ class _ListRead:
     exc: BaseException | None = None
 
 
-def _rows_label(info: TableInfo, exact: int | None) -> str:
-    """The grid header's size of the table: ``~33.0M rows`` or ``rows unknown``."""
-    text = _rows_text(info, exact)
-    return "rows unknown" if text == _UNKNOWN else f"{text} rows"
-
-
-def _grid_header(ref: TableRef, state: GridState | None, exact: int | None) -> str:
-    """The line above the grid: the table, its size, its order and the page."""
-    if state is None:
-        return ref.qualified
-    parts = (
-        ref.qualified,
-        _rows_label(state.detail.info, exact),
-        state.order_label(),
-        f"page {state.page_number}",
-    )
-    return "  ".join(parts)
-
-
-def _page_summary(page: TablePage, page_number: int) -> str:
-    """The status line for a served page: how many rows, and whether it is the last."""
-    count = len(page.rows)
-    if count == 0:
-        return _NO_ROWS
-    rows = "1 row" if count == 1 else f"{count} rows"
-    last = page.next_cursor is None and page_number > 1
-    return f"{rows}, last page" if last else rows
-
-
-def _value_cell(value: object, kind: ColumnKind) -> Text:
-    """One cell of the grid, clipped to fit and drawn literally."""
-    cell = as_text(_clip(format_cell(value, kind), _GRID_CELL_CHARS))
-    if value is None:
-        cell.style = "dim"
-    elif kind is ColumnKind.NUMBER:
-        cell.justify = "right"
-    return cell
-
-
-def _grid_rows(state: GridState, page: TablePage) -> list[tuple[Text, ...]]:
-    """Build the grid's rows, one cell per header column.
-
-    A column hidden by default has no value in the page, so its cells read
-    ``(hidden)`` until the user shows it.
-    """
-    position = {name: index for index, name in enumerate(page.columns)}
-    shown = [
-        (name, state.column(name).kind, state.is_masked(name))
-        for name in state.display_columns()
-    ]
-    return [
-        tuple(
-            Text(_HIDDEN_CELL, style="dim")
-            if hidden
-            else _value_cell(row[position[name]], kind)
-            for name, kind, hidden in shown
-        )
-        for row in page.rows
-    ]
-
-
-def _default_order_refused(
-    state: GridState, request: PageRequest, page: TablePage
-) -> bool:
-    """Whether the first page under the table's own date order was refused."""
-    return (
-        page.refusal in _FALLBACK_REFUSALS
-        and state.is_default_order
-        and request.sort is not None
-        and request.after is None
-    )
-
-
-def _fetch_grid(
-    session: Any, ref: TableRef, state: GridState | None
-) -> tuple[GridState, TablePage, str]:
-    """Read one page, describing the table first when there is no state yet.
-
-    The state is the worker's own copy: when the date order is refused the page is read
-    again in key order and the state is switched to it.
-
-    Returns:
-        The state the page belongs to, the page (refused or served) and, when the order
-        fell back, the sentence that says why.
-    """
-    candidate = (
-        GridState(observe.table_detail(session, ref)) if state is None else state
-    )
-    request = candidate.request()
-    page = observe.table_page(session, candidate.detail, request)
-    if not _default_order_refused(candidate, request, page):
-        return candidate, page, ""
-    key_order = replace(request, sort=None, direction=SortDirection.ASC)
-    retry = observe.table_page(session, candidate.detail, key_order)
-    if retry.refusal is not None:
-        return candidate, retry, ""
-    candidate.fall_back_to_key_order()
-    return candidate, retry, _KEY_ORDER_NOTE.format(reason=page.detail or _NOT_READ)
-
-
-@dataclass(frozen=True)
-class _GridRead:
-    """One read of a table's page, with its description when the table was just opened.
-
-    Attributes:
-        request: The number of the request that started the read.
-        ref: The table read.
-        state: The state the page belongs to; ``None`` when the read failed.
-        page: The page, served or refused; ``None`` when the read failed.
-        note: Why the table's own order was dropped for key order, else empty.
-        exc: What the read raised, else ``None``.
-    """
-
-    request: int
-    ref: TableRef
-    state: GridState | None = None
-    page: TablePage | None = None
-    note: str = ""
-    exc: BaseException | None = None
-
-
-def _toolbar_button(label: str, button_id: str) -> Button:
-    button = Button(label, id=button_id, compact=True)
-    # A click must not pull the keyboard out of the table.
-    button.can_focus = False
-    return button
-
-
 class _TableList(DataTable[Text]):
     """The list of tables, where one click on a row picks it.
 
@@ -422,7 +220,7 @@ class _TableList(DataTable[Text]):
             return
         event.prevent_default()
         event.stop()
-        if event.chain > 1:
+        if event.chain > _FIRST_CLICK:
             return
         self.move_cursor(row=row)
         self.post_message(DataTable.RowSelected(self, row, self.ordered_rows[row].key))
@@ -433,22 +231,17 @@ class TableView(ShellView):
 
     The first refresh while the view is visible reads the list; no poll tick reads it
     again. A read that is answered after a newer one was started is dropped, and a
-    failed read keeps what is on screen and says what class of error it was, never its
-    text, which can carry connection details. Closing the grid counts as starting a
-    read, so the answer for a table the user has left never lands.
+    failed read keeps the list on screen and says what class of error it was, never its
+    text, which can carry connection details. The list and the grid share one read
+    counter, so leaving the grid also drops the answer of a page still being read.
 
     Attributes:
         tables: Every table the last successful read returned, in the reader's order.
         search: The text in the search box.
         screen_name: ``"list"`` while the list is shown, ``"grid"`` while a table is.
-        status_text: The line under the search box or the grid's header: a count, a
-            failure or why the table or the page asked for cannot be shown.
-        header_text: The grid's header line: table, size, order and page number.
         symbol: The instrument the workspace is linked to, or ``None``.
         opened: The table the user last asked to open, or ``None``.
-        grid_state: What the grid shows of the open table, or ``None`` until its
-            description has been read.
-        grid_page: The page on screen, or ``None`` when none has been read.
+        grid: The grid screen, which shows the table opened.
     """
 
     primary_focus: ClassVar[str | None] = f"#{_LIST_ID}"
@@ -464,17 +257,10 @@ class TableView(ShellView):
     TableView #{_TOOLBAR_ID} {{ height: 1; }}
     TableView #{_SEARCH_ID} {{ width: 1fr; }}
     TableView #{_RELOAD_ID} {{ width: auto; min-width: 8; }}
-    TableView #{_STATUS_ID}, TableView #{_GRID_STATUS_ID} {{
+    TableView #{_STATUS_ID} {{
         height: 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis;
     }}
-    TableView #{_LIST_ID}, TableView #{_GRID_ID} {{ height: 1fr; }}
-    TableView #{_GRID_TOOLBAR_ID} {{ height: 1; }}
-    TableView #{_GRID_TOOLBAR_ID} Button {{
-        width: auto; min-width: 0; margin-right: 1;
-    }}
-    TableView #{_GRID_HEADER_ID} {{
-        height: 1; text-style: bold; text-wrap: nowrap; text-overflow: ellipsis;
-    }}
+    TableView #{_LIST_ID} {{ height: 1fr; }}
     """
 
     class OpenRequested(Message):
@@ -493,42 +279,47 @@ class TableView(ShellView):
         self.tables: tuple[TableInfo, ...] = ()
         self.search = ""
         self.screen_name: Literal["list", "grid"] = "list"
-        self.status_text = ""
-        self.header_text = ""
         self.symbol: str | None = None
         self.opened: TableRef | None = None
-        self.grid_state: GridState | None = None
-        self.grid_page: TablePage | None = None
+        self._list_status = ""
         self._counts: Mapping[TableRef, int | None] = {}
         self._by_key: dict[str, TableInfo] = {}
-        # Counts the reads started; an answer carrying an older number is stale.
-        self._request = 0
+        # Numbers the reads of both screens; an older number marks an answer as stale.
+        self._reads = ReadCounter()
         self._failure: str | None = None
+        self.grid = TableGrid(self._reads, self.read_session, id=_GRID_SCREEN_ID)
+
+    @property
+    def status_text(self) -> str:
+        """The status line of the screen shown: a count, a failure or a refusal."""
+        return (
+            self.grid.status_text if self.screen_name == "grid" else self._list_status
+        )
+
+    @property
+    def header_text(self) -> str:
+        """The grid's header line: table, size, order and page number."""
+        return self.grid.header_text
+
+    @property
+    def grid_state(self) -> GridState | None:
+        """What the grid shows of the open table, or ``None`` until it is described."""
+        return self.grid.state
+
+    @property
+    def grid_page(self) -> TablePage | None:
+        """The page on screen in the grid, or ``None`` when none has been read."""
+        return self.grid.page
 
     def compose(self) -> ComposeResult:
         """Yield the list screen and, hidden until a table opens, the grid screen."""
         with Vertical(id=_LIST_SCREEN_ID):
-            yield from self._list_widgets()
-        with Vertical(id=_GRID_SCREEN_ID):
-            yield from self._grid_widgets()
-
-    def _list_widgets(self) -> Iterator[Widget]:
-        with Horizontal(id=_TOOLBAR_ID):
-            yield Input(placeholder=_SEARCH_HINT, id=_SEARCH_ID, compact=True)
-            yield _toolbar_button("Reload", _RELOAD_ID)
-        yield Static("", id=_STATUS_ID, markup=False)
-        yield _TableList(id=_LIST_ID, cursor_type="row")
-
-    def _grid_widgets(self) -> Iterator[Widget]:
-        with Horizontal(id=_GRID_TOOLBAR_ID):
-            yield _toolbar_button(_BACK_LABEL, _BACK_ID)
-            yield _toolbar_button("Previous", _PREVIOUS_ID)
-            yield _toolbar_button("Next", _NEXT_ID)
-            yield _toolbar_button(_HIDDEN_LABELS[False], _HIDDEN_ID)
-            yield _toolbar_button("Reload", _GRID_RELOAD_ID)
-        yield Static("", id=_GRID_HEADER_ID, markup=False)
-        yield Static("", id=_GRID_STATUS_ID, markup=False)
-        yield DataTable[Text](id=_GRID_ID, cursor_type="row")
+            with Horizontal(id=_TOOLBAR_ID):
+                yield Input(placeholder=_SEARCH_HINT, id=_SEARCH_ID, compact=True)
+                yield toolbar_button("Reload", _RELOAD_ID)
+            yield Static("", id=_STATUS_ID, markup=False)
+            yield _TableList(id=_LIST_ID, cursor_type="row")
+        yield self.grid
 
     def on_mount(self) -> None:
         """Add the list's columns."""
@@ -539,13 +330,15 @@ class TableView(ShellView):
 
     def focus_primary(self) -> None:
         """Move focus into the table of the screen on show."""
-        grid = self.screen_name == "grid"
-        self.query_one(f"#{_GRID_ID if grid else _LIST_ID}").focus()
+        if self.screen_name == "grid":
+            self.grid.focus_table()
+        else:
+            self.query_one(f"#{_LIST_ID}").focus()
 
     def refresh_view(self) -> None:
         """Read the list on the first refresh; later poll ticks read nothing."""
         self.render_count += 1
-        if self._request == 0:
+        if not self._reads.started:
             self._start_read()
 
     def set_ticker(self, symbol: str | None) -> None:
@@ -559,94 +352,33 @@ class TableView(ShellView):
     def open_table(self, ref: TableRef) -> None:
         """Open ``ref`` in the grid, in place of the list.
 
-        Reads the table's description and its first page on a worker; whatever was open
-        before is forgotten, and an answer still on its way for it is dropped.
-
         Args:
             ref: The table to open, as listed.
         """
         self.opened = ref
         self.post_message(self.OpenRequested(ref))
-        self.grid_state = None
-        self.grid_page = None
         self._show_screen("grid")
-        self._paint_grid(ref)
-        self._start_grid_read(ref, None)
+        self.grid.open(ref, self._counts.get(ref))
 
-    def close_grid(self) -> None:
+    def action_reload(self) -> None:
+        """Read the list again."""
+        self._start_read()
+
+    def on_table_grid_back_requested(self, event: TableGrid.BackRequested) -> None:
         """Return to the list as it was left, with its search and its cursor."""
-        # A page still being read belongs to a table the user has left.
-        self._request += 1
-        self.grid_state = None
-        self.grid_page = None
+        event.stop()
+        self.grid.reset()
         self._show_screen("list")
         if self.tables:
             self._paint()
         else:
             self._start_read()
 
-    def action_reload(self) -> None:
-        """Read the list again, or the page on screen while a table is open."""
-        if self.screen_name == "list":
-            self._start_read()
-        elif self.grid_state is None and self.opened is not None:
-            self._start_grid_read(self.opened, None)
-        elif self.grid_state is not None:
-            self._go_to(self.grid_state.copy())
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Run the toolbar button that was pressed."""
-        actions = {
-            _RELOAD_ID: self.action_reload,
-            _GRID_RELOAD_ID: self.action_reload,
-            _BACK_ID: self.close_grid,
-            _PREVIOUS_ID: self._previous_page,
-            _NEXT_ID: self._next_page,
-            _HIDDEN_ID: self._toggle_hidden,
-        }
-        action = actions.get(event.button.id or "")
-        if action is not None:
+        """Read the list again when ``Reload`` is pressed."""
+        if event.button.id == _RELOAD_ID:
             event.stop()
-            action()
-
-    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        """Sort by the clicked column, or say why the table cannot be sorted by it."""
-        if event.data_table.id != _GRID_ID:
-            return
-        event.stop()
-        state = self.grid_state
-        if state is None:
-            return
-        column = str(event.column_key.value)
-        allowed, reason = state.can_sort(column)
-        if not allowed:
-            self._set_status(reason)
-            return
-        candidate = state.copy()
-        candidate.toggle_sort(column)
-        self._go_to(candidate)
-
-    def _previous_page(self) -> None:
-        if self.grid_state is None:
-            return
-        candidate = self.grid_state.copy()
-        if candidate.back():
-            self._go_to(candidate)
-
-    def _next_page(self) -> None:
-        state, page = self.grid_state, self.grid_page
-        if state is None or page is None or page.next_cursor is None:
-            return
-        candidate = state.copy()
-        candidate.advance(page)
-        self._go_to(candidate)
-
-    def _toggle_hidden(self) -> None:
-        if self.grid_state is None:
-            return
-        candidate = self.grid_state.copy()
-        candidate.show_hidden = not candidate.show_hidden
-        self._go_to(candidate)
+            self.action_reload()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Filter the list by what is typed, without reading anything."""
@@ -661,6 +393,7 @@ class TableView(ShellView):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """Open the selected table, or say why it cannot be opened."""
+        # The grid's rows bubble up here too, and have no table behind them.
         if event.data_table.id != _LIST_ID:
             return
         event.stop()
@@ -677,17 +410,16 @@ class TableView(ShellView):
 
     def on_resize(self, event: events.Resize) -> None:
         """Fit the descriptions to the new width."""
-        # A repaint of the list would put its summary over the grid's status line.
-        if self.tables and self.screen_name == "list":
+        if self.tables:
             self._paint()
 
     def _start_read(self) -> None:
-        self._request += 1
+        request = self._reads.start()
         self._set_status(_READING)
         self.run_worker(
-            partial(self._read_list, self._request),
+            partial(self._read_list, request),
             thread=True,
-            group=_READ_GROUP,
+            group=READ_GROUP,
             exclusive=True,
         )
 
@@ -714,7 +446,7 @@ class TableView(ShellView):
             if info.estimated_rows is not None:
                 continue
             # A newer read has started, so this answer will be dropped.
-            if request != self._request:
+            if not self._reads.is_current(request):
                 break
             counts[info.ref] = self._read_count(info)
         return counts
@@ -732,7 +464,7 @@ class TableView(ShellView):
 
     def _apply_list(self, result: _ListRead) -> None:
         """Take a finished read, unless a newer one was started meanwhile."""
-        if result.request != self._request:
+        if not self._reads.is_current(result.request):
             return
         self.render_count += 1
         if result.exc is not None:
@@ -780,97 +512,10 @@ class TableView(ShellView):
         refocus = self.has_focus_within
         self.screen_name = name
         self.query_one(f"#{_LIST_SCREEN_ID}").display = name == "list"
-        self.query_one(f"#{_GRID_SCREEN_ID}").display = name == "grid"
+        self.grid.display = name == "grid"
         if refocus:
             self.call_after_refresh(self.focus_primary)
 
-    def _go_to(self, state: GridState) -> None:
-        """Read the page ``state`` describes; ``state`` is kept once it is read."""
-        self._start_grid_read(state.detail.info.ref, state)
-
-    def _start_grid_read(self, ref: TableRef, state: GridState | None) -> None:
-        self._request += 1
-        self._set_status(_GRID_READING.format(table=ref.qualified))
-        self.run_worker(
-            partial(self._read_grid, self._request, ref, state),
-            thread=True,
-            group=_READ_GROUP,
-            exclusive=True,
-        )
-
-    def _read_grid(self, request: int, ref: TableRef, state: GridState | None) -> None:
-        """Read a page on a worker and hand it to the loop.
-
-        A failure is returned, not raised, so the view can say what happened.
-        """
-        try:
-            with self.read_session() as session:
-                served, page, note = _fetch_grid(session, ref, state)
-            result = _GridRead(request, ref, served, page, note)
-        except Exception as exc:  # any read failure becomes a message, never a crash
-            result = _GridRead(request, ref, exc=exc)
-        # The loop is gone once the app has exited while a read was still running.
-        with suppress(RuntimeError):
-            self.app.call_from_thread(self._apply_grid, result)
-
-    def _apply_grid(self, result: _GridRead) -> None:
-        """Take a finished page, unless the table was closed or another read started."""
-        if result.request != self._request:
-            return
-        self.render_count += 1
-        if result.exc is not None:
-            self._grid_failed(result.ref, result.exc)
-        elif result.state is not None and result.page is not None:
-            self._read_recovered(_GRID_SOURCE)
-            self._grid_answered(result.state, result.page, result.note)
-
-    def _grid_failed(self, ref: TableRef, exc: BaseException) -> None:
-        self._read_failed(_GRID_SOURCE, exc)
-        # The class alone: the message of a database error can carry connection details.
-        kind = type(exc).__name__
-        self._set_status(_GRID_FAILED.format(table=ref.qualified, kind=kind))
-
-    def _grid_answered(self, state: GridState, page: TablePage, note: str) -> None:
-        ref = state.detail.info.ref
-        if page.refusal is not None:
-            self._set_status(page.detail or _NOT_READ)
-            # A table just opened has nothing else on screen, so its header and columns
-            # are drawn even though its first page was refused; Reload reads it again.
-            if self.grid_state is None:
-                self.grid_state = state
-                self._paint_grid(ref)
-            return
-        self.grid_state = state
-        self.grid_page = page
-        self._paint_grid(ref)
-        self._set_status(note or _page_summary(page, state.page_number))
-
-    def _paint_grid(self, ref: TableRef) -> None:
-        state, page = self.grid_state, self.grid_page
-        self.header_text = _grid_header(ref, state, self._counts.get(ref))
-        self.query_one(f"#{_GRID_HEADER_ID}", Static).update(self.header_text)
-        table = self.query_one(f"#{_GRID_ID}", DataTable)
-        table.clear(columns=True)
-        if state is not None:
-            for name in state.display_columns():
-                table.add_column(as_text(state.header_label(name)), key=name)
-            if page is not None:
-                for cells in _grid_rows(state, page):
-                    table.add_row(*cells)
-        self._sync_buttons(state, page)
-
-    def _sync_buttons(self, state: GridState | None, page: TablePage | None) -> None:
-        self.query_one(f"#{_PREVIOUS_ID}", Button).disabled = (
-            state is None or state.page_number == 1
-        )
-        self.query_one(f"#{_NEXT_ID}", Button).disabled = (
-            page is None or page.next_cursor is None
-        )
-        hidden = self.query_one(f"#{_HIDDEN_ID}", Button)
-        hidden.disabled = state is None
-        hidden.label = _HIDDEN_LABELS[state is not None and state.show_hidden]
-
     def _set_status(self, text: str) -> None:
-        self.status_text = text
-        target = _GRID_STATUS_ID if self.screen_name == "grid" else _STATUS_ID
-        self.query_one(f"#{target}", Static).update(text)
+        self._list_status = text
+        self.query_one(f"#{_STATUS_ID}", Static).update(text)

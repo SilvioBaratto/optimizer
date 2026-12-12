@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -36,11 +37,14 @@ from portopt_db.table_browser import (
 from portopt_db.table_notes import TABLE_GROUPS
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``table_env``)
+from textual.app import App, ComposeResult
 from textual.message import Message
 from textual.pilot import Pilot
 from textual.widgets import Button, DataTable, Input
 
-from fund.tui._views.table import TableView, _estimate_text, _size_text
+from fund.tui._views.table import TableView
+from fund.tui._views.table_grid import ReadCounter, TableGrid
+from fund.tui._views.table_text import estimate_text, size_text
 from fund.tui.app import ShellApp
 from fund.tui.workspace import TickerAware
 
@@ -356,7 +360,7 @@ async def test_a_failed_exact_count_shows_unknown_and_keeps_the_list(
     ],
 )
 def test_an_estimate_is_rounded_and_marked_approximate(rows: int, text: str) -> None:
-    assert _estimate_text(rows) == text
+    assert estimate_text(rows) == text
 
 
 @pytest.mark.parametrize(
@@ -376,7 +380,7 @@ def test_an_estimate_is_rounded_and_marked_approximate(rows: int, text: str) -> 
     ],
 )
 def test_a_size_uses_binary_units(size: int, text: str) -> None:
-    assert _size_text(size) == text
+    assert size_text(size) == text
 
 
 # --- search -----------------------------------------------------------------------
@@ -990,8 +994,8 @@ async def test_two_next_presses_before_the_answer_move_one_page(
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_grid(app, pilot)
 
-        view._next_page()
-        view._next_page()
+        view.grid._next_page()
+        view.grid._next_page()
         # The first read is cancelled when the second starts, so the workers cannot be
         # awaited as a group.
         await _until(pilot, lambda: view.status_text == "50 rows")
@@ -1299,13 +1303,13 @@ async def test_a_late_answer_for_a_closed_table_is_dropped(
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_list(app, pilot)
         delivered: list[int] = []
-        apply = view._apply_grid
+        apply = view.grid._apply_grid
 
         def spy(result: Any) -> None:
             delivered.append(result.request)
             apply(result)
 
-        monkeypatch.setattr(view, "_apply_grid", spy)
+        monkeypatch.setattr(view.grid, "_apply_grid", spy)
         await _click_row(pilot, view, _BARS)
         await _until(pilot, slow.entered.is_set)
 
@@ -1441,3 +1445,67 @@ async def test_the_grid_looks_right_at_120x40(table_env, grid_reader) -> None:
         shown = "\n".join(_screen_lines(app))
         assert "title 1" in shown
         assert "Show hidden" in shown
+
+
+# --- the grid as a widget of its own ---------------------------------------------
+
+
+def test_a_read_is_stale_once_a_newer_one_has_started() -> None:
+    counter = ReadCounter()
+    assert counter.started is False
+
+    first = counter.start()
+    assert counter.started is True
+    assert counter.is_current(first) is True
+
+    second = counter.start()
+    assert counter.is_current(first) is False
+    assert counter.is_current(second) is True
+
+
+class _LoneGridApp(App[None]):
+    """Hosts a grid with no list around it, and counts the times it asks to go back."""
+
+    def __init__(self, grid: TableGrid) -> None:
+        super().__init__()
+        self.grid = grid
+        self.backs = 0
+
+    def compose(self) -> ComposeResult:
+        yield self.grid
+
+    def on_table_grid_back_requested(self, event: TableGrid.BackRequested) -> None:
+        self.backs += 1
+
+
+@pytest.mark.asyncio
+async def test_the_grid_reads_pages_and_asks_to_go_back_without_a_list(
+    monkeypatch,
+) -> None:
+    _patch_grid_reader(monkeypatch, _bars())
+    counter = ReadCounter()
+    grid = TableGrid(counter, lambda: nullcontext(object()))
+    app = _LoneGridApp(grid)
+    async with app.run_test(size=_SIZE) as pilot:
+        grid.open(TableRef("public", "bars"), None)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert grid.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert grid.status_text == "50 rows"
+        assert grid.page is not None
+        assert len(grid.page.rows) == _PAGE
+
+        await pilot.click(_NEXT)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert grid.state is not None
+        assert grid.state.page_number == 2
+
+        await pilot.click(_BACK)
+        await pilot.pause()
+        assert app.backs == 1
+
+        grid.reset()
+        assert (grid.ref, grid.state, grid.page) == (None, None, None)
+        assert counter.is_current(1) is False

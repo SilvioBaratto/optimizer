@@ -266,6 +266,17 @@ def test_a_page_with_no_next_cursor_does_not_advance() -> None:
     assert state.cursors == [None]
 
 
+def test_the_first_page_is_told_apart_from_the_pages_after_it() -> None:
+    state = GridState(_detail())
+    assert state.on_first_page is True
+
+    state.advance(_page((1,)))
+    assert state.on_first_page is False
+
+    state.back()
+    assert state.on_first_page is True
+
+
 def test_back_on_the_first_page_is_a_no_op() -> None:
     state = GridState(_detail())
 
@@ -351,7 +362,9 @@ def test_a_copy_does_not_share_its_cursors_with_the_original() -> None:
     assert twin.detail is state.detail
 
 
-def test_the_model_imports_no_widget_database_or_agent_stack() -> None:
+def test_the_model_and_the_text_helpers_import_no_widget_database_or_agent_stack() -> (
+    None
+):
     banned = (
         "textual",
         "rich",
@@ -364,7 +377,7 @@ def test_the_model_imports_no_widget_database_or_agent_stack() -> None:
         "skfolio",
     )
     code = (
-        "import sys, fund.tui._views.table_model; "
+        "import sys, fund.tui._views.table_model, fund.tui._views.table_text; "
         f"leaked = [name for name in {banned!r} if name in sys.modules]; "
         "assert not leaked, f'leaked at import: {leaked}'; "
         "print('ok')"
