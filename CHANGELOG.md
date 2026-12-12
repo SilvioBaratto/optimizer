@@ -92,6 +92,17 @@ The entries under Security affect privacy or configuration and come first.
   LangGraph checkpoints), `botocore` 1.44 refuses bearer-token authentication on a plain-HTTP
   endpoint, `markdown-it-py` 4.3.0 and `mdit-py-plugins` 0.7.0 carry security releases (unused
   here), and `wcmatch` 12.0.4 keeps the fix for the ReDoS in 11.x.
+- **CI**: the `lint` job's `pip-audit --strict` ignores PYSEC-2026-4403 to PYSEC-2026-4406,
+  four advisories published on 2026-12-12 against `orjson` 3.13.0. No fixed release exists
+  (3.13.0 is the newest and the advisories list no fixed version), and `langgraph`,
+  `langgraph-checkpoint-postgres` and `langsmith`, all in the fund container, require
+  `orjson`, so the audit could not pass otherwise; it reports nothing else. The exposure is
+  that container's serialisation: `dumps()` can write past its buffer for crafted lists,
+  tuples and nested arrays (4404, 4406), `loads()` can reuse a cached key for two keys with
+  the same hash (4403) and can read a released `memoryview` (4405, which needs code that
+  passes one). `tests/test_pip_audit_advisory_ignores.py` pins the four ids and fails as
+  soon as `uv.lock` pins another `orjson`, so the ignores are re-audited with the next
+  release instead of staying for good.
 
 ### Fixed
 
