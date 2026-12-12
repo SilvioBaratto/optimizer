@@ -55,7 +55,16 @@ jobs:
       # workspace members (--no-emit-workspace) and audit that file instead, so
       # --strict stays meaningful for real CVEs without failing on the local pkgs.
       - run: uv export --frozen --no-emit-workspace --all-packages --all-extras --format requirements-txt -o requirements-audit.txt
-      - run: uv run pip-audit --strict --desc on -r requirements-audit.txt
+      # No orjson release fixes PYSEC-2026-4403 to 4406: 3.13.0 is the newest and the
+      # advisories list no fixed version, while langgraph and langsmith require orjson.
+      # tests/test_pip_audit_advisory_ignores.py fails once uv.lock pins another orjson,
+      # so these ignores cannot outlive the release they were granted for.
+      - run: >-
+          uv run pip-audit --strict --desc on -r requirements-audit.txt
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
 
   typecheck:
     runs-on: ubuntu-latest
