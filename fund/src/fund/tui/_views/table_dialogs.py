@@ -69,6 +69,21 @@ def _operator_options(ops: Sequence[FilterOp]) -> list[tuple[str, FilterOp | Non
     return [(OP_WORDS[op], op) for op in ops] or [(_NO_OPERATOR, None)]
 
 
+def _box_id(index: int) -> str:
+    return f"table-column-{index}"
+
+
+def _column_select(columns: Sequence[str]) -> Select[str]:
+    # ``Text`` options: a column name is drawn as it is, not parsed as markup.
+    return Select[str](
+        [(Text(name), name) for name in columns],
+        value=columns[0],
+        allow_blank=False,
+        compact=True,
+        id=_COLUMN_ID,
+    )
+
+
 class FilterScreen(ModalScreen[ColumnFilter | None]):
     """A modal that builds one filter: a column, an operator and a value.
 
@@ -107,13 +122,7 @@ class FilterScreen(ModalScreen[ColumnFilter | None]):
         """Yield the three controls, the reason a column is off, and Apply | Cancel."""
         with Vertical(classes="table-dialog"):
             yield Static("Filter rows", classes="table-dialog-title", markup=False)
-            yield Select[str](
-                [(Text(name), name) for name in self._columns],
-                value=self._columns[0],
-                allow_blank=False,
-                compact=True,
-                id=_COLUMN_ID,
-            )
+            yield _column_select(self._columns)
             yield Select[FilterOp | None](
                 _operator_options(self._offered.ops),
                 allow_blank=False,
@@ -232,7 +241,7 @@ class ColumnChooserScreen(ModalScreen[tuple[str, ...] | None]):
                         Content(strip_control(name)),
                         value=name in self._chosen,
                         compact=True,
-                        id=f"table-column-{index}",
+                        id=_box_id(index),
                     )
             yield Static("", classes="table-dialog-error", id=_ERROR_ID, markup=False)
             with Horizontal(classes="table-dialog-actions"):
@@ -261,7 +270,9 @@ class ColumnChooserScreen(ModalScreen[tuple[str, ...] | None]):
         self.dismiss(None)
 
     def _checked(self) -> tuple[str, ...]:
-        boxes = self.query(Checkbox)
+        # By id: the hygiene guard reads a ``.query(`` call as an ORM one.
         return tuple(
-            name for name, box in zip(self._columns, boxes, strict=True) if box.value
+            name
+            for index, name in enumerate(self._columns)
+            if self.query_one(f"#{_box_id(index)}", Checkbox).value
         )

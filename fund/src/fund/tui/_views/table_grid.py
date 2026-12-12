@@ -9,10 +9,12 @@ with its other reads, so that an answer the user has moved on from is dropped, a
 function that opens a read-only database session. What it tells its host is one
 message, :class:`TableGrid.BackRequested`.
 
-A page, a sort or the hidden columns is tried on a copy of the state and kept only once
-the page has been read, so the screen and the state never disagree about what is shown.
-Cells are drawn through ``fund.tui.table_format``, so text nobody here wrote shows
-literally.
+A page, a sort, a filter, the hidden columns or the columns chosen is tried on a copy of
+the state and kept only once the page has been read, so the screen and the state never
+disagree about what is shown, and a filter the reader refuses is dropped at once. Cells
+are drawn through ``fund.tui.table_format``, so text nobody here wrote shows literally.
+The filter row, the two dialogs and the instrument cells are their own modules; this one
+reads, keeps the state and lays the parts out.
 
 At module scope this imports Textual, Rich, the stdlib, the standard-library-only
 ``portopt_db`` port modules and the agent-stack-free ``fund.observe``, so ``import
@@ -23,20 +25,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, ClassVar
 
 from portopt_db.table_browser import (
-    ColumnKind,
+    ColumnFilter,
+    FilterOp,
     PageRequest,
     Refusal,
     SortDirection,
+    TableDetail,
     TableInfo,
     TablePage,
     TableRef,
 )
-from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
@@ -44,10 +47,13 @@ from textual.message import Message
 from textual.widgets import Button, DataTable, Static
 
 from fund import observe
-from fund.tui._views.shell import _error_text, logger
+from fund.text_safety import strip_control
+from fund.tui._views.table_failures import FailureLog, failure_cause
+from fund.tui._views.table_filterbar import FilterBar
+from fund.tui._views.table_instruments import InstrumentLabels, instrument_ids
 from fund.tui._views.table_model import GridState
-from fund.tui._views.table_text import UNKNOWN, clip, rows_text
-from fund.tui.table_format import as_text, format_cell
+from fund.tui._views.table_text import UNKNOWN, rows_text
+from fund.tui._views.table_widgets import GridTable, toolbar_button
 
 __all__ = [
     "READ_GROUP",
@@ -55,7 +61,6 @@ __all__ = [
     "SessionScope",
     "TableGrid",
     "failure_cause",
-    "toolbar_button",
 ]
 
 READ_GROUP = "table-read"
@@ -65,18 +70,18 @@ _TOOLBAR_ID = "table-grid-toolbar"
 _HEADER_ID = "table-grid-header"
 _STATUS_ID = "table-grid-status"
 _GRID_ID = "table-grid"
+_FILTERS_ID = "table-grid-filters"
 _RELOAD_ID = "table-grid-reload"
 _BACK_ID = "table-back"
 _PREVIOUS_ID = "table-prev"
 _NEXT_ID = "table-next"
 _HIDDEN_ID = "table-hidden"
 
-_CELL_CHARS = 40
-_HIDDEN_CELL = "(hidden)"
 _READING = "Reading {table}…"
 _FAILED = "Could not read {table} ({kind}). Press Reload."
 _NOT_READ = "The page could not be read."
 _NO_ROWS = "no rows on this page"
+_NO_INSTRUMENT = "no instrument for {symbol}"
 _KEY_ORDER_NOTE = "Shown in key order. {reason}"
 _BACK_LABEL = "← Tables"
 _HIDDEN_LABELS = {False: "○ Show hidden", True: "● Show hidden"}
@@ -117,48 +122,6 @@ class ReadCounter:
         return request == self._latest
 
 
-def failure_cause(exc: BaseException) -> str:
-    """Describe a failed read for the log: its class and cause, never a bound value.
-
-    A database error's text ends with the statement and its bound parameters, which
-    are the cursor of the page and the text a user typed into a filter. Of those only
-    the driver's class and the SQLSTATE are kept; a failure with no SQLSTATE never
-    reached a statement (a lost connection), so the driver's first line is safe to add.
-
-    Args:
-        exc: What the read raised.
-
-    Returns:
-        One line, ``Type: cause``.
-    """
-    driver = getattr(exc, "orig", None)
-    if driver is None:
-        return _error_text(exc)
-    state = getattr(driver, "pgcode", None)
-    if state:
-        return f"{type(exc).__name__}: {type(driver).__name__} (sqlstate {state})"
-    return f"{type(exc).__name__}: {_error_text(driver)}"
-
-
-def _traceback_source(exc: BaseException) -> BaseException | None:
-    # The last line of a database error's traceback is its full text, bound values
-    # included, so only other failures (a bug in the reader, say) keep theirs.
-    return None if getattr(exc, "orig", None) is not None else exc
-
-
-def toolbar_button(label: str, button_id: str) -> Button:
-    """Build a one-line toolbar button that does not take the keyboard when clicked.
-
-    Args:
-        label: The button's text.
-        button_id: Its widget id.
-    """
-    button = Button(label, id=button_id, compact=True)
-    # A click must not pull the keyboard out of the table.
-    button.can_focus = False
-    return button
-
-
 def _rows_label(info: TableInfo, exact: int | None) -> str:
     """The grid header's size of the table: ``~33.0M rows`` or ``rows unknown``."""
     text = rows_text(info, exact)
@@ -168,14 +131,14 @@ def _rows_label(info: TableInfo, exact: int | None) -> str:
 def _grid_header(ref: TableRef, state: GridState | None, exact: int | None) -> str:
     """The line above the grid: the table, its size, its order and the page."""
     if state is None:
-        return ref.qualified
+        return strip_control(ref.qualified)
     parts = (
         ref.qualified,
         _rows_label(state.detail.info, exact),
         state.order_label(),
         f"page {state.page_number}",
     )
-    return "  ".join(parts)
+    return strip_control("  ".join(parts))
 
 
 def _page_summary(page: TablePage, *, first_page: bool) -> str:
@@ -188,36 +151,20 @@ def _page_summary(page: TablePage, *, first_page: bool) -> str:
     return f"{rows}, last page" if last else rows
 
 
-def _value_cell(value: object, kind: ColumnKind) -> Text:
-    """One cell of the grid, clipped to fit and drawn literally."""
-    cell = as_text(clip(format_cell(value, kind), _CELL_CHARS))
-    if value is None:
-        cell.style = "dim"
-    elif kind is ColumnKind.NUMBER:
-        cell.justify = "right"
-    return cell
+def _failed_text(ref: TableRef, exc: BaseException) -> str:
+    # The class alone: the message of a database error can carry connection details.
+    return _FAILED.format(table=ref.qualified, kind=type(exc).__name__)
 
 
-def _grid_rows(state: GridState, page: TablePage) -> list[tuple[Text, ...]]:
-    """Build the grid's rows, one cell per header column.
-
-    A column hidden by default has no value in the page, so its cells read
-    ``(hidden)`` until the user shows it.
-    """
-    position = {name: index for index, name in enumerate(page.columns)}
-    shown = [
-        (name, state.column(name).kind, state.is_masked(name))
-        for name in state.display_columns()
-    ]
-    return [
-        tuple(
-            Text(_HIDDEN_CELL, style="dim")
-            if hidden
-            else _value_cell(row[position[name]], kind)
-            for name, kind, hidden in shown
-        )
-        for row in page.rows
-    ]
+def _refusal_page(detail: str) -> TablePage:
+    """A page that holds nothing and says why, for a request that was not run."""
+    return TablePage(
+        columns=(),
+        rows=(),
+        next_cursor=None,
+        refusal=Refusal.BAD_VALUE,
+        detail=detail,
+    )
 
 
 def _default_order_refused(
@@ -232,31 +179,54 @@ def _default_order_refused(
     )
 
 
-def _fetch_grid(
-    session: Any, ref: TableRef, state: GridState | None
-) -> tuple[GridState, TablePage, str]:
-    """Read one page, describing the table first when there is no state yet.
+def _read_page(session: Any, state: GridState) -> tuple[TablePage, str]:
+    """Read the page ``state`` describes, in key order if its date order is refused.
 
-    The state is the worker's own copy: when the date order is refused the page is read
+    ``state`` is the worker's own copy: when the date order is refused the page is read
     again in key order and the state is switched to it.
 
     Returns:
-        The state the page belongs to, the page (refused or served) and, when the order
-        fell back, the sentence that says why.
+        The page (refused or served) and, when the order fell back, the sentence that
+        says why.
     """
-    candidate = (
-        GridState(observe.table_detail(session, ref)) if state is None else state
-    )
-    request = candidate.request()
-    page = observe.table_page(session, candidate.detail, request)
-    if not _default_order_refused(candidate, request, page):
-        return candidate, page, ""
+    request = state.request()
+    page = observe.table_page(session, state.detail, request)
+    if not _default_order_refused(state, request, page):
+        return page, ""
     key_order = replace(request, sort=None, direction=SortDirection.ASC)
-    retry = observe.table_page(session, candidate.detail, key_order)
+    retry = observe.table_page(session, state.detail, key_order)
     if retry.refusal is not None:
-        return candidate, retry, ""
-    candidate.fall_back_to_key_order()
-    return candidate, retry, _KEY_ORDER_NOTE.format(reason=page.detail or _NOT_READ)
+        return retry, ""
+    state.fall_back_to_key_order()
+    return retry, _KEY_ORDER_NOTE.format(reason=page.detail or _NOT_READ)
+
+
+def _link_instrument(session: Any, state: GridState, symbol: str) -> TablePage | None:
+    """Filter ``state`` to the instrument of ``symbol``.
+
+    Returns:
+        ``None`` once the filter is in place; a refusal that says there is no such
+        instrument when the table has no instrument column or no instrument carries the
+        symbol, in which case the state is left as it was.
+    """
+    column = state.detail.instrument_column
+    identifier = (
+        None if column is None else observe.table_instrument_id(session, symbol)
+    )
+    if column is None or identifier is None:
+        return _refusal_page(_NO_INSTRUMENT.format(symbol=symbol))
+    state.replace_filter(ColumnFilter(column, FilterOp.EQUALS, str(identifier)))
+    return None
+
+
+def _read_labels(
+    session: Any, detail: TableDetail, page: TablePage
+) -> InstrumentLabels:
+    """Look up the tickers of the page's instrument ids in one batch, if it has any."""
+    ids = instrument_ids(detail, page)
+    if not ids:
+        return InstrumentLabels()
+    return InstrumentLabels(observe.table_instrument_labels(session, ids))
 
 
 @dataclass(frozen=True)
@@ -270,6 +240,7 @@ class _GridRead:
         page: The page, served or refused; ``None`` when the read failed.
         note: Why the table's own order was dropped for key order, else empty.
         exc: What the read raised, else ``None``.
+        labels: The tickers of the instrument ids on the page.
     """
 
     request: int
@@ -278,27 +249,72 @@ class _GridRead:
     page: TablePage | None = None
     note: str = ""
     exc: BaseException | None = None
+    labels: InstrumentLabels = field(default_factory=InstrumentLabels)
+
+
+def _fetch_grid(
+    session: Any,
+    request: int,
+    ref: TableRef,
+    state: GridState | None,
+    symbol: str | None,
+) -> _GridRead:
+    """Read one page, describing the table first when there is no state yet.
+
+    Args:
+        session: The worker's read-only session.
+        request: The number of the read, stamped on the result.
+        ref: The table to read.
+        state: The state to read the page of, or ``None`` for a table just opened.
+        symbol: A ticker to filter the table by before reading, or ``None``.
+
+    Returns:
+        The result, holding the state it belongs to. A symbol that names no instrument
+        comes back as a refused page, so the caller keeps its own state.
+    """
+    candidate = (
+        GridState(observe.table_detail(session, ref)) if state is None else state
+    )
+    missing = None if symbol is None else _link_instrument(session, candidate, symbol)
+    if missing is not None:
+        return _GridRead(request, ref, candidate, missing)
+    page, note = _read_page(session, candidate)
+    labels = _read_labels(session, candidate.detail, page)
+    return _GridRead(request, ref, candidate, page, note, labels=labels)
 
 
 class TableGrid(Vertical):
-    """One table's rows in a grid: fifty to a page, sortable, with hidden columns.
+    """One table's rows in a grid: fifty to a page, sortable, filterable.
 
     ``open`` shows a table at once and reads its description and first page; the toolbar
-    pages, toggles the hidden columns and reloads, and a click on a column header sorts.
-    A refused page keeps the last one on screen with the reason, and a failed read keeps
-    it with the class of the error, never its text, which can carry connection details.
+    pages, toggles the hidden columns and reloads, a click on a column header sorts, and
+    the filter row picks columns and filters. A refused page keeps the last one on
+    screen with the reason, and a failed read keeps it with the class of the error,
+    never its text, which can carry connection details.
+
+    The keys, all hidden from the footer: ``n`` and ``p`` page, ``h`` shows or hides the
+    hidden columns, ``f`` opens the filter dialog, ``c`` the column chooser, ``r``
+    reloads and ``Escape`` goes back to the list.
 
     Attributes:
         ref: The table shown, or ``None`` before one is opened.
         state: What the grid shows of the table, or ``None`` until its description has
             been read.
         page: The page on screen, or ``None`` when none has been read.
+        filter_bar: The row with the column and filter buttons, which the host tells the
+            workspace's linked ticker.
         header_text: The line above the grid: table, size, order and page number.
         status_text: The line under it: how many rows, or why a page could not be shown.
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("r", "reload", "Reload", show=False),
+        Binding("n", "next_page", "Next page", show=False),
+        Binding("p", "previous_page", "Previous page", show=False),
+        Binding("h", "toggle_hidden", "Show hidden", show=False),
+        Binding("f", "filter", "Filter", show=False),
+        Binding("c", "columns", "Columns", show=False),
+        Binding("escape", "back", "Tables", show=False),
     ]
 
     DEFAULT_CSS = f"""
@@ -331,24 +347,27 @@ class TableGrid(Vertical):
         self.ref: TableRef | None = None
         self.state: GridState | None = None
         self.page: TablePage | None = None
+        self.filter_bar = FilterBar(id=_FILTERS_ID)
         self.header_text = ""
         self.status_text = ""
         self._counter = counter
         self._session_scope = session_scope
         self._exact_rows: int | None = None
-        self._last_error: str | None = None
+        self._labels = InstrumentLabels()
+        self._failures = FailureLog()
 
     def compose(self) -> ComposeResult:
-        """Yield the toolbar, the header and status lines and the table."""
+        """Yield the toolbar, the filter row, the two text lines and the table."""
         with Horizontal(id=_TOOLBAR_ID):
             yield toolbar_button(_BACK_LABEL, _BACK_ID)
             yield toolbar_button("Previous", _PREVIOUS_ID)
             yield toolbar_button("Next", _NEXT_ID)
             yield toolbar_button(_HIDDEN_LABELS[False], _HIDDEN_ID)
             yield toolbar_button("Reload", _RELOAD_ID)
+        yield self.filter_bar
         yield Static("", id=_HEADER_ID, markup=False)
         yield Static("", id=_STATUS_ID, markup=False)
-        yield DataTable[Text](id=_GRID_ID, cursor_type="row")
+        yield GridTable(id=_GRID_ID)
 
     def open(self, ref: TableRef, exact_rows: int | None) -> None:
         """Show ``ref`` and read its description and first page.
@@ -364,7 +383,9 @@ class TableGrid(Vertical):
         self.ref = ref
         self.state = None
         self.page = None
+        self._labels = InstrumentLabels()
         self._exact_rows = exact_rows
+        self._failures.clear()
         self._paint(ref)
         self._start_read(ref, None)
 
@@ -374,6 +395,9 @@ class TableGrid(Vertical):
         self.ref = None
         self.state = None
         self.page = None
+        self._labels = InstrumentLabels()
+        self._failures.clear()
+        self.filter_bar.sync(None)
 
     def focus_table(self) -> None:
         """Move focus into the table, so its keys act on it."""
@@ -386,14 +410,51 @@ class TableGrid(Vertical):
         elif self.ref is not None:
             self._start_read(self.ref, None)
 
+    def action_back(self) -> None:
+        """Ask the host to return to the list of tables."""
+        self.post_message(self.BackRequested())
+
+    def action_previous_page(self) -> None:
+        """Read the page before this one, if there is one."""
+        if self.state is None:
+            return
+        candidate = self.state.copy()
+        if candidate.back():
+            self._go_to(candidate)
+
+    def action_next_page(self) -> None:
+        """Read the page after this one, if this one was full."""
+        state, page = self.state, self.page
+        if state is None or page is None or page.next_cursor is None:
+            return
+        candidate = state.copy()
+        candidate.advance(page)
+        self._go_to(candidate)
+
+    def action_toggle_hidden(self) -> None:
+        """Show the columns hidden by default, or hide them again."""
+        if self.state is None:
+            return
+        candidate = self.state.copy()
+        candidate.show_hidden = not candidate.show_hidden
+        self._go_to(candidate)
+
+    def action_filter(self) -> None:
+        """Open the dialog that adds a filter."""
+        self.filter_bar.open_filter()
+
+    def action_columns(self) -> None:
+        """Open the dialog that chooses the columns shown."""
+        self.filter_bar.open_columns()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Run the toolbar button that was pressed."""
         actions = {
-            _BACK_ID: self._back,
+            _BACK_ID: self.action_back,
             _RELOAD_ID: self.action_reload,
-            _PREVIOUS_ID: self._previous_page,
-            _NEXT_ID: self._next_page,
-            _HIDDEN_ID: self._toggle_hidden,
+            _PREVIOUS_ID: self.action_previous_page,
+            _NEXT_ID: self.action_next_page,
+            _HIDDEN_ID: self.action_toggle_hidden,
         }
         action = actions.get(event.button.id or "")
         if action is not None:
@@ -415,54 +476,50 @@ class TableGrid(Vertical):
         candidate.toggle_sort(column)
         self._go_to(candidate)
 
-    def _back(self) -> None:
-        self.post_message(self.BackRequested())
-
-    def _previous_page(self) -> None:
+    def on_filter_bar_edited(self, event: FilterBar.Edited) -> None:
+        """Try a change of the state on a copy and read the page it describes."""
+        event.stop()
         if self.state is None:
             return
         candidate = self.state.copy()
-        if candidate.back():
-            self._go_to(candidate)
-
-    def _next_page(self) -> None:
-        state, page = self.state, self.page
-        if state is None or page is None or page.next_cursor is None:
-            return
-        candidate = state.copy()
-        candidate.advance(page)
+        event.edit(candidate)
         self._go_to(candidate)
 
-    def _toggle_hidden(self) -> None:
-        if self.state is None:
-            return
-        candidate = self.state.copy()
-        candidate.show_hidden = not candidate.show_hidden
-        self._go_to(candidate)
+    def on_filter_bar_instrument_requested(
+        self, event: FilterBar.InstrumentRequested
+    ) -> None:
+        """Read the table filtered to the instrument of the linked ticker."""
+        event.stop()
+        if self.state is not None:
+            ref = self.state.detail.info.ref
+            self._start_read(ref, self.state.copy(), event.symbol)
 
     def _go_to(self, state: GridState) -> None:
         """Read the page ``state`` describes; ``state`` is kept once it is read."""
         self._start_read(state.detail.info.ref, state)
 
-    def _start_read(self, ref: TableRef, state: GridState | None) -> None:
+    def _start_read(
+        self, ref: TableRef, state: GridState | None, symbol: str | None = None
+    ) -> None:
         request = self._counter.start()
         self._set_status(_READING.format(table=ref.qualified))
         self.run_worker(
-            partial(self._read, request, ref, state),
+            partial(self._read, request, ref, state, symbol),
             thread=True,
             group=READ_GROUP,
             exclusive=True,
         )
 
-    def _read(self, request: int, ref: TableRef, state: GridState | None) -> None:
+    def _read(
+        self, request: int, ref: TableRef, state: GridState | None, symbol: str | None
+    ) -> None:
         """Read a page on a worker and hand it to the loop.
 
         A failure is returned, not raised, so the grid can say what happened.
         """
         try:
             with self._session_scope() as session:
-                served, page, note = _fetch_grid(session, ref, state)
-            result = _GridRead(request, ref, served, page, note)
+                result = _fetch_grid(session, request, ref, state, symbol)
         except Exception as exc:  # any read failure becomes a message, never a crash
             result = _GridRead(request, ref, exc=exc)
         # The loop is gone once the app has exited while a read was still running.
@@ -475,33 +532,18 @@ class TableGrid(Vertical):
         A failed read is logged even then: it happened whoever is still looking.
         """
         if result.exc is not None:
-            self._log_failure(result.ref, result.exc)
+            self._failures.record(result.ref, result.exc)
         if not self._counter.is_current(result.request):
             return
         if result.exc is not None:
-            self._failed(result.ref, result.exc)
+            self._set_status(_failed_text(result.ref, result.exc))
         elif result.state is not None and result.page is not None:
-            self._last_error = None
-            self._answered(result.state, result.page, result.note)
+            self._failures.clear()
+            self._answered(result.state, result.page, result.note, result.labels)
 
-    def _log_failure(self, ref: TableRef, exc: BaseException) -> None:
-        cause = failure_cause(exc)
-        # A persistent fault would otherwise log the same traceback on every Reload.
-        if self._last_error != cause:
-            logger.warning(
-                "table %s read failed: %s",
-                ref.qualified,
-                cause,
-                exc_info=_traceback_source(exc),
-            )
-        self._last_error = cause
-
-    def _failed(self, ref: TableRef, exc: BaseException) -> None:
-        # The class alone: the message of a database error can carry connection details.
-        kind = type(exc).__name__
-        self._set_status(_FAILED.format(table=ref.qualified, kind=kind))
-
-    def _answered(self, state: GridState, page: TablePage, note: str) -> None:
+    def _answered(
+        self, state: GridState, page: TablePage, note: str, labels: InstrumentLabels
+    ) -> None:
         ref = state.detail.info.ref
         if page.refusal is not None:
             self._set_status(page.detail or _NOT_READ)
@@ -513,6 +555,7 @@ class TableGrid(Vertical):
             return
         self.state = state
         self.page = page
+        self._labels = labels
         self._paint(ref)
         self._set_status(note or _page_summary(page, first_page=state.on_first_page))
 
@@ -520,27 +563,18 @@ class TableGrid(Vertical):
         state, page = self.state, self.page
         self.header_text = _grid_header(ref, state, self._exact_rows)
         self.query_one(f"#{_HEADER_ID}", Static).update(self.header_text)
-        table = self.query_one(f"#{_GRID_ID}", DataTable)
-        table.clear(columns=True)
-        if state is not None:
-            for name in state.display_columns():
-                table.add_column(as_text(state.header_label(name)), key=name)
-            if page is not None:
-                for cells in _grid_rows(state, page):
-                    table.add_row(*cells)
-        self._sync_buttons(state, page)
-
-    def _sync_buttons(self, state: GridState | None, page: TablePage | None) -> None:
-        self.query_one(f"#{_PREVIOUS_ID}", Button).disabled = (
-            state is None or state.on_first_page
-        )
-        self.query_one(f"#{_NEXT_ID}", Button).disabled = (
-            page is None or page.next_cursor is None
-        )
+        self.query_one(f"#{_GRID_ID}", GridTable).show(state, page, self._labels)
+        self.filter_bar.sync(state)
+        previous = self.query_one(f"#{_PREVIOUS_ID}", Button)
+        previous.disabled = state is None or state.on_first_page
+        following = self.query_one(f"#{_NEXT_ID}", Button)
+        following.disabled = page is None or page.next_cursor is None
         hidden = self.query_one(f"#{_HIDDEN_ID}", Button)
         hidden.disabled = state is None
         hidden.label = _HIDDEN_LABELS[state is not None and state.show_hidden]
 
     def _set_status(self, text: str) -> None:
-        self.status_text = text
-        self.query_one(f"#{_STATUS_ID}", Static).update(text)
+        # The text can carry a table or column name from the catalog, or a reason the
+        # reader built from one.
+        self.status_text = strip_control(text)
+        self.query_one(f"#{_STATUS_ID}", Static).update(self.status_text)

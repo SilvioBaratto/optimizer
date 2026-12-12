@@ -93,6 +93,14 @@ def test_a_hidden_column_is_never_selected_while_show_hidden_is_off() -> None:
     assert state.visible_columns() == ("id", "note", "payload", "blob")
 
 
+def test_the_columns_a_user_may_choose_leave_out_the_hidden_ones() -> None:
+    state = GridState(_detail())
+    state.chosen = ("id",)
+
+    # Show hidden governs those, so the chooser neither lists nor returns them.
+    assert state.choosable_columns() == ("id", "day", "price", "rank", "shape")
+
+
 def test_display_columns_keep_hidden_ones_in_the_header_in_table_order() -> None:
     state = GridState(_detail())
     state.chosen = ("id", "price")

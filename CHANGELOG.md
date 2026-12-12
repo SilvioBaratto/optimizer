@@ -173,6 +173,25 @@ The entries under Security affect privacy or configuration and come first.
   page on screen with the reason; a failed read keeps it too and names only the class of
   the error, and `Reload` reads the page again. Closing the grid drops an answer still on
   its way.
+- **fund**: the `TABLE` grid filters, chooses its columns and follows instruments. `Filter`
+  opens a dialog with a column, an operator (`equals`, `is less than`, `is at most`,
+  `is greater than`, `is at least`, `starts with`, `contains`, `is empty`, as the column's
+  type allows) and a value, and the filters in force show under the toolbar as chips, three
+  to a line, each of which removes its filter when clicked. On a table of over a million
+  rows only a column that leads an index is offered, and the dialog says why for any other
+  column; a column hidden by default or of a type that cannot be filtered (JSON, binary)
+  is not offered either, and a value is cut at 200 characters. A filter the reader
+  refuses (a value the column cannot hold, a plan that would scan the table, a read the
+  limit cancelled) is dropped, the last page stays on screen and the reason is on the
+  status line. Adding or removing a filter reads page 1 again; filters stay while paging
+  and clear when another table opens. `Columns` opens a checklist of the columns that are not hidden by default
+  (at least one stays checked). On a table with an instrument column, a cell shows the
+  instrument's ticker instead of its id, underlined when it can be followed, and a click
+  on it loads that instrument's Yahoo symbol into the whole workspace; `This instrument`
+  filters the table to the instrument the workspace is linked to. Keys: `n` and `p` page,
+  `h` shows or hides the hidden columns, `f` filters, `c` chooses the columns and `Escape`
+  returns to the list. A table, column or reason that comes from the catalog is drawn
+  without terminal escapes, and a table that fails to read is logged once for each cause.
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a

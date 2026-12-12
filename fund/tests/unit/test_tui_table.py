@@ -16,8 +16,10 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
+from operator import methodcaller
 from typing import Any
 
 import pytest
@@ -25,7 +27,10 @@ from _table_fakes import FakeTable, FakeTableReader, make_table
 from _workspace_helpers import open_view
 from portopt_db.table_browser import (
     SMALL_TABLE_BYTES,
+    ColumnFilter,
     ColumnKind,
+    FilterOp,
+    InstrumentLabel,
     PageRequest,
     Refusal,
     SortDirection,
@@ -41,9 +46,11 @@ from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``table_en
 from textual.app import App, ComposeResult
 from textual.message import Message
 from textual.pilot import Pilot
-from textual.widgets import Button, DataTable, Input
+from textual.widgets import Button, Checkbox, DataTable, Input, OptionList, Select
 
 from fund.tui._views.table import TableView, _ListRead
+from fund.tui._views.table_dialogs import ColumnChooserScreen, FilterScreen
+from fund.tui._views.table_filterbar import FilterBar
 from fund.tui._views.table_grid import (
     ReadCounter,
     TableGrid,
@@ -1000,8 +1007,8 @@ async def test_two_next_presses_before_the_answer_move_one_page(
     async with app.run_test(size=_SIZE) as pilot:
         view = await _open_grid(app, pilot)
 
-        view.grid._next_page()
-        view.grid._next_page()
+        view.grid.action_next_page()
+        view.grid.action_next_page()
         # The first read is cancelled when the second starts, so the workers cannot be
         # awaited as a group.
         await _until(pilot, lambda: view.status_text == "50 rows")
@@ -1515,6 +1522,900 @@ async def test_the_grid_reads_pages_and_asks_to_go_back_without_a_list(
         grid.reset()
         assert (grid.ref, grid.state, grid.page) == (None, None, None)
         assert counter.is_current(1) is False
+
+
+# --- filters, the column chooser and instrument cells ----------------------------
+
+_COLUMNS_BUTTON = "#table-columns"
+_FILTER_BUTTON = "#table-filter"
+_THIS_INSTRUMENT = "#table-this-instrument"
+_CHIP_CLASS = ".table-filter-chip"
+_DIALOG_COLUMN = "#table-filter-column"
+_DIALOG_OPERATOR = "#table-filter-op"
+_DIALOG_VALUE = "#table-filter-value"
+_DIALOG_REASON = "#table-filter-reason"
+_DIALOG_APPLY = "#table-filter-apply"
+_CHOOSER_APPLY = "#table-columns-apply"
+_POSITIONS = "public.positions"
+_QUOTES = "public.quotes"
+_ABC = uuid.UUID("aaaaaaaa-0000-0000-0000-00000000000a")
+_XYZ = uuid.UUID("bbbbbbbb-0000-0000-0000-00000000000b")
+_GHOST = uuid.UUID("cccccccc-0000-0000-0000-00000000000c")
+_HOLDERS = (_ABC, _XYZ, _GHOST)
+_LABELS = {_ABC: InstrumentLabel("ABC", "ABC.L"), _XYZ: InstrumentLabel("XYZ", None)}
+_POSITION_ROWS = 60
+_LARGE_ROWS = 5_000_000
+_SHORT_ID = 8
+_INSTRUMENT_COLUMN = 1
+_BAD_VALUE = "The value does not fit price."
+_GREATER_900 = ColumnFilter("price", FilterOp.GREATER, "900")
+
+
+def _positions(rows: int = _POSITION_ROWS) -> FakeTable:
+    """Rows that belong to three instruments in turn, two of which have a ticker."""
+    return make_table(
+        "public",
+        "positions",
+        [
+            ("id", ColumnKind.NUMBER),
+            ("instrument_id", ColumnKind.UUID),
+            ("qty", ColumnKind.NUMBER),
+            ("side", ColumnKind.TEXT),
+        ],
+        [
+            (
+                number,
+                _HOLDERS[(number - 1) % 3],
+                number * 10,
+                "buy" if number % 2 else "sell",
+            )
+            for number in range(1, rows + 1)
+        ],
+        primary_key=("id",),
+        indexed=("instrument_id",),
+        instrument_column="instrument_id",
+        estimated_rows=rows,
+        group="Fund",
+    )
+
+
+def _quotes() -> FakeTable:
+    """A table too large to scan: only ``symbol`` and ``day`` lead an index."""
+    return make_table(
+        "public",
+        "quotes",
+        [
+            ("id", ColumnKind.NUMBER),
+            ("symbol", ColumnKind.TEXT),
+            ("name", ColumnKind.TEXT),
+            ("day", ColumnKind.DATE),
+            ("note", ColumnKind.TEXT),
+        ],
+        [
+            (n, f"S{n}", f"name {n}", dt.date(2026, 1, n), "free text")
+            for n in (1, 2, 3)
+        ],
+        primary_key=("id",),
+        indexed=("symbol", "day", "note"),
+        hidden=("note",),
+        estimated_rows=_LARGE_ROWS,
+        group="Fund",
+    )
+
+
+def _patch_positions(monkeypatch: pytest.MonkeyPatch) -> FakeTableReader:
+    fake = FakeTableReader([_positions()], labels=_LABELS)
+    _patch_reader(monkeypatch, fake)
+    return fake
+
+
+def _patch_instrument_ids(
+    monkeypatch: pytest.MonkeyPatch, known: dict[str, uuid.UUID]
+) -> list[str]:
+    """Answer the instrument lookup from ``known``, recording the symbols asked."""
+    asked: list[str] = []
+
+    def lookup(session: Any, symbol: str) -> uuid.UUID | None:
+        asked.append(symbol)
+        return known.get(symbol)
+
+    monkeypatch.setattr("fund.observe.table_instrument_id", lookup)
+    return asked
+
+
+def _select_rows(select: Select[Any]) -> list[str]:
+    overlay = select.query_one(OptionList)
+    return [
+        str(overlay.get_option_at_index(index).prompt)
+        for index in range(overlay.option_count)
+    ]
+
+
+def _chips(view: TableView) -> list[str]:
+    return [chip.label.plain for chip in view.query(_CHIP_CLASS).results(Button)]
+
+
+def _filters(view: TableView) -> tuple[ColumnFilter, ...]:
+    assert view.grid_state is not None
+    return view.grid_state.filters
+
+
+async def _until_read(pilot: Pilot, fake: FakeTableReader, reads: int) -> None:
+    """Wait for the page read that follows ``reads`` earlier ones, and its answer."""
+    await _until(pilot, lambda: len(_page_requests(fake)) > reads)
+    await pilot.app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _open_filter_dialog(app: ShellApp, pilot: Pilot) -> FilterScreen:
+    await _press(app, pilot, _FILTER_BUTTON)
+    await _until(pilot, lambda: isinstance(app.screen, FilterScreen))
+    await pilot.pause()
+    assert isinstance(app.screen, FilterScreen)
+    return app.screen
+
+
+async def _fill_filter(
+    app: ShellApp, pilot: Pilot, column: str, op: FilterOp, value: str = ""
+) -> None:
+    """Open the filter dialog and fill it in, leaving Apply to the caller."""
+    dialog = await _open_filter_dialog(app, pilot)
+    dialog.query_one(_DIALOG_COLUMN, Select).value = column
+    await pilot.pause()
+    dialog.query_one(_DIALOG_OPERATOR, Select).value = op
+    dialog.query_one(_DIALOG_VALUE, Input).value = value
+    await pilot.pause()
+
+
+async def _apply_filter(
+    app: ShellApp,
+    pilot: Pilot,
+    fake: FakeTableReader,
+    column: str,
+    op: FilterOp,
+    value: str = "",
+) -> None:
+    await _fill_filter(app, pilot, column, op, value)
+    reads = len(_page_requests(fake))
+    await pilot.click(_DIALOG_APPLY)
+    await _until_read(pilot, fake, reads)
+
+
+@pytest.mark.asyncio
+async def test_filter_dialog_lists_only_the_offered_operators(
+    table_env, monkeypatch
+) -> None:
+    _patch_grid_reader(monkeypatch, _quotes())
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_grid(app, pilot, _QUOTES)
+
+        dialog = await _open_filter_dialog(app, pilot)
+
+        column = dialog.query_one(_DIALOG_COLUMN, Select)
+        operator = dialog.query_one(_DIALOG_OPERATOR, Select)
+        # ``note`` is hidden by default, so it is not a column to pick.
+        assert _select_rows(column) == ["id", "symbol", "name", "day"]
+        assert _select_rows(operator) == [
+            "equals",
+            "is less than",
+            "is at most",
+            "is greater than",
+            "is at least",
+            "is empty",
+        ]
+
+        column.value = "symbol"
+        await pilot.pause()
+        assert _select_rows(operator) == ["equals", "is empty"]
+
+        column.value = "name"
+        await pilot.pause()
+        reason = dialog.query_one(_DIALOG_REASON)
+        assert "name does not lead an index" in str(reason.render())
+        assert dialog.query_one(_DIALOG_APPLY, Button).disabled is True
+
+
+@pytest.mark.asyncio
+async def test_a_small_tables_text_column_offers_text_matching(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_grid(app, pilot)
+
+        dialog = await _open_filter_dialog(app, pilot)
+        dialog.query_one(_DIALOG_COLUMN, Select).value = "title"
+        await pilot.pause()
+
+        operator = dialog.query_one(_DIALOG_OPERATOR, Select)
+        assert "starts with" in _select_rows(operator)
+        assert "contains" in _select_rows(operator)
+
+
+@pytest.mark.asyncio
+async def test_applying_a_filter_reloads_the_first_page(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+        assert "page 2" in view.header_text
+
+        await _apply_filter(app, pilot, grid_reader, "price", FilterOp.GREATER, "900")
+
+        request = _page_requests(grid_reader)[-1]
+        assert request.filters == (_GREATER_900,)
+        assert request.after is None
+        assert _filters(view) == (_GREATER_900,)
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+        assert view.status_text == "50 rows"
+        assert _chips(view) == ["✕ price > 900"]
+
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view)[-1] == 99
+        assert view.status_text == "49 rows, last page"
+
+
+@pytest.mark.asyncio
+async def test_a_bad_value_shows_the_reason_and_keeps_the_page(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+
+        await _apply_filter(app, pilot, grid_reader, "price", FilterOp.EQUALS, "abc")
+
+        assert view.status_text == _BAD_VALUE
+        assert _BAD_VALUE in "\n".join(_screen_lines(app))
+        assert _grid_ids(view) == list(range(51, 101))
+        assert "page 2" in view.header_text
+        assert _filters(view) == ()
+        assert _chips(view) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        Refusal.BAD_VALUE,
+        Refusal.COLUMN_NOT_INDEXED,
+        Refusal.WOULD_SCAN,
+        Refusal.NOT_SORTABLE,
+        Refusal.TIMED_OUT,
+    ],
+)
+async def test_a_refused_filter_is_dropped_and_the_last_page_stays(
+    table_env, grid_reader, refusal: Refusal
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        # The price falls as the id rises, so this keeps the rows from id 51 on.
+        await _apply_filter(app, pilot, grid_reader, "price", FilterOp.LESS, "950")
+        assert _grid_ids(view) == list(range(51, 101))
+
+        grid_reader.refusal = (refusal, "The reader says no.")
+        await _apply_filter(app, pilot, grid_reader, "rank", FilterOp.IS_NULL)
+
+        assert view.status_text == "The reader says no."
+        assert _filters(view) == (ColumnFilter("price", FilterOp.LESS, "950"),)
+        assert _chips(view) == ["✕ price < 950"]
+        assert _grid_ids(view) == list(range(51, 101))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_after_a_filter_keeps_the_page_and_drops_the_filter(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _fill_filter(app, pilot, "price", FilterOp.GREATER, "900")
+        grid_reader.error = _DatabaseDownError("password=hunter2")
+        reads = len(_page_requests(grid_reader))
+
+        await pilot.click(_DIALOG_APPLY)
+        await _until_read(pilot, grid_reader, reads)
+
+        assert (
+            view.status_text
+            == "Could not read public.bars (_DatabaseDownError). Press Reload."
+        )
+        assert "hunter2" not in "\n".join(_screen_lines(app))
+        assert _filters(view) == ()
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+        grid_reader.error = None
+        await _press(app, pilot, _GRID_RELOAD)
+        assert view.status_text == "50 rows"
+
+
+@pytest.mark.asyncio
+async def test_a_filter_with_markup_in_its_value_is_drawn_literally(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        await _apply_filter(
+            app, pilot, grid_reader, "title", FilterOp.EQUALS, "[red]x[/]"
+        )
+
+        assert _chips(view) == ["✕ title = [red]x[/]"]
+        assert "✕ title = [red]x[/]" in "\n".join(_screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_value_that_looks_like_sql_is_sent_as_the_text_it_is(
+    table_env, grid_reader
+) -> None:
+    sql = "'; DROP TABLE x; --"
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        await _apply_filter(app, pilot, grid_reader, "title", FilterOp.EQUALS, sql)
+
+        assert _page_requests(grid_reader)[-1].filters == (
+            ColumnFilter("title", FilterOp.EQUALS, sql),
+        )
+        assert view.status_text == "no rows on this page"
+
+
+@pytest.mark.asyncio
+async def test_removing_a_filter_reads_the_first_page_without_it(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _apply_filter(app, pilot, grid_reader, "price", FilterOp.GREATER, "900")
+        await _apply_filter(app, pilot, grid_reader, "id", FilterOp.LESS, "70")
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view) == list(range(51, 70))
+        assert _chips(view) == ["✕ price > 900", "✕ id < 70"]
+        reads = len(_page_requests(grid_reader))
+
+        await pilot.click("#table-filter-remove-0")
+        await _until_read(pilot, grid_reader, reads)
+
+        assert _filters(view) == (ColumnFilter("id", FilterOp.LESS, "70"),)
+        assert _chips(view) == ["✕ id < 70"]
+        assert _page_requests(grid_reader)[-1].after is None
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+
+
+@pytest.mark.asyncio
+async def test_filters_survive_paging_and_clear_on_leaving_the_table(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _apply_filter(app, pilot, grid_reader, "price", FilterOp.GREATER, "900")
+
+        await _press(app, pilot, _NEXT)
+
+        request = _page_requests(grid_reader)[-1]
+        assert request.filters == (_GREATER_900,)
+        assert request.after == (_PAGE,)
+        assert _chips(view) == ["✕ price > 900"]
+        await _press(app, pilot, _PREVIOUS)
+        assert _page_requests(grid_reader)[-1].filters == (_GREATER_900,)
+
+        await pilot.click(_BACK)
+        await pilot.pause()
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+
+        assert _page_requests(grid_reader)[-1].filters == ()
+        assert _filters(view) == ()
+        assert _chips(view) == []
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+
+@pytest.mark.asyncio
+async def test_column_chooser_applies_the_choice(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+
+        await _press(app, pilot, _COLUMNS_BUTTON)
+        await _until(pilot, lambda: isinstance(app.screen, ColumnChooserScreen))
+        await pilot.pause()
+        boxes = list(app.screen.query(Checkbox))
+        # The chooser lists what ``Show hidden`` does not govern: not ``payload``.
+        assert [box.label.plain for box in boxes] == ["id", "title", "price", "rank"]
+        assert [box.value for box in boxes] == [True] * 4
+        boxes[1].value = False
+        await pilot.pause()
+        reads = len(_page_requests(grid_reader))
+
+        await pilot.click(_CHOOSER_APPLY)
+        await _until_read(pilot, grid_reader, reads)
+
+        request = _page_requests(grid_reader)[-1]
+        assert request.columns == ("id", "price", "rank")
+        assert request.after is None
+        assert _grid_labels(view) == ["id", "price", "rank", "payload"]
+        assert "page 1" in view.header_text
+        assert view.grid_state is not None
+        assert view.grid_state.chosen == ("id", "price", "rank")
+
+
+@pytest.mark.asyncio
+async def test_this_instrument_filters_to_the_linked_symbol(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    asked = _patch_instrument_ids(monkeypatch, {"ABC.L": _ABC})
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+        reads = len(_page_requests(fake))
+
+        await pilot.click(_THIS_INSTRUMENT)
+        await _until_read(pilot, fake, reads)
+
+        wanted = ColumnFilter("instrument_id", FilterOp.EQUALS, str(_ABC))
+        assert _page_requests(fake)[-1].filters == (wanted,)
+        assert asked == ["ABC.L"]
+        assert _filters(view) == (wanted,)
+        assert {row[_INSTRUMENT_COLUMN] for row in _grid_rows(view)} == {"ABC"}
+        assert len(_grid_rows(view)) == _POSITION_ROWS // len(_HOLDERS)
+        # The filter line cuts a long value; the request above carries the whole id.
+        assert _chips(view) == [f"✕ instrument_id = {str(_ABC)[:23]}…"]
+
+
+@pytest.mark.asyncio
+async def test_this_instrument_replaces_the_instrument_filter_it_made_before(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    _patch_instrument_ids(monkeypatch, {"ABC.L": _ABC, "XYZ": _XYZ})
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        await _apply_filter(app, pilot, fake, "qty", FilterOp.GREATER, "100")
+        for symbol in ("ABC.L", "XYZ"):
+            view.set_ticker(symbol)
+            await pilot.pause()
+            reads = len(_page_requests(fake))
+            await pilot.click(_THIS_INSTRUMENT)
+            await _until_read(pilot, fake, reads)
+
+        assert _filters(view) == (
+            ColumnFilter("qty", FilterOp.GREATER, "100"),
+            ColumnFilter("instrument_id", FilterOp.EQUALS, str(_XYZ)),
+        )
+        assert {row[_INSTRUMENT_COLUMN] for row in _grid_rows(view)} == {"XYZ"}
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_symbol_says_so_and_changes_nothing(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    asked = _patch_instrument_ids(monkeypatch, {})
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("NOPE.L")
+        await pilot.pause()
+        shown = _grid_ids(view)
+        reads = len(_page_requests(fake))
+
+        await pilot.click(_THIS_INSTRUMENT)
+        await _until(pilot, lambda: asked == ["NOPE.L"])
+        await _settle(app, pilot)
+
+        assert view.status_text == "no instrument for NOPE.L"
+        assert _filters(view) == ()
+        assert _grid_ids(view) == shown
+        assert len(_page_requests(fake)) == reads
+
+
+@pytest.mark.asyncio
+async def test_this_instrument_is_disabled_without_a_ticker(
+    table_env, monkeypatch
+) -> None:
+    fake = FakeTableReader([_positions(), _bars()], labels=_LABELS)
+    _patch_reader(monkeypatch, fake)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+
+        button = view.query_one(_THIS_INSTRUMENT, Button)
+        assert button.display is True
+        assert button.disabled is True
+
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+        assert button.disabled is False
+
+        view.set_ticker(None)
+        await pilot.pause()
+        assert button.disabled is True
+
+        # A table with no instrument column has nothing to filter by symbol.
+        await pilot.click(_BACK)
+        await pilot.pause()
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+        assert view.query_one(_THIS_INSTRUMENT, Button).display is False
+
+
+@pytest.mark.asyncio
+async def test_a_ticker_set_before_the_grid_opens_enables_this_instrument(
+    table_env, monkeypatch
+) -> None:
+    _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        view.set_ticker("ABC.L")
+
+        await _click_row(pilot, view, _POSITIONS)
+        await _settle(app, pilot)
+
+        assert view.query_one(_THIS_INSTRUMENT, Button).disabled is False
+
+
+@pytest.mark.asyncio
+async def test_instrument_cells_show_tickers_not_uuids(table_env, monkeypatch) -> None:
+    fake = _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+
+        shown = [row[_INSTRUMENT_COLUMN] for row in _grid_rows(view)]
+        assert shown[:3] == ["ABC", "XYZ", str(_GHOST)[:_SHORT_ID]]
+        assert str(_ABC) not in "\n".join(_screen_lines(app))
+        assert view.grid_page is not None
+        assert view.grid_page.rows[0][_INSTRUMENT_COLUMN] == _ABC
+        # One lookup for the page, holding each distinct id once.
+        assert _calls(fake, "instrument_labels") == [((_ABC, _XYZ, _GHOST),)]
+
+        await _press(app, pilot, _NEXT)
+        assert len(_calls(fake, "instrument_labels")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_table_without_an_instrument_column_looks_up_no_tickers(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_grid(app, pilot)
+
+        assert _calls(grid_reader, "instrument_labels") == []
+
+
+class _LabelsFailReader(FakeTableReader):
+    def instrument_labels(self, ids: Sequence[uuid.UUID]) -> Any:
+        raise ConnectionError("labels down")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_ticker_lookup_is_a_failed_read_that_can_be_retried(
+    table_env, monkeypatch, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    fake = _LabelsFailReader([_positions()], labels=_LABELS)
+    _patch_reader(monkeypatch, fake)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+
+        assert (
+            view.status_text
+            == "Could not read public.positions (ConnectionError). Press Reload."
+        )
+        assert _grid_rows(view) == []
+        assert any("labels down" in r.getMessage() for r in _logged(caplog))
+
+
+async def _click_cell(pilot: Pilot, view: TableView, name: str, row: int) -> None:
+    await pilot.click(_GRID, offset=(_header_x(view, name), row + _HEADER_ROWS))
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_clicking_an_instrument_cell_loads_its_yahoo_symbol_into_the_workspace(
+    table_env, monkeypatch
+) -> None:
+    _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        assert app.workspace.ticker is None
+
+        await _click_cell(pilot, view, "instrument_id", 0)
+        assert app.workspace.ticker == "ABC.L"
+        # The linked panel follows, so ``This instrument`` can use it at once.
+        assert view.symbol == "ABC.L"
+        assert view.query_one(_THIS_INSTRUMENT, Button).disabled is False
+
+        # No Yahoo symbol: the ticker is what is loaded.
+        await _click_cell(pilot, view, "instrument_id", 1)
+        assert app.workspace.ticker == "XYZ"
+
+        # An id with no instrument has nothing to load, and neither has another column.
+        await _click_cell(pilot, view, "instrument_id", 2)
+        await _click_cell(pilot, view, "qty", 0)
+        assert app.workspace.ticker == "XYZ"
+
+
+@pytest.mark.asyncio
+async def test_a_click_on_the_header_of_the_instrument_column_still_sorts(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+
+        await _click_header(app, pilot, view, "instrument_id")
+
+        assert _page_requests(fake)[-1].sort == "instrument_id"
+        assert app.workspace.ticker is None
+
+
+@pytest.mark.asyncio
+async def test_the_keys_page_hide_filter_choose_and_go_back(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        await pilot.press("n")
+        await _settle(app, pilot)
+        assert _grid_ids(view) == list(range(51, 101))
+        await pilot.press("p")
+        await _settle(app, pilot)
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+        await pilot.press("h")
+        await _settle(app, pilot)
+        assert str(view.query_one(_HIDDEN, Button).label) == "● Show hidden"
+
+        await pilot.press("f")
+        await _until(pilot, lambda: isinstance(app.screen, FilterScreen))
+        await pilot.press("escape")
+        await _until(pilot, lambda: not isinstance(app.screen, FilterScreen))
+        # Escape closed the dialog; the grid is still the screen shown.
+        assert view.screen_name == "grid"
+
+        await pilot.press("c")
+        await _until(pilot, lambda: isinstance(app.screen, ColumnChooserScreen))
+        await pilot.press("escape")
+        await _until(pilot, lambda: not isinstance(app.screen, ColumnChooserScreen))
+        assert view.screen_name == "grid"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert view.screen_name == "list"
+        assert view.grid_state is None
+
+
+@pytest.mark.asyncio
+async def test_the_paging_keys_do_nothing_past_the_ends(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        reads = len(_page_requests(grid_reader))
+
+        await pilot.press("p")
+        await _settle(app, pilot)
+
+        assert len(_page_requests(grid_reader)) == reads
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+
+@pytest.mark.asyncio
+async def test_the_filter_and_columns_buttons_are_off_until_the_table_is_described(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        grid_reader.error = _DatabaseDownError("down")
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+
+        assert view.grid_state is None
+        assert _disabled(view, _FILTER_BUTTON) is True
+        assert _disabled(view, _COLUMNS_BUTTON) is True
+
+        grid_reader.error = None
+        await _press(app, pilot, _GRID_RELOAD)
+        assert _disabled(view, _FILTER_BUTTON) is False
+        assert _disabled(view, _COLUMNS_BUTTON) is False
+
+
+@pytest.mark.asyncio
+async def test_the_toolbar_and_the_filter_line_fit_80x24(
+    table_env, monkeypatch
+) -> None:
+    fake = _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        grid = view.grid
+        for column, op, value in (
+            ("qty", FilterOp.GREATER, "100"),
+            ("qty", FilterOp.LESS, "590"),
+            ("side", FilterOp.CONTAINS, "a fairly long text value"),
+            ("id", FilterOp.GREATER_EQUAL, "2"),
+        ):
+            edit = methodcaller("add_filter", ColumnFilter(column, op, value))
+            reads = len(_page_requests(fake))
+            grid.filter_bar.post_message(FilterBar.Edited(edit))
+            await _until_read(pilot, fake, reads)
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+
+        screen = app.screen.region
+        controls = (_BACK, _PREVIOUS, _NEXT, _HIDDEN, _GRID_RELOAD)
+        row_two = (_COLUMNS_BUTTON, _FILTER_BUTTON, _THIS_INSTRUMENT)
+        for selector in (*controls, *row_two, _GRID_HEADER, _GRID_STATUS, _GRID):
+            region = view.query_one(selector).region
+            assert region.width > 0, selector
+            assert region.height > 0, selector
+            assert screen.contains_region(region), selector
+        assert len({view.query_one(s).region.y for s in controls}) == 1
+        assert len({view.query_one(s).region.y for s in row_two}) == 1
+        # Four filters wrap onto a second line instead of running off the screen.
+        chips = [chip.region for chip in view.query(_CHIP_CLASS)]
+        assert len(chips) == 4
+        assert all(screen.contains_region(region) for region in chips)
+        assert len({region.y for region in chips}) == 2
+        assert view.query_one(_GRID).region.height >= 5
+
+
+@pytest.mark.asyncio
+async def test_the_filter_buttons_look_right_at_120x40(table_env, monkeypatch) -> None:
+    _patch_positions(monkeypatch)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+
+        shown = "\n".join(_screen_lines(app))
+        for text in ("Columns", "Filter", "This instrument"):
+            assert text in shown
+
+
+class _SlowLookup:
+    """An instrument lookup that answers only when the test lets it."""
+
+    def __init__(self, answer: uuid.UUID) -> None:
+        self._answer = answer
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, session: Any, symbol: str) -> uuid.UUID:
+        self.entered.set()
+        assert self.release.wait(_WAIT_SECONDS), "the test never released the lookup"
+        return self._answer
+
+
+@pytest.mark.asyncio
+async def test_a_late_instrument_lookup_for_a_closed_table_is_dropped(
+    table_env, monkeypatch
+) -> None:
+    _patch_positions(monkeypatch)
+    slow = _SlowLookup(_ABC)
+    monkeypatch.setattr("fund.observe.table_instrument_id", slow)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, _POSITIONS)
+        view.set_ticker("ABC.L")
+        await pilot.pause()
+        delivered: list[int] = []
+        apply = view.grid._apply_grid
+
+        def spy(result: Any) -> None:
+            delivered.append(result.request)
+            apply(result)
+
+        monkeypatch.setattr(view.grid, "_apply_grid", spy)
+        await pilot.click(_THIS_INSTRUMENT)
+        await _until(pilot, slow.entered.is_set)
+
+        await pilot.click(_BACK)
+        slow.release.set()
+        await _until(pilot, lambda: len(delivered) == 1)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert view.screen_name == "list"
+        assert view.grid_state is None
+        assert view.grid_page is None
+        assert view.grid.filter_bar._state is None
+        assert view.status_text == "1 table"
+
+
+@pytest.mark.asyncio
+async def test_catalog_names_with_terminal_escapes_are_drawn_without_them(
+    table_env, monkeypatch
+) -> None:
+    name = "ba\x1b[2Jd"
+    table = make_table(
+        "public",
+        name,
+        [("id", ColumnKind.NUMBER), ("co\x1b[31ml", ColumnKind.TEXT)],
+        [(1, "x")],
+        primary_key=("id",),
+        estimated_rows=1,
+        group="Fund",
+    )
+    refused = make_table(
+        "public",
+        "refused",
+        [("id", ColumnKind.NUMBER)],
+        [],
+        primary_key=("id",),
+        estimated_rows=1,
+        group="Fund",
+        browsable=False,
+        reason="no \x1b[2Jkey",
+    )
+    fake = FakeTableReader([table, refused])
+    _patch_reader(monkeypatch, fake)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        assert all("\x1b" not in cell for cell in _cells(view, f"public.{name}"))
+        await _click_row(pilot, view, "public.refused")
+        assert "\x1b" not in view.status_text
+
+        await _click_row(pilot, view, f"public.{name}")
+        await _settle(app, pilot)
+        assert "\x1b" not in view.header_text
+        assert all("\x1b" not in label for label in _grid_labels(view))
+        fake.refusal = (Refusal.TIMED_OUT, f"{name} took too long")
+        await _press(app, pilot, _GRID_RELOAD)
+        assert "\x1b" not in view.status_text
+        assert "took too long" in view.status_text
+
+
+@pytest.mark.asyncio
+async def test_a_second_table_failing_with_the_same_cause_is_logged_too(
+    table_env, monkeypatch, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    other = _table("public.other", "Fund", estimated=3)
+    fake = _patch_grid_reader(monkeypatch, _bars(), other)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        fake.error = _DatabaseDownError("db down")
+
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+        await _press(app, pilot, _GRID_RELOAD)
+        await pilot.click(_BACK)
+        await pilot.pause()
+        await _click_row(pilot, view, "public.other")
+        await _settle(app, pilot)
+
+        messages = [record.getMessage() for record in _logged(caplog)]
+        # The same fault twice on one table is one line; another table is another.
+        assert [("public.bars" in m, "public.other" in m) for m in messages] == [
+            (True, False),
+            (False, True),
+        ]
 
 
 # --- every failed read reaches the log -------------------------------------------

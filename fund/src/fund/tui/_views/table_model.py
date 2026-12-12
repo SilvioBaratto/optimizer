@@ -212,6 +212,14 @@ class GridState:
             if (self._show_hidden if column.hidden else column.name in wanted)
         )
 
+    def choosable_columns(self) -> tuple[str, ...]:
+        """List the columns a user may pick to show or to filter on, in table order.
+
+        A column hidden by default is left out: ``show_hidden`` governs it, not the
+        choice of columns.
+        """
+        return tuple(column.name for column in self.detail.columns if not column.hidden)
+
     def display_columns(self) -> tuple[str, ...]:
         """List the columns of the grid's header, in table order.
 

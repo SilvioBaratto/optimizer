@@ -38,15 +38,12 @@ from textual.widgets import Button, DataTable, Input, Static
 from fund import observe
 from fund.text_safety import strip_control
 from fund.tui._views.shell import ShellView, _keep_cursor, logger
-from fund.tui._views.table_grid import (
-    READ_GROUP,
-    ReadCounter,
-    TableGrid,
-    failure_cause,
-    toolbar_button,
-)
+from fund.tui._views.table_failures import failure_cause
+from fund.tui._views.table_grid import READ_GROUP, ReadCounter, TableGrid
 from fund.tui._views.table_model import GridState
 from fund.tui._views.table_text import clip, rows_text, size_text
+from fund.tui._views.table_widgets import toolbar_button
+from fund.tui.table_format import as_text
 
 __all__ = ["TableView"]
 
@@ -97,9 +94,10 @@ def _description_text(info: TableInfo) -> str:
 
 def _refusal_text(info: TableInfo) -> str | None:
     """Why the table cannot be opened, or ``None`` when it can."""
-    name = info.ref.qualified
+    # The name and the reason come from the catalog and reach the status line.
+    name = strip_control(info.ref.qualified)
     if not info.browsable:
-        return info.reason or _UNBROWSABLE.format(name=name)
+        return strip_control(info.reason or "") or _UNBROWSABLE.format(name=name)
     if not info.mapped:
         return _UNDESCRIBED.format(name=name)
     return None
@@ -144,11 +142,13 @@ def _heading_cells(group: str) -> tuple[Text, ...]:
 def _table_cells(
     info: TableInfo, exact: int | None, description_chars: int
 ) -> tuple[Text, ...]:
+    # The name and the description come from the catalog; ``as_text`` draws them
+    # literally and without terminal escapes.
     return (
-        Text(info.ref.qualified),
+        as_text(info.ref.qualified),
         Text(rows_text(info, exact), justify="right"),
         Text(size_text(info.size_bytes), justify="right"),
-        Text(clip(_description_text(info), description_chars)),
+        as_text(clip(_description_text(info), description_chars)),
     )
 
 
@@ -349,6 +349,7 @@ class TableView(ShellView):
             symbol: The instrument's Yahoo symbol, or ``None`` for none.
         """
         self.symbol = symbol or None
+        self.grid.filter_bar.set_symbol(self.symbol)
 
     def open_table(self, ref: TableRef) -> None:
         """Open ``ref`` in the grid, in place of the list.
