@@ -114,11 +114,27 @@ The entries under Security affect privacy or configuration and come first.
   always starts with `~` (`~33.0M`, `~756k`, `~412`); a table never analysed shows its
   exact count while it is small and `unknown` otherwise, never `-1`. A search box above
   the list filters by name or description as you type and reads nothing. One click, or
-  Enter, on a table asks to open it; a table that is not browsable or not described yet
+  Enter, on a table opens it in a grid; a table that is not browsable or not described yet
   says why on the line under the box instead. The list is read when the function is first
   shown and again on `Reload` or `r`; a failed read leaves the list on screen with a
   message that names only the class of the error, and an answer that arrives after a
   newer read was started is dropped.
+- **fund**: opening a table in the `TABLE` function shows its rows in a grid in the same
+  panel, fifty to a page, read by key and never by offset. A line above the grid gives the
+  table, its size, its order and `page N` (the total is not known). `Previous` and `Next`
+  walk the pages and are greyed out on the first and the last one, and `← Tables` returns
+  to the list with its search and cursor as they were. A table with an indexed, non-empty
+  date column opens newest first; any other opens in key order, and a table whose
+  reader refuses the date order is shown in key order with the reason on the status line.
+  Clicking a column header sorts ascending, then descending, then back to the opening
+  order, from page 1; a column that is empty in some rows, has no order (JSON, binary), or
+  has no index on a table of over a million rows says why it cannot be sorted. Columns
+  hidden by default (payloads and free text) read `(hidden)` and are not fetched until
+  `Show hidden` is on. A cell is cut at 40 characters, shows `NULL` for an empty value,
+  and draws markup or terminal escapes literally. A page the reader refuses keeps the last
+  page on screen with the reason; a failed read keeps it too and names only the class of
+  the error, and `Reload` reads the page again. Closing the grid drops an answer still on
+  its way.
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a

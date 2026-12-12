@@ -1,6 +1,7 @@
-"""The ``TABLE`` function's list screen: every table of the database, grouped by domain.
+"""The ``TABLE`` function: the list of every table, and the grid of one table's rows.
 
-``TableView`` reads the list through ``fund.observe`` on a worker. The tests patch an
+``TableView`` reads the list, a table's description and its pages through
+``fund.observe`` on a worker. The tests patch an
 in-memory ``FakeTableReader`` in for ``fund.readers.table_browser_reader``, so no
 database is needed, and run the shell under Textual's headless pilot over an empty
 SQLite file that only supplies sessions. The reads are driven by hand: a test decides
@@ -10,6 +11,7 @@ when a read starts and when its answer arrives.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import subprocess
 import sys
 import threading
@@ -20,13 +22,23 @@ from typing import Any
 import pytest
 from _table_fakes import FakeTable, FakeTableReader, make_table
 from _workspace_helpers import open_view
-from portopt_db.table_browser import SMALL_TABLE_BYTES, ColumnKind, TableInfo, TableRef
+from portopt_db.table_browser import (
+    SMALL_TABLE_BYTES,
+    ColumnKind,
+    PageRequest,
+    Refusal,
+    SortDirection,
+    TableDetail,
+    TableInfo,
+    TablePage,
+    TableRef,
+)
 from portopt_db.table_notes import TABLE_GROUPS
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``table_env``)
 from textual.message import Message
 from textual.pilot import Pilot
-from textual.widgets import DataTable, Input
+from textual.widgets import Button, DataTable, Input
 
 from fund.tui._views.table import TableView, _estimate_text, _size_text
 from fund.tui.app import ShellApp
@@ -752,3 +764,680 @@ async def test_the_list_fits_80x24(table_env, reader) -> None:
         assert "public.price_history" in shown
         assert "~33.0M" in shown
         assert "10 GB" in shown
+
+
+# --- the grid ---------------------------------------------------------------------
+
+_GRID = "#table-grid"
+_GRID_HEADER = "#table-grid-header"
+_GRID_STATUS = "#table-grid-status"
+_GRID_RELOAD = "#table-grid-reload"
+_BACK = "#table-back"
+_PREVIOUS = "#table-prev"
+_NEXT = "#table-next"
+_HIDDEN = "#table-hidden"
+_LIST_SCREEN = "#table-list-screen"
+_GRID_SCREEN = "#table-grid-screen"
+_BARS = "public.bars"
+_PAGE = 50
+_BAR_ROWS = 120
+_CLIP = 40
+_COMPACT_JSON = '{"a": 1, "b": 1}'
+
+
+def _bars(rows: int = _BAR_ROWS, *, title: Callable[[int], str] | None = None):
+    """A table of ``rows`` rows whose price falls as its id rises."""
+    label = title or (lambda number: f"title {number}")
+    return make_table(
+        "public",
+        "bars",
+        [
+            ("id", ColumnKind.NUMBER),
+            ("title", ColumnKind.TEXT),
+            ("price", ColumnKind.NUMBER),
+            ("rank", ColumnKind.NUMBER),
+            ("payload", ColumnKind.JSON),
+        ],
+        [
+            (number, label(number), 1_000 - number, None, {"b": number, "a": 1})
+            for number in range(1, rows + 1)
+        ],
+        primary_key=("id",),
+        nullable=("rank",),
+        hidden=("payload",),
+        estimated_rows=rows,
+        group="Fund",
+    )
+
+
+def _dated() -> FakeTable:
+    """A table that opens newest first, on an indexed date column."""
+    return make_table(
+        "public",
+        "dated",
+        [("id", ColumnKind.NUMBER), ("day", ColumnKind.DATE)],
+        [(n, dt.date(2026, 1, 1) + dt.timedelta(days=n)) for n in range(1, 61)],
+        primary_key=("id",),
+        indexed=("day",),
+        date_column="day",
+        estimated_rows=60,
+        group="Fund",
+    )
+
+
+def _wide() -> FakeTable:
+    names = [f"column_{number}" for number in range(12)]
+    return make_table(
+        "public",
+        "wide",
+        [("id", ColumnKind.NUMBER), *((name, ColumnKind.TEXT) for name in names)],
+        [(1, *("a fairly long cell value " * 2 for _name in names))],
+        primary_key=("id",),
+        estimated_rows=1,
+        group="Fund",
+    )
+
+
+def _patch_grid_reader(
+    monkeypatch: pytest.MonkeyPatch, *tables: FakeTable
+) -> FakeTableReader:
+    fake = FakeTableReader(tables or [_bars()])
+    _patch_reader(monkeypatch, fake)
+    return fake
+
+
+@pytest.fixture
+def grid_reader(monkeypatch: pytest.MonkeyPatch) -> FakeTableReader:
+    """A fake reader over a 120-row table, patched in for the real one."""
+    return _patch_grid_reader(monkeypatch, _bars())
+
+
+async def _settle(app: ShellApp, pilot: Pilot) -> None:
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _open_grid(app: ShellApp, pilot: Pilot, key: str = _BARS) -> TableView:
+    """List the tables, click one and wait for its first page."""
+    view = await _open_list(app, pilot)
+    await _click_row(pilot, view, key)
+    await _settle(app, pilot)
+    return view
+
+
+async def _press(app: ShellApp, pilot: Pilot, selector: str) -> None:
+    button = app.query_one(selector, Button)
+    await pilot.click(selector)
+    await _settle(app, pilot)
+    # A button ignores a click while its press effect lasts, so the next press of a
+    # test would otherwise land on nothing.
+    await _until(pilot, lambda: not button.has_class("-active"))
+
+
+def _grid(view: TableView) -> DataTable[Any]:
+    return view.query_one(_GRID, DataTable)
+
+
+def _grid_rows(view: TableView) -> list[list[str]]:
+    table = _grid(view)
+    return [
+        [cell.plain for cell in table.get_row_at(i)] for i in range(table.row_count)
+    ]
+
+
+def _grid_ids(view: TableView) -> list[int]:
+    return [int(row[0].replace(",", "")) for row in _grid_rows(view)]
+
+
+def _grid_labels(view: TableView) -> list[str]:
+    return [str(column.label) for column in _grid(view).ordered_columns]
+
+
+def _page_requests(fake: FakeTableReader) -> list[PageRequest]:
+    return [arguments[1] for arguments in _calls(fake, "read_page")]  # type: ignore[misc]
+
+
+def _disabled(view: TableView, selector: str) -> bool:
+    return view.query_one(selector, Button).disabled
+
+
+def _header_x(view: TableView, name: str) -> int:
+    """A column offset inside the header cell of ``name``."""
+    table = _grid(view)
+    left = 0
+    for column in table.ordered_columns:
+        if column.key.value == name:
+            return left + 2
+        left += column.get_render_width(table)
+    raise AssertionError(f"no column {name}")
+
+
+async def _click_header(
+    app: ShellApp, pilot: Pilot, view: TableView, name: str
+) -> None:
+    await pilot.click(_GRID, offset=(_header_x(view, name), 0))
+    await _settle(app, pilot)
+
+
+@pytest.mark.asyncio
+async def test_opening_a_table_shows_its_first_page(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        assert view.screen_name == "grid"
+        assert view.opened == TableRef("public", "bars")
+        assert view.query_one(_LIST_SCREEN).display is False
+        assert view.query_one(_GRID_SCREEN).display is True
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert _grid_labels(view) == ["id", "title", "price", "rank", "payload"]
+        assert view.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert view.header_text in "\n".join(_screen_lines(app))
+        assert view.status_text == "50 rows"
+        assert view.grid_state is not None
+        assert view.grid_state.page_number == 1
+        assert _disabled(view, _PREVIOUS) is True
+        assert _disabled(view, _NEXT) is False
+        assert app.focused is _grid(view)
+
+        assert [
+            arguments[0] for arguments in _calls(grid_reader, "describe_table")
+        ] == [TableRef("public", "bars")]
+        (request,) = _page_requests(grid_reader)
+        assert request.columns == ("id", "title", "price", "rank")
+        assert (request.sort, request.after, request.limit) == (None, None, _PAGE)
+
+
+@pytest.mark.asyncio
+async def test_next_and_previous_page_through_the_table(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view) == list(range(51, 101))
+        assert "page 2" in view.header_text
+        assert _disabled(view, _PREVIOUS) is False
+        assert _disabled(view, _NEXT) is False
+
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view) == list(range(101, 121))
+        assert "page 3" in view.header_text
+        assert view.status_text == "20 rows, last page"
+        assert _disabled(view, _NEXT) is True
+
+        await _press(app, pilot, _PREVIOUS)
+        assert _grid_ids(view) == list(range(51, 101))
+        await _press(app, pilot, _PREVIOUS)
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+        assert _disabled(view, _PREVIOUS) is True
+
+        assert [request.after for request in _page_requests(grid_reader)] == [
+            None,
+            (50,),
+            (100,),
+            (50,),
+            None,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_two_next_presses_before_the_answer_move_one_page(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        view._next_page()
+        view._next_page()
+        # The first read is cancelled when the second starts, so the workers cannot be
+        # awaited as a group.
+        await _until(pilot, lambda: view.status_text == "50 rows")
+
+        assert _grid_ids(view) == list(range(51, 101))
+        assert view.grid_state is not None
+        assert view.grid_state.page_number == 2
+        assert "page 2" in view.header_text
+
+
+@pytest.mark.asyncio
+async def test_a_full_last_page_leads_to_an_empty_one_that_says_so(
+    table_env, monkeypatch
+) -> None:
+    _patch_grid_reader(monkeypatch, _bars(2 * _PAGE))
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+        assert _disabled(view, _NEXT) is False
+
+        await _press(app, pilot, _NEXT)
+
+        assert _grid_rows(view) == []
+        assert view.status_text == "no rows on this page"
+        assert _disabled(view, _NEXT) is True
+        assert _disabled(view, _PREVIOUS) is False
+
+
+@pytest.mark.asyncio
+async def test_reload_reads_the_current_page_again(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+
+        await _press(app, pilot, _GRID_RELOAD)
+        view.focus_primary()
+        await pilot.press("r")
+        await _settle(app, pilot)
+
+        assert _grid_ids(view) == list(range(51, 101))
+        assert [request.after for request in _page_requests(grid_reader)] == [
+            None,
+            (50,),
+            (50,),
+            (50,),
+        ]
+        assert len(_calls(grid_reader, "list_tables")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_header_click_sorts_when_allowed_and_explains_when_not(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await _press(app, pilot, _NEXT)
+
+        await _click_header(app, pilot, view, "price")
+        assert _grid_ids(view)[:3] == [120, 119, 118]
+        assert view.header_text == "public.bars  ~120 rows  sorted by price ↑  page 1"
+        assert _grid_labels(view)[2] == "price ↑"
+        request = _page_requests(grid_reader)[-1]
+        assert (request.sort, request.direction, request.after) == (
+            "price",
+            SortDirection.ASC,
+            None,
+        )
+
+        await _click_header(app, pilot, view, "price")
+        assert _grid_ids(view)[:3] == [1, 2, 3]
+        assert "sorted by price ↓" in view.header_text
+        assert _page_requests(grid_reader)[-1].direction is SortDirection.DESC
+
+        await _click_header(app, pilot, view, "price")
+        assert "key order" in view.header_text
+        assert _page_requests(grid_reader)[-1].sort is None
+        assert _grid_labels(view)[2] == "price"
+
+        reads = len(_page_requests(grid_reader))
+        await _click_header(app, pilot, view, "rank")
+        assert "rank" in view.status_text
+        assert "empty" in view.status_text
+        assert len(_page_requests(grid_reader)) == reads
+        assert "key order" in view.header_text
+
+        await _click_header(app, pilot, view, "payload")
+        assert "payload" in view.status_text
+        assert len(_page_requests(grid_reader)) == reads
+        assert view.status_text in "\n".join(_screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_hidden_columns_show_as_hidden_until_toggled(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        assert {row[4] for row in _grid_rows(view)} == {"(hidden)"}
+        assert "payload" not in _page_requests(grid_reader)[-1].columns
+        assert str(view.query_one(_HIDDEN, Button).label) == "○ Show hidden"
+        await _press(app, pilot, _NEXT)
+
+        await _press(app, pilot, _HIDDEN)
+
+        assert _grid_rows(view)[0][4] == _COMPACT_JSON
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+        assert _page_requests(grid_reader)[-1].columns[-1] == "payload"
+        assert str(view.query_one(_HIDDEN, Button).label) == "● Show hidden"
+
+        await _press(app, pilot, _HIDDEN)
+
+        assert {row[4] for row in _grid_rows(view)} == {"(hidden)"}
+        assert "payload" not in _page_requests(grid_reader)[-1].columns
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_shows_the_reason_and_keeps_the_last_page(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        reason = "Reading public.bars in that order would scan the table."
+        grid_reader.refusal = (Refusal.WOULD_SCAN, reason)
+
+        await _press(app, pilot, _NEXT)
+
+        assert view.status_text == reason
+        assert reason in "\n".join(_screen_lines(app))
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+        assert _disabled(view, _NEXT) is False
+
+        await _click_header(app, pilot, view, "price")
+
+        assert view.status_text == reason
+        assert "key order" in view.header_text
+        assert _grid_labels(view)[2] == "price"
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+        grid_reader.refusal = None
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view) == list(range(51, 101))
+
+
+class _RefuseSortReader(FakeTableReader):
+    """Refuses every ordered request, as the real reader refuses a scan."""
+
+    def read_page(self, detail: TableDetail, request: PageRequest) -> TablePage:
+        if request.sort is None:
+            return super().read_page(detail, request)
+        self.calls.append(("read_page", (detail, request)))
+        return TablePage(
+            columns=request.columns,
+            rows=(),
+            next_cursor=None,
+            refusal=Refusal.WOULD_SCAN,
+            detail=f"Sorting {detail.info.ref.name} by {request.sort} would scan it.",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_default_order_the_reader_refuses_falls_back_to_key_order(
+    table_env, monkeypatch
+) -> None:
+    fake = _RefuseSortReader([_dated()])
+    _patch_reader(monkeypatch, fake)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot, "public.dated")
+
+        assert [(r.sort, r.after) for r in _page_requests(fake)] == [
+            ("day", None),
+            (None, None),
+        ]
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "key order" in view.header_text
+        assert view.status_text == (
+            "Shown in key order. Sorting dated by day would scan it."
+        )
+        assert view.grid_state is not None
+        assert view.grid_state.is_default_order is True
+
+        await _press(app, pilot, _NEXT)
+        assert _grid_ids(view)[0] == _PAGE + 1
+        assert [(r.sort, r.after) for r in _page_requests(fake)][-1] == (None, (_PAGE,))
+
+        await _click_header(app, pilot, view, "day")
+        assert view.status_text == "Sorting dated by day would scan it."
+        assert _grid_ids(view)[0] == _PAGE + 1
+        assert "page 2" in view.header_text
+
+
+@pytest.mark.asyncio
+async def test_a_refused_first_page_shows_the_reason_and_reload_recovers(
+    table_env, grid_reader
+) -> None:
+    grid_reader.refusal = (Refusal.TIMED_OUT, "The read took longer than 5 seconds.")
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        assert view.screen_name == "grid"
+        assert view.status_text == "The read took longer than 5 seconds."
+        assert view.header_text.startswith("public.bars")
+        assert _grid_rows(view) == []
+        assert _disabled(view, _NEXT) is True
+
+        grid_reader.refusal = None
+        await _press(app, pilot, _GRID_RELOAD)
+
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert view.status_text == "50 rows"
+
+
+@pytest.mark.asyncio
+async def test_a_read_error_shows_a_message_and_reload_recovers(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        grid_reader.error = _DatabaseDownError("password=hunter2 host=10.0.0.5")
+
+        await _press(app, pilot, _NEXT)
+
+        assert (
+            view.status_text
+            == "Could not read public.bars (_DatabaseDownError). Press Reload."
+        )
+        shown = "\n".join(_screen_lines(app))
+        assert "Could not read public.bars (_DatabaseDownError)" in shown
+        assert "hunter2" not in shown
+        assert "10.0.0.5" not in shown
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert "page 1" in view.header_text
+
+        grid_reader.error = None
+        await _press(app, pilot, _GRID_RELOAD)
+
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+        assert view.status_text == "50 rows"
+        assert _page_requests(grid_reader)[-1].after is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_open_keeps_the_grid_and_reload_opens_the_table(
+    table_env, grid_reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        grid_reader.error = _DatabaseDownError("down")
+
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+
+        assert view.screen_name == "grid"
+        assert view.grid_state is None
+        assert view.header_text == "public.bars"
+        assert (
+            view.status_text
+            == "Could not read public.bars (_DatabaseDownError). Press Reload."
+        )
+
+        grid_reader.error = None
+        await _press(app, pilot, _GRID_RELOAD)
+
+        assert view.grid_state is not None
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+
+class _SlowFirstPageReader(FakeTableReader):
+    """Answers its first ``read_page`` only when the test lets it."""
+
+    def __init__(self, tables: Sequence[FakeTable]) -> None:
+        super().__init__(tables)
+        self._lock = threading.Lock()
+        self._reads = 0
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def read_page(self, detail: TableDetail, request: PageRequest) -> TablePage:
+        with self._lock:
+            self._reads += 1
+            first = self._reads == 1
+        if first:
+            self.entered.set()
+            assert self.release.wait(_WAIT_SECONDS), "the test never released the read"
+        return super().read_page(detail, request)
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_for_a_closed_table_is_dropped(
+    table_env, monkeypatch
+) -> None:
+    slow = _SlowFirstPageReader([_bars()])
+    _patch_reader(monkeypatch, slow)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        delivered: list[int] = []
+        apply = view._apply_grid
+
+        def spy(result: Any) -> None:
+            delivered.append(result.request)
+            apply(result)
+
+        monkeypatch.setattr(view, "_apply_grid", spy)
+        await _click_row(pilot, view, _BARS)
+        await _until(pilot, slow.entered.is_set)
+
+        await pilot.click(_BACK)
+        slow.release.set()
+        await _until(pilot, lambda: len(delivered) == 1)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert view.screen_name == "list"
+        assert view.grid_state is None
+        assert view.query_one(_LIST_SCREEN).display is True
+        assert view.query_one(_GRID_SCREEN).display is False
+        assert _grid(view).row_count == 0
+        assert view.status_text == "1 table"
+
+
+@pytest.mark.asyncio
+async def test_markup_in_a_cell_is_drawn_literally(table_env, monkeypatch) -> None:
+    titles = {1: "[red]x[/]", 2: "\x1b[31mred\x1b[0m", 3: "[bold]b"}
+    _patch_grid_reader(monkeypatch, _bars(3, title=lambda number: titles[number]))
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        cells = [_grid(view).get_row_at(index)[1] for index in range(3)]
+        assert [cell.plain for cell in cells] == [
+            "[red]x[/]",
+            "[31mred[0m",
+            "[bold]b",
+        ]
+        assert all(not cell.spans for cell in cells)
+        shown = "\n".join(_screen_lines(app))
+        assert "[red]x[/]" in shown
+        assert "[bold]b" in shown
+        assert "\x1b" not in shown
+
+
+@pytest.mark.asyncio
+async def test_a_long_cell_is_clipped_in_the_grid_and_whole_in_the_data(
+    table_env, monkeypatch
+) -> None:
+    _patch_grid_reader(monkeypatch, _bars(2, title=lambda number: "x" * 100))
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        assert _grid_rows(view)[0][1] == "x" * (_CLIP - 1) + "…"
+        assert view.grid_page is not None
+        assert view.grid_page.rows[0][1] == "x" * 100
+
+
+@pytest.mark.asyncio
+async def test_a_null_cell_reads_null(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+
+        assert {row[3] for row in _grid_rows(view)} == {"NULL"}
+
+
+@pytest.mark.asyncio
+async def test_back_to_tables_returns_to_the_list_and_keeps_the_search(
+    table_env, monkeypatch
+) -> None:
+    other = _table("public.other", "Fund", estimated=3)
+    fake = _patch_grid_reader(monkeypatch, _bars(), other)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        field = view.query_one(_SEARCH, Input)
+        field.value = "bar"
+        await pilot.pause()
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+        assert view.screen_name == "grid"
+
+        await pilot.click(_BACK)
+        await pilot.pause()
+
+        assert view.screen_name == "list"
+        assert view.grid_state is None
+        assert view.query_one(_LIST_SCREEN).display is True
+        assert view.query_one(_GRID_SCREEN).display is False
+        assert view.search == "bar"
+        assert field.value == "bar"
+        assert _keys(view) == ["group:Fund", _BARS]
+        assert _list_table(view).cursor_row == 1
+        assert view.status_text == "1 of 2 tables"
+        assert app.focused is _list_table(view)
+        assert "public.bars" in "\n".join(_screen_lines(app))
+        # Going back shows the list as it was; it is not read again.
+        assert len(_calls(fake, "list_tables")) == 1
+
+        await _click_row(pilot, view, _BARS)
+        await _settle(app, pilot)
+        assert _grid_ids(view) == list(range(1, _PAGE + 1))
+
+
+@pytest.mark.asyncio
+async def test_the_grid_fits_80x24(table_env, monkeypatch) -> None:
+    _patch_grid_reader(monkeypatch, _wide())
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view = await _open_grid(app, pilot, "public.wide")
+        await pilot.pause()
+
+        screen = app.screen.region
+        controls = (_BACK, _PREVIOUS, _NEXT, _HIDDEN, _GRID_RELOAD)
+        for selector in (*controls, _GRID_HEADER, _GRID_STATUS, _GRID):
+            region = view.query_one(selector).region
+            assert region.width > 0, selector
+            assert region.height > 0, selector
+            assert screen.contains_region(region), selector
+        assert len({view.query_one(s).region.y for s in controls}) == 1
+        assert view.query_one(_GRID).region.height >= 5
+        assert _grid(view).max_scroll_x > 0
+        assert "public.wide" in "\n".join(_screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_the_grid_looks_right_at_120x40(table_env, grid_reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        await pilot.pause()
+
+        screen = app.screen.region
+        for selector in (_BACK, _PREVIOUS, _NEXT, _HIDDEN, _GRID_RELOAD, _GRID):
+            assert screen.contains_region(view.query_one(selector).region), selector
+        assert _grid(view).max_scroll_x == 0
+        assert view.query_one(_GRID).region.height >= 20
+        shown = "\n".join(_screen_lines(app))
+        assert "title 1" in shown
+        assert "Show hidden" in shown
