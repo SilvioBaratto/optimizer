@@ -106,6 +106,15 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
+  `TABLE`, a browser of the database's own tables (the entries below describe each part).
+  It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
+  key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
+  a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
+  filter or a sort is offered only on a column that leads an index, behind a plan check
+  that refuses a full scan, and the browser adds no index. Columns hidden by default
+  (payloads and free text) are never exported. The help overlay (`?`) lists the `TABLE`
+  keys.
 - **portopt-db**: a read-only reader of the database's own tables, for the cockpit's
   `TABLE` function (see the **fund** entries). It adds no table and no migration.
   - `portopt_db.table_browser` is the public read port and imports only the standard
