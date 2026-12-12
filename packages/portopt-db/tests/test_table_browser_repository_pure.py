@@ -11,9 +11,10 @@ column types) is proved in ``tests/integration/test_table_browser_postgres.py``.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, NoReturn, cast
 
@@ -42,9 +43,11 @@ from portopt_db.table_browser import (
     TableInfo,
     TableRef,
     UnknownColumnError,
+    UnknownTableError,
 )
 
 REF = TableRef("public", "zz_rows")
+FOREIGN_REF = TableRef("pg_catalog", "pg_class")
 
 
 class _QueryCancelled(Exception):
@@ -228,6 +231,54 @@ def test_exact_row_count_refuses_a_large_table() -> None:
         repository.exact_row_count(info)
 
     assert session.statements == 0
+
+
+def _foreign(ref: TableRef) -> TableDetail:
+    """A detail built by hand for a table outside the schemas the browser reads."""
+    detail = _detail()
+    return dataclasses.replace(detail, info=dataclasses.replace(detail.info, ref=ref))
+
+
+_ENTRY_POINTS: dict[str, Callable[[TableBrowserRepository, TableRef], object]] = {
+    "read_page": lambda repository, ref: repository.read_page(
+        _foreign(ref), PageRequest(ref, ("id",))
+    ),
+    "latest_value": lambda repository, ref: repository.latest_value(
+        _foreign(ref), "seen"
+    ),
+    "exact_row_count": lambda repository, ref: repository.exact_row_count(
+        _foreign(ref).info
+    ),
+}
+
+
+@pytest.mark.parametrize("method", list(_ENTRY_POINTS))
+@pytest.mark.parametrize("schema", ["pg_catalog", "information_schema", "pg_toast"])
+def test_a_table_outside_the_browsable_schemas_is_refused_before_any_sql(
+    method: str, schema: str
+) -> None:
+    """The three methods that take a caller-built description do not trust its schema:
+    the check runs before the transaction is even made read-only, so no statement is
+    sent for a reference to ``pg_catalog`` or any other unlisted schema."""
+    repository, session = _failing_repository(_ConnectionLost())
+
+    with pytest.raises(UnknownTableError, match=schema):
+        _ENTRY_POINTS[method](repository, TableRef(schema, "pg_class"))
+
+    assert session.statements == 0
+    assert session.rollbacks == 0
+
+
+@pytest.mark.parametrize("method", list(_ENTRY_POINTS))
+def test_the_langgraph_schema_is_still_browsable(method: str) -> None:
+    """The check is the catalog's own list of schemas, so ``langgraph`` passes it and
+    the statement is sent."""
+    repository, session = _failing_repository(_ConnectionLost())
+
+    with pytest.raises(_ConnectionLost):
+        _ENTRY_POINTS[method](repository, TableRef("langgraph", "store"))
+
+    assert session.statements == 1
 
 
 def test_exact_row_count_counts_a_table_at_the_size_limit(

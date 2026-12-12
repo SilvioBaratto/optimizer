@@ -80,8 +80,13 @@ class Refusal(str, Enum):
 class TableRef:
     """The schema-qualified name of one table.
 
-    A reference only names a table; the reader accepts it for SQL only after it
-    matches the catalog listing.
+    A reference only names a table. ``describe_table`` accepts one only when it is in
+    the catalog listing. ``read_page``, ``latest_value`` and ``exact_row_count`` take a
+    ``TableDetail`` or ``TableInfo`` the caller already holds, trust that it came from
+    the listing, and check one thing: that the schema is one the browser reads, so a
+    hand-built reference cannot reach ``pg_catalog`` or another schema. The table name
+    is not looked up again; it reaches SQL only as a quoted identifier, never as text
+    spliced into a statement.
 
     Attributes:
         schema: The PostgreSQL schema, such as ``public`` or ``langgraph``.
@@ -365,6 +370,7 @@ class TableBrowserReader(Protocol):
             column, or the time limit was hit.
 
         Raises:
+            UnknownTableError: If the table is not in a schema the browser reads.
             UnknownColumnError: If the request names a column the table does not
                 have.
         """
@@ -385,6 +391,7 @@ class TableBrowserReader(Protocol):
             the reader can read without a scan.
 
         Raises:
+            UnknownTableError: If the table is not in a schema the browser reads.
             UnknownColumnError: If the table has no such column.
         """
         ...
@@ -399,6 +406,7 @@ class TableBrowserReader(Protocol):
             The number of rows.
 
         Raises:
+            UnknownTableError: If the table is not in a schema the browser reads.
             ValueError: If the table is larger than :data:`SMALL_TABLE_BYTES`, where
                 the count would scan it.
         """

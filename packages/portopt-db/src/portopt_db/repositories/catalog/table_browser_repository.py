@@ -36,6 +36,7 @@ from sqlalchemy.sql.expression import ClauseElement
 
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.repositories.catalog.table_catalog import (
+    BROWSABLE_SCHEMAS,
     describe_catalog,
     list_catalog,
 )
@@ -63,11 +64,15 @@ from portopt_db.table_browser import (
     TablePage,
     TableRef,
     UnknownColumnError,
+    UnknownTableError,
 )
 
 # SQLSTATE of ``query_canceled``, which is what the server raises when
 # ``statement_timeout`` expires.
 _QUERY_CANCELED = "57014"
+_MS_PER_SECOND = 1_000
+# PostgreSQL reads a ``statement_timeout`` of 0 as no limit at all.
+_MIN_TIMEOUT_MS = 1
 
 _DATE_TYPES: dict[ColumnKind, sa.types.TypeEngine[Any]] = {
     ColumnKind.DATE: sa.Date(),
@@ -139,6 +144,20 @@ def _table_of(ref: TableRef) -> sa.TableClause:
     return sa.table(ref.name, schema=ref.schema)
 
 
+def _require_browsable_schema(ref: TableRef) -> None:
+    """Refuse a table outside the browsable schemas before any statement names it.
+
+    The methods that take a ``TableInfo`` or ``TableDetail`` trust the caller to have
+    got it from the listing, so this is what keeps a hand-built one from pointing the
+    reader at ``pg_catalog`` or any other schema. The table name is not looked up
+    again; it only ever reaches SQL as a quoted identifier.
+    """
+    if ref.schema not in BROWSABLE_SCHEMAS:
+        raise UnknownTableError(
+            f"{ref.qualified!r} is not in a schema the browser reads"
+        )
+
+
 class TableBrowserRepository:
     """Reads the database's tables for the cockpit without ever writing.
 
@@ -169,8 +188,8 @@ class TableBrowserRepository:
             ValueError: If ``timeout_ms`` is below 1, since PostgreSQL reads 0 as no
                 limit.
         """
-        if timeout_ms < 1:
-            raise ValueError("timeout_ms must be at least 1")
+        if timeout_ms < _MIN_TIMEOUT_MS:
+            raise ValueError(f"timeout_ms must be at least {_MIN_TIMEOUT_MS}")
         self._session = session
         self._large_rows = large_rows
         self._cost_ceiling = cost_ceiling
@@ -215,13 +234,15 @@ class TableBrowserRepository:
             column, or the statement limit cancelled the read.
 
         Raises:
-            UnknownTableError: If the request names another table than ``detail``.
+            UnknownTableError: If the table is not in a browsable schema, before any
+                statement runs, or the request names another table than ``detail``.
             UnknownColumnError: If the request names a column the table does not have.
             ValueError: If the request is malformed (no column, a limit out of range, a
                 cursor of the wrong length).
             sqlalchemy.exc.DBAPIError: For a database failure other than the limit, such
                 as a lost connection; the session has been rolled back.
         """
+        _require_browsable_schema(detail.info.ref)
         with self._reading():
             large = self._is_large(detail.info)
             refusal = check_request(detail, request, large=large)
@@ -250,8 +271,11 @@ class TableBrowserRepository:
             table, one that an index leads), since reading it could scan the table.
 
         Raises:
+            UnknownTableError: If the table is not in a browsable schema, before any
+                statement runs.
             UnknownColumnError: If the table has no such column.
         """
+        _require_browsable_schema(detail.info.ref)
         with self._reading():
             described = _column_named(detail, column)
             if not self._can_read_latest(detail.info, described):
@@ -274,9 +298,12 @@ class TableBrowserRepository:
             The number of rows.
 
         Raises:
+            UnknownTableError: If the table is not in a browsable schema, before any
+                statement runs.
             ValueError: If the table is larger than ``SMALL_TABLE_BYTES``, where the
                 count would scan it.
         """
+        _require_browsable_schema(info.ref)
         with self._reading():
             if info.size_bytes > SMALL_TABLE_BYTES:
                 raise ValueError(f"{info.ref.qualified} is too large to count exactly")
@@ -351,7 +378,8 @@ class TableBrowserRepository:
 
     def _timed_out_message(self) -> str:
         return (
-            f"The database stopped the read after {self._timeout_ms / 1000:g} s. "
+            f"The database stopped the read after "
+            f"{self._timeout_ms / _MS_PER_SECOND:g} s. "
             "Filter or sort on an indexed column to read less."
         )
 
