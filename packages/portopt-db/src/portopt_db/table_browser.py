@@ -380,8 +380,12 @@ class TableBrowserReader(Protocol):
             column: The column to read.
 
         Returns:
-            The column's maximum, or ``None`` when the table is empty or the column
-            is not a date or timestamp the reader can read without a scan.
+            The column's maximum, ignoring empty cells, or ``None`` when the table is
+            empty, every cell is empty, or the column is not a visible date or timestamp
+            the reader can read without a scan.
+
+        Raises:
+            UnknownColumnError: If the table has no such column.
         """
         ...
 
@@ -411,6 +415,9 @@ class TableBrowserReader(Protocol):
 
         Returns:
             A label per id that exists; an id with no instrument is absent.
+
+        Raises:
+            ValueError: If there are more than :data:`PAGE_SIZE` distinct ids.
         """
         ...
 
