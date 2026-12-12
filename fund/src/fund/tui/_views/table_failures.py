@@ -57,11 +57,19 @@ class FailureLog:
     with the same cause is a new fault and is logged too.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, action: str = "read") -> None:
+        """Start with nothing logged.
+
+        Args:
+            action: What was being done when it failed, as the log line says it
+                (``read``, ``export``); each kind of work keeps a log of its own, so a
+                failed export is not hidden by the failed read before it.
+        """
+        self._action = action
         self._last: tuple[str, str] | None = None
 
     def record(self, ref: TableRef, exc: BaseException) -> None:
-        """Log a failed read of ``ref`` unless that same fault was the last one logged.
+        """Log a failure of ``ref`` unless that same fault was the last one logged.
 
         Args:
             ref: The table whose read failed.
@@ -71,8 +79,9 @@ class FailureLog:
         cause = failure_cause(exc)
         if self._last != (table, cause):
             logger.warning(
-                "table %s read failed: %s",
+                "table %s %s failed: %s",
                 table,
+                self._action,
                 cause,
                 exc_info=_traceback_source(exc),
             )

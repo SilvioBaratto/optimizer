@@ -192,6 +192,23 @@ The entries under Security affect privacy or configuration and come first.
   `h` shows or hides the hidden columns, `f` filters, `c` chooses the columns and `Escape`
   returns to the list. A table, column or reason that comes from the catalog is drawn
   without terminal escapes, and a table that fails to read is logged once for each cause.
+- **fund**: the `TABLE` grid charts a column, exports the view and says how current a table
+  is. `Chart` (key `g`) draws one numeric column against the table's date column, newest
+  5,000 rows, in place of the grid with a picker for the column and `Back to grid` (also
+  `Escape`); it is offered once the filters pin the series to one row per date (an
+  instrument for a price table, the type, period and line item for statements, the
+  contract for an options chain) and the date column cannot be empty. Until then the
+  button is dimmed, and a click or its tooltip says what to filter first. `Export CSV`
+  (key `e`) writes the visible columns of the view, with its filters and order, from the
+  first row to `FUND_EXPORT_DIR` as `table-<schema>.<table>-<date>-<time>.csv`, 5,000 rows
+  a read, on a worker and not on the screen's thread; at 100,000 rows it stops and says
+  `wrote 100,000 rows (cut at 100,000)`. A cell that a spreadsheet would read as a formula
+  is written as text, the instrument column holds the real id, the file appears under its
+  name only once it is whole, and a failed export leaves no file and reports the kind of
+  error, never the path or the values. The header gains `latest <date>`, and a table that
+  gains a row every trading day and trails the newest price bar by more than five days is
+  marked `stale (<n> days behind the newest price bar)`. An empty table reads `This table
+  has no rows.` and a filter that matches nothing reads `No rows match the filters.`
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a

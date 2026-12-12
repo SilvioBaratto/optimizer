@@ -13,8 +13,8 @@ A page, a sort, a filter, the hidden columns or the columns chosen is tried on a
 the state and kept only once the page has been read, so the screen and the state never
 disagree about what is shown, and a filter the reader refuses is dropped at once. Cells
 are drawn through ``fund.tui.table_format``, so text nobody here wrote shows literally.
-The filter row, the two dialogs and the instrument cells are their own modules; this one
-reads, keeps the state and lays the parts out.
+The filter row, the two dialogs, the instrument cells, the chart, the CSV export and the
+date line are their own modules; this one reads, keeps the state and lays the parts out.
 
 At module scope this imports Textual, Rich, the stdlib, the standard-library-only
 ``portopt_db`` port modules and the agent-stack-free ``fund.observe``, so ``import
@@ -23,8 +23,7 @@ fund.tui.app`` stays light.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager, suppress
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, ClassVar
@@ -48,11 +47,16 @@ from textual.widgets import Button, DataTable, Static
 
 from fund import observe
 from fund.text_safety import strip_control
+from fund.tui._views.table_asof import AsOfReader, HeaderLine
+from fund.tui._views.table_chart import ChartPane
+from fund.tui._views.table_export_job import ExportJob
 from fund.tui._views.table_failures import FailureLog, failure_cause
 from fund.tui._views.table_filterbar import FilterBar
 from fund.tui._views.table_instruments import InstrumentLabels, instrument_ids
 from fund.tui._views.table_model import GridState
+from fund.tui._views.table_reads import READ_GROUP, ReadCounter, SessionScope
 from fund.tui._views.table_text import UNKNOWN, rows_text
+from fund.tui._views.table_tools import CHART_ID, EXPORT_ID, OFF_CLASS, ToolButtons
 from fund.tui._views.table_widgets import GridTable, toolbar_button
 
 __all__ = [
@@ -63,15 +67,14 @@ __all__ = [
     "failure_cause",
 ]
 
-READ_GROUP = "table-read"
-SessionScope = Callable[[], AbstractContextManager[Any]]
-
+_BODY_ID = "table-grid-body"
 _TOOLBAR_ID = "table-grid-toolbar"
 _HEADER_ID = "table-grid-header"
 _STATUS_ID = "table-grid-status"
 _GRID_ID = "table-grid"
 _FILTERS_ID = "table-grid-filters"
 _RELOAD_ID = "table-grid-reload"
+_CHART_PANE_ID = "table-chart-pane"
 _BACK_ID = "table-back"
 _PREVIOUS_ID = "table-prev"
 _NEXT_ID = "table-next"
@@ -81,6 +84,8 @@ _READING = "Reading {table}…"
 _FAILED = "Could not read {table} ({kind}). Press Reload."
 _NOT_READ = "The page could not be read."
 _NO_ROWS = "no rows on this page"
+_EMPTY_TABLE = "This table has no rows."
+_NO_MATCH = "No rows match the filters."
 _NO_INSTRUMENT = "no instrument for {symbol}"
 _KEY_ORDER_NOTE = "Shown in key order. {reason}"
 _BACK_LABEL = "← Tables"
@@ -92,62 +97,38 @@ _FALLBACK_REFUSALS = frozenset(
 )
 
 
-class ReadCounter:
-    """Numbers a view's reads so an answer older than the newest read can be told apart.
-
-    A host shares one counter between all the screens it reads for. Starting a read, or
-    closing a screen, makes every earlier answer stale; the answer of a read that was
-    cancelled while its thread was still running is therefore dropped when it arrives.
-    """
-
-    def __init__(self) -> None:
-        self._latest = 0
-
-    @property
-    def started(self) -> bool:
-        """Whether any read has been started."""
-        return self._latest > 0
-
-    def start(self) -> int:
-        """Number a new read, which makes every earlier one stale.
-
-        Returns:
-            The number to stamp on the read and to ask :meth:`is_current` about.
-        """
-        self._latest += 1
-        return self._latest
-
-    def is_current(self, request: int) -> bool:
-        """Whether no read has started since ``request`` did."""
-        return request == self._latest
-
-
 def _rows_label(info: TableInfo, exact: int | None) -> str:
     """The grid header's size of the table: ``~33.0M rows`` or ``rows unknown``."""
     text = rows_text(info, exact)
     return "rows unknown" if text == UNKNOWN else f"{text} rows"
 
 
-def _grid_header(ref: TableRef, state: GridState | None, exact: int | None) -> str:
-    """The line above the grid: the table, its size, its order and the page."""
+def _header_parts(
+    ref: TableRef, state: GridState | None, exact: int | None
+) -> tuple[str, str]:
+    """The line above the grid in two parts, with the table's date to go between.
+
+    The first part is the table and its size, the second its order and the page.
+    """
     if state is None:
-        return strip_control(ref.qualified)
-    parts = (
-        ref.qualified,
-        _rows_label(state.detail.info, exact),
-        state.order_label(),
-        f"page {state.page_number}",
-    )
-    return strip_control("  ".join(parts))
+        return ref.qualified, ""
+    lead = f"{ref.qualified}  {_rows_label(state.detail.info, exact)}"
+    return lead, f"{state.order_label()}  page {state.page_number}"
 
 
-def _page_summary(page: TablePage, *, first_page: bool) -> str:
-    """The status line for a served page: how many rows, and whether it is the last."""
+def _page_summary(page: TablePage, state: GridState) -> str:
+    """The status line for a served page: how many rows, and whether it is the last.
+
+    A first page with no rows says whether the table is empty or the filters leave
+    nothing; a later empty page is only the end of the table.
+    """
     count = len(page.rows)
     if count == 0:
-        return _NO_ROWS
+        if not state.on_first_page:
+            return _NO_ROWS
+        return _NO_MATCH if state.filters else _EMPTY_TABLE
     rows = "1 row" if count == 1 else f"{count} rows"
-    last = page.next_cursor is None and not first_page
+    last = page.next_cursor is None and not state.on_first_page
     return f"{rows}, last page" if last else rows
 
 
@@ -292,9 +273,15 @@ class TableGrid(Vertical):
     screen with the reason, and a failed read keeps it with the class of the error,
     never its text, which can carry connection details.
 
+    ``Chart`` replaces the grid, in the same panel, with a line chart of one numeric
+    column against the date, and ``Export CSV`` writes the rows of the view to a file.
+    The header also carries the date of the table's newest row, read once the first page
+    is on screen.
+
     The keys, all hidden from the footer: ``n`` and ``p`` page, ``h`` shows or hides the
-    hidden columns, ``f`` opens the filter dialog, ``c`` the column chooser, ``r``
-    reloads and ``Escape`` goes back to the list.
+    hidden columns, ``f`` opens the filter dialog, ``c`` the column chooser, ``g`` the
+    chart, ``e`` the export, ``r`` reloads and ``Escape`` goes back to the list, or from
+    the chart to the grid.
 
     Attributes:
         ref: The table shown, or ``None`` before one is opened.
@@ -303,8 +290,9 @@ class TableGrid(Vertical):
         page: The page on screen, or ``None`` when none has been read.
         filter_bar: The row with the column and filter buttons, which the host tells the
             workspace's linked ticker.
-        header_text: The line above the grid: table, size, order and page number.
-        status_text: The line under it: how many rows, or why a page could not be shown.
+        header: The line above the grid: table, size, date, order and page number.
+        status_text: The line under the grid: how many rows, or why a page could not be
+            shown.
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -314,12 +302,16 @@ class TableGrid(Vertical):
         Binding("h", "toggle_hidden", "Show hidden", show=False),
         Binding("f", "filter", "Filter", show=False),
         Binding("c", "columns", "Columns", show=False),
+        Binding("g", "chart", "Chart", show=False),
+        Binding("e", "export", "Export CSV", show=False),
         Binding("escape", "back", "Tables", show=False),
     ]
 
     DEFAULT_CSS = f"""
+    TableGrid #{_BODY_ID} {{ height: 1fr; }}
     TableGrid #{_TOOLBAR_ID} {{ height: 1; }}
     TableGrid #{_TOOLBAR_ID} Button {{ width: auto; min-width: 0; margin-right: 1; }}
+    TableGrid #{_TOOLBAR_ID} Button.{OFF_CLASS} {{ text-style: dim; }}
     TableGrid #{_HEADER_ID} {{
         height: 1; text-style: bold; text-wrap: nowrap; text-overflow: ellipsis;
     }}
@@ -348,26 +340,42 @@ class TableGrid(Vertical):
         self.state: GridState | None = None
         self.page: TablePage | None = None
         self.filter_bar = FilterBar(id=_FILTERS_ID)
-        self.header_text = ""
         self.status_text = ""
         self._counter = counter
         self._session_scope = session_scope
         self._exact_rows: int | None = None
         self._labels = InstrumentLabels()
         self._failures = FailureLog()
+        self.header = HeaderLine(id=_HEADER_ID)
+        self._tools = ToolButtons()
+        self._as_of = AsOfReader(self, session_scope, self.header)
+        self._chart = ChartPane(
+            counter,
+            session_scope,
+            self._set_status,
+            self._show_chart,
+            id=_CHART_PANE_ID,
+        )
+        self._export = ExportJob(
+            self, session_scope, self._tools, self._set_status, lambda: self.ref
+        )
 
     def compose(self) -> ComposeResult:
-        """Yield the toolbar, the filter row, the two text lines and the table."""
-        with Horizontal(id=_TOOLBAR_ID):
-            yield toolbar_button(_BACK_LABEL, _BACK_ID)
-            yield toolbar_button("Previous", _PREVIOUS_ID)
-            yield toolbar_button("Next", _NEXT_ID)
-            yield toolbar_button(_HIDDEN_LABELS[False], _HIDDEN_ID)
-            yield toolbar_button("Reload", _RELOAD_ID)
-        yield self.filter_bar
-        yield Static("", id=_HEADER_ID, markup=False)
-        yield Static("", id=_STATUS_ID, markup=False)
-        yield GridTable(id=_GRID_ID)
+        """Yield the grid's parts, and the chart that takes their place when shown."""
+        with Vertical(id=_BODY_ID):
+            with Horizontal(id=_TOOLBAR_ID):
+                yield toolbar_button(_BACK_LABEL, _BACK_ID)
+                yield toolbar_button("Previous", _PREVIOUS_ID)
+                yield toolbar_button("Next", _NEXT_ID)
+                yield toolbar_button(_HIDDEN_LABELS[False], _HIDDEN_ID)
+                yield toolbar_button("Reload", _RELOAD_ID)
+                yield self._tools.chart
+                yield self._tools.export
+            yield self.filter_bar
+            yield self.header
+            yield Static("", id=_STATUS_ID, markup=False)
+            yield GridTable(id=_GRID_ID)
+        yield self._chart
 
     def open(self, ref: TableRef, exact_rows: int | None) -> None:
         """Show ``ref`` and read its description and first page.
@@ -386,6 +394,8 @@ class TableGrid(Vertical):
         self._labels = InstrumentLabels()
         self._exact_rows = exact_rows
         self._failures.clear()
+        self._chart.close()
+        self._as_of.clear()
         self._paint(ref)
         self._start_read(ref, None)
 
@@ -397,6 +407,9 @@ class TableGrid(Vertical):
         self.page = None
         self._labels = InstrumentLabels()
         self._failures.clear()
+        self._chart.close()
+        self._as_of.clear()
+        self._tools.sync(None)
         self.filter_bar.sync(None)
 
     def focus_table(self) -> None:
@@ -411,7 +424,10 @@ class TableGrid(Vertical):
             self._start_read(self.ref, None)
 
     def action_back(self) -> None:
-        """Ask the host to return to the list of tables."""
+        """Return from the chart to the grid, or ask the host to show the list."""
+        if self._chart.is_open:
+            self._chart.close()
+            return
         self.post_message(self.BackRequested())
 
     def action_previous_page(self) -> None:
@@ -447,6 +463,20 @@ class TableGrid(Vertical):
         """Open the dialog that chooses the columns shown."""
         self.filter_bar.open_columns()
 
+    def action_chart(self) -> None:
+        """Chart a numeric column against the date, or say why the table cannot be."""
+        if self.state is None:
+            return
+        if self._tools.blockers:
+            self._set_status(self._tools.why_not)
+            return
+        self._chart.open(self.state)
+
+    def action_export(self) -> None:
+        """Write the rows of the view, as filtered and sorted, to a CSV file."""
+        if self.state is not None and not self._chart.is_open:
+            self._export.start(self.state)
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Run the toolbar button that was pressed."""
         actions = {
@@ -455,6 +485,8 @@ class TableGrid(Vertical):
             _PREVIOUS_ID: self.action_previous_page,
             _NEXT_ID: self.action_next_page,
             _HIDDEN_ID: self.action_toggle_hidden,
+            CHART_ID: self.action_chart,
+            EXPORT_ID: self.action_export,
         }
         action = actions.get(event.button.id or "")
         if action is not None:
@@ -552,19 +584,35 @@ class TableGrid(Vertical):
             if self.state is None:
                 self.state = state
                 self._paint(ref)
+                self._as_of.begin(state.detail)
             return
+        opening = self.state is None
         self.state = state
         self.page = page
         self._labels = labels
         self._paint(ref)
-        self._set_status(note or _page_summary(page, first_page=state.on_first_page))
+        self._set_status(note or _page_summary(page, state))
+        if opening:
+            self._as_of.begin(state.detail)
+
+    def _show_chart(self, shown: bool) -> None:
+        """Swap the grid for the chart, or the chart for the grid."""
+        self.query_one(f"#{_BODY_ID}").display = not shown
+        self._chart.display = shown
+        if shown:
+            self._chart.chart_view.focus()
+            return
+        if self.state is not None and self.page is not None:
+            # The chart's own reads wrote to the status line meanwhile.
+            self._set_status(_page_summary(self.page, self.state))
+        self.focus_table()
 
     def _paint(self, ref: TableRef) -> None:
         state, page = self.state, self.page
-        self.header_text = _grid_header(ref, state, self._exact_rows)
-        self.query_one(f"#{_HEADER_ID}", Static).update(self.header_text)
+        self.header.show(*_header_parts(ref, state, self._exact_rows))
         self.query_one(f"#{_GRID_ID}", GridTable).show(state, page, self._labels)
         self.filter_bar.sync(state)
+        self._tools.sync(state)
         previous = self.query_one(f"#{_PREVIOUS_ID}", Button)
         previous.disabled = state is None or state.on_first_page
         following = self.query_one(f"#{_NEXT_ID}", Button)

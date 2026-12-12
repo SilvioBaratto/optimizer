@@ -300,7 +300,7 @@ class TableView(ShellView):
     @property
     def header_text(self) -> str:
         """The grid's header line: table, size, order and page number."""
-        return self.grid.header_text
+        return self.grid.header.text
 
     @property
     def grid_state(self) -> GridState | None:

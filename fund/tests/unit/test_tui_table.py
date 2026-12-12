@@ -1504,7 +1504,7 @@ async def test_the_grid_reads_pages_and_asks_to_go_back_without_a_list(
         await app.workers.wait_for_complete()
         await pilot.pause()
 
-        assert grid.header_text == "public.bars  ~120 rows  key order  page 1"
+        assert grid.header.text == "public.bars  ~120 rows  key order  page 1"
         assert grid.status_text == "50 rows"
         assert grid.page is not None
         assert len(grid.page.rows) == _PAGE
@@ -1863,7 +1863,7 @@ async def test_a_value_that_looks_like_sql_is_sent_as_the_text_it_is(
         assert _page_requests(grid_reader)[-1].filters == (
             ColumnFilter("title", FilterOp.EQUALS, sql),
         )
-        assert view.status_text == "no rows on this page"
+        assert view.status_text == "No rows match the filters."
 
 
 @pytest.mark.asyncio
