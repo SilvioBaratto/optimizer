@@ -9,8 +9,9 @@ curated parts (group, description, hidden columns) come from
 
 A column counts as *indexed* only when it leads a valid, non-partial, plain btree index:
 that is the one case where a filter or a sort on it is served without reading the table.
-A table is *browsable* only when it has a valid, non-partial unique index without
-expressions, because pages are keyed on it.
+A table is *browsable* only when it has a primary key, because pages are keyed on it. A
+table whose only key is a unique index is described with that key but not offered for
+browsing: the statement builders order and continue by the primary key.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from portopt_db.table_notes import (
 
 BROWSABLE_SCHEMAS: tuple[str, ...] = ("public", "langgraph")
 
-_NO_KEY_REASON = "it has no valid unique key to page by"
+_NO_KEY_REASON = "it has no primary key to page by"
 
 _TABLES_SQL = sa.text(
     """
@@ -251,7 +252,7 @@ def _list_order(info: TableInfo) -> tuple[int, str, str]:
 
 def _table_info(row: _TableRow, indexes: list[_IndexRow]) -> TableInfo:
     note = note_for(row.ref.schema, row.ref.name)
-    keyed = any(index.unique for index in indexes)
+    keyed = any(index.primary for index in indexes)
     return TableInfo(
         ref=row.ref,
         group=note.group,

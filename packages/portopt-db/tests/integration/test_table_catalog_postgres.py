@@ -211,6 +211,25 @@ def test_a_table_without_a_unique_key_is_not_browsable(pg_session: Session) -> N
     assert detail.unique_keys == ()
 
 
+def test_a_table_with_only_a_unique_index_is_not_browsable(pg_session: Session) -> None:
+    """The statement builders page by the primary key, so a table whose only key is a
+    unique index is listed as not browsable with that reason, while its unique key is
+    still reported."""
+    _create(
+        pg_session,
+        "CREATE TABLE public.zz_unique_only(a int NOT NULL, b int)",
+        "CREATE UNIQUE INDEX zz_unique_only_a ON public.zz_unique_only(a)",
+    )
+
+    info = _entry(pg_session, "public", "zz_unique_only")
+    detail = describe_catalog(pg_session, TableRef("public", "zz_unique_only"))
+
+    assert not info.browsable
+    assert info.reason == "it has no primary key to page by"
+    assert detail.primary_key == ()
+    assert detail.unique_keys == (("a",),)
+
+
 def test_a_partial_unique_index_does_not_count_as_a_key(pg_session: Session) -> None:
     """A unique index with a WHERE clause is unique only over some rows, so it can
     neither key a page nor serve a filter on its column."""
