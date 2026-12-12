@@ -173,6 +173,9 @@ class TableDetail:
         date_column: The column that holds the row's date, from the table notes.
         instrument_column: The column that holds an ``instruments.id``, from the
             table notes.
+        daily: Whether the table gains a row on every trading day, from the table
+            notes, so a latest date several days behind the price bars means stale
+            data.
     """
 
     info: TableInfo
@@ -181,6 +184,7 @@ class TableDetail:
     unique_keys: tuple[tuple[str, ...], ...]
     date_column: str | None
     instrument_column: str | None
+    daily: bool = False
 
 
 @dataclass(frozen=True)

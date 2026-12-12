@@ -149,6 +149,21 @@ def test_a_page_carries_no_refusal_by_default() -> None:
     assert page.detail == ""
 
 
+def test_a_default_table_detail_is_not_daily() -> None:
+    """Validates TableDetail.daily: a detail built without the flag does not claim the
+    table gains a row every trading day, so a stale marker is opt-in."""
+    detail = TableDetail(
+        info=_info(estimated_rows=1),
+        columns=(),
+        primary_key=(),
+        unique_keys=(),
+        date_column=None,
+        instrument_column=None,
+    )
+
+    assert detail.daily is False
+
+
 def test_the_value_types_are_frozen() -> None:
     """Validates the value types: they cross threads between the reader and the
     cockpit, so none of them can be changed after it is built."""
