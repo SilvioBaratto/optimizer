@@ -19,7 +19,7 @@
 # root .dockerignore (that one strips *.md).
 
 # ── Build stage ───────────────────────────────────────────────────────────────
-FROM python:3.12-slim AS builder
+FROM python:3.13-slim AS builder
 
 # uv binary (same pin as ingestion/Dockerfile — matches the workspace lockfile).
 COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
@@ -93,7 +93,7 @@ RUN --mount=type=secret,id=ca_bundle \
     uv sync --frozen --no-dev --package portopt-fund --extra all-llm --active
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
