@@ -35,6 +35,7 @@ from portopt_db.table_browser import (
     TableRef,
 )
 from portopt_db.table_notes import TABLE_GROUPS
+from sqlalchemy.exc import OperationalError
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``table_env``)
 from textual.app import App, ComposeResult
@@ -42,8 +43,13 @@ from textual.message import Message
 from textual.pilot import Pilot
 from textual.widgets import Button, DataTable, Input
 
-from fund.tui._views.table import TableView
-from fund.tui._views.table_grid import ReadCounter, TableGrid
+from fund.tui._views.table import TableView, _ListRead
+from fund.tui._views.table_grid import (
+    ReadCounter,
+    TableGrid,
+    _GridRead,
+    failure_cause,
+)
 from fund.tui._views.table_text import estimate_text, size_text
 from fund.tui.app import ShellApp
 from fund.tui.workspace import TickerAware
@@ -1509,3 +1515,176 @@ async def test_the_grid_reads_pages_and_asks_to_go_back_without_a_list(
         grid.reset()
         assert (grid.ref, grid.state, grid.page) == (None, None, None)
         assert counter.is_current(1) is False
+
+
+# --- every failed read reaches the log -------------------------------------------
+
+_VIEW_LOGGER = "fund.tui.views"
+_NEEDLE = "secret-needle"
+
+
+class _DriverError(Exception):
+    """What psycopg2 raises under a SQLAlchemy ``DBAPIError``."""
+
+    pgcode = "08006"
+
+
+class _ClientDriverError(Exception):
+    """A driver failure that never reached a statement, so it has no SQLSTATE."""
+
+
+def _database_error(driver: Exception | None = None) -> OperationalError:
+    """An error as SQLAlchemy words it: the statement and its bound values follow."""
+    return OperationalError(
+        "SELECT id FROM bars WHERE id > %(after)s",
+        {"after": _NEEDLE},
+        driver or _DriverError("connection to server was lost"),
+    )
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    return [record for record in caplog.records if record.name == _VIEW_LOGGER]
+
+
+def test_the_cause_of_a_plain_failure_is_its_class_and_first_line() -> None:
+    assert failure_cause(ConnectionError("down\nsecond")) == "ConnectionError: down"
+
+
+def test_the_cause_of_a_database_error_leaves_out_the_statement_and_its_values() -> (
+    None
+):
+    cause = failure_cause(_database_error())
+
+    assert cause == "OperationalError: _DriverError (sqlstate 08006)"
+    assert _NEEDLE not in cause
+
+
+def test_the_cause_of_a_failure_before_a_statement_keeps_the_drivers_line() -> None:
+    driver = _ClientDriverError("connection refused\nDETAIL: secret-needle")
+
+    cause = failure_cause(_database_error(driver))
+
+    assert cause == "OperationalError: _ClientDriverError: connection refused"
+    assert _NEEDLE not in cause
+
+
+@pytest.mark.asyncio
+async def test_a_failed_list_read_is_logged_once_with_its_class_and_cause(
+    table_env, reader, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    reader.error = _DatabaseDownError("db down")
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_list(app, pilot)
+        await _reload(app, pilot)
+
+    (record,) = _logged(caplog)
+    assert record.levelname == "WARNING"
+    assert "_DatabaseDownError: db down" in record.getMessage()
+    assert "tables" in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_list_read_that_a_newer_read_replaced_is_still_logged(
+    table_env, reader, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        shown = view.status_text
+        old = view._reads.start()
+        view._reads.start()
+
+        view._apply_list(_ListRead(old, exc=_DatabaseDownError("db down")))
+
+        (record,) = _logged(caplog)
+        assert "_DatabaseDownError: db down" in record.getMessage()
+        assert view.status_text == shown
+
+
+@pytest.mark.asyncio
+async def test_a_failed_exact_count_is_logged_with_the_table_and_its_cause(
+    table_env, monkeypatch, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    _patch_reader(monkeypatch, _CountFailsReader(_catalog()))
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_list(app, pilot)
+
+    records = _logged(caplog)
+    assert records
+    assert all(record.levelname == "WARNING" for record in records)
+    message = next(
+        r.getMessage() for r in records if "public.paper_orders" in r.getMessage()
+    )
+    assert "row count of public.paper_orders failed" in message
+    assert "failed: ConnectionError" in message
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_read_is_logged_without_the_bound_values(
+    table_env, grid_reader, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        grid_reader.error = _database_error()
+        assert _NEEDLE in str(grid_reader.error)
+
+        await _press(app, pilot, _NEXT)
+        await _press(app, pilot, _GRID_RELOAD)
+
+        (record,) = _logged(caplog)
+        assert record.levelname == "WARNING"
+        assert record.exc_info is None
+        assert "public.bars" in record.getMessage()
+        assert "OperationalError" in record.getMessage()
+        assert "08006" in record.getMessage()
+        assert _NEEDLE not in caplog.text
+        assert (
+            view.status_text
+            == "Could not read public.bars (OperationalError). Press Reload."
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_read_that_is_not_a_database_error_keeps_its_traceback(
+    table_env, grid_reader, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open_grid(app, pilot)
+        grid_reader.error = _DatabaseDownError("db down")
+
+        await _press(app, pilot, _NEXT)
+
+        (record,) = _logged(caplog)
+        assert record.exc_info is not None
+        assert "public.bars" in record.getMessage()
+        assert "_DatabaseDownError: db down" in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_read_that_a_newer_read_replaced_is_still_logged(
+    table_env, grid_reader, caplog
+) -> None:
+    caplog.set_level("WARNING", logger=_VIEW_LOGGER)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_grid(app, pilot)
+        shown = view.status_text
+        old = view._reads.start()
+        view._reads.start()
+
+        view.grid._apply_grid(
+            _GridRead(old, TableRef("public", "bars"), exc=_DatabaseDownError("down"))
+        )
+
+        (record,) = _logged(caplog)
+        assert "public.bars" in record.getMessage()
+        assert view.status_text == shown

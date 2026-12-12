@@ -49,7 +49,14 @@ from fund.tui._views.table_model import GridState
 from fund.tui._views.table_text import UNKNOWN, clip, rows_text
 from fund.tui.table_format import as_text, format_cell
 
-__all__ = ["READ_GROUP", "ReadCounter", "SessionScope", "TableGrid", "toolbar_button"]
+__all__ = [
+    "READ_GROUP",
+    "ReadCounter",
+    "SessionScope",
+    "TableGrid",
+    "failure_cause",
+    "toolbar_button",
+]
 
 READ_GROUP = "table-read"
 SessionScope = Callable[[], AbstractContextManager[Any]]
@@ -108,6 +115,35 @@ class ReadCounter:
     def is_current(self, request: int) -> bool:
         """Whether no read has started since ``request`` did."""
         return request == self._latest
+
+
+def failure_cause(exc: BaseException) -> str:
+    """Describe a failed read for the log: its class and cause, never a bound value.
+
+    A database error's text ends with the statement and its bound parameters, which
+    are the cursor of the page and the text a user typed into a filter. Of those only
+    the driver's class and the SQLSTATE are kept; a failure with no SQLSTATE never
+    reached a statement (a lost connection), so the driver's first line is safe to add.
+
+    Args:
+        exc: What the read raised.
+
+    Returns:
+        One line, ``Type: cause``.
+    """
+    driver = getattr(exc, "orig", None)
+    if driver is None:
+        return _error_text(exc)
+    state = getattr(driver, "pgcode", None)
+    if state:
+        return f"{type(exc).__name__}: {type(driver).__name__} (sqlstate {state})"
+    return f"{type(exc).__name__}: {_error_text(driver)}"
+
+
+def _traceback_source(exc: BaseException) -> BaseException | None:
+    # The last line of a database error's traceback is its full text, bound values
+    # included, so only other failures (a bug in the reader, say) keep theirs.
+    return None if getattr(exc, "orig", None) is not None else exc
 
 
 def toolbar_button(label: str, button_id: str) -> Button:
@@ -434,7 +470,12 @@ class TableGrid(Vertical):
             self.app.call_from_thread(self._apply_grid, result)
 
     def _apply_grid(self, result: _GridRead) -> None:
-        """Take a finished page, unless the table was closed or another read started."""
+        """Take a finished page, unless the table was closed or another read started.
+
+        A failed read is logged even then: it happened whoever is still looking.
+        """
+        if result.exc is not None:
+            self._log_failure(result.ref, result.exc)
         if not self._counter.is_current(result.request):
             return
         if result.exc is not None:
@@ -443,14 +484,19 @@ class TableGrid(Vertical):
             self._last_error = None
             self._answered(result.state, result.page, result.note)
 
-    def _failed(self, ref: TableRef, exc: BaseException) -> None:
-        error = _error_text(exc)
+    def _log_failure(self, ref: TableRef, exc: BaseException) -> None:
+        cause = failure_cause(exc)
         # A persistent fault would otherwise log the same traceback on every Reload.
-        if self._last_error != error:
+        if self._last_error != cause:
             logger.warning(
-                "table %s read failed: %s", ref.qualified, error, exc_info=exc
+                "table %s read failed: %s",
+                ref.qualified,
+                cause,
+                exc_info=_traceback_source(exc),
             )
-        self._last_error = error
+        self._last_error = cause
+
+    def _failed(self, ref: TableRef, exc: BaseException) -> None:
         # The class alone: the message of a database error can carry connection details.
         kind = type(exc).__name__
         self._set_status(_FAILED.format(table=ref.qualified, kind=kind))

@@ -1457,11 +1457,17 @@ def table_as_of(session: Any, detail: TableDetail) -> TableAsOf:
 def _newest_price_date(reader: TableBrowserReader) -> dt.date | None:
     from portopt_db.table_browser import TableRef, UnknownTableError
 
+    ref = TableRef(_SESSION_TABLE_SCHEMA, _SESSION_TABLE_NAME)
     try:
-        prices = reader.describe_table(
-            TableRef(_SESSION_TABLE_SCHEMA, _SESSION_TABLE_NAME)
+        prices = reader.describe_table(ref)
+    except UnknownTableError as error:
+        # No session date means no table is ever flagged stale, so the gap is reported
+        # rather than left to look like a healthy answer.
+        logger.warning(
+            "table staleness unchecked, the session table %s is not listed: %s",
+            ref.qualified,
+            error,
         )
-    except UnknownTableError:
         return None
     return _as_date(reader.latest_value(prices, _SESSION_DATE_COLUMN))
 

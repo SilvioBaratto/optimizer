@@ -285,6 +285,36 @@ def test_as_of_is_unflagged_when_the_price_table_is_not_listed(
     assert as_of.stale is False
 
 
+def test_a_missing_price_table_is_logged_not_swallowed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the price table no table can be flagged stale, which the screen cannot
+    show, so the operator is told in the log."""
+    table = _dated_table(_THIRTY_DAYS_BEHIND, daily=True)
+    _use_reader(monkeypatch, _tables(table))
+
+    with caplog.at_level("WARNING", logger="fund.observe"):
+        observe.table_as_of(_SOME_SESSION, table.detail)
+
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert record.name == "fund.observe"
+    assert "public.price_history" in record.getMessage()
+    assert "not listed" in record.getMessage()
+
+
+def test_a_listed_price_table_logs_nothing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    table = _dated_table(_THIRTY_DAYS_BEHIND, daily=True)
+    _use_reader(monkeypatch, _tables(table, price_history_table(_SESSION_DAY)))
+
+    with caplog.at_level("DEBUG", logger="fund.observe"):
+        observe.table_as_of(_SOME_SESSION, table.detail)
+
+    assert caplog.records == []
+
+
 def test_as_of_reads_a_timestamp_column_as_its_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

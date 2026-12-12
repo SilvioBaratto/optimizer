@@ -42,6 +42,7 @@ from fund.tui._views.table_grid import (
     READ_GROUP,
     ReadCounter,
     TableGrid,
+    failure_cause,
     toolbar_button,
 )
 from fund.tui._views.table_model import GridState
@@ -458,17 +459,21 @@ class TableView(ShellView):
                 return observe.table_row_count(session, info)
         except Exception as exc:  # one table's count must not lose the list
             logger.warning(
-                "row count of %s failed (%s)", info.ref.qualified, type(exc).__name__
+                "row count of %s failed: %s", info.ref.qualified, failure_cause(exc)
             )
             return None
 
     def _apply_list(self, result: _ListRead) -> None:
-        """Take a finished read, unless a newer one was started meanwhile."""
+        """Take a finished read, unless a newer one was started meanwhile.
+
+        A failed read is logged even then: it happened whoever is still looking.
+        """
+        if result.exc is not None:
+            self._read_failed(_READ_SOURCE, result.exc)
         if not self._reads.is_current(result.request):
             return
         self.render_count += 1
         if result.exc is not None:
-            self._read_failed(_READ_SOURCE, result.exc)
             # The class alone: the message of a database error can carry connection
             # details.
             kind = type(result.exc).__name__
