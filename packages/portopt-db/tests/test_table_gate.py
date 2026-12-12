@@ -18,6 +18,7 @@ from portopt_db.repositories.catalog.table_gate import (
 )
 
 TABLE = "price_history"
+GATE_LOGGER = "portopt_db.repositories.catalog.table_gate"
 
 
 def _index_scan(table: str = TABLE, cost: object = 8.4) -> dict[str, Any]:
@@ -166,3 +167,32 @@ def test_a_malformed_plan_is_refused_not_raised(plan: object) -> None:
 
     assert isinstance(reason, str)
     assert reason
+
+
+def test_a_malformed_plan_is_logged_with_the_table_and_the_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The refusal is all the cockpit shows, so the log is where an operator learns the
+    database answered in a shape the gate cannot check. The plan itself, which repeats
+    the request's filter values in its conditions, is never written there."""
+    root = {**_index_scan(cost="free"), "Filter": "(label = 'secret-needle')"}
+
+    with caplog.at_level("WARNING", logger=GATE_LOGGER):
+        reason = plan_refusal(_explain(root), TABLE)
+
+    assert reason is not None
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert record.name == GATE_LOGGER
+    assert record.exc_info is None
+    assert TABLE in record.getMessage()
+    assert "the top node has no numeric total cost" in record.getMessage()
+    assert "secret-needle" not in caplog.text
+
+
+def test_a_readable_plan_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("DEBUG", logger=GATE_LOGGER):
+        plan_refusal(_explain(_seq_scan()), TABLE)
+        plan_refusal(_explain(_index_scan()), TABLE)
+
+    assert caplog.records == []

@@ -48,6 +48,7 @@ from portopt_db.table_browser import (
 
 REF = TableRef("public", "zz_rows")
 FOREIGN_REF = TableRef("pg_catalog", "pg_class")
+LOGGER_NAME = "portopt_db.repositories.catalog.table_browser_repository"
 
 
 class _QueryCancelled(Exception):
@@ -192,6 +193,55 @@ def test_a_cancelled_query_maps_to_timed_out() -> None:
     assert page.columns == ("id", "label")
     assert "5 s" in page.detail
     assert session.rollbacks == 1
+
+
+def test_a_cancelled_query_is_logged_without_the_filter_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The user sees only a refusal, so the log is where an operator learns that a read
+    hit the statement limit. The driver error repeats the statement with its bound
+    values, which are what the user typed, so the record keeps only its class."""
+    cancelled = OperationalError(
+        "SELECT id FROM zz_rows WHERE label = %(label)s",
+        {"label": "secret-needle"},
+        _QueryCancelled(),
+    )
+    repository, _session = _failing_repository(cancelled)
+    request = PageRequest(
+        REF, ("id",), filters=(ColumnFilter("label", FilterOp.EQUALS, "secret-needle"),)
+    )
+    assert "secret-needle" in str(cancelled)
+
+    with caplog.at_level("WARNING", logger=LOGGER_NAME):
+        page = repository.read_page(_detail(), request)
+
+    assert page.refusal is Refusal.TIMED_OUT
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert record.name == LOGGER_NAME
+    assert record.exc_info is None
+    assert REF.qualified in record.getMessage()
+    assert "57014" in record.getMessage()
+    assert "_QueryCancelled" in record.getMessage()
+    assert "secret-needle" not in caplog.text
+    assert "secret-needle" not in page.detail
+
+
+def test_a_refusal_the_user_caused_is_not_logged_as_a_fault(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A filter value that does not fit its column is the user's mistake and is shown
+    to them; logging it as a warning would bury the real faults."""
+    repository, _session = _failing_repository(_ConnectionLost())
+    request = PageRequest(
+        REF, ("id",), filters=(ColumnFilter("rank", FilterOp.EQUALS, "abc"),)
+    )
+
+    with caplog.at_level("DEBUG", logger=LOGGER_NAME):
+        page = repository.read_page(_detail(), request)
+
+    assert page.refusal is Refusal.BAD_VALUE
+    assert caplog.records == []
 
 
 def test_any_other_database_error_rolls_back_and_propagates() -> None:

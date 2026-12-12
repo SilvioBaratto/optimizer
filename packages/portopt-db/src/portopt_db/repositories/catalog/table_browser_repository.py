@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import logging
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -66,6 +67,8 @@ from portopt_db.table_browser import (
     UnknownColumnError,
     UnknownTableError,
 )
+
+logger = logging.getLogger(__name__)
 
 # SQLSTATE of ``query_canceled``, which is what the server raises when
 # ``statement_timeout`` expires.
@@ -254,6 +257,7 @@ class TableBrowserRepository:
                 if not _is_cancelled(error):
                     raise
                 self._session.rollback()
+                self._log_cancelled(detail.info.ref, error)
                 return _refused(request, Refusal.TIMED_OUT, self._timed_out_message())
 
     def latest_value(
@@ -374,6 +378,18 @@ class TableBrowserRepository:
             column.kind in _DATE_TYPES
             and not column.hidden
             and (column.indexed or not self._is_large(info))
+        )
+
+    def _log_cancelled(self, ref: TableRef, error: DBAPIError) -> None:
+        # The driver error's text and the traceback carry the statement with its bound
+        # values, which are what the user typed into a filter, so only its class is kept.
+        logger.warning(
+            "table read stopped by the statement limit: table=%s sqlstate=%s "
+            "driver_error=%s limit_ms=%d",
+            ref.qualified,
+            _QUERY_CANCELED,
+            type(error.orig).__name__,
+            self._timeout_ms,
         )
 
     def _timed_out_message(self) -> str:

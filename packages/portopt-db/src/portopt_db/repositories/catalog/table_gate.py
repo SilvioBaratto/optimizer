@@ -13,9 +13,12 @@ browser stricter, never let a scan through.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterator
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_COST_CEILING: float = 100_000.0
 """Planner cost above which a query is refused.
@@ -106,7 +109,10 @@ def plan_refusal(
                 "indexed column instead."
             )
         cost = _total_cost(root)
-    except _MalformedPlanError:
+    except _MalformedPlanError as error:
+        # Only the fixed reason is logged: the plan itself repeats the request's filter
+        # values in its conditions.
+        logger.warning("query plan of %s is unreadable: %s", table, error)
         return _UNREADABLE_PLAN
     if cost > cost_ceiling:
         return (

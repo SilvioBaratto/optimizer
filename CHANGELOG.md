@@ -138,7 +138,10 @@ The entries under Security affect privacy or configuration and come first.
     `Refusal.BAD_VALUE`. `read_page`, `latest_value` and `exact_row_count` take a
     description the caller already holds, so they check only that its schema is browsable
     and raise `UnknownTableError` for another, such as `pg_catalog`, before any statement
-    runs.
+    runs. The two refusals the user sees without an exception, a read the statement limit
+    cancelled and a plan the gate cannot read, are also logged as warnings with the table
+    and the cause (the SQLSTATE, the malformed-plan reason), never a bound value or a
+    filter text.
 - **fund**: the cockpit has a `TABLE` function (title `Tables`, a new group `Research`
   in the menu bar, one panel at a time) that lists every table of the database under a
   heading for its domain group, in the order of the table notes. Each row gives the
