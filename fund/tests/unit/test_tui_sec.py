@@ -1,0 +1,618 @@
+"""The SEC hub: one row for each screen, with what is stored and how fresh it is.
+
+The shell runs under Textual's headless pilot with the in-memory readers of
+``FakeInstrumentWorld``, and a poll tick is driven by hand so a test decides when the
+read starts and when its answer is painted. What each row says is decided by the pure
+model (``test_sec_model.py``); here the question is that the rows reach the screen at
+80x24 as well as at the full size, drawn as literal text, that the arrow keys move a
+visible cursor, and that a click or ``enter`` on a row opens that function through the
+workspace with the linked symbol already set.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+import pytest
+from _instrument_fakes import (
+    FakeInstrumentWorld,
+    make_profile,
+    make_statement_summary,
+    make_summary,
+)
+from _workspace_helpers import open_view
+from portopt_db.instrument_views import PeriodKind, StatementKind
+from test_tui import _screen_lines
+from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``sec_env``)
+from textual.pilot import Pilot
+
+from fund.tui import views as tui_views
+from fund.tui._views.instrument_text import delisted_banner
+from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.sec import SecView
+from fund.tui._views.sec_model import (
+    ROW_KEYS,
+    build_sec_header,
+    build_sec_rows,
+    row_label,
+)
+from fund.tui.app import ShellApp
+from fund.tui.workspace import Arrangement
+
+_FULL = (188, 48)
+_COMPACT = (80, 24)
+_COLUMNS = 80
+_DELISTED_ON = dt.date(2026, 6, 30)
+_NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=dt.timezone.utc)
+_ELEVEN_DAYS_LATER = dt.datetime(2026, 12, 23, 7, 0, tzinfo=dt.timezone.utc)
+_ROW_START = re.compile(r"(?:▸| ) (GP|DES|FA|ANR) {2,}\S")
+_CURSOR = re.compile(r"▸ (GP|DES|FA|ANR) {2,}")
+_FULL_FA_ROW = (
+    "4 statements  annual to 2026-09-27  quarterly to 2026-09-30  valuation 2026-12-12"
+)
+_NO_ANALYSTS = {
+    "analyst_count": None,
+    "recommendations_updated_at": None,
+    "actions_total": 0,
+    "last_action": None,
+    "target_updated_at": None,
+}
+
+
+def _every_group():
+    """Three statements, each annual and quarterly, and the valuation panel."""
+    groups = []
+    for kind in (StatementKind.INCOME, StatementKind.BALANCE, StatementKind.CASH_FLOW):
+        groups.append(make_statement_summary(kind=kind))
+        groups.append(
+            make_statement_summary(
+                kind=kind,
+                period_kind=PeriodKind.QUARTERLY,
+                newest=dt.date(2026, 9, 30),
+            )
+        )
+    groups.append(
+        make_statement_summary(
+            kind=StatementKind.VALUATION,
+            period_kind=PeriodKind.POINT_IN_TIME,
+            newest=dt.date(2026, 12, 12),
+        )
+    )
+    return tuple(groups)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fix the time the age of every stored stamp is measured against."""
+    monkeypatch.setattr(SecView, "_now", lambda self: _NOW)
+
+
+@pytest.fixture
+def sec_env(request):
+    """The shell's isolated SQLite and in-memory LangGraph handles."""
+    return request.getfixturevalue("shell_env")
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
+    """Two stocks, a fund, a markup name, a listing with nothing and a delisted one."""
+    world = FakeInstrumentWorld()
+    world.install(monkeypatch)
+    for symbol in ("AAA", "BBB"):
+        listing = world.add_instrument(symbol, name=f"{symbol} Inc")
+        world.profiles[listing.id] = make_profile(symbol=symbol)
+        world.summaries[listing.id] = make_summary(statements=_every_group())
+    fund = world.add_instrument("ETFX", name="Fund Inc")
+    world.profiles[fund.id] = make_profile(symbol="ETFX", instrument_type="ETF")
+    world.summaries[fund.id] = make_summary(
+        statements=(), estimates_updated_at=None, **_NO_ANALYSTS
+    )
+    markup = world.add_instrument("MARK", name="[red]Mark[/]\x1b[31m Corp")
+    world.summaries[markup.id] = make_summary(statements=_every_group())
+    world.add_instrument("EMPTY", name="Empty Inc")
+    old = world.add_instrument("OLD", name="Old Inc", delisted_at=_DELISTED_ON)
+    world.summaries[old.id] = make_summary(statements=_every_group())
+    return world
+
+
+async def _load(app: ShellApp, pilot: Pilot) -> None:
+    """Run one poll tick and wait for its off-loop read and the paint that follows."""
+    app._poll()
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _show(app: ShellApp, pilot: Pilot, symbol: str) -> SecView:
+    """Open SEC, link ``symbol`` as the command bar does and draw its read."""
+    view = await open_view(app, "sec", pilot)
+    assert isinstance(view, SecView)
+    app.workspace.set_ticker(symbol)
+    await pilot.pause()
+    await _load(app, pilot)
+    return view
+
+
+def _row_starts(app: ShellApp) -> dict[str, int]:
+    """The screen row each hub row starts on, by its code."""
+    starts: dict[str, int] = {}
+    for at, row in enumerate(_screen_lines(app)):
+        found = _ROW_START.search(row)
+        if found and found.group(1) not in starts:
+            starts[found.group(1)] = at
+    return starts
+
+
+def _row_block(app: ShellApp, code: str) -> list[str]:
+    """The screen rows of one hub row: its first line and every continuation line."""
+    rows = _screen_lines(app)
+    starts = _row_starts(app)
+    first = starts[code]
+    later = [at for at in starts.values() if at > first]
+    # A row ends where the next begins; the last one ends at the first blank line.
+    blank = next((at for at in range(first, len(rows)) if not rows[at].strip()), None)
+    end = min([*later, *([blank] if blank is not None else [])], default=len(rows))
+    return [row.rstrip() for row in rows[first:end]]
+
+
+def _words(text: str | list[str]) -> str:
+    """Some text or screen rows with every run of spaces made a single space."""
+    return " ".join(" ".join([text] if isinstance(text, str) else text).split())
+
+
+def _trimmed(app: ShellApp, code: str) -> list[str]:
+    """The rows of one hub row without the margin the panel puts in front of them."""
+    return [row.strip() for row in _row_block(app, code)]
+
+
+def _cursor(app: ShellApp) -> list[str]:
+    """The codes of the rows that carry the cursor marker."""
+    return [
+        found.group(1) for row in _screen_lines(app) if (found := _CURSOR.search(row))
+    ]
+
+
+# --- the registry ----------------------------------------------------------------
+
+
+def test_the_sec_key_builds_a_sec_view() -> None:
+    assert tui_views._VIEW_CLASSES["sec"] is SecView
+    assert issubclass(SecView, InstrumentView)
+
+
+def test_a_chosen_row_posts_the_message_the_workspace_handles() -> None:
+    message = SecView.Selected("fa")
+
+    assert SecView.Selected.handler_name == "on_sec_view_selected"
+    assert message.key == "fa"
+
+
+# --- what the hub shows ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_stock_shows_its_header_and_one_row_for_each_screen(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        rows = _screen_lines(app)
+        assert any(row.strip() == build_sec_header("AAA", "AAA Inc") for row in rows)
+        starts = _row_starts(app)
+        assert list(starts) == ["GP", "DES", "FA", "ANR"]
+        assert list(starts.values()) == sorted(starts.values())
+        text = {code: _row_block(app, code) for code in starts}
+        assert [len(block) for block in text.values()] == [1, 1, 1, 1]
+        assert text["GP"][0].strip() == "▸ GP   price chart"
+        assert text["DES"][0].strip() == "DES  profile updated 2026-12-12  age 4 h"
+        assert text["FA"][0].strip() == f"FA   {_FULL_FA_ROW}  age 4 h"
+        assert text["ANR"][0].strip() == (
+            "ANR  30 analysts  last action 2026-12-11  targets updated 2026-12-12"
+            "  age 4 h"
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_rows_agree_with_the_pure_model(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        summary = world.summaries[world.instruments["AAA"].id]
+        for row in build_sec_rows("STOCK", summary, _NOW):
+            label = row_label(row, selected=row.key == "gp")
+            assert _row_block(app, row.code)[0].strip() == f"{label}{row.text}".strip()
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_every_row_fits_and_the_statement_row_wraps_under_its_text(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        assert all(len(row.rstrip()) <= _COLUMNS for row in _screen_lines(app))
+        fa = _row_block(app, "FA")
+        assert len(fa) > 1
+        assert _words(fa) == _words(f"FA {_FULL_FA_ROW} age 4 h")
+        first_text_at = fa[0].index("4 statements")
+        for continuation in fa[1:]:
+            assert continuation.startswith(" " * first_text_at)
+            assert continuation[first_text_at] != " "
+        assert view.max_scroll_x == 0
+        anr = _row_block(app, "ANR")
+        assert _words(anr) == _words(
+            "ANR 30 analysts last action 2026-12-11 targets updated 2026-12-12 age 4 h"
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_wrapped_row_breaks_between_its_parts_never_inside_one(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        fa = _row_block(app, "FA")
+        anr = _row_block(app, "ANR")
+        assert len(fa) > 1
+        assert len(anr) > 1
+        for part in (
+            "4 statements",
+            "annual to 2026-09-27",
+            "quarterly to 2026-09-30",
+            "valuation 2026-12-12",
+            "age 4 h",
+        ):
+            assert sum(part in line for line in fa) == 1, part
+        for part in (
+            "30 analysts",
+            "last action 2026-12-11",
+            "targets updated 2026-12-12",
+            "age 4 h",
+        ):
+            assert sum(part in line for line in anr) == 1, part
+
+
+@pytest.mark.asyncio
+async def test_the_rows_are_wrapped_again_when_the_terminal_is_resized(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+        assert len(_row_block(app, "FA")) == 2
+
+        await pilot.resize_terminal(*_FULL)
+        await pilot.pause()
+        assert len(_row_block(app, "FA")) == 1
+
+        await pilot.resize_terminal(*_COMPACT)
+        await pilot.pause()
+        assert len(_row_block(app, "FA")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_fund_shows_its_statement_row_as_no_statements_fund(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "ETFX")
+
+        assert _trimmed(app, "FA") == ["FA   no statements (fund)"]
+        assert _trimmed(app, "ANR") == ["ANR  no analyst data stored"]
+        assert _row_block(app, "DES")[0].strip().startswith("DES  profile updated")
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_nothing_stored_still_shows_four_rows(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "EMPTY")
+
+        assert [_trimmed(app, code) for code in ("GP", "DES", "FA", "ANR")] == [
+            ["▸ GP   price chart"],
+            ["DES  not stored"],
+            ["FA   no statements stored"],
+            ["ANR  no analyst data stored"],
+        ]
+        assert any("SEC EMPTY  Empty Inc" in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_delisted_listing_shows_its_banner_and_the_rows_it_has(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "OLD")
+
+        assert view.banner_text == delisted_banner("OLD", _DELISTED_ON)
+        assert any(view.banner_text in row for row in _screen_lines(app))
+        assert _row_block(app, "FA")[0].strip().startswith("FA   4 statements")
+
+
+@pytest.mark.asyncio
+async def test_stale_rows_carry_the_flag_and_the_age_and_the_chart_row_does_not(
+    sec_env, world, monkeypatch
+) -> None:
+    monkeypatch.setattr(SecView, "_now", lambda self: _ELEVEN_DAYS_LATER)
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        for code in ("DES", "FA", "ANR"):
+            block = _row_block(app, code)[0]
+            assert block.endswith("  stale, age 11.0 d"), code
+        gp = _row_block(app, "GP")[0]
+        assert "stale" not in gp
+        assert "age" not in gp
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_row_shows_its_age_and_no_flag(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        for code in ("DES", "FA", "ANR"):
+            block = _row_block(app, code)[0]
+            assert block.endswith("  age 4 h"), code
+            assert "stale" not in block
+
+
+@pytest.mark.asyncio
+async def test_database_text_in_a_name_is_drawn_literally(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "MARK")
+
+        header = next(row for row in _screen_lines(app) if "SEC MARK" in row)
+        assert header.strip() == "SEC MARK  [red]Mark[/][31m Corp"
+        assert "\x1b" not in "".join(_screen_lines(app))
+
+
+# --- what a read costs ----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_stock_with_statements_is_read_without_reading_its_profile(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert world.calls.count("instrument_for") == 1
+        assert "summary" in world.calls
+        assert "profile" not in world.calls
+
+
+@pytest.mark.asyncio
+async def test_a_listing_without_statements_reads_its_profile_to_tell_a_fund(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "ETFX")
+
+        assert world.calls.count("profile") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_nothing_stored_reads_no_profile(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "EMPTY")
+
+        assert "profile" not in world.calls
+
+
+# --- the cursor -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_starts_on_the_first_row_and_the_arrows_move_it(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+        assert _cursor(app) == ["GP"]
+        assert view.selected_key == "gp"
+
+        await pilot.press("down")
+        assert _cursor(app) == ["DES"]
+        assert view.selected_key == "des"
+
+        await pilot.press("down", "down")
+        assert _cursor(app) == ["ANR"]
+
+        await pilot.press("up")
+        assert _cursor(app) == ["FA"]
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_stops_at_the_first_and_the_last_row(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("up", "up")
+        assert view.selected_key == ROW_KEYS[0]
+        await pilot.press("down", "down", "down", "down", "down", "down")
+        assert view.selected_key == ROW_KEYS[-1]
+        assert _cursor(app) == ["ANR"]
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_stays_on_its_row_when_the_listing_is_read_again(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+        await pilot.press("down", "down")
+
+        await pilot.press("r")
+        await _load(app, pilot)
+
+        assert view.selected_key == "fa"
+        assert _cursor(app) == ["FA"]
+
+
+# --- opening a function ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_enter_opens_the_selected_function_in_place_of_the_hub(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        await pilot.press("down")
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        workspace = app.workspace
+        assert workspace.visible_keys() == ("des",)
+        assert workspace.active_key == "des"
+        assert workspace.view("des").symbol == "AAA"
+        assert workspace.ticker == "AAA"
+        focused = app.focused
+        assert focused is not None
+        assert workspace.view("des") in focused.ancestors_with_self
+
+
+@pytest.mark.asyncio
+async def test_a_click_on_the_statement_row_opens_it_with_the_linked_symbol(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "BBB")
+
+        await pilot.click("#sec-row-fa")
+        await pilot.pause()
+
+        workspace = app.workspace
+        assert workspace.visible_keys() == ("fa",)
+        view = workspace.view("fa")
+        assert view.symbol == "BBB"
+        await _load(app, pilot)
+        assert view.shown_symbol == "BBB"
+        assert workspace.view("sec").symbol == "BBB"
+
+
+@pytest.mark.asyncio
+async def test_every_row_opens_its_own_function(sec_env, world) -> None:
+    for position, key in enumerate(ROW_KEYS):
+        app = _make_shell(sec_env)
+        async with app.run_test(size=_FULL) as pilot:
+            await _show(app, pilot, "AAA")
+            await pilot.press(*(["down"] * position), "enter")
+            await pilot.pause()
+
+            assert app.workspace.visible_keys() == (key,), key
+
+
+@pytest.mark.asyncio
+async def test_with_two_panels_the_function_opens_beside_the_hub(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        app.workspace.set_arrangement(
+            Arrangement.SIDE_BY_SIDE, width=_FULL[0], height=_FULL[1]
+        )
+        await pilot.pause()
+        hub_slot = app.workspace.visible_keys().index("sec")
+
+        await pilot.click("#sec-row-anr")
+        await pilot.pause()
+
+        visible = app.workspace.visible_keys()
+        assert len(visible) == 2
+        assert visible[hub_slot] == "sec"
+        assert visible[1 - hub_slot] == "anr"
+        assert app.workspace.active_key == "anr"
+        assert app.workspace.view("anr").symbol == "AAA"
+
+
+@pytest.mark.asyncio
+async def test_a_function_that_is_already_open_is_only_made_active(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        app.workspace.set_arrangement(
+            Arrangement.SIDE_BY_SIDE, width=_FULL[0], height=_FULL[1]
+        )
+        await pilot.pause()
+        app.workspace.show("des", slot=1 - app.workspace.visible_keys().index("sec"))
+        await pilot.pause()
+        before = app.workspace.visible_keys()
+
+        await pilot.click("#sec-row-des")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == before
+        assert app.workspace.active_key == "des"
+
+
+# --- no row to choose -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_enter_with_nothing_linked_opens_nothing(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await open_view(app, "sec", pilot)
+        await _load(app, pilot)
+
+        await pilot.press("down", "enter")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("sec",)
+
+
+@pytest.mark.asyncio
+async def test_enter_on_an_unknown_symbol_opens_nothing(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        app.workspace.set_ticker("NOPE")
+        await pilot.pause()
+        await _load(app, pilot)
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("sec",)
+
+
+@pytest.mark.asyncio
+async def test_the_rows_of_the_old_listing_are_not_chosen_while_the_new_one_is_read(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        app.workspace.set_ticker("BBB")
+        await pilot.pause()
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("sec",)

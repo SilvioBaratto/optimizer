@@ -117,6 +117,7 @@ from fund.tui._views.posture import _roster_row as _roster_row
 from fund.tui._views.posture import _roster_row_or_error as _roster_row_or_error
 from fund.tui._views.posture import _RosterRow as _RosterRow
 from fund.tui._views.posture import _run_glyph as _run_glyph
+from fund.tui._views.sec import SecView
 from fund.tui._views.shell import _ERROR_TEXT_MAX as _ERROR_TEXT_MAX
 from fund.tui._views.shell import _PAINTED_SCOPE as _PAINTED_SCOPE
 from fund.tui._views.shell import ShellView
@@ -156,8 +157,7 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
 )
 
 
-# Per-key view class; keys absent here fall back to the placeholder ``ShellView``. The
-# instrument screens without a class of their own share one stand-in until they get one.
+# Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
 _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "posture": PostureView,
     "deliberation": DeliberationView,
@@ -170,7 +170,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
-    "sec": InstrumentPlaceholderView,
+    "sec": SecView,
     "des": DesView,
     "fa": FaView,
     "anr": AnrView,
@@ -209,6 +209,7 @@ __all__ = [
     "MandateView",
     "PerformanceView",
     "PostureView",
+    "SecView",
     "ShellView",
     "StackView",
     "TableView",

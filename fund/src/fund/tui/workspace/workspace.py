@@ -37,6 +37,7 @@ from fund.tui.workspace.registry import LEGACY_KEYS, chips_for
 from fund.tui.workspace.ticker import TickerAware
 
 if TYPE_CHECKING:
+    from fund.tui._views.sec import SecView
     from fund.tui._views.table_widgets import GridTable
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
@@ -374,6 +375,19 @@ class Workspace(Container):
         message.stop()
         self.set_ticker(message.symbol)
 
+    def on_sec_view_selected(self, message: SecView.Selected) -> None:
+        """Open the function a row of the SEC hub names, and move focus into it.
+
+        With several panels visible the function opens in the slot that follows the
+        hub's, wrapping from the last slot to the first. With one panel it takes the
+        hub's own slot, so the hub is replaced and keeps its state. A function that is
+        already visible is only made active. The workspace ticker needs no handing over:
+        every linked panel, shown or hidden, already holds it.
+        """
+        message.stop()
+        panel = self.show(message.key, slot=self._slot_after(message.hub))
+        panel.view.focus_primary()
+
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
         """Announce a link flip; the panel has already stored the new value.
 
@@ -411,6 +425,13 @@ class Workspace(Container):
         if not 0 <= slot < len(visible):
             raise ValueError(f"slot {slot} is not one of the {len(visible)} visible")
         return slot
+
+    def _slot_after(self, key: str) -> int | None:
+        """The visible slot after ``key``'s, wrapping; ``None`` when it is hidden."""
+        visible = self.visible_keys()
+        if key not in visible:
+            return None
+        return (visible.index(key) + 1) % len(visible)
 
     def _put_in_slot(self, key: str, target: int) -> None:
         if key in self._slots:
