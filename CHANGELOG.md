@@ -151,8 +151,18 @@ The entries under Security affect privacy or configuration and come first.
   - `instrument_text` holds the plain sentences of the screens (no instrument linked,
     unknown symbol, delisted, nothing stored) and `safe`, which strips terminal escapes
     from stored text and cuts it to length.
-- **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
-  `TABLE`, a browser of the database's own tables (the entries below describe each part).
+- **fund**: four instrument functions join the Markets group of the cockpit, between `GP`
+  and `TABLE`: `SEC` (a security hub), `DES` (description), `FA` (financials) and `ANR`
+  (analysts). Each follows the workspace's linked ticker through one shared base view:
+  it reads only while it is visible, drops an answer that arrives for an older symbol,
+  says in plain words when no instrument is linked, the symbol is unknown or the listing
+  is delisted, and on a failed read shows the cause once (the error class and SQLSTATE,
+  never a bound value) with a hidden `r` and a `Reload` button to read again. `DES` and
+  `FA` are now command words in the command bar. The screens themselves come with the
+  entries that follow.
+- **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
+  the four instrument functions above and `TABLE`, a browser of the database's own
+  tables (the entries below describe each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
   key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
   a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
