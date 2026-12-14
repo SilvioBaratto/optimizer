@@ -24,6 +24,7 @@ from fund.tui._views.instrument_fresh import Domain, age_text, freshness
 from fund.tui._views.instrument_text import (
     currency_not_stored,
     fund_has_no_statements,
+    is_fund,
     no_data,
     safe,
 )
@@ -42,7 +43,6 @@ _CURRENCY_CHARS = 8
 _NO_DATE = "-"
 # Yahoo rewrites the statements and the valuation panel in the weekly sweep.
 _FRESHNESS_DOMAIN = Domain.WEEKLY
-_ETF = "ETF"
 _STATEMENT_NOUNS: dict[FaMode, str] = {
     FaMode.INCOME: "income statement",
     FaMode.BALANCE: "balance sheet",
@@ -120,7 +120,7 @@ def missing_sentence(symbol: str, state: FaState, fa_read: FaData) -> str:
         force is not stored.
     """
     if not fa_read.overview:
-        if (fa_read.instrument_type or "").upper() == _ETF:
+        if is_fund(fa_read.instrument_type):
             return fund_has_no_statements(symbol)
         return no_data("statements", symbol)
     noun = _STATEMENT_NOUNS.get(state.mode, "statements")

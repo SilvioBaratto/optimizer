@@ -20,6 +20,7 @@ __all__ = [
     "currency_not_stored",
     "delisted_banner",
     "fund_has_no_statements",
+    "is_fund",
     "no_data",
     "safe",
     "unit_not_known",
@@ -34,6 +35,7 @@ _ELLIPSIS = "…"
 # stretch a sentence to.
 _SYMBOL_CHARS = 32
 _DATE_CHARS = 10
+_FUND_TYPE = "ETF"
 _FUND_NO_STATEMENTS = "funds report no statements here; the ETF screens come later"
 
 
@@ -96,6 +98,19 @@ def no_data(what: str, symbol: str) -> str:
         symbol: The listing's Yahoo symbol.
     """
     return f"{safe(symbol, _SYMBOL_CHARS)}: no {what} stored"
+
+
+def is_fund(instrument_type: str | None) -> bool:
+    """Say whether a profile's instrument type is a fund, which reports no statements.
+
+    Args:
+        instrument_type: The profile's ``STOCK`` or ``ETF``, or ``None`` when it was not
+            read or is not stored.
+
+    Returns:
+        ``True`` for an ETF in any case, ``False`` for any other type and for ``None``.
+    """
+    return (instrument_type or "").upper() == _FUND_TYPE
 
 
 def fund_has_no_statements(symbol: str) -> str:

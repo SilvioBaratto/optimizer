@@ -17,6 +17,7 @@ from fund.tui._views.instrument_text import (
     currency_not_stored,
     delisted_banner,
     fund_has_no_statements,
+    is_fund,
     no_data,
     safe,
     unit_not_known,
@@ -110,6 +111,16 @@ def test_a_fund_is_told_the_etf_screens_come_later() -> None:
     assert sentence == (
         "SPY: funds report no statements here; the ETF screens come later"
     )
+
+
+@pytest.mark.parametrize("instrument_type", ["ETF", "etf", "Etf"])
+def test_an_etf_is_a_fund_whatever_its_case(instrument_type: str) -> None:
+    assert is_fund(instrument_type) is True
+
+
+@pytest.mark.parametrize("instrument_type", ["STOCK", "EQUITY", "", None])
+def test_nothing_else_is_taken_for_a_fund(instrument_type: str | None) -> None:
+    assert is_fund(instrument_type) is False
 
 
 def test_the_two_notes_are_short_plain_sentences() -> None:
