@@ -175,6 +175,18 @@ The entries under Security affect privacy or configuration and come first.
   rating actions (date, firm, grades and what happened: upgrade, downgrade, initiated,
   maintained, reiterated), 25 to a page with `n` and `p` through the newest 200 and the
   stored total shown beside them. A snapshot older than 4 days is flagged `stale`.
+- **fund**: `FA` shows a listing's stored financials in a grid of line items by period:
+  income statement, balance sheet, cash flow (annual or quarterly, `y` and `m`) and the
+  valuation panels (`Current <date>` first, then the quarter-ends). Modes are chosen by
+  chip or by the keys `1` to `4`; a mode the listing stores nothing for is greyed with its
+  reason, and a fund says it has no statements. Each row gets its unit from a catalogue of
+  Yahoo's line items (money scaled `K`/`M`/`B`/`T` with the table's currency, per-share
+  values with two decimals, counts and ratios with no currency), a line the catalogue
+  does not know comes last as `unit not known` with its raw value, and a missing value
+  prints `-`. The grid shows the periods that fit the panel (4 at 80 columns) and never
+  scrolls sideways; the header carries the newest period, how long ago it was fetched
+  and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
+  and `q` and `a` stay the cockpit's quit and approve keys.
 - **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
   the four instrument functions above and `TABLE`, a browser of the database's own
   tables (the entries below describe each part).
