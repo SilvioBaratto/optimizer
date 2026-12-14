@@ -34,6 +34,7 @@ from portopt_db.models.market_data.yfinance_data import (
     AnalystPriceTarget,
     AnalystRecommendation,
 )
+from portopt_db.repositories.instrument_views._analyst_actions import action_totals
 from portopt_db.repositories.instrument_views._values import to_decimal
 from portopt_db.repositories.read_only import reading
 
@@ -121,16 +122,6 @@ def _action(row: StoredAction) -> AnalystAction:
     )
 
 
-def _actions_total(session: Session, instrument_id: uuid.UUID) -> int:
-    return int(
-        session.execute(
-            sa.select(sa.func.count()).where(
-                StoredAction.instrument_id == instrument_id
-            )
-        ).scalar_one()
-    )
-
-
 class AnalystReadRepository:
     """Reads one instrument's analyst data for the cockpit without ever writing.
 
@@ -170,13 +161,14 @@ class AnalystReadRepository:
         with reading(self._session, READ_TIMEOUT_MS):
             session = self._session
             snapshots = _snapshots(session, instrument_id)
+            actions_total, _ = action_totals(session, instrument_id)
             return AnalystView(
                 recommendations=tuple(_recommendation_row(row) for row in snapshots),
                 target=_price_target(session, instrument_id),
                 actions=tuple(
                     _action(row) for row in _newest_actions(session, instrument_id)
                 ),
-                actions_total=_actions_total(session, instrument_id),
+                actions_total=actions_total,
                 recommendations_updated_at=max(
                     (row.updated_at for row in snapshots), default=None
                 ),

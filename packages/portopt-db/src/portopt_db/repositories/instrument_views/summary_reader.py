@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 
 from portopt_db.instrument_views import READ_TIMEOUT_MS, SecuritySummary
 from portopt_db.models.market_data.yfinance_data import (
-    AnalystAction,
     AnalystPriceTarget,
     AnalystRecommendation,
     EarningsEstimate,
@@ -27,6 +26,7 @@ from portopt_db.models.market_data.yfinance_data import (
     RevenueEstimate,
     TickerProfile,
 )
+from portopt_db.repositories.instrument_views._analyst_actions import action_totals
 from portopt_db.repositories.instrument_views._statement_groups import (
     statement_groups,
 )
@@ -70,17 +70,6 @@ def _newest_estimates_stamp(
         _newest_stamp(session, table, instrument_id) for table in _ESTIMATE_TABLES
     )
     return max((stamp for stamp in stamps if stamp is not None), default=None)
-
-
-def _action_totals(
-    session: Session, instrument_id: uuid.UUID
-) -> tuple[int, dt.date | None]:
-    total, newest = session.execute(
-        sa.select(sa.func.count(), sa.func.max(AnalystAction.action_date)).where(
-            AnalystAction.instrument_id == instrument_id
-        )
-    ).one()
-    return int(total), newest
 
 
 def _analyst_count(session: Session, instrument_id: uuid.UUID) -> int | None:
@@ -137,7 +126,7 @@ class SecuritySummaryReadRepository:
         """
         with reading(self._session, READ_TIMEOUT_MS):
             session = self._session
-            actions_total, last_action = _action_totals(session, instrument_id)
+            actions_total, last_action = action_totals(session, instrument_id)
             return SecuritySummary(
                 profile_updated_at=_newest_stamp(session, TickerProfile, instrument_id),
                 statements=tuple(statement_groups(session, instrument_id)),

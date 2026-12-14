@@ -2,9 +2,15 @@
 
 Every function resolves one Yahoo symbol to a listing through the price port of
 ``fund.readers`` and then reads one view of what is stored for it through the matching
-reader port, so a screen gets the data together with a status that says why there is
+reader port, so a screen gets the view together with a status that says why there is
 none to draw. The reads never write and never commit; the repositories behind the
-ports make the session's transaction read-only and bound each read in time.
+view readers make the session's transaction read-only and bound each read in time.
+
+The symbol lookup is a single indexed read that runs before that guard, so it is
+neither read-only nor time-limited, and a database error in it propagates with the
+session's transaction still open: the caller owns the session, and ending its scope
+discards the transaction. A failure in a view reader leaves the session already
+rolled back by the reader.
 
 The module is re-exported by :mod:`fund.observe`. It imports only the standard library
 at module load; ``fund.readers``, and through it every repository, is imported inside
@@ -38,7 +44,7 @@ T = TypeVar("T")
 
 
 class InstrumentStatus(str, Enum):
-    """Why an :class:`InstrumentRead` has the data it has."""
+    """Why an :class:`InstrumentRead` has the view it has."""
 
     OK = "ok"
     NO_INSTRUMENT = "no_instrument"
@@ -63,8 +69,8 @@ class InstrumentRead(Generic[T]):
             pence), the unit of the price targets; ``None`` for an unknown symbol or a
             profile with no currency.
         delisted_at: The delisting date of a delisted listing, else ``None``.
-        data: The view, or ``None`` when the symbol is unknown or nothing is stored for
-            the view, in every status. A delisted listing keeps the data it has.
+        view: The view, or ``None`` when the symbol is unknown or nothing is stored for
+            the view, in every status. A delisted listing keeps the view it has.
     """
 
     symbol: str
@@ -72,7 +78,7 @@ class InstrumentRead(Generic[T]):
     name: str | None
     quote_currency: str | None
     delisted_at: dt.date | None
-    data: T | None
+    view: T | None
 
 
 def _never_empty(_: object) -> bool:
@@ -109,10 +115,10 @@ def _analysts_are_empty(view: AnalystView) -> bool:
     return not (view.recommendations or view.actions or view.target is not None)
 
 
-def _status(delisted_at: dt.date | None, data: object | None) -> InstrumentStatus:
+def _status(delisted_at: dt.date | None, view: object | None) -> InstrumentStatus:
     if delisted_at is not None:
         return InstrumentStatus.DELISTED
-    return InstrumentStatus.NO_DATA if data is None else InstrumentStatus.OK
+    return InstrumentStatus.NO_DATA if view is None else InstrumentStatus.OK
 
 
 def _read(
@@ -132,26 +138,26 @@ def _read(
             name=None,
             quote_currency=None,
             delisted_at=None,
-            data=None,
+            view=None,
         )
     found = read(instrument.id)
-    data = None if found is None or is_empty(found) else found
+    view = None if found is None or is_empty(found) else found
     return InstrumentRead(
         symbol=symbol,
-        status=_status(instrument.delisted_at, data),
+        status=_status(instrument.delisted_at, view),
         name=instrument.name,
         quote_currency=profile_reader(session).quote_currency(instrument.id),
         delisted_at=instrument.delisted_at,
-        data=data,
+        view=view,
     )
 
 
 def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummary]:
     """Read what is stored for one listing, for the SEC hub screen.
 
-    The data is the fetch stamps and counts of every domain, never a figure. It is
-    empty, and the status ``NO_DATA``, when no domain has a row: no profile stamp, no
-    statement group, no estimate stamp, no analyst rating or count, no price-target
+    The view is the fetch stamps and counts of every domain, never a figure. It is
+    ``None``, and the status ``NO_DATA``, when no domain has a row: no profile stamp,
+    no statement group, no estimate stamp, no analyst rating or count, no price-target
     stamp and no rating change.
 
     Args:
@@ -163,7 +169,9 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import security_summary_reader
 
@@ -178,7 +186,7 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
 def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]:
     """Read the stored profile of one listing, for the DES screen.
 
-    The data is ``None``, and the status ``NO_DATA``, for a listing without a
+    The view is ``None``, and the status ``NO_DATA``, for a listing without a
     ``ticker_profiles`` row. The read's ``name`` is the profile's full name when it has
     one, else the listing's.
 
@@ -191,7 +199,9 @@ def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import profile_reader
 
@@ -200,9 +210,9 @@ def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]
         symbol,
         lambda instrument_id: profile_reader(session).profile(instrument_id),
     )
-    if result.data is None or not result.data.name:
+    if result.view is None or not result.view.name:
         return result
-    return dataclasses.replace(result, name=result.data.name)
+    return dataclasses.replace(result, name=result.view.name)
 
 
 def statement_overview(
@@ -210,8 +220,8 @@ def statement_overview(
 ) -> InstrumentRead[tuple[StatementSummary, ...]]:
     """List which statement groups are stored for one listing, for the FA screen.
 
-    The data is empty, and the status ``NO_DATA``, when no statement group is stored,
-    as for a fund.
+    The view is ``None``, and the status ``NO_DATA``, when no statement group is
+    stored, as for a fund.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.
@@ -222,7 +232,9 @@ def statement_overview(
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import fundamentals_reader
 
@@ -241,7 +253,7 @@ def instrument_statement(
 ) -> InstrumentRead[StatementTable]:
     """Read the newest periods of one statement group of one listing, for FA.
 
-    The data is ``None``, and the status ``NO_DATA``, when the group has no row, which
+    The view is ``None``, and the status ``NO_DATA``, when the group has no row, which
     includes a ``kind`` and ``period_kind`` pair the ingestion never writes.
 
     Args:
@@ -256,7 +268,9 @@ def instrument_statement(
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import fundamentals_reader
 
@@ -272,7 +286,7 @@ def instrument_statement(
 def instrument_estimates(session: Any, symbol: str) -> InstrumentRead[EstimatesView]:
     """Read the forward estimates of one listing, for the ANR screen.
 
-    The data is ``None``, and the status ``NO_DATA``, when all five estimate tables
+    The view is ``None``, and the status ``NO_DATA``, when all five estimate tables
     (earnings, revenue, growth, EPS trend and revisions) hold no row for it.
 
     Args:
@@ -284,7 +298,9 @@ def instrument_estimates(session: Any, symbol: str) -> InstrumentRead[EstimatesV
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import fundamentals_reader
 
@@ -299,7 +315,7 @@ def instrument_estimates(session: Any, symbol: str) -> InstrumentRead[EstimatesV
 def instrument_surprises(session: Any, symbol: str) -> InstrumentRead[SurprisesView]:
     """Read the earnings surprises and earnings dates of one listing, for ANR.
 
-    The data is ``None``, and the status ``NO_DATA``, when the listing has neither a
+    The view is ``None``, and the status ``NO_DATA``, when the listing has neither a
     reported quarter nor an earnings date.
 
     Args:
@@ -311,7 +327,9 @@ def instrument_surprises(session: Any, symbol: str) -> InstrumentRead[SurprisesV
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import fundamentals_reader
 
@@ -326,7 +344,7 @@ def instrument_surprises(session: Any, symbol: str) -> InstrumentRead[SurprisesV
 def instrument_analysts(session: Any, symbol: str) -> InstrumentRead[AnalystView]:
     """Read the analyst ratings, price targets and rating changes of one listing.
 
-    The data is ``None``, and the status ``NO_DATA``, when the listing has no rating
+    The view is ``None``, and the status ``NO_DATA``, when the listing has no rating
     snapshot, no rating change and no price target, as for most funds and for a stock
     no analyst covers.
 
@@ -340,7 +358,9 @@ def instrument_analysts(session: Any, symbol: str) -> InstrumentRead[AnalystView
 
     Raises:
         sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
-            included; the session has been rolled back.
+            included. A failure in the view reader has rolled the session back; one in
+            the symbol lookup, which runs before that guard, has not, and the
+            caller's session scope ends the transaction.
     """
     from fund.readers import analyst_reader
 

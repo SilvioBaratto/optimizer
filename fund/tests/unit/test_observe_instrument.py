@@ -76,7 +76,7 @@ class Subject:
         name: The function's name, for the test id.
         call: Calls the function for a symbol with ``_SESSION``.
         store: Puts a non-empty answer for the instrument into the world and returns
-            what ``InstrumentRead.data`` must then hold.
+            what ``InstrumentRead.view`` must then hold.
         reader_method: The reader method the function reads through.
     """
 
@@ -200,7 +200,7 @@ def test_stored_data_is_ok_with_the_name_and_quote_currency(
     assert result.symbol == "AAPL"
     assert result.quote_currency == "USD"
     assert result.delisted_at is None
-    assert result.data == expected
+    assert result.view == expected
     assert result.name in {"Apple", "Apple Inc."}
 
 
@@ -216,7 +216,7 @@ def test_an_unknown_symbol_is_no_instrument_and_reads_nothing_else(
         name=None,
         quote_currency=None,
         delisted_at=None,
-        data=None,
+        view=None,
     )
     assert world.calls == [_LOOKUP]
 
@@ -231,7 +231,7 @@ def test_a_lower_case_symbol_is_unknown_and_never_reaches_the_readers(
     result = subject.call("aapl")
 
     assert result.status is observe.InstrumentStatus.NO_INSTRUMENT
-    assert result.data is None
+    assert result.view is None
     assert result.symbol == "aapl"
     assert world.calls == [_LOOKUP]
 
@@ -245,7 +245,7 @@ def test_a_listing_with_nothing_stored_is_no_data_with_its_name_and_currency(
     result = subject.call("AAPL")
 
     assert result.status is observe.InstrumentStatus.NO_DATA
-    assert result.data is None
+    assert result.view is None
     assert result.name == "Apple"
     assert result.quote_currency == "GBp"
 
@@ -261,7 +261,7 @@ def test_a_delisted_listing_still_returns_what_is_stored(
 
     assert result.status is observe.InstrumentStatus.DELISTED
     assert result.delisted_at == _DELISTED_ON
-    assert result.data == expected
+    assert result.view == expected
     assert result.quote_currency == "USD"
 
 
@@ -274,7 +274,7 @@ def test_a_delisted_listing_with_nothing_stored_is_delisted_without_data(
     result = subject.call("OLD")
 
     assert result.status is observe.InstrumentStatus.DELISTED
-    assert result.data is None
+    assert result.view is None
     assert result.delisted_at == _DELISTED_ON
 
 
@@ -405,7 +405,7 @@ def test_a_summary_of_nothing_stored_is_no_data(world: FakeInstrumentWorld) -> N
     result = observe.security_summary(_SESSION, "AAPL")
 
     assert result.status is observe.InstrumentStatus.NO_DATA
-    assert result.data is None
+    assert result.view is None
 
 
 @pytest.mark.parametrize(
@@ -446,7 +446,7 @@ def test_estimates_with_every_table_empty_are_no_data_even_with_a_stamp(
     result = observe.instrument_estimates(_SESSION, "AAPL")
 
     assert result.status is observe.InstrumentStatus.NO_DATA
-    assert result.data is None
+    assert result.view is None
 
 
 @pytest.mark.parametrize(
@@ -510,7 +510,7 @@ def test_a_stock_with_no_analyst_rows_is_no_data(world: FakeInstrumentWorld) -> 
     result = observe.instrument_analysts(_SESSION, "AAPL")
 
     assert result.status is observe.InstrumentStatus.NO_DATA
-    assert result.data is None
+    assert result.view is None
 
 
 def test_an_etf_has_a_profile_but_no_statements(world: FakeInstrumentWorld) -> None:
@@ -653,8 +653,8 @@ def test_the_real_readers_compose_for_a_fund_with_a_profile_only(
     assert overview.status is observe.InstrumentStatus.NO_DATA
     assert analysts.status is observe.InstrumentStatus.NO_DATA
     assert summary.status is observe.InstrumentStatus.OK
-    assert summary.data is not None
-    assert summary.data.profile_updated_at is not None
+    assert summary.view is not None
+    assert summary.view.profile_updated_at is not None
     assert observe.instrument_profile(db_session, "vwrl.l").status is (
         observe.InstrumentStatus.NO_INSTRUMENT
     )
