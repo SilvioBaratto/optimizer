@@ -26,7 +26,9 @@ from portopt_db.instrument_views import SecuritySummary
 from sqlalchemy.exc import OperationalError
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``instrument_env``)
+from textual import events
 from textual.app import ComposeResult
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
@@ -43,6 +45,9 @@ _LOGGER = "fund.tui.views"
 _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
 _CONTENT = "#instrument-content"
+_SCROLL_ID = "probe-scroll"
+# Far taller than the 40 rows of the test terminal, so the body can always scroll.
+_TALL_BODY = "\n".join(f"row {number}" for number in range(200))
 
 
 class _ProbeView(InstrumentView):
@@ -74,6 +79,41 @@ class _ProbeView(InstrumentView):
     def paint(self, result: observe.InstrumentRead[Any]) -> None:
         self.painted.append(result)
         self.query_one("#probe-body", Static).update(f"{result.symbol} {self.mode}")
+
+
+class _ScrollingProbeView(_ProbeView):
+    """A screen whose tall body scrolls in the container ``BODY_SCROLL_ID`` names."""
+
+    BODY_SCROLL_ID = _SCROLL_ID
+
+    def compose_content(self) -> ComposeResult:
+        with VerticalScroll(id=_SCROLL_ID, can_focus=False):
+            yield Static("", id="probe-body", markup=False)
+
+    def paint(self, result: observe.InstrumentRead[Any]) -> None:
+        self.painted.append(result)
+        self.query_one("#probe-body", Static).update(_TALL_BODY)
+        # A listing with nothing stored is a sentence in a real screen, not a body.
+        stored = result.status is not observe.InstrumentStatus.NO_DATA
+        self._settle_body_scroll(result.symbol if stored else None)
+
+
+class _KeyCatcher(Static, can_focus=True):
+    """A focusable widget of a screen's own that records the keys that reach it."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__("", **kwargs)
+        self.keys: list[str] = []
+
+    def on_key(self, event: events.Key) -> None:
+        self.keys.append(event.key)
+
+
+class _CatchingProbeView(_ProbeView):
+    """A screen with a focusable widget of its own and no scrolling body."""
+
+    def compose_content(self) -> ComposeResult:
+        yield _KeyCatcher(id="probe-body", markup=False)
 
 
 class _DriverError(Exception):
@@ -110,6 +150,18 @@ def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
 def probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """Build ``sec`` as the probe screen, leaving the other three keys as they are."""
     monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _ProbeView)
+
+
+@pytest.fixture
+def scrolling_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build ``sec`` as the probe screen with a tall scrolling body."""
+    monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _ScrollingProbeView)
+
+
+@pytest.fixture
+def catching_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build ``sec`` as the probe screen whose focusable widget records its keys."""
+    monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _CatchingProbeView)
 
 
 def _reads(world: FakeInstrumentWorld) -> int:
@@ -709,3 +761,98 @@ async def test_a_reload_with_no_symbol_reads_nothing(
 
         assert world.calls == []
         assert view.message_text == NO_LINK
+
+
+# --- the scroll keys and the reader's place in the body ----------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_screen_with_a_body_scroll_forwards_the_page_home_and_end_keys(
+    instrument_env, world, scrolling_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        scroll = view.query_one(f"#{_SCROLL_ID}", VerticalScroll)
+        assert scroll.max_scroll_y > 0
+        assert scroll.scroll_y == 0
+
+        await pilot.press("pagedown")
+        await pilot.pause()
+        assert 0 < scroll.scroll_y < scroll.max_scroll_y
+        await pilot.press("end")
+        await pilot.pause()
+        assert scroll.scroll_y == scroll.max_scroll_y
+        await pilot.press("home")
+        await pilot.pause()
+        assert scroll.scroll_y == 0
+
+
+@pytest.mark.asyncio
+async def test_a_screen_without_a_body_scroll_does_not_claim_the_scroll_keys(
+    instrument_env, world, catching_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        catcher = view.query_one(_KeyCatcher)
+        catcher.focus()
+        await pilot.pause()
+
+        handled = await app.run_action("scroll_body('scroll_up')", view)
+        await pilot.press("up", "down")
+        await pilot.pause()
+
+        assert handled is False
+        assert catcher.keys == ["up", "down"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_symbol_starts_at_the_top_and_a_reload_keeps_the_place(
+    instrument_env, world, scrolling_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        scroll = view.query_one(f"#{_SCROLL_ID}", VerticalScroll)
+        scroll.scroll_end(animate=False)
+        await pilot.pause()
+        place = scroll.scroll_y
+        assert place > 0
+
+        view.action_reload()
+        await _load(app, pilot)
+
+        assert len(view.painted) == 2
+        assert scroll.scroll_y == place
+
+        app.workspace.set_ticker("BBB")
+        await _load(app, pilot)
+
+        assert view.shown_symbol == "BBB"
+        assert scroll.scroll_y == 0
+
+
+@pytest.mark.asyncio
+async def test_a_symbol_drawn_again_after_a_sentence_starts_at_the_top(
+    instrument_env, world, scrolling_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        scroll = view.query_one(f"#{_SCROLL_ID}", VerticalScroll)
+        scroll.scroll_end(animate=False)
+        await pilot.pause()
+        assert scroll.scroll_y > 0
+
+        app.workspace.set_ticker("EMPTY")
+        await _load(app, pilot)
+        app.workspace.set_ticker("AAA")
+        await _load(app, pilot)
+
+        assert [result.symbol for result in view.painted] == ["AAA", "EMPTY", "AAA"]
+        assert scroll.scroll_y == 0

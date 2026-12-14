@@ -10,7 +10,8 @@ is not retried by itself: it says so and waits for ``Reload``.
 
 A screen supplies three hooks (``read_key``, ``read``, ``paint``) and its widgets
 through ``compose_content``; the sentences around them are the base's, see
-:mod:`fund.tui._views.instrument_screen`.
+:mod:`fund.tui._views.instrument_screen`. A screen whose body scrolls names its
+container in ``BODY_SCROLL_ID`` and the base forwards the scroll keys to it.
 
 At module scope this imports Textual, the stdlib, the pure instrument modules and the
 agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light and the view
@@ -19,12 +20,13 @@ holds no SQL or ORM.
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Button, Static
 
@@ -89,16 +91,28 @@ class InstrumentView(ShellView):
     :meth:`compose_content`; the base shows them only while there is something to draw.
 
     Attributes:
+        BODY_SCROLL_ID: Id of the ``VerticalScroll`` a subclass composes its body into,
+            or ``None`` for a screen with no scrolling body of its own.
         symbol: The linked Yahoo symbol exactly as the workspace handed it, or ``None``.
         banner_text: Mirror of the delisted line, a headless-test hook.
         message_text: Mirror of the base's sentence, a headless-test hook.
     """
 
+    BODY_SCROLL_ID: ClassVar[str | None] = None
+
     # The view takes the keyboard itself, so ``r`` works on a screen whose body is only
-    # a sentence; a screen with a table of its own can name it in ``primary_focus``.
+    # a sentence; a screen with a table of its own can name it in ``primary_focus``. It
+    # therefore forwards the scroll keys to the body rather than making the body a
+    # second focus stop.
     can_focus = True
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("r", "reload", "Reload", show=False),
+        Binding("up", "scroll_body('scroll_up')", "Scroll up", show=False),
+        Binding("down", "scroll_body('scroll_down')", "Scroll down", show=False),
+        Binding("pageup", "scroll_body('page_up')", "Page up", show=False),
+        Binding("pagedown", "scroll_body('page_down')", "Page down", show=False),
+        Binding("home", "scroll_body('scroll_home')", "Top", show=False),
+        Binding("end", "scroll_body('scroll_end')", "Bottom", show=False),
     ]
 
     DEFAULT_CSS = f"""
@@ -119,6 +133,9 @@ class InstrumentView(ShellView):
         # What the last read was started for: a poll tick reads again only for another.
         self._requested: tuple[str, Hashable] | None = None
         self._reload_requested = False
+        # Tells a reload of the symbol on screen, which keeps the reader's place in the
+        # body, from a new symbol, which starts at the top.
+        self._painted_symbol: str | None = None
         # Numbers the reads so an answer older than the newest read can be told apart.
         self._reads = ReadCounter()
         self._failures = FailureLog(subject="instrument")
@@ -255,11 +272,65 @@ class InstrumentView(ShellView):
         """Read the listing again on the next poll tick."""
         self._reload_requested = True
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Switch the scroll keys off on a screen that has no body scroll.
+
+        A disabled binding is skipped, so ``up`` and the other scroll keys go on to the
+        focused widget (a table of the screen's own) instead of being swallowed here.
+
+        Args:
+            action: Name of the action a key asks for.
+            parameters: The action's parameters, unused here.
+
+        Returns:
+            ``False`` for ``scroll_body`` while :attr:`BODY_SCROLL_ID` is ``None``, else
+            what the base class answers.
+        """
+        if action == "scroll_body" and self.BODY_SCROLL_ID is None:
+            return False
+        return super().check_action(action, parameters)
+
+    def action_scroll_body(self, scroll_action: str) -> None:
+        """Scroll the body (the arrow, page, home and end keys).
+
+        Args:
+            scroll_action: Name of the ``VerticalScroll`` action to run, such as
+                ``"page_down"`` or ``"scroll_end"``.
+        """
+        body = self._body_scroll()
+        if body is not None:
+            getattr(body, f"action_{scroll_action}")()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Read again when ``Reload`` is pressed."""
         if event.button.id == _RELOAD_ID:
             event.stop()
             self.action_reload()
+
+    # --- helpers for a subclass ------------------------------------------------
+
+    def _now(self) -> dt.datetime:
+        """Return the current time in UTC; a test overrides it to move the clock."""
+        return dt.datetime.now(dt.timezone.utc)
+
+    def _body_scroll(self) -> VerticalScroll | None:
+        """Return the scrolling body, or ``None`` for a screen that names none."""
+        if self.BODY_SCROLL_ID is None:
+            return None
+        return self.query_one(f"#{self.BODY_SCROLL_ID}", VerticalScroll)
+
+    def _settle_body_scroll(self, symbol: str | None) -> None:
+        """Place the body after a paint: a new symbol starts at the top, a reload stays.
+
+        Args:
+            symbol: The symbol the body now shows, or ``None`` when a sentence stands in
+                for it, so the next symbol drawn starts at the top.
+        """
+        from_top = symbol is not None and symbol != self._painted_symbol
+        self._painted_symbol = symbol
+        body = self._body_scroll()
+        if from_top and body is not None:
+            body.scroll_home(animate=False)
 
     # --- internals -------------------------------------------------------------
 

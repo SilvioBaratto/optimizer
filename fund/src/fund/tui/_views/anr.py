@@ -17,7 +17,6 @@ stays light.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -79,15 +78,9 @@ class AnrView(InstrumentView):
     one shows the data it has under the base's delisted line.
     """
 
+    BODY_SCROLL_ID = _SCROLL_ID
+
     BINDINGS: ClassVar[list[BindingType]] = [
-        # The view keeps focus so ``r`` works on a sentence-only screen, so it forwards
-        # the scroll keys to the body rather than making the body a second focus stop.
-        Binding("up", "scroll_body('scroll_up')", "Scroll up", show=False),
-        Binding("down", "scroll_body('scroll_down')", "Scroll down", show=False),
-        Binding("pageup", "scroll_body('page_up')", "Page up", show=False),
-        Binding("pagedown", "scroll_body('page_down')", "Page down", show=False),
-        Binding("home", "scroll_body('scroll_home')", "Top", show=False),
-        Binding("end", "scroll_body('scroll_end')", "Bottom", show=False),
         Binding("n", "next_page", "Next page", show=False),
         Binding("p", "previous_page", "Previous page", show=False),
     ]
@@ -105,9 +98,6 @@ class AnrView(InstrumentView):
     def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
         super().__init__(view_key, view_title, **kwargs)
         self._shown: _Shown | None = None
-        # Tells a reload of the symbol on screen, which keeps the reader's place in the
-        # body, from a new symbol, which starts at the top.
-        self._painted_symbol: str | None = None
         self._page = 0
         self._line_width = 0
 
@@ -157,17 +147,14 @@ class AnrView(InstrumentView):
         anr: AnrData | None = result.view
         if anr is None:
             self._shown = None
-            self._painted_symbol = None
             self._show_missing(result.symbol)
+            self._settle_body_scroll(None)
             return
-        from_top = result.symbol != self._painted_symbol
         self._shown = _Shown(result.symbol, anr, result.quote_currency)
-        self._painted_symbol = result.symbol
         self._page = 0
         self._set_blocks_shown(True)
         self._draw_blocks()
-        if from_top:
-            self.query_one(f"#{_SCROLL_ID}", VerticalScroll).scroll_home(animate=False)
+        self._settle_body_scroll(result.symbol)
 
     def on_resize(self, event: Resize) -> None:
         """Lay the text out again when the panel changed enough to change the width."""
@@ -183,16 +170,6 @@ class AnrView(InstrumentView):
         """Show the previous 25 rating changes; nothing happens on the first page."""
         self._turn_page(-1)
 
-    def action_scroll_body(self, scroll_action: str) -> None:
-        """Scroll the body (the arrow, page, home and end keys).
-
-        Args:
-            scroll_action: Name of the ``VerticalScroll`` action to run, such as
-                ``"page_down"`` or ``"scroll_end"``.
-        """
-        body = self.query_one(f"#{_SCROLL_ID}", VerticalScroll)
-        getattr(body, f"action_{scroll_action}")()
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Turn the page when ``Previous`` or ``Next`` is pressed."""
         turns = {
@@ -203,10 +180,6 @@ class AnrView(InstrumentView):
         if turn is not None:
             event.stop()
             turn()
-
-    # A method, not a bare call, so a test can move the clock the age is measured by.
-    def _now(self) -> dt.datetime:
-        return dt.datetime.now(dt.timezone.utc)
 
     def _turn_page(self, step: int) -> None:
         shown = self._shown

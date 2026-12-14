@@ -15,11 +15,9 @@ and the agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays ligh
 
 from __future__ import annotations
 
-import datetime as dt
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
@@ -31,7 +29,6 @@ from fund.tui._views.instrument_view import InstrumentView
 if TYPE_CHECKING:
     from portopt_db.instrument_views import ProfileView
     from sqlalchemy.orm import Session
-    from textual.binding import BindingType
 
 __all__ = ["DesView"]
 
@@ -55,16 +52,7 @@ class DesView(InstrumentView):
     it has under the base's delisted line.
     """
 
-    BINDINGS: ClassVar[list[BindingType]] = [
-        # The view keeps focus so ``r`` works on a sentence-only screen, so it forwards
-        # the scroll keys to the body rather than making the body a second focus stop.
-        Binding("up", "scroll_body('scroll_up')", "Scroll up", show=False),
-        Binding("down", "scroll_body('scroll_down')", "Scroll down", show=False),
-        Binding("pageup", "scroll_body('page_up')", "Page up", show=False),
-        Binding("pagedown", "scroll_body('page_down')", "Page down", show=False),
-        Binding("home", "scroll_body('scroll_home')", "Top", show=False),
-        Binding("end", "scroll_body('scroll_end')", "Bottom", show=False),
-    ]
+    BODY_SCROLL_ID = _SCROLL_ID
 
     DEFAULT_CSS = f"""
     DesView #{_HEADER_ID} {{ height: auto; text-style: bold; }}
@@ -72,12 +60,6 @@ class DesView(InstrumentView):
     DesView #{_SCROLL_ID} {{ height: 1fr; }}
     DesView #{_SCROLL_ID} Static {{ height: auto; }}
     """
-
-    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
-        super().__init__(view_key, view_title, **kwargs)
-        # Tells a reload of the symbol on screen, which keeps the reader's place in the
-        # body, from a new symbol, which starts at the top.
-        self._painted_symbol: str | None = None
 
     def compose_content(self) -> ComposeResult:
         """Yield the header, the sentence for no profile and the scrolling body."""
@@ -110,34 +92,18 @@ class DesView(InstrumentView):
         """
         profile = result.view
         if profile is None:
-            self._painted_symbol = None
             self._show_missing(result.symbol)
+            self._settle_body_scroll(None)
             return
         text = build_des_text(result.symbol, result.name, profile, self._now())
-        self._show_profile(text, from_top=result.symbol != self._painted_symbol)
-        self._painted_symbol = result.symbol
+        self._show_profile(text)
+        self._settle_body_scroll(result.symbol)
 
-    def action_scroll_body(self, scroll_action: str) -> None:
-        """Scroll the body (the arrow, page, home and end keys).
-
-        Args:
-            scroll_action: Name of the ``VerticalScroll`` action to run, such as
-                ``"page_down"`` or ``"scroll_end"``.
-        """
-        body = self.query_one(f"#{_SCROLL_ID}", VerticalScroll)
-        getattr(body, f"action_{scroll_action}")()
-
-    # A method, not a bare call, so a test can move the clock the age is measured by.
-    def _now(self) -> dt.datetime:
-        return dt.datetime.now(dt.timezone.utc)
-
-    def _show_profile(self, text: DesText, *, from_top: bool) -> None:
+    def _show_profile(self, text: DesText) -> None:
         parts = (text.header, text.identity, text.quote, text.ownership, text.summary)
         for widget_id, part in zip((_HEADER_ID, *_BODY_IDS), parts, strict=True):
             self.query_one(f"#{widget_id}", Static).update(part)
         self._set_blocks_shown(True)
-        if from_top:
-            self.query_one(f"#{_SCROLL_ID}", VerticalScroll).scroll_home(animate=False)
 
     def _show_missing(self, symbol: str) -> None:
         self.query_one(f"#{_EMPTY_ID}", Static).update(no_data("profile", symbol))
