@@ -1,0 +1,711 @@
+"""The shared base of the instrument screens: ``InstrumentView`` and its four functions.
+
+``SEC``, ``DES``, ``FA`` and ``ANR`` follow the workspace ticker and read one listing's
+stored data through ``fund.observe`` on a worker. The base view owns what they have in
+common: the reads (none while hidden, none for no symbol, an answer for an older request
+dropped), the sentences for no link, an unknown symbol, a delisted listing and a failed
+read, and the ``Reload`` control. A probe subclass stands in for a real screen so the
+hooks can be driven; the shell runs under Textual's headless pilot with the in-memory
+readers of ``FakeInstrumentWorld``, and a poll tick is driven by hand so a test decides
+when a read starts and when it is answered.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import threading
+import time
+from collections.abc import Callable, Hashable
+from typing import Any
+
+import pytest
+from _instrument_fakes import FakeInstrumentWorld, make_summary
+from _workspace_helpers import open_view
+from portopt_db.instrument_views import SecuritySummary
+from sqlalchemy.exc import OperationalError
+from test_tui import _screen_lines
+from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``instrument_env``)
+from textual.app import ComposeResult
+from textual.pilot import Pilot
+from textual.widgets import Button, Static
+
+from fund import observe
+from fund.tui import views as tui_views
+from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
+from fund.tui._views.instrument_view import InstrumentView
+from fund.tui.app import ShellApp
+from fund.tui.screens import _HELP_TEXT
+
+_SIZE = (120, 40)
+_WAIT_SECONDS = 10.0
+_LOGGER = "fund.tui.views"
+_DELISTED_ON = dt.date(2026, 6, 30)
+_KEYS = ("sec", "des", "fa", "anr")
+_CONTENT = "#instrument-content"
+
+
+class _ProbeView(InstrumentView):
+    """A screen with one switch (``mode``) that records what the base asks of it."""
+
+    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
+        super().__init__(view_key, view_title, **kwargs)
+        self.mode = "overview"
+        self.read_calls: list[tuple[str, str]] = []
+        self.painted: list[observe.InstrumentRead[Any]] = []
+        self.gates: dict[str, tuple[threading.Event, threading.Event]] = {}
+
+    def compose_content(self) -> ComposeResult:
+        yield Static("", id="probe-body", markup=False)
+
+    def read_key(self) -> Hashable:
+        return self.mode
+
+    def read(
+        self, session: Any, symbol: str
+    ) -> observe.InstrumentRead[SecuritySummary]:
+        self.read_calls.append((symbol, self.mode))
+        if symbol in self.gates:
+            started, gate = self.gates[symbol]
+            started.set()
+            assert gate.wait(_WAIT_SECONDS)
+        return observe.security_summary(session, symbol)
+
+    def paint(self, result: observe.InstrumentRead[Any]) -> None:
+        self.painted.append(result)
+        self.query_one("#probe-body", Static).update(f"{result.symbol} {self.mode}")
+
+
+class _DriverError(Exception):
+    pgcode = "57014"
+
+
+def _database_error() -> OperationalError:
+    """An error shaped like the driver's: the statement and its values in its text."""
+    return OperationalError(
+        "SELECT secret FROM t WHERE token = :p", {"p": "hunter2"}, _DriverError("boom")
+    )
+
+
+@pytest.fixture
+def instrument_env(request):
+    """The shell's isolated SQLite and in-memory LangGraph handles."""
+    return request.getfixturevalue("shell_env")
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
+    """Four listings (two active with data, one without, one delisted) and the fakes."""
+    world = FakeInstrumentWorld()
+    world.install(monkeypatch)
+    for symbol in ("AAA", "BBB"):
+        listing = world.add_instrument(symbol, name=f"{symbol} Inc")
+        world.summaries[listing.id] = make_summary()
+    world.add_instrument("EMPTY", name="Empty Inc")
+    world.add_instrument("OLD", name="Old Inc", delisted_at=_DELISTED_ON)
+    return world
+
+
+@pytest.fixture
+def probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build ``sec`` as the probe screen, leaving the other three keys as they are."""
+    monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _ProbeView)
+
+
+def _reads(world: FakeInstrumentWorld) -> int:
+    """How many listings were looked up, which is how many reads ran."""
+    return world.calls.count("instrument_for")
+
+
+async def _until(pilot: Pilot, condition: Callable[[], bool]) -> None:
+    end = time.monotonic() + _WAIT_SECONDS
+    while not condition():
+        assert time.monotonic() < end, "timed out waiting for the condition"
+        await pilot.pause(0.02)
+
+
+async def _load(app: ShellApp, pilot: Pilot) -> None:
+    """Run one poll tick and wait for its off-loop read and the paint that follows."""
+    app._poll()
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _open(app: ShellApp, pilot: Pilot, symbol: str | None = None) -> _ProbeView:
+    """Show the probe screen and point the workspace at ``symbol``, as the bar does."""
+    view = await open_view(app, "sec", pilot)
+    assert isinstance(view, _ProbeView)
+    if symbol is not None:
+        app.workspace.set_ticker(symbol)
+    await pilot.pause()
+    return view
+
+
+def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == _LOGGER]
+
+
+# --- the four functions are registered -------------------------------------------
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_each_instrument_key_has_an_instrument_view_class(key: str) -> None:
+    assert issubclass(tui_views._VIEW_CLASSES[key], InstrumentView)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _KEYS)
+async def test_each_instrument_function_opens_and_says_nothing_is_linked(
+    instrument_env, world, key
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, key, pilot)
+
+        assert isinstance(view, InstrumentView)
+        assert view.view_key == key
+        assert view.id == f"view-{key}"
+        await _load(app, pilot)
+
+        assert view.message_text == NO_LINK
+        assert any(NO_LINK in row for row in _screen_lines(app))
+        assert world.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _KEYS)
+async def test_a_linked_symbol_reaches_every_instrument_function(
+    instrument_env, world, key
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, key, pilot)
+        app.workspace.set_ticker("AAA")
+        await _load(app, pilot)
+
+        assert isinstance(view, InstrumentView)
+        assert view.shown_symbol == "AAA"
+        assert _reads(world) == 1
+
+
+def test_the_help_names_the_four_instrument_functions() -> None:
+    lines = [line for line in _HELP_TEXT.splitlines() if line.startswith(" SEC ")]
+
+    assert len(lines) == 1
+    for code in ("SEC", "DES", "FA", "ANR"):
+        assert code in lines[0]
+    assert "r read again" in lines[0]
+
+
+def test_the_hooks_of_the_base_are_for_a_subclass_to_fill() -> None:
+    view = InstrumentView("sec", "Security")
+    result = observe.InstrumentRead(
+        "AAA", observe.InstrumentStatus.OK, None, None, None, None
+    )
+
+    assert view.read_key() is None
+    with pytest.raises(NotImplementedError):
+        view.read(object(), "AAA")
+    with pytest.raises(NotImplementedError):
+        view.paint(result)
+
+
+# --- when it reads ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_no_symbol_means_no_read(instrument_env, world, probe_keys) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert world.calls == []
+        assert view.read_calls == []
+        assert view.shown_symbol is None
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_screen_reads_nothing_and_reads_once_when_shown(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.show("posture")
+        await pilot.pause()
+        assert not view.display
+
+        app.workspace.set_ticker("AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+        assert world.calls == []
+
+        app.workspace.show("sec")
+        await pilot.pause()
+        await _load(app, pilot)
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert _reads(world) == 1
+        assert view.shown_symbol == "AAA"
+        assert [result.symbol for result in view.painted] == ["AAA"]
+
+
+@pytest.mark.asyncio
+async def test_a_poll_for_a_hidden_screen_returns_no_task(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.show("posture")
+        await pilot.pause()
+        app.workspace.set_ticker("AAA")
+
+        assert not view.display
+        assert view.poll_task() is None
+
+        app.workspace.show("sec")
+        await pilot.pause()
+
+        assert view.poll_task() is not None
+
+
+@pytest.mark.asyncio
+async def test_a_second_symbol_replaces_the_first(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        assert view.shown_symbol == "AAA"
+
+        app.workspace.set_ticker("BBB")
+        await _load(app, pilot)
+
+        assert view.shown_symbol == "BBB"
+        assert [result.symbol for result in view.painted] == ["AAA", "BBB"]
+        assert _reads(world) == 2
+
+
+@pytest.mark.asyncio
+async def test_nothing_changing_means_no_second_read(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_ticker_goes_back_to_the_no_link_text(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        assert view.query_one(_CONTENT).display
+
+        app.workspace.set_ticker(None)
+        await _load(app, pilot)
+
+        assert view.shown_symbol is None
+        assert view.message_text == NO_LINK
+        assert not view.query_one(_CONTENT).display
+
+
+@pytest.mark.asyncio
+async def test_the_symbol_is_read_exactly_as_it_was_handed_over(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        view.set_ticker("aaa")
+        await _load(app, pilot)
+
+        assert view.read_calls == [("aaa", "overview")]
+        assert view.message_text == unknown_symbol("aaa")
+
+
+# --- answers that arrive too late ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_answer_for_a_symbol_left_behind_is_dropped(
+    instrument_env, world, probe_keys
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        view.gates["AAA"] = (started, gate)
+        app._poll()
+        await _until(pilot, started.is_set)
+        app.workspace.set_ticker("BBB")
+
+        # No tick repaints a view while its read runs, so the switch shows at once.
+        assert view.message_text.startswith("reading BBB")
+        assert not view.query_one(_CONTENT).display
+
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert view.shown_symbol is None
+        assert view.painted == []
+
+        await _load(app, pilot)
+
+        assert view.shown_symbol == "BBB"
+        assert [result.symbol for result in view.painted] == ["BBB"]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_for_a_mode_left_behind_is_dropped_and_read_again(
+    instrument_env, world, probe_keys
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        view.gates["AAA"] = (started, gate)
+        app._poll()
+        await _until(pilot, started.is_set)
+        view.mode = "other"
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert view.painted == []
+
+        await _load(app, pilot)
+
+        assert len(view.painted) == 1
+        assert view.read_calls[-1] == ("AAA", "other")
+        assert view.shown_symbol == "AAA"
+
+
+@pytest.mark.asyncio
+async def test_changing_the_key_reads_again(instrument_env, world, probe_keys) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        view.mode = "other"
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert view.read_calls == [("AAA", "overview"), ("AAA", "other")]
+        assert len(view.painted) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_older_answer_of_the_same_request_is_dropped_after_a_reload(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        view.set_ticker("AAA")
+        first = view.poll_task()
+        view.action_reload()
+        second = view.poll_task()
+        assert first is not None and second is not None
+        (read_first, apply_first), (read_second, apply_second) = first, second
+        late, current = read_first(), read_second()
+
+        apply_second(current)
+        apply_first(late)
+
+        assert len(view.painted) == 1
+        assert view.shown_symbol == "AAA"
+
+
+# --- what the base says itself ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_symbol_is_a_sentence_and_nothing_is_painted(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "ZZZ")
+        await _load(app, pilot)
+
+        assert view.message_text == unknown_symbol("ZZZ")
+        assert view.painted == []
+        assert not view.query_one(_CONTENT).display
+        assert any(unknown_symbol("ZZZ") in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_symbol_with_markup_and_an_escape_is_drawn_literally(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        view.set_ticker("[red]x[/]\x1b[31m")
+        await _load(app, pilot)
+
+        assert "\x1b" not in view.message_text
+        assert "[red]x[/]" in view.message_text
+        assert any("[red]x[/]" in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_delisted_listing_shows_the_banner_above_what_it_has(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "OLD")
+        await _load(app, pilot)
+
+        banner = delisted_banner("OLD", _DELISTED_ON)
+        assert view.banner_text == banner
+        assert view.message_text == ""
+        assert [result.status for result in view.painted] == [
+            observe.InstrumentStatus.DELISTED
+        ]
+        assert view.query_one(_CONTENT).display
+        rows = _screen_lines(app)
+        banner_row = next(at for at, row in enumerate(rows) if banner in row)
+        body_row = next(at for at, row in enumerate(rows) if "OLD overview" in row)
+        assert banner_row < body_row
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_nothing_stored_is_still_painted_by_the_screen(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "EMPTY")
+        await _load(app, pilot)
+
+        assert [result.status for result in view.painted] == [
+            observe.InstrumentStatus.NO_DATA
+        ]
+        assert view.banner_text == ""
+        assert view.message_text == ""
+        assert view.query_one(_CONTENT).display
+
+
+@pytest.mark.asyncio
+async def test_the_screen_says_it_is_reading_until_the_answer_comes(
+    instrument_env, world, probe_keys
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        view.gates["AAA"] = (started, gate)
+        app._poll()
+        await _until(pilot, started.is_set)
+
+        assert "AAA" in view.message_text
+        assert "reading" in view.message_text
+        assert not view.query_one(_CONTENT).display
+
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert view.message_text == ""
+        assert view.query_one(_CONTENT).display
+
+
+# --- a failed read ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_says_what_class_of_error_and_never_a_value(
+    instrument_env, world, probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    world.errors["instrument_for"] = _database_error()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+
+        text = view.message_text
+        assert "AAA" in text
+        assert "OperationalError" in text
+        assert "sqlstate 57014" in text
+        assert "Reload" in text
+        assert "hunter2" not in text
+        assert "SELECT" not in text
+        assert not view.query_one(_CONTENT).display
+        assert view.painted == []
+        assert any("OperationalError" in row for row in _screen_lines(app))
+    assert len(_messages(caplog)) == 1
+    logged = _messages(caplog)[0]
+    assert "OperationalError" in logged
+    assert "hunter2" not in logged
+    assert "SELECT" not in logged
+
+
+@pytest.mark.asyncio
+async def test_a_failure_is_not_read_again_until_reload_and_logged_once(
+    instrument_env, world, probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    world.errors["instrument_for"] = _database_error()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+        assert _reads(world) == 1
+
+        for _ in range(3):
+            view.action_reload()
+            await _load(app, pilot)
+
+        assert _reads(world) == 4
+    assert len(_messages(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_reload_recovers_and_a_later_failure_is_logged_again(
+    instrument_env, world, probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    world.errors["instrument_for"] = _database_error()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        world.errors.clear()
+
+        view.action_reload()
+        await _load(app, pilot)
+
+        assert view.message_text == ""
+        assert view.query_one(_CONTENT).display
+        assert view.shown_symbol == "AAA"
+
+        world.errors["instrument_for"] = _database_error()
+        view.action_reload()
+        await _load(app, pilot)
+    assert len(_messages(caplog)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reload_keeps_what_was_painted_and_says_so(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        world.errors["instrument_for"] = ConnectionError("down")
+
+        view.action_reload()
+        await _load(app, pilot)
+
+        assert "ConnectionError" in view.message_text
+        assert "last read" in view.message_text
+        assert view.query_one(_CONTENT).display
+        assert view.shown_symbol == "AAA"
+
+
+@pytest.mark.asyncio
+async def test_the_text_of_a_failure_loses_its_terminal_escapes(
+    instrument_env, world, probe_keys
+) -> None:
+    world.errors["instrument_for"] = ConnectionError("down \x1b[2J now")
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+
+        assert "\x1b" not in view.message_text
+        assert "ConnectionError" in view.message_text
+
+
+@pytest.mark.asyncio
+async def test_a_failure_for_a_symbol_left_behind_is_not_shown(
+    instrument_env, world, probe_keys
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    world.errors["instrument_for"] = ConnectionError("down")
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        view.gates["AAA"] = (started, gate)
+        app._poll()
+        await _until(pilot, started.is_set)
+        app.workspace.set_ticker("BBB")
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert "ConnectionError" not in view.message_text
+        assert view.message_text.startswith("reading BBB")
+
+        world.errors.clear()
+        await _load(app, pilot)
+
+        assert view.shown_symbol == "BBB"
+        assert view.message_text == ""
+
+
+# --- reload ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_r_key_reads_again(instrument_env, world, probe_keys) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        assert _reads(world) == 1
+
+        await pilot.press("r")
+        await _load(app, pilot)
+
+        assert _reads(world) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_reload_button_reads_again(instrument_env, world, probe_keys) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        button = view.query_one("#instrument-reload", Button)
+        assert str(button.label) == "Reload"
+
+        await pilot.click("#instrument-reload")
+        await _load(app, pilot)
+
+        assert _reads(world) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_reload_with_no_symbol_reads_nothing(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+
+        view.action_reload()
+        await _load(app, pilot)
+
+        assert world.calls == []
+        assert view.message_text == NO_LINK

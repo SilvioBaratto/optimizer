@@ -1,0 +1,354 @@
+"""The base of the instrument screens: what SEC, DES, FA and ANR have in common.
+
+A screen of this family shows one listing's stored data. It follows the workspace
+ticker, which is the listing's Yahoo symbol, and a poll tick reads that symbol on a
+worker through ``fund.observe``. The base reads never while the panel is hidden or no
+symbol is linked, once when the symbol, :meth:`InstrumentView.read_key` or a reload
+request changed, and not again while none did. An answer that comes back after the
+symbol or the key moved on, or after a newer read was started, is dropped. A failed read
+is not retried by itself: it says so and waits for ``Reload``.
+
+A screen supplies three hooks (``read_key``, ``read``, ``paint``) and its widgets
+through ``compose_content``; the sentences around them are the base's, see
+:mod:`fund.tui._views.instrument_screen`.
+
+At module scope this imports Textual, the stdlib, the pure instrument modules and the
+agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light and the view
+holds no SQL or ORM.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
+from textual.widgets import Button, Static
+
+from fund import observe
+from fund.tui._views.instrument_screen import DRAWN_STATUSES, Failed, Screen, screen_for
+from fund.tui._views.shell import ShellView, _short_session
+from fund.tui._views.table_failures import FailureLog, failure_cause
+from fund.tui._views.table_reads import ReadCounter
+from fund.tui._views.table_widgets import toolbar_button
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Hashable
+
+    from sqlalchemy.orm import Session
+
+__all__ = ["InstrumentPlaceholderView", "InstrumentView"]
+
+_TOOLBAR_ID = "instrument-toolbar"
+_RELOAD_ID = "instrument-reload"
+_BANNER_ID = "instrument-banner"
+_MESSAGE_ID = "instrument-message"
+_CONTENT_ID = "instrument-content"
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """What a read brought back to the event loop.
+
+    Attributes:
+        request: The number the read was started under.
+        symbol: The symbol the read was started for.
+        key: The read key it was started for.
+        outcome: The screen's read, or what the read raised.
+    """
+
+    request: int
+    symbol: str
+    key: Hashable
+    outcome: observe.InstrumentRead[Any] | Exception
+
+
+@dataclass(frozen=True)
+class _Held:
+    """The read a screen was last drawn from, and the key it answered."""
+
+    key: Hashable
+    result: observe.InstrumentRead[Any]
+
+
+def _set_line(line: Static, text: str) -> None:
+    line.update(text)
+    # An empty line would otherwise keep a row of the panel.
+    line.display = bool(text)
+
+
+class InstrumentView(ShellView):
+    """A screen of one listing's stored data that follows the workspace ticker.
+
+    The view is hidden while another function is shown and is then not polled; linking
+    a symbol meanwhile costs one read when it is shown again. A subclass fills the hooks
+    :meth:`read_key`, :meth:`read` and :meth:`paint` and puts its widgets in
+    :meth:`compose_content`; the base shows them only while there is something to draw.
+
+    Attributes:
+        symbol: The linked Yahoo symbol exactly as the workspace handed it, or ``None``.
+        banner_text: Mirror of the delisted line, a headless-test hook.
+        message_text: Mirror of the base's sentence, a headless-test hook.
+    """
+
+    # The view takes the keyboard itself, so ``r`` works on a screen whose body is only
+    # a sentence; a screen with a table of its own can name it in ``primary_focus``.
+    can_focus = True
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("r", "reload", "Reload", show=False),
+    ]
+
+    DEFAULT_CSS = f"""
+    InstrumentView #{_TOOLBAR_ID} {{ height: 1; }}
+    InstrumentView #{_RELOAD_ID} {{ width: auto; min-width: 8; }}
+    InstrumentView #{_BANNER_ID} {{ height: auto; color: $warning; }}
+    InstrumentView #{_MESSAGE_ID} {{ height: auto; }}
+    InstrumentView #{_CONTENT_ID} {{ height: 1fr; }}
+    """
+
+    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
+        super().__init__(view_key, view_title, **kwargs)
+        self.symbol: str | None = None
+        self.banner_text = ""
+        self.message_text = ""
+        self._held: _Held | None = None
+        self._failed: Failed | None = None
+        # What the last read was started for: a poll tick reads again only for another.
+        self._requested: tuple[str, Hashable] | None = None
+        self._reload_requested = False
+        # Numbers the reads so an answer older than the newest read can be told apart.
+        self._reads = ReadCounter()
+        self._failures = FailureLog(subject="instrument")
+        self._screen: Screen | None = None
+
+    def compose(self) -> ComposeResult:
+        """Yield the toolbar, the two lines of the base and the screen's own content."""
+        with Horizontal(id=_TOOLBAR_ID):
+            yield toolbar_button("Reload", _RELOAD_ID)
+        yield Static("", id=_BANNER_ID, markup=False)
+        yield Static("", id=_MESSAGE_ID, markup=False)
+        with Vertical(id=_CONTENT_ID):
+            yield from self.compose_content()
+
+    def compose_content(self) -> ComposeResult:
+        """Yield the widgets the screen draws into; shown only while there is content.
+
+        Returns:
+            The widgets, none by default.
+        """
+        return iter(())
+
+    # --- the hooks of a screen ------------------------------------------------
+
+    def read_key(self) -> Hashable:
+        """Name what a read depends on besides the symbol, such as a mode.
+
+        A change of the key reads again, and an answer for another key is dropped. It
+        runs on the event loop, so a screen returns the choice it keeps there.
+
+        Returns:
+            A hashable value, ``None`` by default: one read for each symbol.
+        """
+        return None
+
+    def read(self, session: Session, symbol: str) -> observe.InstrumentRead[Any]:
+        """Read what the screen shows, on a worker thread.
+
+        It must not touch the DOM or ``self.app``, and it reads only what
+        :meth:`read_key` identifies: the answer is stamped with the key that was current
+        when the read started.
+
+        Args:
+            session: A short read-only session, rolled back by the caller.
+            symbol: The linked symbol, exactly as handed over.
+
+        Returns:
+            The read, as the ``fund.observe`` instrument reads return it.
+
+        Raises:
+            NotImplementedError: A screen must supply it.
+        """
+        raise NotImplementedError
+
+    def paint(self, result: observe.InstrumentRead[Any]) -> None:
+        """Draw a read, on the event loop.
+
+        Called for the status ``OK``, ``DELISTED`` or ``NO_DATA`` only; a delisted
+        listing may or may not hold a view. The base has already shown the delisted
+        line and hidden its own sentence.
+
+        Args:
+            result: The read of the symbol and key now on screen.
+
+        Raises:
+            NotImplementedError: A screen must supply it.
+        """
+        raise NotImplementedError
+
+    # --- the workspace and the poll loop ---------------------------------------
+
+    @property
+    def shown_symbol(self) -> str | None:
+        """The symbol the screen was last drawn from, or ``None`` before an answer."""
+        return None if self._held is None else self._held.result.symbol
+
+    def set_ticker(self, symbol: str | None) -> None:
+        """Point the screen at a listing, or at none.
+
+        The symbol is kept as handed over: the lookup is exact and case-sensitive, so
+        it is never changed. The listing is read on the next poll tick while the panel
+        is visible.
+
+        Args:
+            symbol: The Yahoo symbol of the listing, or ``None`` for none.
+        """
+        cleaned = symbol or None
+        if cleaned == self.symbol:
+            return
+        self.symbol = cleaned
+        self._held = None
+        self._failed = None
+        self._requested = None
+        # A read of the old symbol may still be running, and no tick repaints the view
+        # until it ends, so the old listing would stay on screen that long.
+        self._sync_screen()
+
+    def refresh_view(self) -> None:
+        """Repaint the sentences of the base for the state they are in."""
+        self.render_count += 1
+        self._sync_screen()
+
+    def poll_task(self) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
+        """Start a read when the screen is shown and something to read changed.
+
+        Returns:
+            The ``(read, apply)`` pair, or ``None`` when no symbol is linked, the panel
+            is hidden or what is on screen is current, which leaves the cheap
+            :meth:`refresh_view` path.
+        """
+        self._sync_screen()
+        identity = self._identity()
+        if identity is None or not self.display:
+            return None
+        if self._requested == identity and not self._reload_requested:
+            return None
+        symbol, key = identity
+        request = self._reads.start()
+        self._requested = identity
+        self._reload_requested = False
+        session_factory = self.shell._session_factory
+
+        def read() -> _Answer:
+            try:
+                with _short_session(session_factory) as session:
+                    outcome = self.read(session, symbol)
+            except Exception as exc:  # a failed read becomes a message, never a crash
+                outcome = exc
+            return _Answer(request, symbol, key, outcome)
+
+        return read, self._apply
+
+    def action_reload(self) -> None:
+        """Read the listing again on the next poll tick."""
+        self._reload_requested = True
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Read again when ``Reload`` is pressed."""
+        if event.button.id == _RELOAD_ID:
+            event.stop()
+            self.action_reload()
+
+    # --- internals -------------------------------------------------------------
+
+    def _identity(self) -> tuple[str, Hashable] | None:
+        return None if self.symbol is None else (self.symbol, self.read_key())
+
+    def _held_result(self) -> observe.InstrumentRead[Any] | None:
+        """The read on hand, when it is for the symbol and key on screen."""
+        held = self._held
+        if held is None or (held.result.symbol, held.key) != self._identity():
+            return None
+        return held.result
+
+    def _current_failure(self) -> Failed | None:
+        failed = self._failed
+        if failed is None or (failed.symbol, failed.key) != self._identity():
+            return None
+        return failed
+
+    def _apply(self, answer: _Answer) -> None:
+        """Take a finished read, unless the symbol, the key or a newer read moved on.
+
+        A failure is logged even when its answer is dropped: it happened, whoever is
+        still looking.
+        """
+        outcome = answer.outcome
+        if isinstance(outcome, Exception):
+            self._failures.record(f"{self.view_key} {answer.symbol}", outcome)
+        identity = (answer.symbol, answer.key)
+        if not self._reads.is_current(answer.request) or identity != self._identity():
+            self._sync_screen()
+            return
+        self.render_count += 1
+        # An answer settles its request, so a failure is not read again by itself.
+        self._requested = identity
+        if isinstance(outcome, Exception):
+            cause = failure_cause(outcome)
+            self._failed = Failed(answer.symbol, answer.key, cause)
+            self._sync_screen()
+            return
+        self._failures.clear()
+        self._failed = None
+        self._held = _Held(answer.key, outcome)
+        self._sync_screen()
+        if outcome.status in DRAWN_STATUSES:
+            self.paint(outcome)
+
+    def _sync_screen(self) -> None:
+        screen = screen_for(self.symbol, self._held_result(), self._current_failure())
+        if screen == self._screen:
+            return
+        try:
+            banner = self.query_one(f"#{_BANNER_ID}", Static)
+            message = self.query_one(f"#{_MESSAGE_ID}", Static)
+            content = self.query_one(f"#{_CONTENT_ID}", Vertical)
+        except NoMatches:
+            return
+        self._screen = screen
+        self.banner_text, self.message_text = screen.banner, screen.message
+        _set_line(banner, screen.banner)
+        _set_line(message, screen.message)
+        content.display = screen.show_content
+
+
+class InstrumentPlaceholderView(InstrumentView):
+    """Stands in for each instrument screen until its own view class is registered.
+
+    It reads what the real screen will read, so the sentences of the base already work,
+    and it draws nothing of its own.
+    """
+
+    def read(self, session: Session, symbol: str) -> observe.InstrumentRead[Any]:
+        """Read the stored data of the screen this view stands in for.
+
+        Args:
+            session: A short read-only session, rolled back by the caller.
+            symbol: The linked symbol, exactly as handed over.
+
+        Returns:
+            The profile for ``des``, the statement groups for ``fa``, the analyst data
+            for ``anr`` and the security summary otherwise.
+        """
+        if self.view_key == "des":
+            return observe.instrument_profile(session, symbol)
+        if self.view_key == "fa":
+            return observe.statement_overview(session, symbol)
+        if self.view_key == "anr":
+            return observe.instrument_analysts(session, symbol)
+        return observe.security_summary(session, symbol)
+
+    def paint(self, result: observe.InstrumentRead[Any]) -> None:
+        """Draw nothing; the screen's own view class does."""

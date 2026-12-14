@@ -3,9 +3,9 @@
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
 :data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
-price chart ``GP`` and the database table list ``TABLE`` follow them; their keys and
-titles are in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this
-registry.
+price chart ``GP``, the four instrument screens ``SEC``, ``DES``, ``FA`` and ``ANR`` and
+the database table list ``TABLE`` follow them; their keys and titles are in
+:data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
 importing this module pulls no ``deepagents``, ``langgraph``, ``optimizer`` or
@@ -184,9 +184,37 @@ _TABLES = FunctionSpec(
     singleton=True,
 )
 
+
+def _instrument_screen(key: str, title: str) -> FunctionSpec:
+    """Build a read-only screen of one listing's stored data.
+
+    The four of them follow the workspace ticker like GP, but they act on nothing, so
+    they have no action chip: ``Reload`` sits inside the screen itself.
+    """
+    return FunctionSpec(
+        key=key,
+        code=key.upper(),
+        title=title,
+        group=GROUP_MARKETS,
+        accepts=Accepts.INSTRUMENT,
+        singleton=True,
+    )
+
+
+# Between GP and TABLE, in the order a user reads about a listing: where it stands, what
+# it is, what it earns, what the analysts say. The keys and titles are written again in
+# :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
+_INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
+    _instrument_screen("sec", "Security"),
+    _instrument_screen("des", "Description"),
+    _instrument_screen("fa", "Financials"),
+    _instrument_screen("anr", "Analysts"),
+)
+
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
+    *_INSTRUMENT_SCREENS,
     _TABLES,
 )
 

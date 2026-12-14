@@ -555,14 +555,14 @@ CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
 VIEW-SCOPED
  Posture       d daily brief  Constraints  x remove instruction
  Deliberation  f follow live  x expand read-out
- Decisions     ↵ select gate / candidate (a then confirms it)
-               e edit weights  s steer the run
- Performance   ↵ drill into a holding (the NAV chart takes the CHARTS keys)
+ Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
+ Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask           ↵ ask  /clear delete history  shift+tab log, then e export
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
- TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
+ SEC DES FA ANR r read again (the linked instrument; / links one)
+ TABLE        n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 
 class HelpScreen(ModalScreen[None]):

@@ -73,6 +73,7 @@ from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.gp import GpView
+from fund.tui._views.instrument_view import InstrumentPlaceholderView, InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -144,11 +145,16 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
 # on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
 EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("gp", "Price chart"),
+    ("sec", "Security"),
+    ("des", "Description"),
+    ("fa", "Financials"),
+    ("anr", "Analysts"),
     ("table", "Tables"),
 )
 
 
-# Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
+# Per-key view class; keys absent here fall back to the placeholder ``ShellView``. The
+# four instrument screens share one stand-in until each gets a class of its own.
 _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "posture": PostureView,
     "deliberation": DeliberationView,
@@ -161,6 +167,10 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
+    "sec": InstrumentPlaceholderView,
+    "des": InstrumentPlaceholderView,
+    "fa": InstrumentPlaceholderView,
+    "anr": InstrumentPlaceholderView,
     "table": TableView,
 }
 
@@ -188,6 +198,8 @@ __all__ = [
     "DecisionsView",
     "DeliberationView",
     "GpView",
+    "InstrumentPlaceholderView",
+    "InstrumentView",
     "MandateView",
     "PerformanceView",
     "PostureView",

@@ -1,8 +1,11 @@
-"""Guards for the instrument screens: their pure modules stay free of the cockpit.
+"""Guards for the instrument screens: what their modules may and may not load.
 
 The formatting, catalogue, freshness and wording modules are shared by every screen and
 unit-tested without a terminal, a database or a read, so none of them may load Textual,
-a repository, ``fund.observe`` or ``fund.readers``.
+a repository, ``fund.observe`` or ``fund.readers``. The shared view and the cockpit that
+hosts it stay clear of the agent stack and of every repository: a screen reaches the
+database only through ``fund.observe``, which imports ``fund.readers`` inside the
+function that reads.
 """
 
 from __future__ import annotations
@@ -28,19 +31,31 @@ _FORBIDDEN = (
     "optimizer",
     "skfolio",
 )
+_COCKPIT_FORBIDDEN = (
+    "portopt_db.repositories",
+    "fund.readers",
+    "deepagents",
+    "langgraph",
+    "optimizer",
+    "skfolio",
+)
+# ``fund.tui.app`` itself loads SQLAlchemy for its session types, so only the views and
+# the workspace, which hold no session of their own, can be held to this.
+_VIEWS_FORBIDDEN = (*_COCKPIT_FORBIDDEN, "sqlalchemy")
 
 
-def test_the_pure_instrument_modules_load_none_of_the_cockpit_or_the_database() -> None:
+def _run_probe(imports: tuple[str, ...], forbidden: tuple[str, ...]) -> None:
+    """Import ``imports`` in a fresh interpreter; fail if that loads a banned module."""
     code = textwrap.dedent(
         f"""
         import importlib
         import sys
 
-        for name in {_PURE_MODULES!r}:
+        for name in {imports!r}:
             importlib.import_module(name)
         leaked = sorted(
             name
-            for name in {_FORBIDDEN!r}
+            for name in {forbidden!r}
             if any(
                 loaded == name or loaded.startswith(name + ".")
                 for loaded in sys.modules
@@ -58,3 +73,15 @@ def test_the_pure_instrument_modules_load_none_of_the_cockpit_or_the_database() 
 
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout
+
+
+def test_the_pure_instrument_modules_load_none_of_the_cockpit_or_the_database() -> None:
+    _run_probe(_PURE_MODULES, _FORBIDDEN)
+
+
+def test_the_cockpit_loads_no_agent_stack_repository_or_reader_module() -> None:
+    _run_probe(("fund.tui.app", "fund.tui._views.instrument_view"), _COCKPIT_FORBIDDEN)
+
+
+def test_the_views_and_the_instrument_view_load_no_sql_stack() -> None:
+    _run_probe(("fund.tui.views", "fund.tui._views.instrument_view"), _VIEWS_FORBIDDEN)
