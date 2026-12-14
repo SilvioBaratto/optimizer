@@ -50,6 +50,7 @@ from portopt_db.repositories.catalog.table_queries import (
     next_cursor,
     page_statement,
 )
+from portopt_db.repositories.read_only import begin_read
 from portopt_db.table_browser import (
     LARGE_TABLE_ROWS,
     PAGE_SIZE,
@@ -355,16 +356,7 @@ class TableBrowserRepository:
             raise
 
     def _begin_read(self) -> None:
-        # SQLite, which the unit tests use, has neither a read-only mode nor the setting.
-        if self._session.get_bind().dialect.name != "postgresql":
-            return
-        self._session.execute(sa.text("SET TRANSACTION READ ONLY"))
-        # ``set_config(..., true)`` is local to the transaction, so the limit cannot leak
-        # to whatever else the caller does with the connection afterwards.
-        self._session.execute(
-            sa.text("SELECT set_config('statement_timeout', :ms, true)"),
-            {"ms": str(self._timeout_ms)},
-        )
+        begin_read(self._session, self._timeout_ms)
 
     def _is_large(self, info: TableInfo) -> bool:
         # Same rule as ``TableInfo.is_large``, but with this reader's threshold so a test
