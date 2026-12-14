@@ -1,0 +1,365 @@
+"""``fund.observe`` reads for the instrument screens: SEC, DES, FA and ANR.
+
+Every function resolves one Yahoo symbol to a listing through the price port of
+``fund.readers`` and then reads one view of what is stored for it through the matching
+reader port, so a screen gets the data together with a status that says why there is
+none to draw. The reads never write and never commit; the repositories behind the
+ports make the session's transaction read-only and bound each read in time.
+
+The module is re-exported by :mod:`fund.observe`. It imports only the standard library
+at module load; ``fund.readers``, and through it every repository, is imported inside
+the function bodies, so ``import fund.observe`` stays free of the database layer.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import uuid
+from collections.abc import Callable, Sized
+from dataclasses import dataclass
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+
+if TYPE_CHECKING:
+    from portopt_db.instrument_views import (
+        AnalystView,
+        EstimatesView,
+        PeriodKind,
+        ProfileView,
+        SecuritySummary,
+        StatementKind,
+        StatementSummary,
+        StatementTable,
+        SurprisesView,
+    )
+
+T = TypeVar("T")
+
+
+class InstrumentStatus(str, Enum):
+    """Why an :class:`InstrumentRead` has the data it has."""
+
+    OK = "ok"
+    NO_INSTRUMENT = "no_instrument"
+    DELISTED = "delisted"
+    NO_DATA = "no_data"
+
+
+@dataclass(frozen=True)
+class InstrumentRead(Generic[T]):
+    """One view of one listing's stored data, with the status the screens show.
+
+    Attributes:
+        symbol: The Yahoo symbol that was asked for, as given.
+        status: ``NO_INSTRUMENT`` when no listing carries the symbol exactly (a
+            lower-case spelling finds nothing); ``DELISTED`` for a listing marked
+            delisted, whatever it holds; ``NO_DATA`` for an active listing the view has
+            nothing stored for; ``OK`` otherwise.
+        name: The listing's stored name, or the profile's full name when the profile
+            was read and has one; ``None`` for an unknown symbol or a listing without
+            a name.
+        quote_currency: The profile's quote currency as Yahoo spells it (``GBp`` is
+            pence), the unit of the price targets; ``None`` for an unknown symbol or a
+            profile with no currency.
+        delisted_at: The delisting date of a delisted listing, else ``None``.
+        data: The view, or ``None`` when the symbol is unknown or nothing is stored for
+            the view, in every status. A delisted listing keeps the data it has.
+    """
+
+    symbol: str
+    status: InstrumentStatus
+    name: str | None
+    quote_currency: str | None
+    delisted_at: dt.date | None
+    data: T | None
+
+
+def _never_empty(_: object) -> bool:
+    return False
+
+
+def _has_no_items(view: Sized) -> bool:
+    return not view
+
+
+def _summary_is_empty(summary: SecuritySummary) -> bool:
+    return (
+        summary.profile_updated_at is None
+        and not summary.statements
+        and summary.estimates_updated_at is None
+        and summary.analyst_count is None
+        and summary.recommendations_updated_at is None
+        and summary.actions_total == 0
+        and summary.target_updated_at is None
+    )
+
+
+def _estimates_are_empty(view: EstimatesView) -> bool:
+    return not (
+        view.earnings or view.revenue or view.growth or view.eps_trend or view.revisions
+    )
+
+
+def _surprises_are_empty(view: SurprisesView) -> bool:
+    return not (view.history or view.dates)
+
+
+def _analysts_are_empty(view: AnalystView) -> bool:
+    return not (view.recommendations or view.actions or view.target is not None)
+
+
+def _status(delisted_at: dt.date | None, data: object | None) -> InstrumentStatus:
+    if delisted_at is not None:
+        return InstrumentStatus.DELISTED
+    return InstrumentStatus.NO_DATA if data is None else InstrumentStatus.OK
+
+
+def _read(
+    session: Any,
+    symbol: str,
+    read: Callable[[uuid.UUID], T | None],
+    is_empty: Callable[[T], bool] = _never_empty,
+) -> InstrumentRead[T]:
+    # Imported here so ``import fund.observe`` does not load the database layer.
+    from fund.readers import price_reader, profile_reader
+
+    instrument = price_reader(session).instrument_for(symbol)
+    if instrument is None:
+        return InstrumentRead(
+            symbol=symbol,
+            status=InstrumentStatus.NO_INSTRUMENT,
+            name=None,
+            quote_currency=None,
+            delisted_at=None,
+            data=None,
+        )
+    found = read(instrument.id)
+    data = None if found is None or is_empty(found) else found
+    return InstrumentRead(
+        symbol=symbol,
+        status=_status(instrument.delisted_at, data),
+        name=instrument.name,
+        quote_currency=profile_reader(session).quote_currency(instrument.id),
+        delisted_at=instrument.delisted_at,
+        data=data,
+    )
+
+
+def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummary]:
+    """Read what is stored for one listing, for the SEC hub screen.
+
+    The data is the fetch stamps and counts of every domain, never a figure. It is
+    empty, and the status ``NO_DATA``, when no domain has a row: no profile stamp, no
+    statement group, no estimate stamp, no analyst rating or count, no price-target
+    stamp and no rating change.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import security_summary_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: security_summary_reader(session).summary(instrument_id),
+        _summary_is_empty,
+    )
+
+
+def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]:
+    """Read the stored profile of one listing, for the DES screen.
+
+    The data is ``None``, and the status ``NO_DATA``, for a listing without a
+    ``ticker_profiles`` row. The read's ``name`` is the profile's full name when it has
+    one, else the listing's.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import profile_reader
+
+    result = _read(
+        session,
+        symbol,
+        lambda instrument_id: profile_reader(session).profile(instrument_id),
+    )
+    if result.data is None or not result.data.name:
+        return result
+    return dataclasses.replace(result, name=result.data.name)
+
+
+def statement_overview(
+    session: Any, symbol: str
+) -> InstrumentRead[tuple[StatementSummary, ...]]:
+    """List which statement groups are stored for one listing, for the FA screen.
+
+    The data is empty, and the status ``NO_DATA``, when no statement group is stored,
+    as for a fund.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import fundamentals_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: tuple(
+            fundamentals_reader(session).statement_summaries(instrument_id)
+        ),
+        _has_no_items,
+    )
+
+
+def instrument_statement(
+    session: Any, symbol: str, kind: StatementKind, period_kind: PeriodKind
+) -> InstrumentRead[StatementTable]:
+    """Read the newest periods of one statement group of one listing, for FA.
+
+    The data is ``None``, and the status ``NO_DATA``, when the group has no row, which
+    includes a ``kind`` and ``period_kind`` pair the ingestion never writes.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+        kind: The statement or the valuation panel.
+        period_kind: ``ANNUAL`` or ``QUARTERLY`` for a statement, ``POINT_IN_TIME`` for
+            the valuation panel.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import fundamentals_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: fundamentals_reader(session).statement_table(
+            instrument_id, kind, period_kind
+        ),
+    )
+
+
+def instrument_estimates(session: Any, symbol: str) -> InstrumentRead[EstimatesView]:
+    """Read the forward estimates of one listing, for the ANR screen.
+
+    The data is ``None``, and the status ``NO_DATA``, when all five estimate tables
+    (earnings, revenue, growth, EPS trend and revisions) hold no row for it.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import fundamentals_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: fundamentals_reader(session).estimates(instrument_id),
+        _estimates_are_empty,
+    )
+
+
+def instrument_surprises(session: Any, symbol: str) -> InstrumentRead[SurprisesView]:
+    """Read the earnings surprises and earnings dates of one listing, for ANR.
+
+    The data is ``None``, and the status ``NO_DATA``, when the listing has neither a
+    reported quarter nor an earnings date.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import fundamentals_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: fundamentals_reader(session).surprises(instrument_id),
+        _surprises_are_empty,
+    )
+
+
+def instrument_analysts(session: Any, symbol: str) -> InstrumentRead[AnalystView]:
+    """Read the analyst ratings, price targets and rating changes of one listing.
+
+    The data is ``None``, and the status ``NO_DATA``, when the listing has no rating
+    snapshot, no rating change and no price target, as for most funds and for a stock
+    no analyst covers.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol to read, spelled exactly as stored.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means. Price targets
+        are in the unit of its ``quote_currency``.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed a read, the statement limit
+            included; the session has been rolled back.
+    """
+    from fund.readers import analyst_reader
+
+    return _read(
+        session,
+        symbol,
+        lambda instrument_id: analyst_reader(session).analysts(instrument_id),
+        _analysts_are_empty,
+    )
+
+
+__all__ = [
+    "InstrumentRead",
+    "InstrumentStatus",
+    "instrument_analysts",
+    "instrument_estimates",
+    "instrument_profile",
+    "instrument_statement",
+    "instrument_surprises",
+    "security_summary",
+    "statement_overview",
+]

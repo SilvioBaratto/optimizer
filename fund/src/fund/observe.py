@@ -9,7 +9,9 @@ It constructs **no** LLM and imports **no** agent stack at module load —
 lazily, through a PEP 562 ``__getattr__``), the ``portopt_db`` market and portfolio
 journal repositories, and the price and table readers of ``fund.readers`` — are imported
 **inside** the functions, mirroring ``fund.agents.graph``'s lazy builders: the bare
-import stays clean, and the call path still routes through the repositories.
+import stays clean, and the call path still routes through the repositories. The reads
+of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`
+and are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -36,6 +38,18 @@ from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
+
+from fund.observe_instrument import (
+    InstrumentRead,
+    InstrumentStatus,
+    instrument_analysts,
+    instrument_estimates,
+    instrument_profile,
+    instrument_statement,
+    instrument_surprises,
+    security_summary,
+    statement_overview,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -2066,6 +2080,8 @@ __all__ = [
     "DailyBrief",
     "DataJobRow",
     "EventDigest",
+    "InstrumentRead",
+    "InstrumentStatus",
     "NavSeries",
     "PortfolioState",
     "PriceSeries",
@@ -2083,6 +2099,11 @@ __all__ = [
     "drift_l1",
     "get_mandate",
     "holdings_summary",
+    "instrument_analysts",
+    "instrument_estimates",
+    "instrument_profile",
+    "instrument_statement",
+    "instrument_surprises",
     "interrupt_for",
     "is_profiler_run",
     "list_portfolio_runs",
@@ -2099,7 +2120,9 @@ __all__ = [
     "recent_events",
     "reprofile_status",
     "run_metrics",
+    "security_summary",
     "selected_candidate_id",
+    "statement_overview",
     "table_as_of",
     "table_detail",
     "table_instrument_id",
