@@ -11,9 +11,7 @@ transaction under a statement limit through
 from __future__ import annotations
 
 import datetime as dt
-import math
 import uuid
-from decimal import Decimal
 from typing import Any, NamedTuple
 
 import sqlalchemy as sa
@@ -32,6 +30,7 @@ from portopt_db.models.market_data.yfinance_data import (
     TickerProfileExtra,
 )
 from portopt_db.models.universe.universe import Instrument
+from portopt_db.repositories.instrument_views._values import to_decimal
 from portopt_db.repositories.read_only import reading
 
 _EXTRA_FIELD_NAMES = (
@@ -57,14 +56,6 @@ class _ShareCounts(NamedTuple):
 class _ShareRow(NamedTuple):
     date: dt.date
     shares: int | None
-
-
-def _decimal(value: float | int | None) -> Decimal | None:
-    # ``str`` keeps 0.1 as 0.1 instead of its binary expansion; a non-finite float is
-    # an unusable figure and is reported as absent so no screen has to render ``nan``.
-    if value is None or (isinstance(value, float) and not math.isfinite(value)):
-        return None
-    return Decimal(str(value))
 
 
 def _profile_statement(
@@ -104,20 +95,20 @@ def _identity_fields(profile: TickerProfile, instrument: Instrument) -> dict[str
 
 def _quote_fields(profile: TickerProfile) -> dict[str, Any]:
     return {
-        "market_cap": _decimal(profile.market_cap),
-        "enterprise_value": _decimal(profile.enterprise_value),
-        "price": _decimal(profile.current_price),
-        "week52_low": _decimal(profile.fifty_two_week_low),
-        "week52_high": _decimal(profile.fifty_two_week_high),
-        "trailing_pe": _decimal(profile.trailing_pe),
-        "forward_pe": _decimal(profile.forward_pe),
-        "price_to_book": _decimal(profile.price_to_book),
-        "beta": _decimal(profile.beta),
-        "dividend_yield": _decimal(profile.dividend_yield),
+        "market_cap": to_decimal(profile.market_cap),
+        "enterprise_value": to_decimal(profile.enterprise_value),
+        "price": to_decimal(profile.current_price),
+        "week52_low": to_decimal(profile.fifty_two_week_low),
+        "week52_high": to_decimal(profile.fifty_two_week_high),
+        "trailing_pe": to_decimal(profile.trailing_pe),
+        "forward_pe": to_decimal(profile.forward_pe),
+        "price_to_book": to_decimal(profile.price_to_book),
+        "beta": to_decimal(profile.beta),
+        "dividend_yield": to_decimal(profile.dividend_yield),
         "ex_dividend_date": profile.ex_dividend_date,
-        "gross_margin": _decimal(profile.gross_margins),
-        "operating_margin": _decimal(profile.operating_margins),
-        "profit_margin": _decimal(profile.profit_margins),
+        "gross_margin": to_decimal(profile.gross_margins),
+        "operating_margin": to_decimal(profile.operating_margins),
+        "profit_margin": to_decimal(profile.profit_margins),
     }
 
 
@@ -126,9 +117,9 @@ def _extra_fields(extra: TickerProfileExtra | None) -> dict[str, Any]:
         return dict.fromkeys(_EXTRA_FIELD_NAMES)
     return {
         "short_shares": extra.shares_short,
-        "short_ratio": _decimal(extra.short_ratio),
-        "insider_percent": _decimal(extra.held_percent_insiders),
-        "institution_percent": _decimal(extra.held_percent_institutions),
+        "short_ratio": to_decimal(extra.short_ratio),
+        "insider_percent": to_decimal(extra.held_percent_insiders),
+        "institution_percent": to_decimal(extra.held_percent_institutions),
         "overall_risk": extra.overall_risk,
         "audit_risk": extra.audit_risk,
         "board_risk": extra.board_risk,
