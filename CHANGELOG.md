@@ -136,6 +136,21 @@ The entries under Security affect privacy or configuration and come first.
   Yahoo symbol and answers with a status (`OK`, `NO_INSTRUMENT`, `DELISTED` or `NO_DATA`)
   next to the data, so a screen can say why it has nothing to draw. `fund.readers` gains
   the four matching factories.
+- **fund**: four small modules under `fund.tui._views` that the instrument screens share
+  (none imports Textual or the database layer).
+  - `instrument_format` spells a figure with its unit: money in K, M, B or T with the
+    currency it is stored in (no conversion), per-share values, counts, ratios and
+    percentages. A price quoted in minor units such as `GBp` is spelled `pence`, and a
+    missing or non-finite value is `-`.
+  - `statement_catalogue` is the curated list of statement lines in reading order for the
+    income statement, balance sheet, cash flow and valuation multiples (47, 70, 52 and 9
+    lines, taken from what Yahoo actually stores). A line outside it is shown after the
+    catalogued ones with its unit marked as not known, never guessed.
+  - `instrument_fresh` marks a read as stale after 4 days for daily data and 10 days for
+    weekly data, and always shows the age.
+  - `instrument_text` holds the plain sentences of the screens (no instrument linked,
+    unknown symbol, delisted, nothing stored) and `safe`, which strips terminal escapes
+    from stored text and cuts it to length.
 - **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
   `TABLE`, a browser of the database's own tables (the entries below describe each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by

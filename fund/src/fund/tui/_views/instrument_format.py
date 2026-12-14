@@ -130,10 +130,14 @@ def _finite(value: Decimal | float | int | None) -> Decimal | None:
     return number
 
 
+def _spelled(rounded: Decimal) -> str:
+    """Spell a rounded figure; a value that rounded to zero never shows a minus sign."""
+    return format(abs(rounded) if rounded == 0 else rounded, "f")
+
+
 def _fixed(number: Decimal, places: Decimal) -> str:
     """Round half up to ``places`` and spell it, never as a negative zero."""
-    rounded = _CONTEXT.quantize(number, places)
-    return format(abs(rounded) if rounded == 0 else rounded, "f")
+    return _spelled(_CONTEXT.quantize(number, places))
 
 
 def _scaled(number: Decimal, whole_places: Decimal) -> str:
@@ -149,7 +153,7 @@ def _scaled(number: Decimal, whole_places: Decimal) -> str:
     if abs(shown) >= _NEXT_SCALE_AT and scale < _LAST_SCALE:
         scale += 1
         shown = _rounded_at(number, scale, whole_places)
-    text = format(abs(shown) if shown == 0 else shown, "f")
+    text = _spelled(shown)
     if scale == 0 and "." in text:
         text = text.rstrip("0").rstrip(".")
     return text + _SCALE_LETTERS[scale]
