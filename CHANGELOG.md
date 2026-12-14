@@ -197,6 +197,16 @@ The entries under Security affect privacy or configuration and come first.
   valuation panels charts that line item over every loaded period (oldest to newest) when
   the panel has at least 24 rows, `escape` closes the chart, and a row with fewer than two
   values says so instead.
+- **fund**: `SEC` is the hub for one listing: a row each for `GP` (the price chart), `DES`
+  (when the profile was stored), `FA` (the statement groups stored, with the newest annual
+  and quarterly period and the valuation date, or `no statements (fund)` for an ETF) and
+  `ANR` (analyst count, last rating change and when the targets were stored), each with its
+  age and a `stale` flag. `up` and `down` move the `▸` marker, and `enter` or a click opens
+  that function with the linked symbol already set: beside the hub when two or more panels
+  are showing (the slot after the hub's, wrapping), in its place when there is one panel,
+  and only activating it when it is already open.
+- **fund**: DES, ANR, FA and SEC now read their listing as soon as the symbol is linked, the
+  function is opened or `Reload` is pressed, instead of at the next two second tick.
 - **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
   the four instrument functions above and `TABLE`, a browser of the database's own
   tables (the entries below describe each part).
