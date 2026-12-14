@@ -419,9 +419,12 @@ async def test_the_period_chips_switch_between_annual_and_quarterly(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", [FaMode.ESTIMATES, FaMode.SURPRISES])
-async def test_the_forward_modes_say_loading_and_start_no_statement_read(
-    fa_env, world, mode
+@pytest.mark.parametrize(
+    ("mode", "noun"),
+    [(FaMode.ESTIMATES, "estimates"), (FaMode.SURPRISES, "earnings surprises")],
+)
+async def test_the_forward_modes_start_no_statement_read_and_no_longer_say_loading(
+    fa_env, world, mode, noun
 ) -> None:
     app = _make_shell(fa_env)
     async with app.run_test(size=_FULL) as pilot:
@@ -432,7 +435,8 @@ async def test_the_forward_modes_say_loading_and_start_no_statement_read(
         await _load(app, pilot)
 
         assert view.state.mode is mode
-        assert any(row.strip() == "loading" for row in _screen_lines(app))
+        assert any(no_data(noun, "AAA") in row for row in _screen_lines(app))
+        assert not any("loading" in row for row in _screen_lines(app))
         assert not _grid(view).display
         assert world.calls.count("statement_table") == 0
 
@@ -653,8 +657,11 @@ def test_the_screen_binds_none_of_the_keys_the_shell_owns() -> None:
     shell_keys = _keys_of(ShellApp.BINDINGS)
 
     assert {"a", "q", "r", "k", "slash"} <= shell_keys
-    assert not _keys_of(FaView.BINDINGS) & shell_keys
-    assert {"y", "m"} <= _keys_of(FaView.BINDINGS)
+    # ``g`` is the shell's Audit scope toggle, a silent no-op off the Audit panel, and
+    # the chart key here: a view's own binding wins while it has focus, as the table
+    # browser's ``g`` relies on.
+    assert not _keys_of(FaView.BINDINGS) & shell_keys - {"g"}
+    assert {"y", "m", "g"} <= _keys_of(FaView.BINDINGS)
     assert not set("123456") & shell_keys
 
 

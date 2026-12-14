@@ -29,13 +29,13 @@ from fund.tui._views.fa_model import (
 from fund.tui._views.table_widgets import toolbar_button
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from portopt_db.instrument_views import StatementSummary
     from textual.app import ComposeResult
     from textual.widget import Widget
 
-    from fund.tui._views.fa_model import FaState
+    from fund.tui._views.fa_model import FaMode, FaState
 
 __all__ = [
     "MODES_ID",
@@ -78,7 +78,10 @@ def compose_chips() -> ComposeResult:
 
 
 def refresh_chips(
-    view: Widget, state: FaState, overview: Sequence[StatementSummary]
+    view: Widget,
+    state: FaState,
+    overview: Sequence[StatementSummary],
+    forward_missing: Collection[FaMode] = (),
 ) -> None:
     """Mark the chips of the choice and grey the ones the listing cannot answer.
 
@@ -86,8 +89,10 @@ def refresh_chips(
         view: The FA view the chips were composed into.
         state: The mode and period the chips have chosen.
         overview: The statement groups the listing stores, empty before a read.
+        forward_missing: The forward modes already read and found empty, which are
+            greyed with their reason on the status line.
     """
-    greyed_modes = mode_reasons(overview, state.period)
+    greyed_modes = mode_reasons(overview, state.period, forward_missing)
     greyed_periods = period_reasons(overview, state.mode) if state.has_period() else {}
     for mode in MODE_ORDER:
         _set_chip(
@@ -105,7 +110,9 @@ def refresh_chips(
             chosen=state.has_period() and period is state.period,
             greyed=not state.has_period() or period in greyed_periods,
         )
-    view.query_one(f"#{STATUS_ID}", Static).update(status_line(overview, state))
+    view.query_one(f"#{STATUS_ID}", Static).update(
+        status_line(overview, state, forward_missing)
+    )
 
 
 def _set_chip(

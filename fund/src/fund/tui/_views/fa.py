@@ -1,4 +1,4 @@
-"""The FA screen: one listing's stored statements and valuation in a grid.
+"""The FA screen: one listing's stored financials in a grid, forecasts and a chart.
 
 ``FaView`` is an :class:`~fund.tui._views.instrument_view.InstrumentView`, so the
 sentences for no link, an unknown symbol, a delisted listing and a failed read, the
@@ -7,14 +7,17 @@ are the base's. It adds the mode chips (``Income``, ``Balance``, ``Cash flow``,
 ``Valuation``, ``Estimates``, ``Surprises``; keys ``1`` to ``6``), the period chips
 (``Annual`` and ``Quarterly``; keys ``y`` and ``m``) and a status line over the content,
 so they stay on screen and usable while a read fails or a symbol is unknown, and under
-them a header and a grid of the statement the chips choose.
+them the :class:`~fund.tui._views.fa_content.FaContent` the chips choose a surface of: a
+grid for a statement or the valuation, a scrolling body of blocks for the estimates or
+the earnings surprises.
 
 What the chips choose is :class:`~fund.tui._views.fa_model.FaState`; the cells are made
-by :mod:`fund.tui._views.fa_layout` and drawn by
-:class:`~fund.tui._views.fa_grid.StatementGrid`. A chip whose group the listing does not
-store is greyed and its reason is on the status line. At module scope this imports
-Textual, the stdlib, the pure modules and the agent-stack-free ``fund.observe``, so
-``import fund.tui.app`` stays light.
+by :mod:`fund.tui._views.fa_layout`, the forward blocks by
+:mod:`fund.tui._views.fa_forward_model`, and the reads by
+:mod:`fund.tui._views.fa_reads`. ``g`` charts the grid's selected line item. A chip
+whose group the listing does not store is greyed and its reason is on the status line.
+At module scope this imports Textual, the stdlib, the pure modules and the
+agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light.
 """
 
 from __future__ import annotations
@@ -24,10 +27,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from portopt_db.instrument_views import PeriodKind
 from textual.binding import Binding
-from textual.events import Resize
-from textual.widgets import Button, Static
+from textual.css.query import NoMatches
 
-from fund import observe
 from fund.tui._views.fa_chips import (
     MODE_PREFIX,
     MODES_ID,
@@ -37,9 +38,14 @@ from fund.tui._views.fa_chips import (
     compose_chips,
     refresh_chips,
 )
-from fund.tui._views.fa_grid import StatementGrid
+from fund.tui._views.fa_content import FORWARD_ID, FaContent
+from fund.tui._views.fa_forward_model import (
+    build_estimates_text,
+    build_surprises_text,
+)
 from fund.tui._views.fa_layout import SCROLLBAR_COLUMNS
 from fund.tui._views.fa_model import (
+    FORWARD_NOUNS,
     MODE_LABELS,
     MODE_ORDER,
     FaData,
@@ -48,7 +54,9 @@ from fund.tui._views.fa_model import (
     mode_reasons,
     period_reasons,
 )
+from fund.tui._views.fa_reads import read_choice
 from fund.tui._views.fa_text import header_line, missing_sentence
+from fund.tui._views.instrument_text import no_data
 from fund.tui._views.instrument_view import InstrumentView
 
 if TYPE_CHECKING:
@@ -58,12 +66,14 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
     from textual.app import ComposeResult
     from textual.binding import BindingType
+    from textual.events import Resize
+    from textual.widgets import Button
+
+    from fund import observe
 
 __all__ = ["FaView"]
 
-_HEADER_ID = "fa-header"
-_EMPTY_ID = "fa-empty"
-_GRID_ID = "fa-grid"
+_CONTENT_ID = "fa-content"
 _MODE_KEYS = "123456"
 # What each cursor key asks of the grid. Home and end are the first and last row: the
 # table's own home and end move across the columns.
@@ -75,26 +85,41 @@ _GRID_KEYS = (
     ("home", "scroll_top", "First row"),
     ("end", "scroll_bottom", "Last row"),
 )
-_LOADING = "loading"
+# The same keys scroll the forward body while it is the surface on screen.
+_SCROLL_KEYS = (
+    ("up", "scroll_up", "Scroll up"),
+    ("down", "scroll_down", "Scroll down"),
+    ("pageup", "page_up", "Page up"),
+    ("pagedown", "page_down", "Page down"),
+    ("home", "scroll_home", "Top"),
+    ("end", "scroll_end", "Bottom"),
+)
 
 
 class FaView(InstrumentView):
     """The financials of the linked listing: a statement, the valuation or a forecast.
 
-    The chosen statement is read once for each symbol, mode and period, and again on
+    The chosen table is read once for each symbol, mode and period, and again on
     ``Reload``. Switching the mode or the period starts the read of the new choice at
     once, and an answer for a choice left behind is dropped. The grid fits the panel, so
     it never scrolls sideways; at 80 columns it is taller than the panel and its own
-    cursor keys (the arrow, page, home and end keys) move through it. A listing with
-    nothing stored for the choice shows one sentence in place of the grid, and a
-    delisted one shows the data it has under the base's delisted line.
+    cursor keys (the arrow, page, home and end keys) move through it. The estimates and
+    the earnings surprises are blocks in a body that scrolls under the header with the
+    same keys. A listing with nothing stored for the choice shows one sentence in place
+    of the table, and a delisted one shows the data it has under the base's delisted
+    line. ``g`` charts the selected line item of a statement or the valuation across the
+    loaded periods and ``escape`` closes the chart.
 
-    The keys are the digits and ``y`` and ``m``: every letter the shell binds for itself
-    (``a`` approve, ``q`` quit and the others of its table) is left to the shell.
+    The keys are the digits, ``y``, ``m`` and ``g``: every letter the shell binds for
+    itself (``a`` approve, ``q`` quit and the others of its table) is left to the shell,
+    except ``g``, which the shell uses only on its Audit panel and which a view's own
+    binding takes while the view has focus, as the table browser's does.
 
     Attributes:
         state: The mode and the period the chips have chosen.
     """
+
+    BODY_SCROLL_ID = FORWARD_ID
 
     BINDINGS: ClassVar[list[BindingType]] = [
         *(
@@ -107,6 +132,12 @@ class FaView(InstrumentView):
             Binding(key, f"grid_cursor('{action}')", title, show=False)
             for key, action, title in _GRID_KEYS
         ),
+        *(
+            Binding(key, f"scroll_body('{action}')", title, show=False)
+            for key, action, title in _SCROLL_KEYS
+        ),
+        Binding("g", "chart", "Chart", show=False),
+        Binding("escape", "close_chart", "Close chart", show=False),
     ]
 
     DEFAULT_CSS = f"""
@@ -117,9 +148,6 @@ class FaView(InstrumentView):
         min-width: 1;
     }}
     FaView #{STATUS_ID} {{ width: 1fr; height: auto; padding: 0 1; }}
-    FaView #{_HEADER_ID} {{ height: auto; text-style: bold; }}
-    FaView #{_EMPTY_ID} {{ height: auto; }}
-    FaView #{_GRID_ID} {{ height: 1fr; }}
     """
 
     def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
@@ -130,18 +158,17 @@ class FaView(InstrumentView):
         self._dispatched = FaState()
         # What the listing on screen stores, which the chips are greyed from.
         self._overview: tuple[StatementSummary, ...] = ()
-        # What the grid was last drawn for: only a repaint of it keeps the reader's row.
-        self._painted: tuple[str, Hashable] | None = None
+        # The statement groups come with the overview; whether a listing has estimates
+        # or surprises only a read of that mode says, so the empty ones are noted here.
+        self._forward_missing: set[FaMode] = set()
 
     def compose_controls(self) -> ComposeResult:
         """Yield the mode chips, the period chips and the status line."""
         yield from compose_chips()
 
     def compose_content(self) -> ComposeResult:
-        """Yield the header, the sentence for no grid and the grid."""
-        yield Static("", id=_HEADER_ID, markup=False)
-        yield Static("", id=_EMPTY_ID, markup=False)
-        yield StatementGrid(id=_GRID_ID)
+        """Yield the area the header, grid, forecasts and chart are drawn in."""
+        yield FaContent(id=_CONTENT_ID)
 
     def on_mount(self) -> None:
         """Mark the chip of the choice the screen opens on."""
@@ -185,28 +212,13 @@ class FaView(InstrumentView):
             symbol: The linked symbol, exactly as handed over.
 
         Returns:
-            The statement read with its view replaced by a :class:`FaData` that adds
-            the stored groups and, for a listing with none, its instrument type. For a
-            mode that reads no statement it is the stored groups alone. An unknown
-            symbol comes back as it is, with no view.
+            The read of the choice with its view replaced by a :class:`FaData`; see
+            :func:`~fund.tui._views.fa_reads.read_choice`.
         """
-        statement_args = self._dispatched.statement_args()
-        overview = observe.statement_overview(session, symbol)
-        if overview.status is observe.InstrumentStatus.NO_INSTRUMENT:
-            return overview
-        statement: observe.InstrumentRead[Any] = overview
-        if statement_args is not None:
-            statement = observe.instrument_statement(session, symbol, *statement_args)
-        stored = overview.view or ()
-        fa_read = FaData(
-            table=None if statement_args is None else statement.view,
-            overview=stored,
-            instrument_type=None if stored else self._instrument_type(session, symbol),
-        )
-        return dataclasses.replace(statement, view=fa_read)
+        return read_choice(session, symbol, self._dispatched)
 
     def paint(self, result: observe.InstrumentRead[Any]) -> None:
-        """Draw the grid of the chosen statement, or the sentence that stands in for it.
+        """Draw the table or blocks of the chosen mode, or the sentence for none.
 
         Args:
             result: The read of the symbol and choice now on screen; its status is
@@ -216,13 +228,16 @@ class FaView(InstrumentView):
         if not isinstance(fa_read, FaData):
             return
         self._overview = fa_read.overview
-        self._refresh_controls()
-        if self.state.statement_args() is None:
-            self._show_sentence(_LOADING)
+        # The rows the chart drew may be gone from the table this read brings.
+        self._close_chart()
+        if self.state.mode in FORWARD_NOUNS:
+            self._paint_forward(result, fa_read)
         elif fa_read.table is None:
-            self._show_sentence(missing_sentence(result.symbol, self.state, fa_read))
+            sentence = missing_sentence(result.symbol, self.state, fa_read)
+            self._content.show_sentence(sentence)
         else:
-            self._show_table(result.symbol, fa_read)
+            self._paint_table(result.symbol, fa_read)
+        self._refresh_controls()
 
     def set_ticker(self, symbol: str | None) -> None:
         """Point the screen at a listing, or at none, and drop what the last one stored.
@@ -234,11 +249,37 @@ class FaView(InstrumentView):
         super().set_ticker(symbol)
         if self.symbol != previous:
             self._overview = ()
+            self._forward_missing.clear()
+            self._close_chart()
             self._refresh_controls()
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Give each key to the surface that is on screen.
+
+        The cursor keys move the grid and the scroll keys the forward body, and only one
+        of the two surfaces is shown at a time; ``escape`` is the screen's only while a
+        chart or its sentence is open, so it reaches the shell otherwise.
+
+        Args:
+            action: Name of the action a key asks for.
+            parameters: The action's parameters.
+
+        Returns:
+            Whether the action is available now.
+        """
+        if action in ("grid_cursor", "scroll_body", "close_chart"):
+            return self._owns(action)
+        return super().check_action(action, parameters)
+
     def on_resize(self, event: Resize) -> None:
-        """Lay the grid out again for the width the panel now has."""
-        self.query_one(f"#{_GRID_ID}", StatementGrid).fit(self._grid_width())
+        """Lay the grid out for the panel's new size and refit the chart."""
+        self._content.fit(self._grid_width(), self.size.height)
+
+    def action_reload(self) -> None:
+        """Read again, and read a forward mode that was found empty afresh."""
+        self._forward_missing.clear()
+        self._refresh_controls()
+        super().action_reload()
 
     def action_select_mode(self, mode: str) -> None:
         """Show a mode, unless the listing stores nothing for it.
@@ -247,7 +288,8 @@ class FaView(InstrumentView):
             mode: The value of a :class:`FaMode`.
         """
         chosen = FaMode(mode)
-        if chosen in mode_reasons(self._overview, self.state.period):
+        greyed = mode_reasons(self._overview, self.state.period, self._forward_missing)
+        if chosen in greyed:
             return
         self.state.select_mode(chosen)
         self._after_choice()
@@ -271,9 +313,15 @@ class FaView(InstrumentView):
             grid_action: Name of the ``DataTable`` action to run, such as
                 ``"cursor_down"`` or ``"page_up"``.
         """
-        grid = self.query_one(f"#{_GRID_ID}", StatementGrid)
-        if grid.display:
-            getattr(grid, f"action_{grid_action}")()
+        self._content.move_cursor(grid_action)
+
+    def action_chart(self) -> None:
+        """Chart the selected line item across every loaded period, or say why not."""
+        self._content.chart_selected(self.size.height)
+
+    def action_close_chart(self) -> None:
+        """Close the chart, or the sentence that stands in for it."""
+        self._close_chart()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Choose the mode or the period of the chip that was pressed."""
@@ -285,13 +333,29 @@ class FaView(InstrumentView):
             event.stop()
             self.action_select_period(chip.removeprefix(PERIOD_PREFIX))
 
-    def _instrument_type(self, session: Session, symbol: str) -> str | None:
-        profile = observe.instrument_profile(session, symbol)
-        return None if profile.view is None else profile.view.instrument_type
+    @property
+    def _content(self) -> FaContent:
+        return self.query_one(f"#{_CONTENT_ID}", FaContent)
+
+    def _mounted_content(self) -> FaContent | None:
+        # A key or a ticker change can arrive before the view has composed its content.
+        try:
+            return self._content
+        except NoMatches:
+            return None
+
+    def _owns(self, action: str) -> bool:
+        content = self._mounted_content()
+        if content is None:
+            return False
+        if action == "close_chart":
+            return content.chart_active
+        return content.forward_shown is (action == "scroll_body")
 
     def _after_choice(self) -> None:
         # The grid on screen belongs to the choice just left, so the base says
         # "reading" at once instead of waiting for the next tick.
+        self._close_chart()
         self._refresh_controls()
         self.refresh_view()
         self._read_soon()
@@ -302,29 +366,49 @@ class FaView(InstrumentView):
         self.call_later(self.shell._poll_visible_views)
 
     def _refresh_controls(self) -> None:
-        refresh_chips(self, self.state, self._overview)
+        refresh_chips(self, self.state, self._overview, self._forward_missing)
 
-    def _show_table(self, symbol: str, fa_read: FaData) -> None:
-        identity = (symbol, self.state.read_key())
-        keep_place = identity == self._painted
-        self._painted = identity
-        header = header_line(symbol, self.state, fa_read.table, self._now())
-        self.query_one(f"#{_HEADER_ID}", Static).update(header)
-        self.query_one(f"#{_GRID_ID}", StatementGrid).show(
-            fa_read.table, self._grid_width(), keep_place=keep_place
-        )
-        self._set_grid_shown(True)
-
-    def _show_sentence(self, sentence: str) -> None:
-        self._painted = None
-        self.query_one(f"#{_EMPTY_ID}", Static).update(sentence)
-        self.query_one(f"#{_GRID_ID}", StatementGrid).show(None, 0)
-        self._set_grid_shown(False)
+    def _close_chart(self) -> None:
+        content = self._mounted_content()
+        if content is None:
+            return
+        # A hidden chart must not keep the keyboard, or the keys of the screen go dead.
+        if content.chart_has_focus:
+            self.focus()
+        content.close_chart()
 
     def _grid_width(self) -> int:
         return max(self.size.width - SCROLLBAR_COLUMNS, 0)
 
-    def _set_grid_shown(self, shown: bool) -> None:
-        self.query_one(f"#{_HEADER_ID}").display = shown
-        self.query_one(f"#{_GRID_ID}").display = shown
-        self.query_one(f"#{_EMPTY_ID}").display = not shown
+    def _paint_table(self, symbol: str, fa_read: FaData) -> None:
+        if fa_read.table is None:
+            return
+        header = header_line(symbol, self.state, fa_read.table, self._now())
+        key = (symbol, self.state.read_key())
+        self._content.show_table(header, fa_read.table, self._grid_width(), key)
+
+    def _paint_forward(
+        self, result: observe.InstrumentRead[Any], fa_read: FaData
+    ) -> None:
+        mode = self.state.mode
+        now = self._now()
+        if mode is FaMode.ESTIMATES and fa_read.estimates is not None:
+            text = build_estimates_text(
+                result.symbol,
+                result.name,
+                fa_read.estimates,
+                now,
+                result.quote_currency,
+            )
+        elif mode is FaMode.SURPRISES and fa_read.surprises is not None:
+            text = build_surprises_text(
+                result.symbol, result.name, fa_read.surprises, now
+            )
+        else:
+            self._forward_missing.add(mode)
+            self._content.show_sentence(no_data(FORWARD_NOUNS[mode], result.symbol))
+            return
+        self._forward_missing.discard(mode)
+        self._content.show_forward(
+            text.header, text.blocks, (result.symbol, self.state.read_key())
+        )

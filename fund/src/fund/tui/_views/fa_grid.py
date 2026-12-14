@@ -32,6 +32,8 @@ from fund.tui._views.fa_layout import (
 if TYPE_CHECKING:
     from portopt_db.instrument_views import StatementTable
 
+    from fund.tui._views.statement_catalogue import ArrangedRow
+
 __all__ = ["StatementGrid"]
 
 _NO_VALUE = "-"
@@ -72,6 +74,7 @@ class StatementGrid(DataTable[Text]):
         super().__init__(cursor_type="row", cell_padding=0, **kwargs)
         self._table: StatementTable | None = None
         self._laid_out_for = -1
+        self._lines: tuple[GridLine, ...] = ()
 
     def show(
         self, table: StatementTable | None, width: int, *, keep_place: bool = False
@@ -96,14 +99,27 @@ class StatementGrid(DataTable[Text]):
         if self._table is not None and width != self._laid_out_for:
             self._draw(width, keep_place=True)
 
+    def selected_row(self) -> ArrangedRow | None:
+        """Return the stored row under the cursor.
+
+        Returns:
+            The line item with its unit, or ``None`` on a heading row or while the grid
+            holds no table.
+        """
+        if not 0 <= self.cursor_row < len(self._lines):
+            return None
+        return self._lines[self.cursor_row].source
+
     def _draw(self, width: int, *, keep_place: bool) -> None:
         row = self.cursor_row
         self.clear(columns=True)
         self._laid_out_for = width
+        self._lines = ()
         # A panel that has not been laid out has no width; its resize event draws.
         if self._table is None or width <= 0:
             return
         layout = build_layout(self._table, width)
+        self._lines = layout.lines
         self._add_columns(layout)
         for line in layout.lines:
             self.add_row(*_row_cells(line, layout))
