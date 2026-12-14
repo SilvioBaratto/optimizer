@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import enum
 import inspect
 import types
 import typing
@@ -51,6 +52,10 @@ from portopt_db.ports import (
     SecuritySummaryReader,
     UniverseReader,
 )
+from portopt_db.repositories.instrument_views.profile_reader import ProfileRepository
+from portopt_db.repositories.instrument_views.summary_reader import (
+    SecuritySummaryRepository,
+)
 from portopt_db.repositories.market_data.fx_rates_repository import FxRatesRepository
 from portopt_db.repositories.market_data.yfinance_repository import YFinanceRepository
 from portopt_db.repositories.universe.universe_repository import UniverseRepository
@@ -60,6 +65,8 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (FxRateReader, FxRatesRepository),
     (UniverseReader, UniverseRepository),
     (InstrumentSearchReader, UniverseRepository),
+    (ProfileReader, ProfileRepository),
+    (SecuritySummaryReader, SecuritySummaryRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.
@@ -161,8 +168,22 @@ def test_the_hint_walk_visits_every_port_method_and_the_dto_fields() -> None:
     assert {PriceBar, dt.date, float, int, str} <= reached
 
 
+def _is_enum(candidate: object) -> bool:
+    return isinstance(candidate, type) and issubclass(candidate, enum.Enum)
+
+
+def _is_allowed_leaf(candidate: object) -> bool:
+    # ``Ellipsis`` is the second argument of a variable-length ``tuple[X, ...]``.
+    return (
+        candidate in _VALUE_TYPES
+        or candidate is Ellipsis
+        or _is_enum(candidate)
+        or _is_frozen_dataclass(candidate)
+    )
+
+
 def test_ports_return_only_builtins_and_frozen_dataclasses() -> None:
-    """A port returns builtins, stdlib value types and frozen dataclasses only."""
+    """A port returns builtins, stdlib value types, enums and frozen dataclasses."""
     offenders = []
     for method, role, hint in _port_hints():
         if role != "return":
@@ -172,7 +193,7 @@ def test_ports_return_only_builtins_and_frozen_dataclasses() -> None:
             allowed = (
                 origin in _CONTAINER_ORIGINS
                 if origin is not None
-                else candidate in _VALUE_TYPES or _is_frozen_dataclass(candidate)
+                else _is_allowed_leaf(candidate)
             )
             if not allowed:
                 offenders.append((method, candidate))
