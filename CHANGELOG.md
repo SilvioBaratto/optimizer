@@ -187,6 +187,16 @@ The entries under Security affect privacy or configuration and come first.
   scrolls sideways; the header carries the newest period, how long ago it was fetched
   and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
   and `q` and `a` stay the cockpit's quit and approve keys.
+- **fund**: `FA` also shows the forward-looking modes. Estimates draws the earnings and
+  revenue consensus for the current and next quarter and year (average, low, high,
+  analysts, year-ago and growth), the growth estimates, the EPS trend over 7 to 90 days
+  and the revisions, with the 7 and 30 day windows kept apart because they overlap.
+  Surprises draws the last 12 quarters (estimate, actual, difference and the surprise in
+  percent points, as stored) and the earnings dates, marking the upcoming ones; both say
+  `currency not stored` where the table carries none. `g` on a row of a statement or the
+  valuation panels charts that line item over every loaded period (oldest to newest) when
+  the panel has at least 24 rows, `escape` closes the chart, and a row with fewer than two
+  values says so instead.
 - **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
   the four instrument functions above and `TABLE`, a browser of the database's own
   tables (the entries below describe each part).
