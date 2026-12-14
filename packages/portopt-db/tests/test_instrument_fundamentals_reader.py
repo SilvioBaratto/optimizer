@@ -760,9 +760,19 @@ def _read_table(repository: FundamentalsRepository) -> object:
     )
 
 
+def _read_estimates(repository: FundamentalsRepository) -> object:
+    return repository.estimates(uuid.uuid4())
+
+
+def _read_surprises(repository: FundamentalsRepository) -> object:
+    return repository.surprises(uuid.uuid4())
+
+
 _PUBLIC_READS = [
     pytest.param(_read_summaries, id="statement_summaries"),
     pytest.param(_read_table, id="statement_table"),
+    pytest.param(_read_estimates, id="estimates"),
+    pytest.param(_read_surprises, id="surprises"),
 ]
 
 

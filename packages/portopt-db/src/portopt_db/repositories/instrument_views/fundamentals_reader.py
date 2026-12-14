@@ -1,18 +1,20 @@
-"""The reader behind the FA screen: one instrument's stored statements.
+"""The reader behind the FA and ANR screens: one instrument's stored fundamentals.
 
 :class:`FundamentalsRepository` implements :class:`~portopt_db.ports.FundamentalsReader`
 on one SQLAlchemy session. A statement read is two statements keyed by ``instrument_id``,
 ``statement_type`` and ``period_type`` (the leading columns of the unique index of
 ``financial_statements``): the distinct period dates to show, then the rows of those
-dates. It writes nothing: every public method opens a read-only transaction under a
-statement limit through :func:`~portopt_db.repositories.read_only.reading`.
+dates. The forward estimates and the earnings surprises have their own tables, read by
+the sibling modules ``_estimates`` and ``_surprises``. It writes nothing: every public
+method opens a read-only transaction under a statement limit through
+:func:`~portopt_db.repositories.read_only.reading`.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import sqlalchemy as sa
@@ -23,16 +25,20 @@ from portopt_db.instrument_views import (
     QUARTERLY_PERIODS,
     READ_TIMEOUT_MS,
     VALUATION_QUARTER_ENDS,
+    EstimatesView,
     PeriodKind,
     StatementKind,
     StatementRow,
     StatementSummary,
     StatementTable,
+    SurprisesView,
 )
 from portopt_db.models.market_data.yfinance_data import FinancialStatement
+from portopt_db.repositories.instrument_views._estimates import read_estimates
 from portopt_db.repositories.instrument_views._statement_groups import (
     statement_groups,
 )
+from portopt_db.repositories.instrument_views._surprises import read_surprises
 from portopt_db.repositories.instrument_views._values import to_decimal
 from portopt_db.repositories.read_only import reading
 
@@ -213,20 +219,26 @@ def _read_table(
 
 
 class FundamentalsRepository:
-    """Reads one instrument's stored statements for the cockpit without ever writing.
+    """Reads one instrument's stored fundamentals for the cockpit without ever writing.
 
-    The repository holds no state beyond its session, so one instance serves a session
-    for as long as the caller keeps it.
+    The repository holds no state beyond its session and its clock, so one instance
+    serves a session for as long as the caller keeps it.
     """
 
-    def __init__(self, session: Session) -> None:
-        """Bind the reader to a session.
+    def __init__(
+        self, session: Session, *, today: Callable[[], dt.date] = dt.date.today
+    ) -> None:
+        """Bind the reader to a session and a clock.
 
         Args:
             session: The session to read through. Each read makes its current
                 transaction read-only; the caller owns its end.
+            today: Returns the date that splits past earnings events from upcoming
+                ones. A callable rather than a date, so an instance kept across
+                midnight does not go stale; tests pass a fixed date through it.
         """
         self._session = session
+        self._today = today
 
     def statement_summaries(self, instrument_id: uuid.UUID) -> list[StatementSummary]:
         """List which statement groups are stored for the instrument.
@@ -277,3 +289,43 @@ class FundamentalsRepository:
             if not _belongs_together(kind, period_kind):
                 return None
             return _read_table(self._session, instrument_id, kind, period_kind)
+
+    def estimates(self, instrument_id: uuid.UUID) -> EstimatesView:
+        """Read the forward estimates of the instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The earnings, revenue, growth, EPS-trend and revision rows of the newest
+            fetch, periods in the order ``0q``, ``+1q``, ``0y``, ``+1y`` and then
+            ``+5y``, ``-5y``, ``LTG``, with the newest ``updated_at`` among them. A
+            table the instrument has no row in is an empty tuple, and an instrument
+            with none at all has ``updated_at`` ``None``.
+
+        Raises:
+            sqlalchemy.exc.DBAPIError: If the database fails the read, including the
+                statement limit; the session has been rolled back.
+        """
+        with reading(self._session, READ_TIMEOUT_MS):
+            return read_estimates(self._session, instrument_id)
+
+    def surprises(self, instrument_id: uuid.UUID) -> SurprisesView:
+        """Read the earnings-surprise history and the earnings calendar.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The newest ``EARNINGS_HISTORY_QUARTERS`` reported quarters, and the
+            ``EARNINGS_DATES_PER_SIDE`` nearest earnings dates before today and the
+            same number on or after it, each list newest first. An upcoming date has
+            no actual. Empty tuples and no ``updated_at`` when the instrument has no
+            row.
+
+        Raises:
+            sqlalchemy.exc.DBAPIError: If the database fails the read, including the
+                statement limit; the session has been rolled back.
+        """
+        with reading(self._session, READ_TIMEOUT_MS):
+            return read_surprises(self._session, instrument_id, self._today())
