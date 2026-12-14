@@ -1,9 +1,10 @@
 """The words of the FA screen: the header over the grid and the sentence in its place.
 
-:func:`header_line` builds the line above the grid and :func:`missing_sentence` the
-sentence that stands in for a grid with nothing to draw. Both are pure, so what the
-header names, when it flags a table as stale and which sentence a fund gets are decided
-without a terminal; the view only draws the strings.
+:func:`header_line` builds the line above the grid, :func:`missing_sentence` the
+sentence that stands in for a grid with nothing to draw and :func:`fetched_text` the
+``fetched <age>`` words the headers of the forward modes share. All are pure, so what
+the header names, when it flags a table as stale and which sentence a fund gets are
+decided without a terminal; the view only draws the strings.
 
 Text that came from the database (the symbol) passes through ``instrument_text.safe``;
 the widget layer draws the lines with Rich markup interpretation off.
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 
     from fund.tui._views.fa_model import FaData, FaState
 
-__all__ = ["header_line", "missing_sentence"]
+__all__ = ["fetched_text", "header_line", "missing_sentence"]
 
 _TITLE = "FA"
 _SEPARATOR = "  "
@@ -71,7 +72,7 @@ def header_line(
             PERIOD_WORDS[table.period_kind],
             _currency_text(table.currency),
             f"latest {_newest_period(table)}",
-            _fetched(table.fetched_at, now),
+            fetched_text(table.fetched_at, now),
         ]
     return _SEPARATOR.join(parts)
 
@@ -86,7 +87,20 @@ def _newest_period(table: StatementTable) -> str:
     return table.periods[0].isoformat() if table.periods else _NO_DATE
 
 
-def _fetched(fetched_at: dt.datetime | None, now: dt.datetime) -> str:
+def fetched_text(fetched_at: dt.datetime | None, now: dt.datetime) -> str:
+    """Spell when a stored table was fetched, flagged when it is stale.
+
+    Every FA mode refreshes weekly, so one threshold serves the statements, the
+    valuation, the estimates and the surprises.
+
+    Args:
+        fetched_at: When the table was stored, or ``None`` when no stamp is known.
+        now: The current time, which the age is measured against.
+
+    Returns:
+        ``fetched 4 h``, or ``stale, fetched 11.0 d`` once the age is over ten days;
+        with no stamp known, ``stale, fetched unknown``.
+    """
     seen = freshness(fetched_at, _FRESHNESS_DOMAIN, now)
     age = f"fetched {age_text(seen.age)}"
     return f"stale, {age}" if seen.stale else age

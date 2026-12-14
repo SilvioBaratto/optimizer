@@ -26,6 +26,7 @@ from fund.tui._views.fa_layout import GAP, MIN_PERIODS, GridLine, build_layout
 from fund.tui._views.fa_model import (
     MODE_LABELS,
     MODE_ORDER,
+    FaData,
     FaMode,
     FaState,
     mode_reasons,
@@ -33,6 +34,7 @@ from fund.tui._views.fa_model import (
     status_line,
 )
 from fund.tui._views.fa_text import header_line
+from fund.tui._views.instrument_format import UnitKind
 
 _UTC = dt.timezone.utc
 # Four hours after the stamp of ``make_statement_table``.
@@ -292,6 +294,44 @@ def test_a_listing_with_no_statement_group_greys_nothing() -> None:
     assert status_line((), FaState()) == ""
 
 
+def test_a_forward_mode_known_to_hold_nothing_is_greyed_with_its_reason() -> None:
+    estimates = mode_reasons(_FULL_OVERVIEW, _ANNUAL, {FaMode.ESTIMATES})
+    surprises = mode_reasons(_FULL_OVERVIEW, _ANNUAL, {FaMode.SURPRISES})
+
+    assert estimates == {FaMode.ESTIMATES: "no estimates stored"}
+    assert surprises == {FaMode.SURPRISES: "no earnings surprises stored"}
+
+
+def test_a_fund_still_greys_a_forward_mode_that_was_found_empty() -> None:
+    reasons = mode_reasons((), _ANNUAL, {FaMode.ESTIMATES, FaMode.SURPRISES})
+
+    assert set(reasons) == {FaMode.ESTIMATES, FaMode.SURPRISES}
+
+
+def test_the_status_line_says_which_forward_mode_has_nothing_stored() -> None:
+    state = FaState()
+    state.select_mode(FaMode.ESTIMATES)
+
+    line = status_line(_FULL_OVERVIEW, state, {FaMode.ESTIMATES, FaMode.SURPRISES})
+
+    assert "no estimates stored" in line
+    assert "no earnings surprises stored" in line
+    assert status_line(_FULL_OVERVIEW, state, ()) == status_line(_FULL_OVERVIEW, state)
+
+
+def test_the_forward_reasons_come_in_the_order_of_the_chips() -> None:
+    line = status_line((), FaState(), {FaMode.SURPRISES, FaMode.ESTIMATES})
+
+    assert line.index("no estimates stored") < line.index("no earnings surprises")
+
+
+def test_what_the_screen_reads_holds_no_forward_view_until_one_is_read() -> None:
+    fa_read = FaData(table=None, overview=(), instrument_type=None)
+
+    assert fa_read.estimates is None
+    assert fa_read.surprises is None
+
+
 def test_the_period_toggle_is_explained_in_a_mode_that_has_no_period() -> None:
     state = FaState()
     state.select_mode(FaMode.VALUATION)
@@ -409,6 +449,25 @@ def test_the_unlisted_rows_sit_under_a_heading_naming_their_unit_as_unknown() ->
     assert [line.label for line in headings] == ["Other (unit not known)"]
     assert layout.lines.index(headings[0]) == layout.lines.index(unknown) - 1
     assert unknown.cells[0] == "1234567.5"
+
+
+def test_a_line_item_row_keeps_its_stored_row_and_a_heading_keeps_none() -> None:
+    lines = build_layout(_income(), _FULL_WIDTH).lines
+
+    items = [line for line in lines if not line.heading]
+    stored = {line.source.row.line_item: line.source for line in items if line.source}
+    assert set(stored) == {
+        "Total Revenue",
+        "Diluted EPS",
+        "Net Income",
+        "Basic Average Shares",
+        "Tax Rate For Calcs",
+        "Zzz Unlisted Line",
+    }
+    assert len(stored) == len(items)
+    assert stored["Total Revenue"].unit is UnitKind.MONEY
+    assert stored["Zzz Unlisted Line"].known is False
+    assert [line.source for line in lines if line.heading] == [None]
 
 
 def test_a_wide_grid_adds_a_trailing_note_to_the_unknown_row() -> None:

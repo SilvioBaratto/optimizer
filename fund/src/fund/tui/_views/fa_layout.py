@@ -20,12 +20,14 @@ from typing import TYPE_CHECKING
 
 from fund.tui._views.instrument_format import format_value
 from fund.tui._views.instrument_text import safe, unit_not_known
-from fund.tui._views.statement_catalogue import OTHER_SECTION, ArrangedRow, arrange
+from fund.tui._views.statement_catalogue import OTHER_SECTION, arrange
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from portopt_db.instrument_views import StatementTable
+
+    from fund.tui._views.statement_catalogue import ArrangedRow
 
 __all__ = [
     "GAP",
@@ -69,12 +71,16 @@ class GridLine:
         cells: One spelled figure for each shown period; empty strings on a heading.
         note: The trailing note of a row whose unit is not known, else empty.
         heading: Whether this is a dim heading row and not a line item.
+        source: The stored row behind a line item with its unit, so a row the user
+            selects can be charted over every loaded period, not only the shown ones;
+            ``None`` on a heading row.
     """
 
     label: str
     cells: tuple[str, ...]
     note: str
     heading: bool
+    source: ArrangedRow | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +212,8 @@ def _lines(
             heading_shown = True
         note = unit_not_known() if note_width and not row.known else ""
         lines.append(
-            GridLine(safe(label, label_width), cells[:count], note, heading=False)
+            GridLine(
+                safe(label, label_width), cells[:count], note, heading=False, source=row
+            )
         )
     return tuple(lines)

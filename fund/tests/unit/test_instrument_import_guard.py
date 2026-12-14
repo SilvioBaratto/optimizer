@@ -24,6 +24,9 @@ _PURE_MODULES = (
     "fund.tui._views.fa_model",
     "fund.tui._views.fa_layout",
     "fund.tui._views.fa_text",
+    "fund.tui._views.fa_table_text",
+    "fund.tui._views.fa_forward_model",
+    "fund.tui._views.fa_chart_model",
 )
 _FORBIDDEN = (
     "textual",

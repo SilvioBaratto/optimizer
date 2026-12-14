@@ -20,12 +20,18 @@ from typing import TYPE_CHECKING
 from portopt_db.instrument_views import PeriodKind, StatementKind
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Sequence
+    from collections.abc import Collection, Hashable, Sequence
 
-    from portopt_db.instrument_views import StatementSummary, StatementTable
+    from portopt_db.instrument_views import (
+        EstimatesView,
+        StatementSummary,
+        StatementTable,
+        SurprisesView,
+    )
 
 __all__ = [
     "CHOOSABLE_PERIODS",
+    "FORWARD_NOUNS",
     "MODE_LABELS",
     "MODE_ORDER",
     "PERIOD_LABELS",
@@ -33,6 +39,7 @@ __all__ = [
     "FaData",
     "FaMode",
     "FaState",
+    "missing_forward_reason",
     "mode_reasons",
     "period_reasons",
     "status_line",
@@ -73,6 +80,12 @@ PERIOD_WORDS: dict[PeriodKind, str] = {
     PeriodKind.ANNUAL: "annual",
     PeriodKind.QUARTERLY: "quarterly",
     PeriodKind.POINT_IN_TIME: "point in time",
+}
+
+# What each forward mode holds, in the words of "no <noun> stored".
+FORWARD_NOUNS: dict[FaMode, str] = {
+    FaMode.ESTIMATES: "estimates",
+    FaMode.SURPRISES: "earnings surprises",
 }
 
 _STATEMENT_KINDS: dict[FaMode, StatementKind] = {
@@ -177,26 +190,62 @@ class FaData:
         overview: The statement groups stored for the listing, empty for a fund.
         instrument_type: The profile's ``STOCK`` or ``ETF``, read only while
             ``overview`` is empty, else ``None``.
+        estimates: The stored forward estimates, read only in the Estimates mode and
+            ``None`` when the listing has none or another mode is shown.
+        surprises: The stored earnings surprises and dates, read only in the Surprises
+            mode and ``None`` when the listing has none or another mode is shown.
     """
 
     table: StatementTable | None
     overview: tuple[StatementSummary, ...]
     instrument_type: str | None
+    estimates: EstimatesView | None = None
+    surprises: SurprisesView | None = None
+
+
+def missing_forward_reason(mode: FaMode) -> str:
+    """Name what a forward mode has nothing stored of.
+
+    Args:
+        mode: ``ESTIMATES`` or ``SURPRISES``.
+
+    Returns:
+        The reason a chip is greyed, such as ``no estimates stored``.
+
+    Raises:
+        KeyError: ``mode`` is not a forward mode.
+    """
+    return f"no {FORWARD_NOUNS[mode]} stored"
 
 
 def mode_reasons(
-    overview: Sequence[StatementSummary], period: PeriodKind
+    overview: Sequence[StatementSummary],
+    period: PeriodKind,
+    forward_missing: Collection[FaMode] = (),
 ) -> dict[FaMode, str]:
-    """Say which of the four statement modes the listing cannot show, and why.
+    """Say which modes the listing cannot show, and why.
 
     Args:
         overview: The statement groups stored for the listing.
         period: The period in force, which the three statements are checked for.
+        forward_missing: The forward modes already read and found empty for the listing;
+            a forward mode cannot be told from the statement groups, only by reading it.
 
     Returns:
-        One sentence for each mode with no stored group, empty when nothing is stored
-        at all (a fund, or a listing not read yet): the screen explains that itself.
+        One sentence for each statement mode with no stored group (none while nothing is
+        stored at all, as for a fund, or while the listing is not read yet: the screen
+        explains that itself) and one for each forward mode in ``forward_missing``.
     """
+    reasons = _statement_reasons(overview, period)
+    for mode in FORWARD_NOUNS:
+        if mode in forward_missing:
+            reasons[mode] = missing_forward_reason(mode)
+    return reasons
+
+
+def _statement_reasons(
+    overview: Sequence[StatementSummary], period: PeriodKind
+) -> dict[FaMode, str]:
     if not overview:
         return {}
     stored = {(summary.kind, summary.period_kind) for summary in overview}
@@ -235,12 +284,17 @@ def period_reasons(
     }
 
 
-def status_line(overview: Sequence[StatementSummary], state: FaState) -> str:
+def status_line(
+    overview: Sequence[StatementSummary],
+    state: FaState,
+    forward_missing: Collection[FaMode] = (),
+) -> str:
     """Join the reasons a chip is greyed into the screen's status line.
 
     Args:
         overview: The statement groups stored for the listing.
         state: The mode and period in force.
+        forward_missing: The forward modes already read and found empty for the listing.
 
     Returns:
         The reasons separated by semicolons, empty when every chip is available.
@@ -250,6 +304,11 @@ def status_line(overview: Sequence[StatementSummary], state: FaState) -> str:
         reasons.extend(period_reasons(overview, state.mode).values())
     else:
         reasons.append(_NO_PERIOD_NOTE)
+    reasons.extend(
+        missing_forward_reason(mode)
+        for mode in FORWARD_NOUNS
+        if mode in forward_missing
+    )
     return "; ".join(reasons)
 
 
