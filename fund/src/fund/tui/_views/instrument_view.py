@@ -1,12 +1,14 @@
 """The base of the instrument screens: what SEC, DES, FA and ANR have in common.
 
 A screen of this family shows one listing's stored data. It follows the workspace
-ticker, which is the listing's Yahoo symbol, and a poll tick reads that symbol on a
-worker through ``fund.observe``. The base reads never while the panel is hidden or no
-symbol is linked, once when the symbol, :meth:`InstrumentView.read_key` or a reload
-request changed, and not again while none did. An answer that comes back after the
-symbol or the key moved on, or after a newer read was started, is dropped. A failed read
-is not retried by itself: it says so and waits for ``Reload``.
+ticker, which is the listing's Yahoo symbol, and a read of that symbol runs on a worker
+through ``fund.observe``. The base reads never while the panel is hidden or no symbol is
+linked, once when the symbol, :meth:`InstrumentView.read_key` or a reload request
+changed, and not again while none did. The read starts at once when the screen is
+linked, repainted or reloaded while shown, by asking the shell for a poll rather than
+waiting for its next tick; the shell reads a view only once at a time. An answer that
+comes back after the symbol or the key moved on, or after a newer read was started, is
+dropped. A failed read is not retried by itself: it says so and waits for ``Reload``.
 
 A screen supplies three hooks (``read_key``, ``read``, ``paint``) and its widgets
 through ``compose_content``; the sentences around them are the base's, see
@@ -42,7 +44,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-__all__ = ["InstrumentPlaceholderView", "InstrumentView"]
+__all__ = ["InstrumentView"]
 
 _TOOLBAR_ID = "instrument-toolbar"
 _RELOAD_ID = "instrument-reload"
@@ -229,8 +231,8 @@ class InstrumentView(ShellView):
         """Point the screen at a listing, or at none.
 
         The symbol is kept as handed over: the lookup is exact and case-sensitive, so
-        it is never changed. The listing is read on the next poll tick while the panel
-        is visible.
+        it is never changed. While the panel is visible the listing is read at once; a
+        hidden panel reads it when it is shown again.
 
         Args:
             symbol: The Yahoo symbol of the listing, or ``None`` for none.
@@ -245,11 +247,18 @@ class InstrumentView(ShellView):
         # A read of the old symbol may still be running, and no tick repaints the view
         # until it ends, so the old listing would stay on screen that long.
         self._sync_screen()
+        self._read_if_wanted()
 
     def refresh_view(self) -> None:
-        """Repaint the sentences of the base for the state they are in."""
+        """Repaint the sentences of the base, and read if the screen has not yet.
+
+        A screen that is shown, has a symbol and has no read for it starts one here, so
+        opening a function does not wait for the next tick; a screen that is current,
+        waiting for its answer or hidden starts none.
+        """
         self.render_count += 1
         self._sync_screen()
+        self._read_if_wanted()
 
     def poll_task(self) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
         """Start a read when the screen is shown and something to read changed.
@@ -261,9 +270,7 @@ class InstrumentView(ShellView):
         """
         self._sync_screen()
         identity = self._identity()
-        if identity is None or not self.display:
-            return None
-        if self._requested == identity and not self._reload_requested:
+        if identity is None or not self._needs_read(identity):
             return None
         symbol, key = identity
         request = self._reads.start()
@@ -282,8 +289,13 @@ class InstrumentView(ShellView):
         return read, self._apply
 
     def action_reload(self) -> None:
-        """Read the listing again on the next poll tick."""
+        """Read the listing again at once.
+
+        A read that is already out finishes first; the reload is then read on the next
+        poll tick.
+        """
         self._reload_requested = True
+        self._read_if_wanted()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Switch the scroll keys off on a screen that has no body scroll.
@@ -350,6 +362,25 @@ class InstrumentView(ShellView):
     def _identity(self) -> tuple[str, Hashable] | None:
         return None if self.symbol is None else (self.symbol, self.read_key())
 
+    def _needs_read(self, identity: tuple[str, Hashable]) -> bool:
+        # The one rule both the poll and the immediate read go by. ``poll_task`` returns
+        # ``None`` exactly when this is false, so a view the poll left to
+        # ``refresh_view`` is one that ``refresh_view`` schedules nothing for: the two
+        # cannot feed each other.
+        return self.display and (self._requested != identity or self._reload_requested)
+
+    def _read_if_wanted(self) -> None:
+        identity = self._identity()
+        if identity is not None and self._needs_read(identity):
+            self._read_soon()
+
+    def _read_soon(self) -> None:
+        # Deferred so the state change that asked for it is applied first; the shell's
+        # in-flight guard keeps a view that is already reading from reading twice. A
+        # view outside the DOM has no shell to ask, and its first tick reads it.
+        if self.is_attached:
+            self.call_later(self.shell._poll_visible_views)
+
     def _held_result(self) -> observe.InstrumentRead[Any] | None:
         """The read on hand, when it is for the symbol and key on screen."""
         held = self._held
@@ -406,33 +437,3 @@ class InstrumentView(ShellView):
         _set_line(banner, screen.banner)
         _set_line(message, screen.message)
         content.display = screen.show_content
-
-
-class InstrumentPlaceholderView(InstrumentView):
-    """Stands in for each instrument screen until its own view class is registered.
-
-    It reads what the real screen will read, so the sentences of the base already work,
-    and it draws nothing of its own.
-    """
-
-    def read(self, session: Session, symbol: str) -> observe.InstrumentRead[Any]:
-        """Read the stored data of the screen this view stands in for.
-
-        Args:
-            session: A short read-only session, rolled back by the caller.
-            symbol: The linked symbol, exactly as handed over.
-
-        Returns:
-            The profile for ``des``, the statement groups for ``fa``, the analyst data
-            for ``anr`` and the security summary otherwise.
-        """
-        if self.view_key == "des":
-            return observe.instrument_profile(session, symbol)
-        if self.view_key == "fa":
-            return observe.statement_overview(session, symbol)
-        if self.view_key == "anr":
-            return observe.instrument_analysts(session, symbol)
-        return observe.security_summary(session, symbol)
-
-    def paint(self, result: observe.InstrumentRead[Any]) -> None:
-        """Draw nothing; the screen's own view class does."""

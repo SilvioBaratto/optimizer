@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import threading
+import time
+from collections.abc import Callable
 
 import pytest
 from _instrument_fakes import (
@@ -43,6 +46,7 @@ from fund.tui.workspace import Arrangement
 _FULL = (188, 48)
 _COMPACT = (80, 24)
 _COLUMNS = 80
+_WAIT_SECONDS = 10.0
 _DELISTED_ON = dt.date(2026, 6, 30)
 _NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=dt.timezone.utc)
 _ELEVEN_DAYS_LATER = dt.datetime(2026, 12, 23, 7, 0, tzinfo=dt.timezone.utc)
@@ -121,6 +125,14 @@ async def _load(app: ShellApp, pilot: Pilot) -> None:
     app._poll()
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def _until(pilot: Pilot, condition: Callable[[], bool]) -> None:
+    """Pause until ``condition`` holds, failing after :data:`_WAIT_SECONDS`."""
+    end = time.monotonic() + _WAIT_SECONDS
+    while not condition():
+        assert time.monotonic() < end, "timed out waiting for the condition"
+        await pilot.pause(0.02)
 
 
 async def _show(app: ShellApp, pilot: Pilot, symbol: str) -> SecView:
@@ -514,6 +526,25 @@ async def test_a_click_on_the_statement_row_opens_it_with_the_linked_symbol(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ("des", "fa", "anr"))
+async def test_a_chosen_row_shows_its_data_without_waiting_for_a_tick(
+    sec_env, world, key
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        before = world.calls.count("instrument_for")
+
+        await pilot.press(*(["down"] * ROW_KEYS.index(key)), "enter")
+        view = app.workspace.view(key)
+        assert isinstance(view, InstrumentView)
+        await _until(pilot, lambda: view.shown_symbol == "AAA")
+
+        assert app.workspace.visible_keys() == (key,)
+        assert world.calls.count("instrument_for") > before
+
+
+@pytest.mark.asyncio
 async def test_every_row_opens_its_own_function(sec_env, world) -> None:
     for position, key in enumerate(ROW_KEYS):
         app = _make_shell(sec_env)
@@ -604,15 +635,28 @@ async def test_enter_on_an_unknown_symbol_opens_nothing(sec_env, world) -> None:
 
 @pytest.mark.asyncio
 async def test_the_rows_of_the_old_listing_are_not_chosen_while_the_new_one_is_read(
-    sec_env, world
+    sec_env, world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    started, gate = threading.Event(), threading.Event()
+    read = SecView.read
+
+    def held_read(self, session, symbol):
+        if symbol == "BBB":
+            started.set()
+            assert gate.wait(_WAIT_SECONDS)
+        return read(self, session, symbol)
+
+    monkeypatch.setattr(SecView, "read", held_read)
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "AAA")
+        view = await _show(app, pilot, "AAA")
         app.workspace.set_ticker("BBB")
-        await pilot.pause()
+        await _until(pilot, started.is_set)
 
         await pilot.press("enter")
         await pilot.pause()
 
         assert app.workspace.visible_keys() == ("sec",)
+
+        gate.set()
+        await _until(pilot, lambda: view.shown_symbol == "BBB")

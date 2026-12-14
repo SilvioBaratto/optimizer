@@ -76,7 +76,7 @@ from fund.tui._views.deliberation import _transcript_detail as _transcript_detai
 from fund.tui._views.des import DesView
 from fund.tui._views.fa import FaView
 from fund.tui._views.gp import GpView
-from fund.tui._views.instrument_view import InstrumentPlaceholderView, InstrumentView
+from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -204,7 +204,6 @@ __all__ = [
     "DesView",
     "FaView",
     "GpView",
-    "InstrumentPlaceholderView",
     "InstrumentView",
     "MandateView",
     "PerformanceView",

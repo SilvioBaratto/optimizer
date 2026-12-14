@@ -429,9 +429,10 @@ async def test_the_forward_modes_start_no_statement_read_and_no_longer_say_loadi
     app = _make_shell(fa_env)
     async with app.run_test(size=_FULL) as pilot:
         view = await _open(app, pilot)
-        app.workspace.set_ticker("AAA")
-        await pilot.pause()
+        # The mode comes first: a symbol is read as soon as it is linked, so linking it
+        # on the statement mode would read a statement before the choice was made.
         await pilot.press(_MODE_KEYS[mode])
+        app.workspace.set_ticker("AAA")
         await _load(app, pilot)
 
         assert view.state.mode is mode

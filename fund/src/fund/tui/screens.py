@@ -561,7 +561,7 @@ VIEW-SCOPED
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
- SEC DES FA ANR r read again (the linked instrument; / links one)
+ SEC DES FA ANR r read again, / links one   SEC ↑ ↓ move, enter opens a row
  TABLE        n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 

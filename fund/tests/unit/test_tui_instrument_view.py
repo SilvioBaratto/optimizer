@@ -6,8 +6,9 @@ common: the reads (none while hidden, none for no symbol, an answer for an older
 dropped), the sentences for no link, an unknown symbol, a delisted listing and a failed
 read, and the ``Reload`` control. A probe subclass stands in for a real screen so the
 hooks can be driven; the shell runs under Textual's headless pilot with the in-memory
-readers of ``FakeInstrumentWorld``, and a poll tick is driven by hand so a test decides
-when a read starts and when it is answered.
+readers of ``FakeInstrumentWorld`` and a poll interval so long that no tick comes by
+itself. A read therefore starts only because a screen asked for it, or because a test
+ran a tick by hand, and a gate in the probe lets a test decide when a read is answered.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``instrument_env``)
 from textual import events
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Static
@@ -36,6 +38,7 @@ from fund import observe
 from fund.tui import views as tui_views
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.sec import SecView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 
@@ -268,6 +271,17 @@ def test_the_help_names_the_four_instrument_functions() -> None:
     assert "r read again" in lines[0]
 
 
+def test_the_help_names_the_keys_of_the_sec_hub() -> None:
+    line = next(row for row in _HELP_TEXT.splitlines() if row.startswith(" SEC "))
+    bound = {
+        binding.key for binding in SecView.BINDINGS if isinstance(binding, Binding)
+    }
+
+    assert {"up", "down", "enter"} <= bound
+    assert "enter opens a row" in line
+    assert "↑ ↓ move" in line
+
+
 def test_the_hooks_of_the_base_are_for_a_subclass_to_fill() -> None:
     view = InstrumentView("sec", "Security")
     result = observe.InstrumentRead(
@@ -426,6 +440,270 @@ async def test_nothing_changing_means_no_second_read(
         assert _reads(world) == 1
 
 
+# --- reading at once, without waiting for the poll tick --------------------------
+#
+# The shell's poll interval is 30 s in these tests, so a read that shows up at all
+# started because a view asked for it, not because a timer ticked.
+
+
+def _count_polls(app: ShellApp, monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    """Record every call of the shell's view poll, keeping what it does."""
+    polls: list[None] = []
+    original = app._poll_visible_views
+
+    def counting() -> None:
+        polls.append(None)
+        original()
+
+    monkeypatch.setattr(app, "_poll_visible_views", counting)
+    return polls
+
+
+async def _shown(pilot: Pilot, view: Any, symbol: str) -> None:
+    await _until(pilot, lambda: view.shown_symbol == symbol)
+
+
+@pytest.mark.asyncio
+async def test_linking_a_symbol_reads_it_without_waiting_for_a_tick(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+
+        app.workspace.set_ticker("AAA")
+        await _shown(pilot, view, "AAA")
+
+        assert _reads(world) == 1
+        assert [result.symbol for result in view.painted] == ["AAA"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _KEYS)
+async def test_every_instrument_screen_reads_a_linked_symbol_at_once(
+    instrument_env, world, key
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, key, pilot)
+        assert isinstance(view, InstrumentView)
+
+        app.workspace.set_ticker("AAA")
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+
+        assert _reads(world) == _LOOKUPS_PER_READ.get(key, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _KEYS)
+async def test_opening_a_function_from_the_menu_reads_the_linked_symbol_at_once(
+    instrument_env, world, key
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        app.workspace.set_ticker("AAA")
+        await pilot.pause()
+        assert world.calls == []
+
+        view = await open_view(app, key, pilot)
+        assert isinstance(view, InstrumentView)
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+
+        assert _reads(world) == _LOOKUPS_PER_READ.get(key, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_second_symbol_is_read_at_once_too(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _shown(pilot, view, "AAA")
+
+        app.workspace.set_ticker("BBB")
+        await _shown(pilot, view, "BBB")
+
+        assert [result.symbol for result in view.painted] == ["AAA", "BBB"]
+
+
+@pytest.mark.asyncio
+async def test_a_screen_shown_with_a_symbol_already_linked_reads_when_refreshed(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.show("posture")
+        await pilot.pause()
+        app.workspace.set_ticker("AAA")
+        await pilot.pause()
+        assert world.calls == []
+
+        app.workspace.show("sec")
+        view.refresh_view()
+        await _shown(pilot, view, "AAA")
+
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_reload_by_key_and_by_button_reads_again_at_once(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _shown(pilot, view, "AAA")
+        assert _reads(world) == 1
+
+        await pilot.press("r")
+        await _until(pilot, lambda: _reads(world) == 2)
+        await _until(pilot, lambda: len(view.painted) == 2)
+
+        await pilot.click("#instrument-reload")
+        await _until(pilot, lambda: _reads(world) == 3)
+        await _until(pilot, lambda: len(view.painted) == 3)
+
+
+@pytest.mark.asyncio
+async def test_an_immediate_read_does_not_double_a_read_that_is_out(
+    instrument_env, world, probe_keys
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        view.gates["AAA"] = (started, gate)
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        view.action_reload()
+        view.refresh_view()
+        await pilot.pause()
+        await pilot.pause()
+        assert len(view.read_calls) == 1
+
+        gate.set()
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+        assert len(view.read_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_view_with_a_current_read_schedules_no_other_when_repainted(
+    instrument_env, world, probe_keys, monkeypatch
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+        polls = _count_polls(app, monkeypatch)
+
+        for _ in range(5):
+            view.refresh_view()
+        app._refresh()
+        await pilot.pause()
+
+        assert polls == []
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_shell_poll_does_not_set_off_a_second_poll(
+    instrument_env, world, probe_keys, monkeypatch
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+        polls = _count_polls(app, monkeypatch)
+
+        app._poll()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert len(polls) == 1
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_is_not_read_again_by_a_repaint(
+    instrument_env, world, probe_keys, monkeypatch
+) -> None:
+    world.errors["instrument_for"] = _database_error()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: "could not read" in view.message_text)
+        polls = _count_polls(app, monkeypatch)
+
+        view.refresh_view()
+        app._refresh()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert polls == []
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_screen_schedules_no_read_when_linked_or_repainted(
+    instrument_env, world, probe_keys, monkeypatch
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.show("posture")
+        await pilot.pause()
+        assert not view.display
+        polls = _count_polls(app, monkeypatch)
+
+        app.workspace.set_ticker("AAA")
+        for _ in range(3):
+            view.refresh_view()
+        view.action_reload()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert polls == []
+        assert world.calls == []
+
+
+@pytest.mark.asyncio
+async def test_linking_schedules_one_poll_and_relinking_the_same_symbol_none(
+    instrument_env, world, probe_keys, monkeypatch
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        polls = _count_polls(app, monkeypatch)
+
+        app.workspace.set_ticker("AAA")
+        await _shown(pilot, view, "AAA")
+        await pilot.pause()
+        assert len(polls) == 1
+
+        app.workspace.set_ticker("AAA")
+        app.workspace.set_ticker(None)
+        await pilot.pause()
+        assert len(polls) == 1
+
+
+def test_a_view_that_is_not_mounted_can_be_given_a_symbol() -> None:
+    view = InstrumentView("sec", "Security")
+
+    view.set_ticker("AAA")
+
+    assert view.symbol == "AAA"
+
+
 @pytest.mark.asyncio
 async def test_clearing_the_ticker_goes_back_to_the_no_link_text(
     instrument_env, world, probe_keys
@@ -468,9 +746,9 @@ async def test_an_answer_for_a_symbol_left_behind_is_dropped(
     started, gate = threading.Event(), threading.Event()
     app = _make_shell(instrument_env)
     async with app.run_test(size=_SIZE) as pilot:
-        view = await _open(app, pilot, "AAA")
+        view = await _open(app, pilot)
         view.gates["AAA"] = (started, gate)
-        app._poll()
+        app.workspace.set_ticker("AAA")
         await _until(pilot, started.is_set)
         app.workspace.set_ticker("BBB")
 
@@ -498,9 +776,9 @@ async def test_an_answer_for_a_mode_left_behind_is_dropped_and_read_again(
     started, gate = threading.Event(), threading.Event()
     app = _make_shell(instrument_env)
     async with app.run_test(size=_SIZE) as pilot:
-        view = await _open(app, pilot, "AAA")
+        view = await _open(app, pilot)
         view.gates["AAA"] = (started, gate)
-        app._poll()
+        app.workspace.set_ticker("AAA")
         await _until(pilot, started.is_set)
         view.mode = "other"
         gate.set()
@@ -631,9 +909,9 @@ async def test_the_screen_says_it_is_reading_until_the_answer_comes(
     started, gate = threading.Event(), threading.Event()
     app = _make_shell(instrument_env)
     async with app.run_test(size=_SIZE) as pilot:
-        view = await _open(app, pilot, "AAA")
+        view = await _open(app, pilot)
         view.gates["AAA"] = (started, gate)
-        app._poll()
+        app.workspace.set_ticker("AAA")
         await _until(pilot, started.is_set)
 
         assert "AAA" in view.message_text
@@ -766,9 +1044,9 @@ async def test_a_failure_for_a_symbol_left_behind_is_not_shown(
     world.errors["instrument_for"] = ConnectionError("down")
     app = _make_shell(instrument_env)
     async with app.run_test(size=_SIZE) as pilot:
-        view = await _open(app, pilot, "AAA")
+        view = await _open(app, pilot)
         view.gates["AAA"] = (started, gate)
-        app._poll()
+        app.workspace.set_ticker("AAA")
         await _until(pilot, started.is_set)
         app.workspace.set_ticker("BBB")
         gate.set()

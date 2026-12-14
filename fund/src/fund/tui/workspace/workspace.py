@@ -382,10 +382,13 @@ class Workspace(Container):
         hub's, wrapping from the last slot to the first. With one panel it takes the
         hub's own slot, so the hub is replaced and keeps its state. A function that is
         already visible is only made active. The workspace ticker needs no handing over:
-        every linked panel, shown or hidden, already holds it.
+        every linked panel, shown or hidden, already holds it. The opened function is
+        repainted before focus moves, which starts its read, as the menu bar's route
+        does through the app's refresh.
         """
         message.stop()
         panel = self.show(message.key, slot=self._slot_after(message.hub))
+        panel.view.refresh_view()
         panel.view.focus_primary()
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:

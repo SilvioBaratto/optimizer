@@ -230,9 +230,11 @@ async def test_a_forward_mode_reads_its_own_view_and_no_statement(
     app = _make_shell(fa_env)
     async with app.run_test(size=_ROOMY) as pilot:
         view = await _open(app, pilot)
+        # The mode comes first: a symbol is read as soon as it is linked, so linking it
+        # on the statement mode would read a statement before the choice was made.
+        await pilot.press("5")
         app.workspace.set_ticker("AAA")
-        await pilot.pause()
-        await _choose(app, pilot, "5")
+        await _load(app, pilot)
 
         assert world.calls.count("estimates") == 1
         assert world.calls.count("surprises") == 0

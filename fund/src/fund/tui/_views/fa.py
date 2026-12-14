@@ -354,16 +354,10 @@ class FaView(InstrumentView):
 
     def _after_choice(self) -> None:
         # The grid on screen belongs to the choice just left, so the base says
-        # "reading" at once instead of waiting for the next tick.
+        # "reading" at once and starts that read.
         self._close_chart()
         self._refresh_controls()
         self.refresh_view()
-        self._read_soon()
-
-    def _read_soon(self) -> None:
-        # Deferred so the state change that asked for it is applied first; the shell's
-        # in-flight guard keeps a view that is already reading from reading twice.
-        self.call_later(self.shell._poll_visible_views)
 
     def _refresh_controls(self) -> None:
         refresh_chips(self, self.state, self._overview, self._forward_missing)
