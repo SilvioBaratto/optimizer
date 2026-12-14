@@ -119,6 +119,25 @@ the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→
 (`1M 3M 6M 1Y 5Y MAX`). A chart smaller than 24 columns by 6 rows is replaced by one line of
 text. Charts only read and draw.
 
+**TABLE** (database browser) is a twelfth function, in the menu's Research group, one panel
+at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
+group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
+its exact count while small and `unknown` otherwise), its size and a one-line description,
+with a search box; a click or Enter opens the table in a grid in the same panel. The grid
+reads 50 rows a page by key, never by offset (`n` and `p` page), sorts on a header click,
+filters (`f`, one chip per filter, removed by a click), chooses its columns (`c`) and shows
+the columns hidden by default (`h`: every JSON and binary column and a few free-text ones,
+which are never exported). A cell that holds an instrument shows its ticker and a click
+loads it into the workspace; `This instrument` filters the table to the linked one. `g`
+charts one numeric column against the table's date column once the filters leave one value
+per date, and `e` exports the view to `FUND_EXPORT_DIR` as CSV (at most 100,000 rows; a
+cell that a spreadsheet would read as a formula is written as text). The header gives the
+table's latest date and marks a daily table as stale when it trails the newest price bar by
+more than five days. `Escape` goes back to the list. TABLE only reads: every query runs in
+a `READ ONLY` transaction with a 5-second limit, and on a table of over a million rows only
+a column that leads an index can be filtered or sorted, behind a plan check that refuses a
+full scan; it adds no index.
+
 **Ask** classifies each turn `query | action`. A query is answered from `fund.observe`
 reads summarized by a **lazily-built** model on a worker thread (no model ⇒ a status
 line, never a crash). An action (decision verbs only — approve / reject / killswitch /

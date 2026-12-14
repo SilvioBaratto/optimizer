@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         PriceReader,
         UniverseReader,
     )
+    from portopt_db.table_browser import TableBrowserReader
     from sqlalchemy.orm import Session
 
 
@@ -61,9 +62,27 @@ def instrument_search_reader(session: Session) -> InstrumentSearchReader:
     return UniverseRepository(session)
 
 
+def table_browser_reader(session: Session) -> TableBrowserReader:
+    """Return the table browser's read-only reader over ``session``.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries. Each call marks the
+            session's current transaction read-only until it ends, so pass a short-lived
+            session opened for reading, never one a writer shares.
+    """
+    # Imported here so ``import fund.readers`` (and through it every module that reads
+    # a price) does not load the catalog and query-builder modules the reader needs.
+    from portopt_db.repositories.catalog.table_browser_repository import (
+        TableBrowserRepository,
+    )
+
+    return TableBrowserRepository(session)
+
+
 __all__ = [
     "fx_rate_reader",
     "instrument_search_reader",
     "price_reader",
+    "table_browser_reader",
     "universe_reader",
 ]

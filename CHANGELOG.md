@@ -117,6 +117,119 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
+  `TABLE`, a browser of the database's own tables (the entries below describe each part).
+  It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
+  key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
+  a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
+  filter or a sort is offered only on a column that leads an index, behind a plan check
+  that refuses a full scan, and the browser adds no index. Columns hidden by default
+  (payloads and free text) are never exported. The help overlay (`?`) lists the `TABLE`
+  keys.
+- **portopt-db**: a read-only reader of the database's own tables, for the cockpit's
+  `TABLE` function (see the **fund** entries). It adds no table and no migration.
+  - `portopt_db.table_browser` is the public read port and imports only the standard
+    library. It holds the value types a view needs (`TableRef`, `TableInfo`,
+    `TableDetail`, `ColumnInfo`, `PageRequest`, `TablePage`, `ColumnFilter`, `Refusal`
+    and the enums behind them), the limits (`PAGE_SIZE` 50, `CHART_ROW_LIMIT` 5,000,
+    `EXPORT_ROW_CAP` 100,000, `STATEMENT_TIMEOUT_MS` 5,000, and the size of a large table:
+    `LARGE_TABLE_ROWS` 1,000,000 estimated rows, or 50 MB on disk for a table the planner
+    never analysed), `operators_for` (the filter operators a column kind may be given,
+    fewer on a large table) and the `TableBrowserReader` protocol, so a view or a test can
+    name the types and fake the reader without importing SQLAlchemy.
+  - `portopt_db.table_notes` is the curated map `"<schema>.<name>"` to a group, a one-line
+    description, the date column, the instrument column, whether the table gains a row on
+    every trading day, and the columns hidden by default. It covers all 71 tables, in 15
+    groups, and `tests/test_table_notes.py` fails when a model gains a table without a
+    note. Every `bytea`, `json` and `jsonb` column is hidden by default, plus the
+    free-text columns the notes name.
+  - `TableBrowserRepository` (`portopt_db.repositories.catalog`) implements the port over
+    one session for the `public` and `langgraph` schemas, and never writes. Every method
+    first makes the transaction `READ ONLY` and sets a 5-second `statement_timeout` local
+    to the transaction; a read the server cancels comes back as a page with
+    `Refusal.TIMED_OUT`, not as an exception. Pages are read by key, never by offset, and
+    a cursor holds the sort value and the primary key, so a composite key or tied values
+    skip and repeat no row. On a large table only a column that leads a valid, non-partial
+    btree index can be filtered or sorted, and a plain `EXPLAIN` must show no sequential
+    scan and a total cost under 100,000 before the page runs, else the page is refused
+    with `Refusal.WOULD_SCAN`. A nullable column cannot be sorted (`Refusal.NOT_SORTABLE`).
+    Table and column names reach SQL only after they match the catalog description, every
+    value is a bound parameter, and a value of the wrong type is refused as
+    `Refusal.BAD_VALUE`. `read_page`, `latest_value` and `exact_row_count` take a
+    description the caller already holds, so they check only that its schema is browsable
+    and raise `UnknownTableError` for another, such as `pg_catalog`, before any statement
+    runs. The two refusals the user sees without an exception, a read the statement limit
+    cancelled and a plan the gate cannot read, are also logged as warnings with the table
+    and the cause (the SQLSTATE, the malformed-plan reason), never a bound value or a
+    filter text.
+- **fund**: the cockpit has a `TABLE` function (title `Tables`, a new group `Research`
+  in the menu bar, one panel at a time) that lists every table of the database under a
+  heading for its domain group, in the order of the table notes. Each row gives the
+  table's qualified name, its row count, its size on disk with binary units (`64 kB`,
+  `812 MB`, `10 GB`) and a one-line description. The count is the planner's estimate and
+  always starts with `~` (`~33.0M`, `~756k`, `~412`); a table never analysed shows its
+  exact count while it is small and `unknown` otherwise, never `-1`. A search box above
+  the list filters by name or description as you type and reads nothing. One click, or
+  Enter, on a table opens it in a grid; a table that is not browsable or not described yet
+  says why on the line under the box instead. The list is read when the function is first
+  shown and again on `Reload` or `r`; a failed read leaves the list on screen with a
+  message that names only the class of the error, and an answer that arrives after a
+  newer read was started is dropped.
+- **fund**: opening a table in the `TABLE` function shows its rows in a grid in the same
+  panel, fifty to a page, read by key and never by offset. A line above the grid gives the
+  table, its size, `page N` (the total is not known) and its order; the date of the newest
+  row goes on a second line when the first has no room for it. `Previous` and `Next`
+  walk the pages and are greyed out on the first and the last one, and `← Tables` returns
+  to the list with its search and cursor as they were. A table with an indexed, non-empty
+  date column opens newest first; any other opens in key order, and a table whose
+  reader refuses the date order is shown in key order with the reason on the status line.
+  Clicking a column header sorts ascending, then descending, then back to the opening
+  order, from page 1. A column that can hold empty values (any nullable column, whatever
+  its data, because paging by key over empty values is ambiguous), has no order (JSON,
+  binary), or has no index on a table of over a million rows says why it cannot be
+  sorted. Columns
+  hidden by default (payloads and free text) read `(hidden)` and are not fetched until
+  `Show hidden` is on. A cell is cut at 40 characters, shows `NULL` for an empty value,
+  and draws markup or terminal escapes literally. A page the reader refuses keeps the last
+  page on screen with the reason; a failed read keeps it too and names only the class of
+  the error, and `Reload` reads the page again. Closing the grid drops an answer still on
+  its way.
+- **fund**: the `TABLE` grid filters, chooses its columns and follows instruments. `Filter`
+  opens a dialog with a column, an operator (`equals`, `is less than`, `is at most`,
+  `is greater than`, `is at least`, `starts with`, `contains`, `is empty`, as the column's
+  type allows) and a value, and the filters in force show under the toolbar as chips, three
+  to a line, each of which removes its filter when clicked. On a table of over a million
+  rows only a column that leads an index is offered, and the dialog says why for any other
+  column; a column hidden by default or of a type that cannot be filtered (JSON, binary)
+  is not offered either, and a value is cut at 200 characters. A filter the reader
+  refuses (a value the column cannot hold, a plan that would scan the table, a read the
+  limit cancelled) is dropped, the last page stays on screen and the reason is on the
+  status line. Adding or removing a filter reads page 1 again; filters stay while paging
+  and clear when another table opens. `Columns` opens a checklist of the columns that are not hidden by default
+  (at least one stays checked). On a table with an instrument column, a cell shows the
+  instrument's ticker instead of its id, underlined when it can be followed, and a click
+  on it loads that instrument's Yahoo symbol into the whole workspace; `This instrument`
+  filters the table to the instrument the workspace is linked to. Keys: `n` and `p` page,
+  `h` shows or hides the hidden columns, `f` filters, `c` chooses the columns and `Escape`
+  returns to the list. A table, column or reason that comes from the catalog is drawn
+  without terminal escapes, and a table that fails to read is logged once for each cause.
+- **fund**: the `TABLE` grid charts a column, exports the view and says how current a table
+  is. `Chart` (key `g`) draws one numeric column against the table's date column, newest
+  5,000 rows, in place of the grid with a picker for the column and `Back to grid` (also
+  `Escape`); it is offered once the filters pin the series to one row per date (an
+  instrument for a price table, the type, period and line item for statements, the
+  contract for an options chain) and the date column cannot be empty. Until then the
+  button is dimmed, and a click or its tooltip says what to filter first. `Export CSV`
+  (key `e`) writes the visible columns of the view, with its filters and order, from the
+  first row to `FUND_EXPORT_DIR` as `table-<schema>.<table>-<date>-<time>.csv`, 5,000 rows
+  a read, on a worker and not on the screen's thread; at 100,000 rows it stops and says
+  `wrote 100,000 rows (cut at 100,000)`. A cell that a spreadsheet would read as a formula
+  is written as text, the instrument column holds the real id, the file appears under its
+  name only once it is whole, and a failed export leaves no file and reports the kind of
+  error, never the path or the values. The header gains `latest <date>`, and a table that
+  gains a row every trading day and trails the newest price bar by more than five days is
+  marked `stale (<n> days behind the newest price bar)`. An empty table reads `This table
+  has no rows.` and a filter that matches nothing reads `No rows match the filters.`
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a

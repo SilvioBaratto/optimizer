@@ -539,7 +539,8 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 # (kept in sync with ShellApp.BINDINGS, each view's BINDINGS and ChartView's mouse
 # handlers and BINDINGS). It is packed to fit a
 # 24-row, 80-column terminal with the Close button visible, so a line is at most 76
-# columns wide: the dialog's content width.
+# columns wide (the dialog's content width) and the body at most 21 lines (24 rows less
+# the border and the header row): a new line needs another one freed.
 _HELP_TEXT = """\
 GLOBAL (each key is also a button under its panel's title, same confirms)
  a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
@@ -547,9 +548,8 @@ GLOBAL (each key is also a button under its panel's title, same confirms)
  t audit actor   f audit overrides   g audit this-pf   e export (Audit)
  tab / shift+tab move focus: header, menu bar, command bar, view
  menu bar: ↵ opens its list, ↑ / ↓ move, ↵ chooses, esc closes
- / command bar (esc clears)   ? / F1 help   q quit
-MOUSE  click a title bar to pick a panel, a menu title to open a function,
-       a button to run its key; the command bar (/) also opens functions
+ / command bar opens a function (esc clears)   ? / F1 help   q quit
+MOUSE  click a title to pick a panel or a function, a button to run its key
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
 VIEW-SCOPED
@@ -561,7 +561,8 @@ VIEW-SCOPED
  Ask           ↵ ask  /clear delete history  shift+tab log, then e export
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
- Stack         s start  h stop  m migrate  c setup  i status (all ask first)"""
+ Stack         s start  h stop  m migrate  c setup  i status (all ask first)
+ TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 
 class HelpScreen(ModalScreen[None]):

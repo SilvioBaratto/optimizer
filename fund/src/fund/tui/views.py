@@ -29,13 +29,11 @@ from fund.tui._views.ask import CLEAR_COMMAND as CLEAR_COMMAND
 from fund.tui._views.ask import AskView
 from fund.tui._views.audit import _AUDIT_CSV_HEADER as _AUDIT_CSV_HEADER
 from fund.tui._views.audit import _AUDIT_VIEW_LIMIT as _AUDIT_VIEW_LIMIT
-from fund.tui._views.audit import _CSV_FORMULA_TRIGGERS as _CSV_FORMULA_TRIGGERS
 from fund.tui._views.audit import AuditView
 from fund.tui._views.audit import _audit_cell as _audit_cell
 from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
-from fund.tui._views.audit import _csv_safe as _csv_safe
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
@@ -125,6 +123,7 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
+from fund.tui._views.table import TableView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -143,7 +142,10 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
 
 # The functions after the ten above. They are not views the host can reopen the cockpit
 # on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
-EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (("gp", "Price chart"),)
+EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
+    ("gp", "Price chart"),
+    ("table", "Tables"),
+)
 
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
@@ -159,6 +161,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
+    "table": TableView,
 }
 
 
@@ -190,5 +193,6 @@ __all__ = [
     "PostureView",
     "ShellView",
     "StackView",
+    "TableView",
     "build_views",
 ]

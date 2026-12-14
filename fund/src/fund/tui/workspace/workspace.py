@@ -16,6 +16,7 @@ ticker to its view when it changes, provided the view implements
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from textual import events
 from textual.app import ComposeResult
@@ -34,6 +35,9 @@ from fund.tui.workspace.layout import (
 from fund.tui.workspace.panel import Panel
 from fund.tui.workspace.registry import LEGACY_KEYS, chips_for
 from fund.tui.workspace.ticker import TickerAware
+
+if TYPE_CHECKING:
+    from fund.tui._views.table_widgets import GridTable
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
     Arrangement.ONE: "-one",
@@ -362,6 +366,13 @@ class Workspace(Container):
         """Hide the panel whose close button was pressed, unless it is the last."""
         message.stop()
         self.hide(message.panel.key)
+
+    def on_grid_table_instrument_chosen(
+        self, message: GridTable.InstrumentChosen
+    ) -> None:
+        """Load the instrument of a clicked table cell into the whole workspace."""
+        message.stop()
+        self.set_ticker(message.symbol)
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
         """Announce a link flip; the panel has already stored the new value.

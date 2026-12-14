@@ -78,7 +78,7 @@ optimizer       # in a new terminal: start the stack (asks for your passphrase),
 On a fresh machine the installer puts `~/.local/bin` on your PATH for shells started
 afterwards, so run `optimizer` in a new terminal.
 `optimizer` brings the stack up as `portopt start` does and opens the cockpit, a
-terminal app with ten views and a price chart, inside the fund container; `optimizer <portfolio-uuid>`
+terminal app with ten views, a price chart and a table browser, inside the fund container; `optimizer <portfolio-uuid>`
 opens it on one portfolio. It needs the fund engine, which `portopt start` runs only
 when a model backend is configured: without one, `optimizer` says so and exits 1.
 
@@ -520,9 +520,12 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with ten views (Posture,
-Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily brief, Data, Stack)
-and the GP price chart.
+`optimizer` opens the cockpit, a Textual oversight cockpit with twelve functions: ten
+views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
+brief, Data, Stack), the GP price chart and TABLE, a read-only browser of the database's
+71 tables (paged by key, with sort, filters, a column chooser, a chart and CSV export;
+a table of over a million rows is filtered and sorted only on an indexed column, and
+the cockpit adds no index).
 Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
 in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action

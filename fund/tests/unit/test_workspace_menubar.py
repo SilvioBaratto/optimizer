@@ -162,6 +162,25 @@ async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) 
 
 
 @pytest.mark.asyncio
+async def test_research_group_now_has_a_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        assert "Research" in _shown_labels(app)
+        await _open(pilot, "Research")
+        assert _rows(app) == ["TABLE  Tables"]
+        assert [f.key for f in functions_by_group()["Research"]] == ["table"]
+        await pilot.press("escape")
+        await pilot.pause()
+
+    assert [function.key for function in suggest_functions("tabl")] == ["table"]
+    parsed = parse_command("TABLE")
+    assert parsed.function is not None
+    assert parsed.function.key == "table"
+
+
+@pytest.mark.asyncio
 async def test_the_popup_opens_under_the_clicked_button(menu_env) -> None:
     app = _shell(menu_env)
     async with app.run_test(size=_SIZE) as pilot:
@@ -530,6 +549,22 @@ async def test_a_function_chosen_in_the_collapsed_menu_opens(menu_env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_collapsed_menu_lists_every_function_without_scrolling(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(70, 24)) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Menu")
+
+        popup = _popup(app)
+        assert popup.max_scroll_y == 0
+        assert popup.region.height == len(_rows(app)) + 2
+        assert app.screen.region.contains_region(popup.region)
+
+
+@pytest.mark.asyncio
 async def test_the_menu_collapses_and_restores_on_resize(menu_env) -> None:
     app = _shell(menu_env)
     async with app.run_test(size=_SIZE) as pilot:
@@ -568,7 +603,7 @@ async def test_the_menu_and_the_command_bar_share_one_row_at_80_by_24(menu_env) 
         for label in (*functions_by_group(), "Layout"):
             assert label in row
         assert "Command" in row
-        assert app.query_one("#cmd-input", Input).region.width > 20
+        assert app.query_one("#cmd-input", Input).region.width >= 20
 
 
 # --- the menu is the way to every view ------------------------------------------
@@ -614,6 +649,9 @@ async def test_a_view_opens_with_the_keyboard_alone(menu_env) -> None:
         app.focus_navigation()
         await pilot.pause()
         assert app.focused is _button(app, "Markets")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Research")
         await pilot.press("tab")
         await pilot.pause()
         assert app.focused is _button(app, "Fund")

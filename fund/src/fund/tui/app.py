@@ -1,12 +1,12 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
 A mission-control shell of ten views (Posture · Deliberation · Decisions · Constraints ·
-Audit · Performance · Ask · Daily brief · Data · Stack) and the ``GP`` price chart,
-hosted one to four panels at a time in a :class:`~fund.tui.workspace.Workspace`, that
-can land fund-wide or focused on one portfolio. A menu bar and a command bar open the
-functions, and each panel carries a row of action chips that run the same actions as
-the keys. Every data surface is read from the model-free read model
-(``fund.observe``); the App owns all side effects:
+Audit · Performance · Ask · Daily brief · Data · Stack), the ``GP`` price chart and the
+``TABLE`` browser of the database's tables, hosted one to four panels at a time in a
+:class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
+portfolio. A menu bar and a command bar open the functions, and each panel carries a
+row of action chips that run the same actions as the keys. Every data surface is read
+from the model-free read model (``fund.observe``); the App owns all side effects:
 
 * **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
   timer (``poll_interval``, ~2s) and repaints every visible view the way
