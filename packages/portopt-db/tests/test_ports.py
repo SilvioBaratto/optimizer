@@ -52,6 +52,7 @@ from portopt_db.ports import (
     SecuritySummaryReader,
     UniverseReader,
 )
+from portopt_db.repositories.instrument_views.analyst_reader import AnalystRepository
 from portopt_db.repositories.instrument_views.fundamentals_reader import (
     FundamentalsRepository,
 )
@@ -70,6 +71,7 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (InstrumentSearchReader, UniverseRepository),
     (ProfileReader, ProfileRepository),
     (FundamentalsReader, FundamentalsRepository),
+    (AnalystReader, AnalystRepository),
     (SecuritySummaryReader, SecuritySummaryRepository),
 ]
 
