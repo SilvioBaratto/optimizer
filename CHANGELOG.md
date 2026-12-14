@@ -1204,6 +1204,11 @@ Behaviour changes to know about:
   about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
   jobs of one pull-request run were cancelled at the 45-minute limit although the tests
   were passing. Splitting or parallelising the suite is the lasting fix and is not done.
+- **ci**: the `fund-test` job timeout goes from 75 to 120 minutes. The suite now has
+  about 6,040 tests and the job took 54 to 76 minutes on the runners: the 3.12 job of one
+  push run was cancelled twice at the 75-minute limit with about 5,950 tests done and none
+  failed, which left the pull request blocked on the required check. Splitting or
+  parallelising the suite is still the lasting fix and is not done.
 
 Wording only, no behaviour change:
 
