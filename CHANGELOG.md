@@ -160,6 +160,13 @@ The entries under Security affect privacy or configuration and come first.
   never a bound value) with a hidden `r` and a `Reload` button to read again. `DES` and
   `FA` are now command words in the command bar. The screens themselves come with the
   entries that follow.
+- **fund**: `DES` shows a listing's stored profile: a header (symbol, name, exchange,
+  currency, when it was stored and its age, flagged `stale` after 4 days) and four blocks
+  (identity, quote and valuation, ownership and risk, and the business summary). Market
+  capitalisation and enterprise value are labelled with the major currency unit while a
+  price quoted in minor units reads `pence`; an ISIN that is not stored says `not stored`
+  and any other missing field prints `-`. Text that came from the database is drawn
+  literally, never as markup. At 80 by 24 the body scrolls under a pinned header.
 - **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
   the four instrument functions above and `TABLE`, a browser of the database's own
   tables (the entries below describe each part).
