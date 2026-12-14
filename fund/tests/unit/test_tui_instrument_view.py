@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 from _instrument_fakes import FakeInstrumentWorld, make_summary
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from portopt_db.instrument_views import SecuritySummary
 from sqlalchemy.exc import OperationalError
 from test_tui import _screen_lines
@@ -848,14 +848,14 @@ async def test_a_screen_with_a_body_scroll_forwards_the_page_home_and_end_keys(
         assert scroll.scroll_y == 0
 
         await pilot.press("pagedown")
-        await pilot.pause()
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
         assert 0 < scroll.scroll_y < scroll.max_scroll_y
         await pilot.press("end")
-        await pilot.pause()
-        assert scroll.scroll_y == scroll.max_scroll_y
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y
+        )
         await pilot.press("home")
-        await pilot.pause()
-        assert scroll.scroll_y == 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
 
 @pytest.mark.asyncio
@@ -888,9 +888,8 @@ async def test_a_new_symbol_starts_at_the_top_and_a_reload_keeps_the_place(
         await _load(app, pilot)
         scroll = view.query_one(f"#{_SCROLL_ID}", VerticalScroll)
         scroll.scroll_end(animate=False)
-        await pilot.pause()
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
         place = scroll.scroll_y
-        assert place > 0
 
         view.action_reload()
         await _load(app, pilot)
@@ -900,9 +899,9 @@ async def test_a_new_symbol_starts_at_the_top_and_a_reload_keeps_the_place(
 
         app.workspace.set_ticker("BBB")
         await _load(app, pilot)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
         assert view.shown_symbol == "BBB"
-        assert scroll.scroll_y == 0
 
 
 @pytest.mark.asyncio
@@ -915,13 +914,12 @@ async def test_a_symbol_drawn_again_after_a_sentence_starts_at_the_top(
         await _load(app, pilot)
         scroll = view.query_one(f"#{_SCROLL_ID}", VerticalScroll)
         scroll.scroll_end(animate=False)
-        await pilot.pause()
-        assert scroll.scroll_y > 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
 
         app.workspace.set_ticker("EMPTY")
         await _load(app, pilot)
         app.workspace.set_ticker("AAA")
         await _load(app, pilot)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
         assert [result.symbol for result in view.painted] == ["AAA", "EMPTY", "AAA"]
-        assert scroll.scroll_y == 0

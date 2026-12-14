@@ -14,7 +14,7 @@ import datetime as dt
 
 import pytest
 from _instrument_fakes import FakeInstrumentWorld, make_profile
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``des_env``)
 from textual.containers import VerticalScroll
@@ -102,7 +102,9 @@ async def _scrolled_rows(app: ShellApp, pilot: Pilot, view: DesView) -> list[str
         scroll.max_scroll_y,
     ):
         scroll.scroll_to(y=offset, animate=False)
-        await pilot.pause()
+        await scrolled_until(
+            pilot, scroll, lambda offset=offset: scroll.scroll_y == offset
+        )
         rows.extend(_screen_lines(app))
     return rows
 
@@ -354,17 +356,17 @@ async def test_the_arrow_and_page_keys_scroll_the_body(des_env, world) -> None:
         assert scroll.scroll_y == 0
 
         await pilot.press("down")
-        await pilot.pause()
-        assert scroll.scroll_y > 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
         await pilot.press("end")
-        await pilot.pause()
-        assert scroll.scroll_y == scroll.max_scroll_y
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y
+        )
         await pilot.press("pageup")
-        await pilot.pause()
-        assert scroll.scroll_y < scroll.max_scroll_y
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y < scroll.max_scroll_y
+        )
         await pilot.press("home")
-        await pilot.pause()
-        assert scroll.scroll_y == 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
 
 # --- a second symbol ---------------------------------------------------------------
@@ -381,17 +383,16 @@ async def test_a_second_symbol_replaces_the_first_and_starts_at_the_top(
         view = await _show(app, pilot, "AAA")
         scroll = view.query_one(_SCROLL, VerticalScroll)
         scroll.scroll_end(animate=False)
-        await pilot.pause()
-        assert scroll.scroll_y > 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
 
         app.workspace.set_ticker("BBB")
         await _load(app, pilot)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
         rows = _screen_lines(app)
         assert any("DES BBB" in row for row in rows)
         assert any("Utilities" in row for row in rows)
         assert not any("AAA Corp" in row or "Technology" in row for row in rows)
-        assert scroll.scroll_y == 0
 
 
 @pytest.mark.asyncio

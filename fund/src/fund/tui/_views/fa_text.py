@@ -92,21 +92,21 @@ def _fetched(fetched_at: dt.datetime | None, now: dt.datetime) -> str:
     return f"stale, {age}" if seen.stale else age
 
 
-def missing_sentence(symbol: str, state: FaState, data: FaData) -> str:
+def missing_sentence(symbol: str, state: FaState, fa_read: FaData) -> str:
     """Say why a statement mode has no grid to draw.
 
     Args:
         symbol: The listing's Yahoo symbol.
         state: The mode and period in force, a statement mode.
-        data: What was read for the listing.
+        fa_read: What was read for the listing.
 
     Returns:
         For a listing with no statement group, the fund sentence for an ETF and the
         no-statements sentence for any other; otherwise that the group of the mode in
         force is not stored.
     """
-    if not data.overview:
-        if (data.instrument_type or "").upper() == _ETF:
+    if not fa_read.overview:
+        if (fa_read.instrument_type or "").upper() == _ETF:
             return fund_has_no_statements(symbol)
         return no_data("statements", symbol)
     noun = _STATEMENT_NOUNS.get(state.mode, "statements")

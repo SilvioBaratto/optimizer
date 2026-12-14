@@ -22,7 +22,7 @@ from _instrument_fakes import (
     make_profile,
     make_target,
 )
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from portopt_db.instrument_views import AnalystAction, RecommendationRow
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``anr_env``)
@@ -163,7 +163,9 @@ async def _scrolled_rows(app: ShellApp, pilot: Pilot, view: AnrView) -> list[str
         scroll.max_scroll_y,
     ):
         scroll.scroll_to(y=offset, animate=False)
-        await pilot.pause()
+        await scrolled_until(
+            pilot, scroll, lambda offset=offset: scroll.scroll_y == offset
+        )
         rows.extend(_screen_lines(app))
     return rows
 
@@ -234,8 +236,9 @@ async def test_the_header_stays_above_the_body_while_it_scrolls(anr_env, world) 
     app = _make_shell(anr_env)
     async with app.run_test(size=_COMPACT) as pilot:
         view = await _show(app, pilot, "AAA")
-        view.query_one(_SCROLL, VerticalScroll).scroll_end(animate=False)
-        await pilot.pause()
+        scroll = view.query_one(_SCROLL, VerticalScroll)
+        scroll.scroll_end(animate=False)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
 
         assert _has(app, "ANR AAA  45 analysts")
 
@@ -464,8 +467,11 @@ async def test_the_first_page_lists_the_newest_25_changes_with_their_words(
     app = _make_shell(anr_env)
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "AAA")
-        view.query_one(_SCROLL, VerticalScroll).scroll_end(animate=False)
-        await pilot.pause()
+        scroll = view.query_one(_SCROLL, VerticalScroll)
+        scroll.scroll_end(animate=False)
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y
+        )
 
         first = _row_with(app, "AAA Firm 0 ")
         assert first.split()[:2] == ["2026-12-11", "AAA"]
@@ -686,17 +692,17 @@ async def test_the_arrow_and_page_keys_scroll_the_body(anr_env, world) -> None:
         assert scroll.scroll_y == 0
 
         await pilot.press("down")
-        await pilot.pause()
-        assert scroll.scroll_y > 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
         await pilot.press("end")
-        await pilot.pause()
-        assert scroll.scroll_y == scroll.max_scroll_y
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y
+        )
         await pilot.press("pageup")
-        await pilot.pause()
-        assert scroll.scroll_y < scroll.max_scroll_y
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y < scroll.max_scroll_y
+        )
         await pilot.press("home")
-        await pilot.pause()
-        assert scroll.scroll_y == 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
 
 @pytest.mark.asyncio
@@ -727,15 +733,14 @@ async def test_a_second_symbol_replaces_the_first_and_starts_at_the_top(
         view = await _show(app, pilot, "AAA")
         scroll = view.query_one(_SCROLL, VerticalScroll)
         scroll.scroll_end(animate=False)
-        await pilot.pause()
-        assert scroll.scroll_y > 0
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y > 0)
 
         app.workspace.set_ticker("BBB")
         await _load(app, pilot)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
         assert _has(app, "ANR BBB")
         assert not _has(app, "ANR AAA")
-        assert scroll.scroll_y == 0
         rows = await _scrolled_rows(app, pilot, view)
         assert any("BBB Firm 0 " in row for row in rows)
         assert not any("AAA Firm" in row for row in rows)

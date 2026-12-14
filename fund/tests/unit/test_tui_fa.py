@@ -11,6 +11,7 @@ mode left behind never paints.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import threading
@@ -31,9 +32,11 @@ from rich.text import Text
 from sqlalchemy.exc import OperationalError
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``fa_env``)
+from textual.binding import Binding, BindingType
 from textual.pilot import Pilot
 from textual.widgets import Button
 
+from fund import observe
 from fund.tui import views as tui_views
 from fund.tui._views.fa import FaView
 from fund.tui._views.fa_grid import StatementGrid
@@ -235,6 +238,25 @@ def _cells(view: FaView) -> list[list[str]]:
     ]
 
 
+def _labels(view: FaView) -> list[str]:
+    return [row[0] for row in _cells(view)]
+
+
+def _record_painted_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[StatementKind | None]:
+    """Note the kind of every table the grid is handed, ``None`` for a sentence."""
+    painted: list[StatementKind | None] = []
+    show = StatementGrid.show
+
+    def noting(self, table, *args, **kwargs):
+        painted.append(None if table is None else table.kind)
+        return show(self, table, *args, **kwargs)
+
+    monkeypatch.setattr(StatementGrid, "show", noting)
+    return painted
+
+
 def _row_of(view: FaView, label: str) -> list[str]:
     return next(row for row in _cells(view) if row[0].startswith(label))
 
@@ -385,13 +407,13 @@ async def test_the_period_chips_switch_between_annual_and_quarterly(
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "AAA")
 
-        await _choose(app, pilot, "q")
+        await _choose(app, pilot, "m")
 
         assert "FA AAA  Income  quarterly" in _screen_row(app, "FA AAA")
         assert len(_cells(view)[0]) - 1 > 8
         assert _QUARTER_PERIODS[0].isoformat() in "\n".join(_screen_lines(app))
 
-        await _choose(app, pilot, "a")
+        await _choose(app, pilot, "y")
 
         assert "FA AAA  Income  annual" in _screen_row(app, "FA AAA")
 
@@ -522,7 +544,7 @@ async def test_a_stock_with_only_annual_data_greys_the_quarterly_chip_with_its_r
             "Quarterly: none stored for Income" in row for row in _screen_lines(app)
         )
 
-        await pilot.press("q")
+        await pilot.press("m")
         await _load(app, pilot)
 
         assert view.state.period is _ANNUAL
@@ -576,7 +598,7 @@ async def test_the_period_chips_are_greyed_in_a_mode_with_no_period(
         assert view.query_one("#fa-period-quarterly", Button).disabled
         assert any("statements only" in row for row in _screen_lines(app))
 
-        await _choose(app, pilot, "q")
+        await _choose(app, pilot, "m")
 
         assert view.state.mode is FaMode.VALUATION
         assert app.is_running
@@ -615,6 +637,119 @@ async def test_every_chip_reads_in_full_whichever_mode_is_chosen(
             chip_row = next(row for row in _screen_lines(app) if "Income" in row)
             for chip in _CHIPS:
                 assert chip in chip_row
+
+
+# --- the keys of the screen and the keys of the shell --------------------------------
+
+
+def _keys_of(bindings: list[BindingType]) -> set[str]:
+    return {
+        binding.key if isinstance(binding, Binding) else binding[0]
+        for binding in bindings
+    }
+
+
+def test_the_screen_binds_none_of_the_keys_the_shell_owns() -> None:
+    shell_keys = _keys_of(ShellApp.BINDINGS)
+
+    assert {"a", "q", "r", "k", "slash"} <= shell_keys
+    assert not _keys_of(FaView.BINDINGS) & shell_keys
+    assert {"y", "m"} <= _keys_of(FaView.BINDINGS)
+    assert not set("123456") & shell_keys
+
+
+@pytest.mark.asyncio
+async def test_approve_and_quit_reach_the_shell_while_the_screen_has_focus(
+    fa_env, world, monkeypatch
+) -> None:
+    reached: list[str] = []
+
+    async def quit_noted(self) -> None:
+        reached.append("quit")
+
+    monkeypatch.setattr(
+        ShellApp, "action_decide_approve", lambda self: reached.append("approve")
+    )
+    monkeypatch.setattr(ShellApp, "action_quit", quit_noted)
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+        view.focus()
+        await pilot.pause()
+        assert app.focused is view
+
+        await pilot.press("a")
+        await pilot.press("q")
+
+        assert reached == ["approve", "quit"]
+        assert view.state.period is _ANNUAL
+
+
+@pytest.mark.asyncio
+async def test_y_and_m_choose_the_period_and_the_digits_the_mode(fa_env, world) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("m")
+        assert view.state.period is _QUARTERLY
+        await pilot.press("y")
+        assert view.state.period is _ANNUAL
+        for mode, key in _MODE_KEYS.items():
+            await pilot.press(key)
+            assert view.state.mode is mode
+        await app.workers.wait_for_complete()
+
+
+# --- a choice is read at once ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_mode_reads_it_at_once_without_a_poll_tick(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("2")
+        await _until(pilot, lambda: "Total Assets" in _labels(view))
+
+        assert "Total Revenue" not in _labels(view)
+        assert world.calls.count("statement_table") == 2
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_period_reads_it_at_once_without_a_poll_tick(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("m")
+        await _until(
+            pilot, lambda: "FA AAA  Income  quarterly" in "\n".join(_screen_lines(app))
+        )
+
+        assert len(_cells(view)[0]) - 1 > 8
+        assert world.calls.count("statement_table") == 2
+
+
+@pytest.mark.asyncio
+async def test_two_quick_choices_end_on_the_last_one(fa_env, world) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("2")
+        await pilot.press("3")
+        await _until(pilot, lambda: "Operating Cash Flow" in _labels(view))
+
+        assert view.state.mode is FaMode.CASH_FLOW
+        assert "Total Assets" not in _labels(view)
+        assert "FA AAA  Cash flow" in _screen_row(app, "FA AAA")
+        assert world.calls.count("statement_table") <= 3
 
 
 # --- the chips stay usable ----------------------------------------------------------
@@ -705,6 +840,7 @@ async def test_two_quick_mode_switches_drop_the_answer_of_the_first_read(
             started.set()
             assert release.wait(_WAIT_SECONDS)
 
+    painted = _record_painted_kinds(monkeypatch)
     monkeypatch.setattr(world, "record", gated)
     app = _make_shell(fa_env)
     async with app.run_test(size=_FULL) as pilot:
@@ -716,19 +852,79 @@ async def test_two_quick_mode_switches_drop_the_answer_of_the_first_read(
         await pilot.press("2")
         await pilot.press("3")
         release.set()
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-
-        assert view.shown_symbol is None
-        assert _grid(view).row_count == 0
-        assert not any("Total Revenue" in row for row in _screen_lines(app))
-
-        await _load(app, pilot)
+        await _until(pilot, lambda: "Operating Cash Flow" in _labels(view))
 
         assert view.state.mode is FaMode.CASH_FLOW
-        assert "Operating Cash Flow" in [row[0] for row in _cells(view)]
         assert not any(row[0] == "Total Revenue" for row in _cells(view))
+        assert StatementKind.INCOME not in painted
+        assert StatementKind.BALANCE not in painted
         assert world.calls.count("statement_table") == 2
+
+
+@pytest.mark.asyncio
+async def test_a_choice_made_while_a_read_is_out_is_read_when_that_one_returns(
+    fa_env, world, monkeypatch
+) -> None:
+    started, release = threading.Event(), threading.Event()
+    held = []
+    original = world.record
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        def gated(method: str) -> None:
+            original(method)
+            if method == "statement_table" and not held:
+                held.append(method)
+                started.set()
+                assert release.wait(_WAIT_SECONDS)
+
+        monkeypatch.setattr(world, "record", gated)
+        await pilot.press("2")
+        await _until(pilot, started.is_set)
+        await pilot.press("3")
+        release.set()
+        await _until(pilot, lambda: "Operating Cash Flow" in _labels(view))
+
+        assert "Total Assets" not in _labels(view)
+        assert world.calls.count("statement_table") == 3
+
+
+@pytest.mark.asyncio
+async def test_a_read_uses_the_choice_it_was_dispatched_for(
+    fa_env, world, monkeypatch
+) -> None:
+    started, release = threading.Event(), threading.Event()
+    statements_read: list[tuple[StatementKind, PeriodKind]] = []
+    read_statement = observe.instrument_statement
+
+    def spy(session, symbol, kind, period_kind):
+        statements_read.append((kind, period_kind))
+        return read_statement(session, symbol, kind, period_kind)
+
+    monkeypatch.setattr(observe, "instrument_statement", spy)
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+        statements_read.clear()
+        real_factory = app._session_factory
+
+        @contextlib.contextmanager
+        def held_factory():
+            started.set()
+            assert release.wait(_WAIT_SECONDS)
+            with real_factory() as session:
+                yield session
+
+        monkeypatch.setattr(app, "_session_factory", held_factory)
+        await pilot.press("2")
+        await _until(pilot, started.is_set)
+        view.state.select_mode(FaMode.CASH_FLOW)
+        release.set()
+        await _until(pilot, lambda: "Operating Cash Flow" in _labels(view))
+
+        assert statements_read[0] == (StatementKind.BALANCE, _ANNUAL)
+        assert statements_read[-1] == (StatementKind.CASH_FLOW, _ANNUAL)
 
 
 # --- text that came from the database -------------------------------------------------
@@ -786,7 +982,7 @@ async def test_at_80_by_24_the_valuation_and_a_quarterly_table_fit_too(
     app = _make_shell(fa_env)
     async with app.run_test(size=_COMPACT) as pilot:
         view = await _show(app, pilot, "AAA")
-        for key in ("4", "1", "q", "2", "3"):
+        for key in ("4", "1", "m", "2", "3"):
             await _choose(app, pilot, key)
             assert _grid(view).max_scroll_x == 0
             assert max(len(row) for row in _screen_lines(app)) <= _COLUMNS
