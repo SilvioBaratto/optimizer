@@ -24,6 +24,7 @@ must patch the ``fund.tui._views`` module that defines it.
 
 from __future__ import annotations
 
+from fund.tui._views.anr import AnrView
 from fund.tui._views.ask import _ASK_RENDER_LIMIT as _ASK_RENDER_LIMIT
 from fund.tui._views.ask import CLEAR_COMMAND as CLEAR_COMMAND
 from fund.tui._views.ask import AskView
@@ -155,7 +156,7 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
 
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``. The
-# four instrument screens share one stand-in until each gets a class of its own.
+# instrument screens without a class of their own share one stand-in until they get one.
 _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "posture": PostureView,
     "deliberation": DeliberationView,
@@ -171,7 +172,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "sec": InstrumentPlaceholderView,
     "des": DesView,
     "fa": InstrumentPlaceholderView,
-    "anr": InstrumentPlaceholderView,
+    "anr": AnrView,
     "table": TableView,
 }
 
@@ -192,6 +193,7 @@ def build_views() -> list[ShellView]:
 __all__ = [
     "EXTRA_VIEW_SPECS",
     "VIEW_SPECS",
+    "AnrView",
     "AskView",
     "AuditView",
     "DailyBriefView",
