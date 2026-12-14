@@ -48,7 +48,7 @@ _LAST_DAY_OF_FEBRUARY = 28
 
 
 class _ShareCounts(NamedTuple):
-    count: int | None
+    latest: int | None
     date: dt.date | None
     year_ago: int | None
 
@@ -132,7 +132,7 @@ def _share_fields(
     shares: _ShareCounts, last_fiscal_year_end: dt.date | None
 ) -> dict[str, Any]:
     return {
-        "shares": shares.count,
+        "shares": shares.latest,
         "shares_date": shares.date,
         "shares_year_ago": shares.year_ago,
         "last_fiscal_year_end": last_fiscal_year_end,

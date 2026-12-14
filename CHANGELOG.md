@@ -117,6 +117,25 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
+  `ANR` and `SEC`, still to come). It adds no table and no migration.
+  - `portopt_db.instrument_views` holds the result types (profile, statement tables and
+    summaries, estimates, earnings surprises, analyst ratings, price target and actions,
+    and a one-line summary of what is stored) and the limits that bound each read; it
+    imports only the standard library. `portopt_db.ports` gains the four Protocols
+    `ProfileReader`, `FundamentalsReader`, `AnalystReader` and `SecuritySummaryReader`.
+  - The readers (`ProfileReadRepository`, `FundamentalsReadRepository`,
+    `AnalystReadRepository`, `SecuritySummaryReadRepository`) make the session's
+    transaction `READ ONLY` with a 5-second limit through the shared
+    `portopt_db.repositories.read_only` helper, which the table browser now uses too.
+    Money stays in the currency the data carries (no conversion); the valuation table
+    returns the newest weekly panel and up to eight calendar quarter-end panels.
+- **fund**: `fund.observe` gains seven reads for the instrument screens
+  (`security_summary`, `instrument_profile`, `statement_overview`, `instrument_statement`,
+  `instrument_estimates`, `instrument_surprises`, `instrument_analysts`). Each resolves a
+  Yahoo symbol and answers with a status (`OK`, `NO_INSTRUMENT`, `DELISTED` or `NO_DATA`)
+  next to the data, so a screen can say why it has nothing to draw. `fund.readers` gains
+  the four matching factories.
 - **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
   `TABLE`, a browser of the database's own tables (the entries below describe each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
