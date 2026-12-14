@@ -142,13 +142,26 @@ class InstrumentView(ShellView):
         self._screen: Screen | None = None
 
     def compose(self) -> ComposeResult:
-        """Yield the toolbar, the two lines of the base and the screen's own content."""
+        """Yield the toolbar, the controls, the base's two lines and the content."""
         with Horizontal(id=_TOOLBAR_ID):
             yield toolbar_button("Reload", _RELOAD_ID)
+        yield from self.compose_controls()
         yield Static("", id=_BANNER_ID, markup=False)
         yield Static("", id=_MESSAGE_ID, markup=False)
         with Vertical(id=_CONTENT_ID):
             yield from self.compose_content()
+
+    def compose_controls(self) -> ComposeResult:
+        """Yield the controls the screen keeps on show whatever the read says.
+
+        They sit between the toolbar and the sentences and, unlike
+        :meth:`compose_content`, the base never hides them, so a user can still pick
+        another mode of the screen while a read failed or the symbol is unknown.
+
+        Returns:
+            The widgets, none by default.
+        """
+        return iter(())
 
     def compose_content(self) -> ComposeResult:
         """Yield the widgets the screen draws into; shown only while there is content.

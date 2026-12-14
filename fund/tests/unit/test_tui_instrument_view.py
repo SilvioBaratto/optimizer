@@ -44,6 +44,10 @@ _WAIT_SECONDS = 10.0
 _LOGGER = "fund.tui.views"
 _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
+# Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
+# stores no statement: the statement group, the groups stored and, to tell a fund from
+# a stock, the profile.
+_LOOKUPS_PER_READ = {"fa": 3}
 _CONTENT = "#instrument-content"
 _SCROLL_ID = "probe-scroll"
 # Far taller than the 40 rows of the test terminal, so the body can always scroll.
@@ -116,6 +120,13 @@ class _CatchingProbeView(_ProbeView):
         yield _KeyCatcher(id="probe-body", markup=False)
 
 
+class _ControlsProbeView(_ProbeView):
+    """A screen with a control of its own that the base never hides."""
+
+    def compose_controls(self) -> ComposeResult:
+        yield Static("controls", id="probe-controls", markup=False)
+
+
 class _DriverError(Exception):
     pgcode = "57014"
 
@@ -162,6 +173,12 @@ def scrolling_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
 def catching_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """Build ``sec`` as the probe screen whose focusable widget records its keys."""
     monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _CatchingProbeView)
+
+
+@pytest.fixture
+def controls_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build ``sec`` as the probe screen with a control outside its content."""
+    monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _ControlsProbeView)
 
 
 def _reads(world: FakeInstrumentWorld) -> int:
@@ -237,7 +254,9 @@ async def test_a_linked_symbol_reaches_every_instrument_function(
 
         assert isinstance(view, InstrumentView)
         assert view.shown_symbol == "AAA"
-        assert _reads(world) == 1
+        assert _reads(world) == _LOOKUPS_PER_READ.get(key, 1)
+        await _load(app, pilot)
+        assert _reads(world) == _LOOKUPS_PER_READ.get(key, 1)
 
 
 def test_the_help_names_the_four_instrument_functions() -> None:
@@ -260,6 +279,56 @@ def test_the_hooks_of_the_base_are_for_a_subclass_to_fill() -> None:
         view.read(object(), "AAA")
     with pytest.raises(NotImplementedError):
         view.paint(result)
+
+
+def test_a_screen_has_no_controls_of_its_own_unless_it_composes_some() -> None:
+    assert list(InstrumentView("sec", "Security").compose_controls()) == []
+
+
+@pytest.mark.asyncio
+async def test_the_controls_of_a_screen_sit_between_the_toolbar_and_the_sentences(
+    instrument_env, world, controls_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+
+        assert [child.id for child in view.children[:4]] == [
+            "instrument-toolbar",
+            "probe-controls",
+            "instrument-banner",
+            "instrument-message",
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("symbol", [None, "ZZZ"])
+async def test_the_controls_stay_on_screen_while_the_content_is_a_sentence(
+    instrument_env, world, controls_probe_keys, symbol
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, symbol)
+        await _load(app, pilot)
+
+        assert not view.query_one(_CONTENT).display
+        assert view.query_one("#probe-controls").display
+        assert any("controls" in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_the_controls_stay_on_screen_when_the_read_fails(
+    instrument_env, world, controls_probe_keys
+) -> None:
+    world.errors["instrument_for"] = _database_error()
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+
+        assert "OperationalError" in view.message_text
+        assert not view.query_one(_CONTENT).display
+        assert any("controls" in row for row in _screen_lines(app))
 
 
 # --- when it reads ---------------------------------------------------------------

@@ -21,6 +21,9 @@ _PURE_MODULES = (
     "fund.tui._views.instrument_text",
     "fund.tui._views.des_model",
     "fund.tui._views.anr_model",
+    "fund.tui._views.fa_model",
+    "fund.tui._views.fa_layout",
+    "fund.tui._views.fa_text",
 )
 _FORBIDDEN = (
     "textual",

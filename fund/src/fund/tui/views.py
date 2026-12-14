@@ -74,6 +74,7 @@ from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
+from fund.tui._views.fa import FaView
 from fund.tui._views.gp import GpView
 from fund.tui._views.instrument_view import InstrumentPlaceholderView, InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
@@ -171,7 +172,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "gp": GpView,
     "sec": InstrumentPlaceholderView,
     "des": DesView,
-    "fa": InstrumentPlaceholderView,
+    "fa": FaView,
     "anr": AnrView,
     "table": TableView,
 }
@@ -201,6 +202,7 @@ __all__ = [
     "DecisionsView",
     "DeliberationView",
     "DesView",
+    "FaView",
     "GpView",
     "InstrumentPlaceholderView",
     "InstrumentView",
