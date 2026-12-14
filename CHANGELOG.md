@@ -167,6 +167,14 @@ The entries under Security affect privacy or configuration and come first.
   price quoted in minor units reads `pence`; an ISIN that is not stored says `not stored`
   and any other missing field prints `-`. Text that came from the database is drawn
   literally, never as markup. At 80 by 24 the body scrolls under a pinned header.
+- **fund**: `ANR` shows the analyst view of a listing: the rating distribution for each
+  stored snapshot (strong buy to strong sell, a bar per bucket and the change against
+  the oldest snapshot; a count that is not stored prints `-`, never `0`), the price
+  target (low, mean, median and high on a range bar with the current price marked, the
+  upside to the mean, in the listing's quote currency or `currency not stored`) and the
+  rating actions (date, firm, grades and what happened: upgrade, downgrade, initiated,
+  maintained, reiterated), 25 to a page with `n` and `p` through the newest 200 and the
+  stored total shown beside them. A snapshot older than 4 days is flagged `stale`.
 - **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
   the four instrument functions above and `TABLE`, a browser of the database's own
   tables (the entries below describe each part).
