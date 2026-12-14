@@ -1,4 +1,4 @@
-"""Tests for the statement reads of ``FundamentalsRepository``, behind the FA screen.
+"""Tests for the statement reads of ``FundamentalsReadRepository``, for the FA screen.
 
 The repository runs on the in-memory SQLite database of the unit suite. What only a
 server can show (the read-only transaction, the statement limit) is covered by
@@ -36,7 +36,7 @@ from portopt_db.models.market_data.yfinance_data import FinancialStatement
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.repositories import read_only
 from portopt_db.repositories.instrument_views.fundamentals_reader import (
-    FundamentalsRepository,
+    FundamentalsReadRepository,
 )
 
 _QUARTER_END_DAYS = ((3, 31), (6, 30), (9, 30), (12, 31))
@@ -101,7 +101,9 @@ def _table(
     ),
 ) -> StatementTable | None:
     kind, period = group
-    return FundamentalsRepository(session).statement_table(instrument.id, kind, period)
+    return FundamentalsReadRepository(session).statement_table(
+        instrument.id, kind, period
+    )
 
 
 def _periods(table: StatementTable | None) -> tuple[dt.date, ...]:
@@ -631,7 +633,7 @@ def test_a_group_with_no_stored_row_returns_none(
 
 
 def test_an_unknown_instrument_has_no_table(db_session: Session) -> None:
-    repository = FundamentalsRepository(db_session)
+    repository = FundamentalsReadRepository(db_session)
 
     table = repository.statement_table(
         uuid.uuid4(), StatementKind.INCOME, PeriodKind.ANNUAL
@@ -726,7 +728,7 @@ def test_statement_summaries_list_the_groups_of_the_instrument_only(
     )
     db_session.flush()
 
-    summaries = FundamentalsRepository(db_session).statement_summaries(mine.id)
+    summaries = FundamentalsReadRepository(db_session).statement_summaries(mine.id)
 
     assert summaries == [
         StatementSummary(
@@ -744,27 +746,29 @@ def test_statement_summaries_of_an_instrument_with_none_is_an_empty_list(
 ) -> None:
     instrument = _instrument(db_session)
 
-    assert FundamentalsRepository(db_session).statement_summaries(instrument.id) == []
+    assert (
+        FundamentalsReadRepository(db_session).statement_summaries(instrument.id) == []
+    )
 
 
-_Read = Callable[[FundamentalsRepository], object]
+_Read = Callable[[FundamentalsReadRepository], object]
 
 
-def _read_summaries(repository: FundamentalsRepository) -> object:
+def _read_summaries(repository: FundamentalsReadRepository) -> object:
     return repository.statement_summaries(uuid.uuid4())
 
 
-def _read_table(repository: FundamentalsRepository) -> object:
+def _read_table(repository: FundamentalsReadRepository) -> object:
     return repository.statement_table(
         uuid.uuid4(), StatementKind.INCOME, PeriodKind.ANNUAL
     )
 
 
-def _read_estimates(repository: FundamentalsRepository) -> object:
+def _read_estimates(repository: FundamentalsReadRepository) -> object:
     return repository.estimates(uuid.uuid4())
 
 
-def _read_surprises(repository: FundamentalsRepository) -> object:
+def _read_surprises(repository: FundamentalsReadRepository) -> object:
     return repository.surprises(uuid.uuid4())
 
 
@@ -785,7 +789,7 @@ def test_every_read_begins_with_the_read_only_helper(
         read_only, "begin_read", lambda session, ms: calls.append((session, ms))
     )
 
-    read(FundamentalsRepository(db_session))
+    read(FundamentalsReadRepository(db_session))
 
     assert calls == [(db_session, READ_TIMEOUT_MS)]
 
@@ -809,7 +813,7 @@ class _FailingSession:
 @pytest.mark.parametrize("read", _PUBLIC_READS)
 def test_a_database_error_rolls_the_session_back_and_propagates(read: _Read) -> None:
     session = _FailingSession()
-    repository = FundamentalsRepository(cast(Session, session))
+    repository = FundamentalsReadRepository(cast(Session, session))
 
     with pytest.raises(OperationalError):
         read(repository)

@@ -1,12 +1,13 @@
 """The reader behind the FA and ANR screens: one instrument's stored fundamentals.
 
-:class:`FundamentalsRepository` implements :class:`~portopt_db.ports.FundamentalsReader`
-on one SQLAlchemy session. A statement read is two statements keyed by ``instrument_id``,
-``statement_type`` and ``period_type`` (the leading columns of the unique index of
-``financial_statements``): the distinct period dates to show, then the rows of those
-dates. The forward estimates and the earnings surprises have their own tables, read by
-the sibling modules ``_estimates`` and ``_surprises``. It writes nothing: every public
-method opens a read-only transaction under a statement limit through
+:class:`FundamentalsReadRepository` implements
+:class:`~portopt_db.ports.FundamentalsReader` on one SQLAlchemy session. A statement
+read is two statements keyed by ``instrument_id``, ``statement_type`` and
+``period_type`` (the leading columns of the unique index of ``financial_statements``):
+the distinct period dates to show, then the rows of those dates. The forward estimates
+and the earnings surprises have their own tables, read by the sibling modules
+``_estimates`` and ``_surprises``. It writes nothing: every public method opens a
+read-only transaction under a statement limit through
 :func:`~portopt_db.repositories.read_only.reading`.
 """
 
@@ -218,7 +219,7 @@ def _read_table(
     return _build_table(kind, period_kind, period_dates, cells)
 
 
-class FundamentalsRepository:
+class FundamentalsReadRepository:
     """Reads one instrument's stored fundamentals for the cockpit without ever writing.
 
     The repository holds no state beyond its session and its clock, so one instance

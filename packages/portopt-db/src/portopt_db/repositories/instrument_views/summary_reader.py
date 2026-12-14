@@ -1,6 +1,6 @@
 """The reader behind the SEC hub screen: what is stored for one instrument.
 
-:class:`SecuritySummaryRepository` implements
+:class:`SecuritySummaryReadRepository` implements
 :class:`~portopt_db.ports.SecuritySummaryReader` on one SQLAlchemy session. It touches
 fetch stamps, counts and the statement groups only, never a figure, and writes nothing:
 every public method opens a read-only transaction under a statement limit through
@@ -103,7 +103,7 @@ def _analyst_count(session: Session, instrument_id: uuid.UUID) -> int | None:
     return sum(count or 0 for count in counts)
 
 
-class SecuritySummaryRepository:
+class SecuritySummaryReadRepository:
     """Summarises what is stored for one instrument without ever writing.
 
     The repository holds no state beyond its session, so one instance serves a session

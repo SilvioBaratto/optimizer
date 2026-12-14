@@ -1,4 +1,4 @@
-"""Tests for the estimate and surprise reads of ``FundamentalsRepository``.
+"""Tests for the estimate and surprise reads of ``FundamentalsReadRepository``.
 
 They back the ANR screen: the five forward-estimate tables are read newest-fetch-only
 and put into the period order the screen shows, and the earnings history and the
@@ -40,7 +40,7 @@ from portopt_db.models.market_data.yfinance_data import (
 )
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.repositories.instrument_views.fundamentals_reader import (
-    FundamentalsRepository,
+    FundamentalsReadRepository,
 )
 
 _TODAY = dt.date(2026, 12, 14)
@@ -57,8 +57,8 @@ def _instrument(session: Session, ticker: str = "AAPL") -> Instrument:
     return seed_universe(session, ticker=ticker).instrument
 
 
-def _repository(session: Session) -> FundamentalsRepository:
-    return FundamentalsRepository(session, today=lambda: _TODAY)
+def _repository(session: Session) -> FundamentalsReadRepository:
+    return FundamentalsReadRepository(session, today=lambda: _TODAY)
 
 
 def _estimates(session: Session, instrument: Instrument) -> EstimatesView:
@@ -622,6 +622,6 @@ def test_the_default_clock_is_the_current_date(db_session: Session) -> None:
     db_session.add(_date_row(instrument, dt.date.today(), reported=False))
     db_session.flush()
 
-    view = FundamentalsRepository(db_session).surprises(instrument.id)
+    view = FundamentalsReadRepository(db_session).surprises(instrument.id)
 
     assert [row.earnings_date for row in view.dates] == [dt.date.today()]

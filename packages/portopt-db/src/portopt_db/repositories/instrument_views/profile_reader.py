@@ -1,7 +1,7 @@
 """The reader behind the description screen: one instrument's stored profile.
 
-:class:`ProfileRepository` implements :class:`~portopt_db.ports.ProfileReader` on one
-SQLAlchemy session. It reads ``ticker_profiles``, ``ticker_profile_extras``, the
+:class:`ProfileReadRepository` implements :class:`~portopt_db.ports.ProfileReader` on
+one SQLAlchemy session. It reads ``ticker_profiles``, ``ticker_profile_extras``, the
 instrument's own row, the newest ``shares_outstanding`` rows and the newest annual
 income statement date, and writes nothing: every public method opens a read-only
 transaction under a statement limit through
@@ -208,7 +208,7 @@ def _last_fiscal_year_end(session: Session, instrument_id: uuid.UUID) -> dt.date
     return newest
 
 
-class ProfileRepository:
+class ProfileReadRepository:
     """Reads one instrument's stored profile for the cockpit without ever writing.
 
     The repository holds no state beyond its session, so one instance serves a session

@@ -1,15 +1,14 @@
 """The reader behind the ANR screen's analyst panels: ratings, targets and actions.
 
-:class:`AnalystRepository` implements :class:`~portopt_db.ports.AnalystReader` on one
-SQLAlchemy session. ``analyst_recommendations`` and ``analyst_price_targets`` hold a
+:class:`AnalystReadRepository` implements :class:`~portopt_db.ports.AnalystReader` on
+one SQLAlchemy session. ``analyst_recommendations`` and ``analyst_price_targets`` hold a
 handful of rows per instrument, so they are read whole; ``analyst_actions`` grows with
 every rating change and is cut to its newest rows, with a separate uncapped count so a
 screen can say it shows the newest of many. It writes nothing: every public method
 opens a read-only transaction under a statement limit through
 :func:`~portopt_db.repositories.read_only.reading`.
 
-This is the read side for the cockpit; the ingestion-side repository of the same name
-in ``repositories/market_data/analyst_repository.py`` writes these tables.
+The classes in this package are read-only readers for the instrument screens.
 """
 
 from __future__ import annotations
@@ -132,7 +131,7 @@ def _actions_total(session: Session, instrument_id: uuid.UUID) -> int:
     )
 
 
-class AnalystRepository:
+class AnalystReadRepository:
     """Reads one instrument's analyst data for the cockpit without ever writing.
 
     The repository holds no state beyond its session, so one instance serves a session

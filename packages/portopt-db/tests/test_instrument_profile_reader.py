@@ -1,4 +1,4 @@
-"""Tests for ``ProfileRepository``, the reader behind the description screen.
+"""Tests for ``ProfileReadRepository``, the reader behind the description screen.
 
 The repository runs on the in-memory SQLite database of the unit suite. What only a
 server can show (the read-only transaction, the statement limit) is covered by
@@ -30,7 +30,9 @@ from portopt_db.models.market_data.yfinance_data import (
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import ProfileReader
 from portopt_db.repositories import read_only
-from portopt_db.repositories.instrument_views.profile_reader import ProfileRepository
+from portopt_db.repositories.instrument_views.profile_reader import (
+    ProfileReadRepository,
+)
 
 _FETCHED = dt.datetime(2026, 12, 12, 7, 0)
 
@@ -130,7 +132,7 @@ def _blank_view(**overrides: Any) -> ProfileView:
 
 
 def test_repository_implements_the_profile_port(db_session: Session) -> None:
-    assert isinstance(ProfileRepository(db_session), ProfileReader)
+    assert isinstance(ProfileReadRepository(db_session), ProfileReader)
 
 
 def test_profile_is_none_when_the_instrument_has_no_profile_row(
@@ -139,11 +141,11 @@ def test_profile_is_none_when_the_instrument_has_no_profile_row(
     """An instrument with no profile still has a listing; that is not an error."""
     instrument = _instrument(db_session)
 
-    assert ProfileRepository(db_session).profile(instrument.id) is None
+    assert ProfileReadRepository(db_session).profile(instrument.id) is None
 
 
 def test_profile_is_none_for_an_unknown_instrument(db_session: Session) -> None:
-    assert ProfileRepository(db_session).profile(uuid.uuid4()) is None
+    assert ProfileReadRepository(db_session).profile(uuid.uuid4()) is None
 
 
 def test_profile_maps_every_field_of_the_profile_extras_and_instrument(
@@ -160,7 +162,7 @@ def test_profile_maps_every_field_of_the_profile_extras_and_instrument(
     )
     db_session.flush()
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view == ProfileView(
         name="Apple Inc.",
@@ -211,7 +213,7 @@ def test_isin_is_none_when_the_instrument_has_none(db_session: Session) -> None:
     instrument = _instrument(db_session)
     add_and_flush(db_session, _profile(instrument, isin="LEGACY"))
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.isin is None
@@ -228,7 +230,7 @@ def test_a_profile_without_extras_leaves_the_extra_fields_empty(
         _profile(instrument, long_name="Vanguard FTSE All-World", updated_at=_FETCHED),
     )
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view == _blank_view(
         name="Vanguard FTSE All-World", instrument_type="ETF", updated_at=_FETCHED
@@ -240,7 +242,7 @@ def test_a_non_finite_stored_float_becomes_none(db_session: Session) -> None:
     instrument = _instrument(db_session)
     add_and_flush(db_session, _profile(instrument, beta=float("inf"), trailing_pe=2.0))
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.beta is None
@@ -259,7 +261,7 @@ def test_another_instruments_rows_are_never_mixed_in(db_session: Session) -> Non
     )
     db_session.flush()
 
-    view = ProfileRepository(db_session).profile(mine.id)
+    view = ProfileReadRepository(db_session).profile(mine.id)
 
     assert view is not None
     assert view.name == "Mine"
@@ -272,7 +274,7 @@ def test_shares_are_none_without_any_stored_count(db_session: Session) -> None:
     instrument = _instrument(db_session)
     add_and_flush(db_session, _profile(instrument))
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert (view.shares, view.shares_date, view.shares_year_ago) == (None, None, None)
@@ -285,7 +287,7 @@ def test_shares_report_the_newest_count_and_its_date(db_session: Session) -> Non
     _shares(db_session, instrument, dt.date(2026, 11, 28), 1_000)
     _shares(db_session, instrument, dt.date(2026, 6, 1), 950)
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert (view.shares, view.shares_date) == (1_000, dt.date(2026, 11, 28))
@@ -327,7 +329,7 @@ def test_shares_year_ago_is_the_row_nearest_twelve_months_earlier(
     for date, count in earlier_rows:
         _shares(db_session, instrument, date, count)
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.shares_year_ago == expected
@@ -353,7 +355,7 @@ def test_shares_year_ago_is_none_when_the_history_is_shorter_than_a_year(
     for date, count in earlier_rows:
         _shares(db_session, instrument, date, count)
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.shares_year_ago is None
@@ -366,7 +368,7 @@ def test_shares_year_ago_handles_a_leap_day(db_session: Session) -> None:
     _shares(db_session, instrument, dt.date(2028, 2, 29), 1_000)
     _shares(db_session, instrument, dt.date(2027, 2, 28), 800)
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.shares_year_ago == 800
@@ -393,7 +395,7 @@ def test_last_fiscal_year_end_is_the_newest_annual_income_statement_date(
     )
     db_session.flush()
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.last_fiscal_year_end == dt.date(2025, 9, 27)
@@ -404,7 +406,7 @@ def test_last_fiscal_year_end_is_none_without_statements(db_session: Session) ->
     instrument = _instrument(db_session)
     add_and_flush(db_session, _profile(instrument))
 
-    view = ProfileRepository(db_session).profile(instrument.id)
+    view = ProfileReadRepository(db_session).profile(instrument.id)
 
     assert view is not None
     assert view.last_fiscal_year_end is None
@@ -416,7 +418,7 @@ def test_quote_currency_returns_the_stored_code_as_yahoo_spells_it(
     instrument = _instrument(db_session, "VOD")
     add_and_flush(db_session, _profile(instrument, currency="GBp"))
 
-    assert ProfileRepository(db_session).quote_currency(instrument.id) == "GBp"
+    assert ProfileReadRepository(db_session).quote_currency(instrument.id) == "GBp"
 
 
 def test_quote_currency_is_none_without_a_profile_or_a_currency(
@@ -425,7 +427,7 @@ def test_quote_currency_is_none_without_a_profile_or_a_currency(
     without_profile = _instrument(db_session, "AAPL")
     without_currency = _instrument(db_session, "MSFT")
     add_and_flush(db_session, _profile(without_currency))
-    repository = ProfileRepository(db_session)
+    repository = ProfileReadRepository(db_session)
 
     assert repository.quote_currency(without_profile.id) is None
     assert repository.quote_currency(without_currency.id) is None
@@ -441,7 +443,7 @@ def test_every_read_begins_with_the_read_only_helper(
         read_only, "begin_read", lambda session, ms: calls.append((session, ms))
     )
 
-    getattr(ProfileRepository(db_session), method)(uuid.uuid4())
+    getattr(ProfileReadRepository(db_session), method)(uuid.uuid4())
 
     assert calls == [(db_session, READ_TIMEOUT_MS)]
 
@@ -465,7 +467,7 @@ class _FailingSession:
 @pytest.mark.parametrize("method", ["profile", "quote_currency"])
 def test_a_database_error_rolls_the_session_back_and_propagates(method: str) -> None:
     session = _FailingSession()
-    repository = ProfileRepository(cast(Session, session))
+    repository = ProfileReadRepository(cast(Session, session))
 
     with pytest.raises(OperationalError):
         getattr(repository, method)(uuid.uuid4())

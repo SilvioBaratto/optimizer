@@ -1,6 +1,6 @@
 """Which statement groups one instrument has stored, shared by two readers.
 
-The SEC hub (:class:`~portopt_db.repositories.instrument_views.summary_reader.SecuritySummaryRepository`)
+The SEC hub (:class:`~portopt_db.repositories.instrument_views.summary_reader.SecuritySummaryReadRepository`)
 and the FA screen both need to know which ``(statement, period kind)`` groups exist and
 how fresh they are. One function answers it so the two screens cannot disagree about
 what is stored.

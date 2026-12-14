@@ -1,4 +1,4 @@
-"""Tests for ``AnalystRepository``, the reader behind the ANR screen's analyst panels.
+"""Tests for ``AnalystReadRepository``, the reader behind the ANR analyst panels.
 
 The reader returns every rating snapshot in the order of its month offset, the one
 price-target row, and the newest rating changes under a fixed limit together with the
@@ -38,7 +38,9 @@ from portopt_db.models.market_data.yfinance_data import (
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import AnalystReader
 from portopt_db.repositories import read_only
-from portopt_db.repositories.instrument_views.analyst_reader import AnalystRepository
+from portopt_db.repositories.instrument_views.analyst_reader import (
+    AnalystReadRepository,
+)
 
 _FIRST_DAY = dt.date(2026, 1, 1)
 
@@ -87,11 +89,11 @@ def _periods(view: AnalystView) -> list[str]:
 
 
 def _read(session: Session, instrument: Instrument) -> AnalystView:
-    return AnalystRepository(session).analysts(instrument.id)
+    return AnalystReadRepository(session).analysts(instrument.id)
 
 
 def test_repository_implements_the_analyst_port(db_session: Session) -> None:
-    assert isinstance(AnalystRepository(db_session), AnalystReader)
+    assert isinstance(AnalystReadRepository(db_session), AnalystReader)
 
 
 def test_an_instrument_with_nothing_stored_gets_empty_tuples_and_a_zero_total(
@@ -109,7 +111,7 @@ def test_an_instrument_with_nothing_stored_gets_empty_tuples_and_a_zero_total(
 
 
 def test_an_unknown_instrument_is_read_as_empty(db_session: Session) -> None:
-    view = AnalystRepository(db_session).analysts(uuid.uuid4())
+    view = AnalystReadRepository(db_session).analysts(uuid.uuid4())
 
     assert view == AnalystView((), None, (), 0, None)
 
@@ -491,7 +493,7 @@ def test_every_read_begins_with_the_read_only_helper(
         read_only, "begin_read", lambda session, ms: calls.append((session, ms))
     )
 
-    AnalystRepository(db_session).analysts(uuid.uuid4())
+    AnalystReadRepository(db_session).analysts(uuid.uuid4())
 
     assert calls == [(db_session, READ_TIMEOUT_MS)]
 
@@ -514,7 +516,7 @@ class _FailingSession:
 
 def test_a_database_error_rolls_the_session_back_and_propagates() -> None:
     session = _FailingSession()
-    repository = AnalystRepository(cast(Session, session))
+    repository = AnalystReadRepository(cast(Session, session))
 
     with pytest.raises(OperationalError):
         repository.analysts(uuid.uuid4())

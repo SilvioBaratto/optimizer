@@ -1,4 +1,4 @@
-"""Tests for ``SecuritySummaryRepository``, the reader behind the SEC hub screen.
+"""Tests for ``SecuritySummaryReadRepository``, the reader behind the SEC hub screen.
 
 The summary reads stamps and counts only. It runs on the in-memory SQLite database of
 the unit suite, so these tests pin the aggregation (counts, newest dates and stamps, the
@@ -44,7 +44,7 @@ from portopt_db.repositories.instrument_views._statement_groups import (
     statement_groups,
 )
 from portopt_db.repositories.instrument_views.summary_reader import (
-    SecuritySummaryRepository,
+    SecuritySummaryReadRepository,
 )
 
 
@@ -110,7 +110,7 @@ def _empty_summary(**overrides: Any) -> SecuritySummary:
 
 
 def test_repository_implements_the_summary_port(db_session: Session) -> None:
-    assert isinstance(SecuritySummaryRepository(db_session), SecuritySummaryReader)
+    assert isinstance(SecuritySummaryReadRepository(db_session), SecuritySummaryReader)
 
 
 def test_an_instrument_with_nothing_stored_gets_zero_counts_and_no_dates(
@@ -118,13 +118,13 @@ def test_an_instrument_with_nothing_stored_gets_zero_counts_and_no_dates(
 ) -> None:
     instrument = _instrument(db_session)
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary == _empty_summary()
 
 
 def test_an_unknown_instrument_is_summarised_as_empty(db_session: Session) -> None:
-    assert SecuritySummaryRepository(db_session).summary(uuid.uuid4()) == (
+    assert SecuritySummaryReadRepository(db_session).summary(uuid.uuid4()) == (
         _empty_summary()
     )
 
@@ -149,7 +149,7 @@ def test_the_profile_target_and_rating_stamps_are_reported(
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.profile_updated_at == _stamp(11)
     assert summary.target_updated_at == _stamp(10)
@@ -173,7 +173,7 @@ def test_the_estimates_stamp_is_the_newest_of_the_five_tables(
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.estimates_updated_at == _stamp(9)
 
@@ -191,7 +191,7 @@ def test_each_estimate_table_alone_provides_the_stamp(
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.estimates_updated_at == _stamp(7)
 
@@ -209,7 +209,7 @@ def test_actions_are_counted_with_the_newest_date(db_session: Session) -> None:
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.actions_total == 3
     assert summary.last_action == dt.date(2026, 12, 3)
@@ -237,7 +237,7 @@ def test_the_analyst_count_sums_the_five_counts_of_the_current_snapshot(
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.analyst_count == 38
 
@@ -248,7 +248,7 @@ def test_a_snapshot_with_some_missing_counts_sums_the_ones_it_has(
     instrument = _instrument(db_session)
     add_and_flush(db_session, _rating(instrument, "0m", _stamp(1), buy=4, hold=None))
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.analyst_count == 4
 
@@ -269,7 +269,7 @@ def test_a_current_snapshot_of_zeros_counts_zero_analysts(db_session: Session) -
         ),
     )
 
-    assert SecuritySummaryRepository(db_session).summary(instrument.id) == (
+    assert SecuritySummaryReadRepository(db_session).summary(instrument.id) == (
         _empty_summary(analyst_count=0, recommendations_updated_at=_stamp(1))
     )
 
@@ -290,7 +290,7 @@ def test_the_analyst_count_is_none_without_a_usable_current_snapshot(
         db_session.add(_rating(instrument, period, _stamp(1), **counts))
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.analyst_count is None
 
@@ -304,7 +304,7 @@ def test_the_summary_lists_the_stored_statement_groups(db_session: Session) -> N
     )
     db_session.flush()
 
-    summary = SecuritySummaryRepository(db_session).summary(instrument.id)
+    summary = SecuritySummaryReadRepository(db_session).summary(instrument.id)
 
     assert summary.statements == (
         StatementSummary(
@@ -437,7 +437,7 @@ def test_every_read_begins_with_the_read_only_helper(
         read_only, "begin_read", lambda session, ms: calls.append((session, ms))
     )
 
-    SecuritySummaryRepository(db_session).summary(uuid.uuid4())
+    SecuritySummaryReadRepository(db_session).summary(uuid.uuid4())
 
     assert calls == [(db_session, READ_TIMEOUT_MS)]
 
@@ -460,7 +460,7 @@ class _FailingSession:
 
 def test_a_database_error_rolls_the_session_back_and_propagates() -> None:
     session = _FailingSession()
-    repository = SecuritySummaryRepository(cast(Session, session))
+    repository = SecuritySummaryReadRepository(cast(Session, session))
 
     with pytest.raises(OperationalError):
         repository.summary(uuid.uuid4())
