@@ -170,7 +170,9 @@ The entries under Security affect privacy or configuration and come first.
   capitalisation and enterprise value are labelled with the major currency unit while a
   price quoted in minor units reads `pence`; an ISIN that is not stored says `not stored`
   and any other missing field prints `-`. Text that came from the database is drawn
-  literally, never as markup. At 80 by 24 the body scrolls under a pinned header.
+  literally, never as markup. At 80 by 24 the body scrolls under a pinned header; a
+  listing with no stored currency says `currency not stored` in the header and the quote
+  block, and a company name that does not fit the first header line takes a second one.
 - **fund**: `ANR` shows the analyst view of a listing: the rating distribution for each
   stored snapshot (strong buy to strong sell, a bar per bucket and the change against
   the oldest snapshot; a count that is not stored prints `-`, never `0`), the price
@@ -188,8 +190,8 @@ The entries under Security affect privacy or configuration and come first.
   values with two decimals, counts and ratios with no currency), a line the catalogue
   does not know comes last as `unit not known` with its raw value, and a missing value
   prints `-`. The grid shows the periods that fit the panel (4 at 80 columns) and never
-  scrolls sideways; the header carries the newest period, how long ago it was fetched
-  and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
+  scrolls sideways; the header carries the newest period, `showing 4 of 8 periods` when
+  older ones are stored, how long ago it was fetched and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
   and `q` and `a` stay the cockpit's quit and approve keys.
 - **fund**: `FA` also shows the forward-looking modes. Estimates draws the earnings and
   revenue consensus for the current and next quarter and year (average, low, high,
