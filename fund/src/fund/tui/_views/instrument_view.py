@@ -15,6 +15,13 @@ through ``compose_content``; the sentences around them are the base's, see
 :mod:`fund.tui._views.instrument_screen`. A screen whose body scrolls names its
 container in ``BODY_SCROLL_ID`` and the base forwards the scroll keys to it.
 
+A screen that reads a second thing for a choice made inside it (the body of the article
+picked, the contracts of the expiry picked) adds the detail hooks ``detail_key``,
+``read_detail`` and ``paint_detail``. That read runs only after the screen's own read
+was painted, leaves the content on screen while it runs, and is tracked by
+:class:`~fund.tui._views.instrument_detail.DetailChannel`; a failure of it is one line
+under the controls and keeps the content.
+
 At module scope this imports Textual, the stdlib, the pure instrument modules and the
 agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light and the view
 holds no SQL or ORM.
@@ -33,6 +40,14 @@ from textual.css.query import NoMatches
 from textual.widgets import Button, Static
 
 from fund import observe
+from fund.tui._views.instrument_detail import (
+    DetailAnswer,
+    DetailChannel,
+    DetailIdentity,
+    DetailStatus,
+    detail_note,
+    make_detail_read,
+)
 from fund.tui._views.instrument_screen import DRAWN_STATUSES, Failed, Screen, screen_for
 from fund.tui._views.shell import ShellView, _short_session
 from fund.tui._views.table_failures import FailureLog
@@ -48,6 +63,7 @@ __all__ = ["InstrumentView"]
 
 _TOOLBAR_ID = "instrument-toolbar"
 _RELOAD_ID = "instrument-reload"
+_DETAIL_NOTE_ID = "instrument-detail-note"
 _BANNER_ID = "instrument-banner"
 _MESSAGE_ID = "instrument-message"
 _CONTENT_ID = "instrument-content"
@@ -95,12 +111,16 @@ class InstrumentView(ShellView):
     Attributes:
         BODY_SCROLL_ID: Id of the ``VerticalScroll`` a subclass composes its body into,
             or ``None`` for a screen with no scrolling body of its own.
+        DETAIL_WHAT: What a failed detail read could not read, as the note under the
+            controls names it (``the article``); a screen with a detail sets it.
         symbol: The linked Yahoo symbol exactly as the workspace handed it, or ``None``.
         banner_text: Mirror of the delisted line, a headless-test hook.
         message_text: Mirror of the base's sentence, a headless-test hook.
+        detail_note_text: Mirror of the detail note, a headless-test hook.
     """
 
     BODY_SCROLL_ID: ClassVar[str | None] = None
+    DETAIL_WHAT: ClassVar[str] = "the detail"
 
     # The view takes the keyboard itself, so ``r`` works on a screen whose body is only
     # a sentence; a screen with a table of its own can name it in ``primary_focus``. It
@@ -122,6 +142,7 @@ class InstrumentView(ShellView):
     InstrumentView #{_RELOAD_ID} {{ width: auto; min-width: 8; }}
     InstrumentView #{_BANNER_ID} {{ height: auto; color: $warning; }}
     InstrumentView #{_MESSAGE_ID} {{ height: auto; }}
+    InstrumentView #{_DETAIL_NOTE_ID} {{ height: auto; display: none; }}
     InstrumentView #{_CONTENT_ID} {{ height: 1fr; }}
     """
 
@@ -130,6 +151,7 @@ class InstrumentView(ShellView):
         self.symbol: str | None = None
         self.banner_text = ""
         self.message_text = ""
+        self.detail_note_text = ""
         self._held: _Held | None = None
         self._failed: Failed | None = None
         # What the last read was started for: a poll tick reads again only for another.
@@ -141,15 +163,21 @@ class InstrumentView(ShellView):
         # Numbers the reads so an answer older than the newest read can be told apart.
         self._reads = ReadCounter()
         self._failures = FailureLog(subject="instrument")
+        self._detail = DetailChannel(
+            view_key, FailureLog(action="read detail", subject="instrument")
+        )
         self._screen: Screen | None = None
 
     def compose(self) -> ComposeResult:
-        """Yield the toolbar, the controls, the base's two lines and the content."""
+        """Yield the toolbar, the controls, the base's three lines and the content."""
         with Horizontal(id=_TOOLBAR_ID):
             yield toolbar_button("Reload", _RELOAD_ID)
         yield from self.compose_controls()
         yield Static("", id=_BANNER_ID, markup=False)
         yield Static("", id=_MESSAGE_ID, markup=False)
+        # Last of the lines, so it sits right over the content a failed detail read
+        # left on screen.
+        yield Static("", id=_DETAIL_NOTE_ID, markup=False)
         with Vertical(id=_CONTENT_ID):
             yield from self.compose_content()
 
@@ -220,6 +248,56 @@ class InstrumentView(ShellView):
         """
         raise NotImplementedError
 
+    # --- the detail hooks of a screen that reads a choice made inside it ---------
+
+    def detail_key(self) -> Hashable | None:
+        """Name the choice a second read depends on, such as the article selected.
+
+        It runs on the event loop, so a screen returns the choice it keeps there. A
+        change of the key reads the detail again, and an answer for another key is
+        dropped. A screen that names one also overrides :meth:`read_detail` and
+        :meth:`paint_detail`, and calls :meth:`detail_changed` when its choice changes.
+
+        Returns:
+            A hashable value, or ``None`` when no detail is wanted, which is the
+            default.
+        """
+        return None
+
+    def read_detail(self, session: Session, symbol: str, key: Hashable) -> Any:
+        """Read what the choice ``key`` shows, on a worker thread.
+
+        The same rules as :meth:`read`: no DOM, no ``self.app``. It runs only while the
+        screen's own read is on screen and never while the panel is hidden.
+
+        Args:
+            session: A short read-only session, rolled back by the caller.
+            symbol: The linked symbol, exactly as handed over.
+            key: The choice :meth:`detail_key` named when the read started.
+
+        Returns:
+            Whatever :meth:`paint_detail` draws; nothing by default.
+        """
+        return None
+
+    def paint_detail(self, key: Hashable, outcome: Any) -> None:
+        """Draw a detail read next to the content that stays on screen, on the loop.
+
+        Args:
+            key: The choice the read was for, which is the choice now on screen.
+            outcome: What :meth:`read_detail` returned.
+        """
+
+    def detail_changed(self) -> None:
+        """Read the detail of the choice just made, without waiting for the next tick.
+
+        A screen calls it after its selection changed. The read starts when the screen
+        is shown and its own read is on screen, and an answer for the choice left behind
+        is dropped.
+        """
+        self._sync_detail_note()
+        self._read_soon()
+
     # --- the workspace and the poll loop ---------------------------------------
 
     @property
@@ -244,6 +322,7 @@ class InstrumentView(ShellView):
         self._held = None
         self._failed = None
         self._requested = None
+        self._detail.reset()
         # A read of the old symbol may still be running, and no tick repaints the view
         # until it ends, so the old listing would stay on screen that long.
         self._sync_screen()
@@ -263,6 +342,9 @@ class InstrumentView(ShellView):
     def poll_task(self) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
         """Start a read when the screen is shown and something to read changed.
 
+        The screen's own read comes first. The detail read comes only once that read is
+        on screen and the choice :meth:`detail_key` names has not been read.
+
         Returns:
             The ``(read, apply)`` pair, or ``None`` when no symbol is linked, the panel
             is hidden or what is on screen is current, which leaves the cheap
@@ -270,12 +352,22 @@ class InstrumentView(ShellView):
         """
         self._sync_screen()
         identity = self._identity()
-        if identity is None or not self._needs_read(identity):
+        if identity is None:
             return None
+        if self._needs_read(identity):
+            return self._primary_task(identity)
+        return self._detail_task()
+
+    def _primary_task(
+        self, identity: tuple[str, Hashable]
+    ) -> tuple[Callable[[], Any], Callable[[Any], None]]:
         symbol, key = identity
         request = self._reads.start()
         self._requested = identity
         self._reload_requested = False
+        # The new read repaints the list the detail sat beside, so the detail is read
+        # again after it, whatever made this read start.
+        self._detail.reset()
         session_factory = self.shell._session_factory
 
         def read() -> _Answer:
@@ -295,6 +387,7 @@ class InstrumentView(ShellView):
         poll tick.
         """
         self._reload_requested = True
+        self._detail.reset()
         self._read_if_wanted()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -371,8 +464,74 @@ class InstrumentView(ShellView):
 
     def _read_if_wanted(self) -> None:
         identity = self._identity()
-        if identity is not None and self._needs_read(identity):
+        if identity is None:
+            return
+        if self._needs_read(identity) or self._wanted_detail() is not None:
             self._read_soon()
+
+    def _detail_identity(self) -> DetailIdentity | None:
+        choice = self.detail_key()
+        if self.symbol is None or choice is None:
+            return None
+        return DetailIdentity(self.symbol, self.read_key(), choice)
+
+    def _wanted_detail(self) -> DetailIdentity | None:
+        """The detail that needs a read now, or ``None``.
+
+        It needs the panel shown, the screen's own read on screen and not failed, and a
+        choice that has not been asked for.
+        """
+        detail = self._detail_identity()
+        held = self._held_result()
+        on_screen = held is not None and held.status in DRAWN_STATUSES
+        if detail is None or not self.display or not on_screen:
+            return None
+        if self._current_failure() is not None or not self._detail.wants(detail):
+            return None
+        return detail
+
+    def _detail_task(
+        self,
+    ) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
+        detail = self._wanted_detail()
+        if detail is None:
+            return None
+        request = self._detail.begin(detail)
+        session_factory = self.shell._session_factory
+        read = make_detail_read(
+            request,
+            detail,
+            lambda: _short_session(session_factory),
+            self.read_detail,
+        )
+        return read, self._apply_detail
+
+    def _apply_detail(self, answer: DetailAnswer) -> None:
+        """Take a finished detail read, unless a newer read or choice moved on."""
+        verdict = self._detail.accept(
+            answer.request, answer.identity, answer.outcome, self._detail_identity()
+        )
+        if verdict.status is not DetailStatus.STALE:
+            self.render_count += 1
+        if verdict.status is DetailStatus.PAINT:
+            self.paint_detail(answer.identity.detail_key, verdict.value)
+        self._sync_detail_note()
+        # The choice, or the screen's own read, may have moved on while this ran.
+        self._read_if_wanted()
+
+    def _sync_detail_note(self) -> None:
+        failed = self._detail.failed
+        note = ""
+        if failed is not None and failed == self._detail_identity():
+            note = detail_note(self.DETAIL_WHAT)
+        if note == self.detail_note_text:
+            return
+        try:
+            line = self.query_one(f"#{_DETAIL_NOTE_ID}", Static)
+        except NoMatches:
+            return
+        self.detail_note_text = note
+        _set_line(line, note)
 
     def _read_soon(self) -> None:
         # Deferred so the state change that asked for it is applied first; the shell's
@@ -420,8 +579,11 @@ class InstrumentView(ShellView):
         self._sync_screen()
         if outcome.status in DRAWN_STATUSES:
             self.paint(outcome)
+        if self._wanted_detail() is not None:
+            self._read_soon()
 
     def _sync_screen(self) -> None:
+        self._sync_detail_note()
         screen = screen_for(self.symbol, self._held_result(), self._current_failure())
         if screen == self._screen:
             return

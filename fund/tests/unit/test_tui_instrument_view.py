@@ -133,6 +133,61 @@ class _ControlsProbeView(_ProbeView):
         yield Static("controls", id="probe-controls", markup=False)
 
 
+class _DetailProbeView(_ProbeView):
+    """A screen with a selection of its own, read apart from the list it sits in.
+
+    ``events`` keeps the order of the hooks across the worker and the event loop, so a
+    test can tell that the detail was read after the list was painted.
+    """
+
+    DETAIL_WHAT = "the probe detail"
+
+    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
+        super().__init__(view_key, view_title, **kwargs)
+        self.selection: str | None = None
+        self.events: list[str] = []
+        self.detail_calls: list[tuple[str, str]] = []
+        self.detail_painted: list[tuple[Hashable, Any]] = []
+        self.detail_gates: dict[
+            tuple[str, str], tuple[threading.Event, threading.Event]
+        ] = {}
+        self.detail_errors: dict[tuple[str, str], Exception] = {}
+
+    def compose_content(self) -> ComposeResult:
+        yield Static("", id="probe-body", markup=False)
+        yield Static("", id="probe-detail", markup=False)
+
+    def read(
+        self, session: Any, symbol: str
+    ) -> observe.InstrumentRead[SecuritySummary]:
+        self.events.append(f"read {symbol}")
+        return super().read(session, symbol)
+
+    def paint(self, result: observe.InstrumentRead[Any]) -> None:
+        self.events.append(f"paint {result.symbol}")
+        super().paint(result)
+
+    def detail_key(self) -> Hashable | None:
+        return self.selection
+
+    def read_detail(self, session: Any, symbol: str, key: Hashable) -> str:
+        address = (symbol, str(key))
+        self.events.append(f"read_detail {key}")
+        self.detail_calls.append(address)
+        if address in self.detail_gates:
+            started, gate = self.detail_gates[address]
+            started.set()
+            assert gate.wait(_WAIT_SECONDS)
+        if address in self.detail_errors:
+            raise self.detail_errors[address]
+        return f"{symbol}:{key}"
+
+    def paint_detail(self, key: Hashable, outcome: Any) -> None:
+        self.events.append(f"paint_detail {key}")
+        self.detail_painted.append((key, outcome))
+        self.query_one("#probe-detail", Static).update(str(outcome))
+
+
 class _DriverError(Exception):
     pgcode = "57014"
 
@@ -173,6 +228,12 @@ def probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
 def scrolling_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """Build ``sec`` as the probe screen with a tall scrolling body."""
     monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _ScrollingProbeView)
+
+
+@pytest.fixture
+def detail_probe_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build ``sec`` as the probe screen that also reads a selection of its own."""
+    monkeypatch.setitem(tui_views._VIEW_CLASSES, "sec", _DetailProbeView)
 
 
 @pytest.fixture
@@ -1251,3 +1312,508 @@ async def test_a_symbol_drawn_again_after_a_sentence_starts_at_the_top(
         await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
 
         assert [result.symbol for result in view.painted] == ["AAA", "EMPTY", "AAA"]
+
+
+# --- the detail channel: a second read inside a screen -----------------------------
+
+_DETAIL_NOTE = "#instrument-detail-note"
+_DETAIL_SENTENCE = "could not read the probe detail; press Reload (r)"
+_HOST_AND_PORT = 'connection to server at "10.0.0.5", port 5432 failed'
+
+
+async def _open_detail(
+    app: ShellApp, pilot: Pilot, symbol: str | None = "AAA", selection: str = "a1"
+) -> _DetailProbeView:
+    """Show the probe, choose ``selection`` and link ``symbol``, as a user would."""
+    view = await open_view(app, "sec", pilot)
+    assert isinstance(view, _DetailProbeView)
+    view.selection = selection
+    if symbol is not None:
+        app.workspace.set_ticker(symbol)
+    await pilot.pause()
+    return view
+
+
+async def _detail_done(pilot: Pilot, view: _DetailProbeView, count: int = 1) -> None:
+    await _until(pilot, lambda: len(view.detail_painted) >= count)
+    await pilot.pause()
+
+
+def _gate_detail(
+    view: _DetailProbeView, symbol: str, key: str
+) -> tuple[threading.Event, threading.Event]:
+    pair = (threading.Event(), threading.Event())
+    view.detail_gates[(symbol, key)] = pair
+    return pair
+
+
+def test_the_detail_hooks_default_to_nothing() -> None:
+    view = InstrumentView("sec", "Security")
+
+    assert view.detail_key() is None
+    assert view.read_detail(object(), "AAA", "key") is None
+    assert view.paint_detail("key", None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_view_with_no_hooks_has_an_empty_note_and_reads_nothing_more(
+    instrument_env, world, probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        note = view.query_one(_DETAIL_NOTE, Static)
+        assert view.detail_note_text == ""
+        assert not note.display
+        assert view.poll_task() is None
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_detail_is_read_after_the_list_is_painted_not_before(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_detail(app, pilot)
+        await _detail_done(pilot, view)
+
+        assert view.events == [
+            "read AAA",
+            "paint AAA",
+            "read_detail a1",
+            "paint_detail a1",
+        ]
+        assert view.detail_painted == [("a1", "AAA:a1")]
+        assert view.detail_note_text == ""
+
+
+@pytest.mark.asyncio
+async def test_the_detail_waits_for_the_list_when_polled_directly(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.selection = "a1"
+        view.set_ticker("AAA")
+
+        primary = view.poll_task()
+        assert primary is not None
+        # The list read is out, so there is no detail to ask for yet.
+        assert view.poll_task() is None
+
+        read, apply = primary
+        apply(read())
+        detail = view.poll_task()
+        assert detail is not None
+        assert view.detail_calls == []
+
+        read, apply = detail
+        apply(read())
+
+        assert view.detail_painted == [("a1", "AAA:a1")]
+        assert view.poll_task() is None
+
+
+@pytest.mark.asyncio
+async def test_no_selection_means_no_detail_read(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot)
+        app.workspace.set_ticker("AAA")
+        await _shown(pilot, view, "AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert isinstance(view, _DetailProbeView)
+        assert view.detail_calls == []
+        assert view.poll_task() is None
+
+
+@pytest.mark.asyncio
+async def test_a_read_detail_is_not_read_again_while_nothing_changes(
+    instrument_env, world, detail_probe_keys, monkeypatch
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_detail(app, pilot)
+        await _detail_done(pilot, view)
+        polls = _count_polls(app, monkeypatch)
+
+        for _ in range(5):
+            view.refresh_view()
+        app._refresh()
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert view.detail_calls == [("AAA", "a1")]
+        assert _reads(world) == 1
+        assert len(polls) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_content_stays_on_screen_while_the_detail_read_runs(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        body = view.query_one("#probe-body", Static)
+        assert view.query_one(_CONTENT).display
+        assert view.message_text == ""
+        assert str(body.render()) == "AAA overview"
+        assert view.detail_painted == []
+
+        gate.set()
+        await _detail_done(pilot, view)
+        assert str(body.render()) == "AAA overview"
+        assert view.query_one(_CONTENT).display
+
+
+@pytest.mark.asyncio
+async def test_a_detail_answer_after_the_symbol_changed_is_dropped(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        app.workspace.set_ticker("BBB")
+        gate.set()
+        await _detail_done(pilot, view)
+
+        assert view.detail_painted == [("a1", "BBB:a1")]
+        assert view.shown_symbol == "BBB"
+
+
+@pytest.mark.asyncio
+async def test_a_detail_answer_after_the_read_key_changed_is_dropped(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        view.mode = "other"
+        gate.set()
+        await _detail_done(pilot, view)
+
+        # The first answer was for the old mode, so nothing was painted from it: the
+        # next paint comes after the list was read again for the new mode.
+        assert view.events == [
+            "read AAA",
+            "paint AAA",
+            "read_detail a1",
+            "read AAA",
+            "paint AAA",
+            "read_detail a1",
+            "paint_detail a1",
+        ]
+        assert view.read_calls[-1] == ("AAA", "other")
+        assert view.detail_painted == [("a1", "AAA:a1")]
+
+
+@pytest.mark.asyncio
+async def test_a_detail_for_a_selection_left_behind_is_dropped_and_the_new_one_read(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        view.selection = "a2"
+        view.detail_changed()
+        assert view.query_one(_CONTENT).display
+        gate.set()
+        await _detail_done(pilot, view)
+
+        assert view.detail_painted == [("a2", "AAA:a2")]
+        assert str(view.query_one("#probe-detail", Static).render()) == "AAA:a2"
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_new_selection_is_read_at_once_without_a_tick(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_detail(app, pilot)
+        await _detail_done(pilot, view)
+
+        view.selection = "a2"
+        view.detail_changed()
+        await _detail_done(pilot, view, 2)
+
+        assert view.detail_painted == [("a1", "AAA:a1"), ("a2", "AAA:a2")]
+        assert _reads(world) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_selection_that_was_thrown_away_is_read_when_it_comes_back(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        view.selection = None
+        view.detail_changed()
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert view.detail_painted == []
+
+        view.selection = "a1"
+        view.detail_changed()
+        await _detail_done(pilot, view)
+
+        assert view.detail_painted == [("a1", "AAA:a1")]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_detail_read_shows_a_sentence_without_the_cause(
+    instrument_env, world, detail_probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.detail_errors[("AAA", "a1")] = ConnectionError(_HOST_AND_PORT)
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: view.detail_note_text != "")
+
+        screen = "\n".join(_screen_lines(app))
+        assert view.detail_note_text == _DETAIL_SENTENCE
+        assert view.query_one(_DETAIL_NOTE, Static).display
+        assert _DETAIL_SENTENCE in screen
+        for cause in ("10.0.0.5", "5432", "ConnectionError"):
+            assert cause not in screen
+            assert cause not in view.detail_note_text
+        # The list and the sentence of the base are untouched by the failure.
+        assert view.query_one(_CONTENT).display
+        assert view.message_text == ""
+        assert view.detail_painted == []
+    assert any("10.0.0.5" in line for line in _messages(caplog))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_detail_is_not_read_again_until_reload_and_logged_once(
+    instrument_env, world, detail_probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.detail_errors[("AAA", "a1")] = _database_error()
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: view.detail_note_text != "")
+
+        for _ in range(3):
+            await _load(app, pilot)
+        assert view.detail_calls == [("AAA", "a1")]
+
+        for _ in range(2):
+            view.action_reload()
+            await _load(app, pilot)
+            await _load(app, pilot)
+
+        assert len(view.detail_calls) == 3
+        assert view.detail_note_text == _DETAIL_SENTENCE
+    assert len(_messages(caplog)) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_note_goes_when_another_selection_reads_well(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.detail_errors[("AAA", "a1")] = RuntimeError("boom")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: view.detail_note_text != "")
+
+        view.selection = "a2"
+        view.detail_changed()
+        await _detail_done(pilot, view)
+
+        assert view.detail_note_text == ""
+        assert not view.query_one(_DETAIL_NOTE, Static).display
+        assert view.detail_painted == [("a2", "AAA:a2")]
+
+
+@pytest.mark.asyncio
+async def test_the_note_goes_with_the_selection_that_failed(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.detail_errors[("AAA", "a1")] = RuntimeError("boom")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: view.detail_note_text != "")
+
+        view.selection = None
+        view.detail_changed()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert view.detail_note_text == ""
+        assert not view.query_one(_DETAIL_NOTE, Static).display
+
+
+@pytest.mark.asyncio
+async def test_reload_reads_the_list_and_the_detail_again(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_detail(app, pilot)
+        await _detail_done(pilot, view)
+        assert _reads(world) == 1
+
+        await pilot.press("r")
+        await _detail_done(pilot, view, 2)
+
+        assert _reads(world) == 2
+        assert view.detail_calls == [("AAA", "a1"), ("AAA", "a1")]
+
+
+@pytest.mark.asyncio
+async def test_reload_recovers_a_failed_detail(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.detail_errors[("AAA", "a1")] = RuntimeError("boom")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, lambda: view.detail_note_text != "")
+
+        view.detail_errors.clear()
+        await pilot.press("r")
+        await _detail_done(pilot, view)
+
+        assert view.detail_note_text == ""
+        assert view.detail_painted == [("a1", "AAA:a1")]
+
+
+@pytest.mark.asyncio
+async def test_an_old_detail_answer_is_dropped_after_a_reload(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        view.selection = "a1"
+        view.set_ticker("AAA")
+        read, apply = view.poll_task() or pytest.fail("no list read")
+        apply(read())
+        read, apply = view.poll_task() or pytest.fail("no detail read")
+        late = read()
+
+        view.action_reload()
+        apply(late)
+
+        assert view.detail_painted == []
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_screen_makes_no_detail_read_and_reads_once_when_shown(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        app.workspace.show("posture")
+        await pilot.pause()
+
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        view.detail_changed()
+        await _load(app, pilot)
+        await _load(app, pilot)
+        assert world.calls == []
+        assert view.detail_calls == []
+        assert view.poll_task() is None
+
+        app.workspace.show("sec")
+        await pilot.pause()
+        await _load(app, pilot)
+        await _load(app, pilot)
+        await _detail_done(pilot, view)
+
+        assert _reads(world) == 1
+        assert view.detail_calls == [("AAA", "a1")]
+
+
+@pytest.mark.asyncio
+async def test_a_screen_hidden_while_its_detail_runs_drops_it_and_reads_no_more(
+    instrument_env, world, detail_probe_keys
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, "sec", pilot)
+        assert isinstance(view, _DetailProbeView)
+        started, gate = _gate_detail(view, "AAA", "a1")
+        view.selection = "a1"
+        app.workspace.set_ticker("AAA")
+        await _until(pilot, started.is_set)
+
+        app.workspace.show("posture")
+        await pilot.pause()
+        view.selection = "a2"
+        view.detail_changed()
+        gate.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await _load(app, pilot)
+
+        assert view.detail_calls == [("AAA", "a1")]
+        assert view.detail_painted == []
