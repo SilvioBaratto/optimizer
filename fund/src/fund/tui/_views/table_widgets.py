@@ -17,14 +17,14 @@ from rich.text import Text
 from textual import events
 from textual.content import ContentText
 from textual.message import Message
-from textual.widgets import Button, DataTable
+from textual.widgets import Button, DataTable, Static
 
 from fund.tui._views.table_instruments import InstrumentLabels
 from fund.tui._views.table_model import GridState
 from fund.tui._views.table_text import clip
 from fund.tui.table_format import as_text, format_cell
 
-__all__ = ["GridTable", "toolbar_button"]
+__all__ = ["GridTable", "set_line", "toolbar_button"]
 
 _CELL_CHARS = 40
 _HIDDEN_CELL = "(hidden)"
@@ -44,6 +44,18 @@ def toolbar_button(label: ContentText, button_id: str) -> Button:
     # A click must not pull the keyboard out of the table.
     button.can_focus = False
     return button
+
+
+def set_line(line: Static, text: str) -> None:
+    """Show ``text`` on a one-line widget and hide the widget while the text is empty.
+
+    Args:
+        line: The widget that carries the sentence.
+        text: The sentence, or an empty string for none.
+    """
+    line.update(text)
+    # An empty line would otherwise keep a row of the panel.
+    line.display = bool(text)
 
 
 class _Column(NamedTuple):
