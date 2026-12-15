@@ -15,12 +15,16 @@ from fund.tui._views.anr_model import LINE_WIDTH, MAX_LINE_WIDTH
 from fund.tui._views.instrument_fresh import Domain
 from fund.tui._views.stored_text import (
     COLUMN_GAP,
+    CURSOR_WIDTH,
     Column,
     bounded_width,
     header_text,
+    link_text,
     rule,
     stamp_text,
     table_lines,
+    with_cursor,
+    wrap_text,
 )
 
 _UTC = dt.timezone.utc
@@ -181,3 +185,101 @@ def test_text_in_a_cell_loses_its_control_characters_and_markup_stays_literal() 
 
     assert "\x1b" not in lines[1]
     assert "[red]x[/]" in lines[1]
+
+
+def test_a_header_can_name_its_stamp_and_carry_a_note_after_it() -> None:
+    header = header_text(
+        "N",
+        "AAPL",
+        "Apple Inc.",
+        _STAMP,
+        Domain.DAILY,
+        _NOW,
+        _LINE,
+        label="fetched",
+        note="newest article 2026-12-11",
+    )
+
+    assert header == (
+        "N AAPL  Apple Inc.  fetched 2026-12-12  age 4 h  newest article 2026-12-11"
+    )
+
+
+def test_a_note_that_does_not_fit_moves_to_a_line_and_is_not_cut() -> None:
+    header = header_text(
+        "N",
+        "AAPL",
+        "Apple Inc.",
+        _STAMP,
+        Domain.DAILY,
+        _FIVE_DAYS_LATER,
+        50,
+        label="fetched",
+        note="newest article 2026-12-11",
+    )
+
+    assert all(len(line) <= 50 for line in header.splitlines())
+    assert "stale, age 5.0 d" in header
+    assert "newest article 2026-12-11" in header
+
+
+def test_the_cursor_marks_one_row_under_an_unmarked_heading() -> None:
+    marked = with_cursor(("date  form", "2026-12-11  10-K", "2026-12-10  8-K"), 1)
+
+    assert marked == (
+        " " * CURSOR_WIDTH + "date  form",
+        " " * CURSOR_WIDTH + "2026-12-11  10-K",
+        "▸ 2026-12-10  8-K",
+    )
+    assert len("▸ ") == CURSOR_WIDTH
+
+
+@pytest.mark.parametrize("row", [-1, 2, 99])
+def test_a_cursor_outside_the_rows_marks_nothing(row: int) -> None:
+    marked = with_cursor(("heading", "one", "two"), row)
+
+    assert all(line.startswith(" " * CURSOR_WIDTH) for line in marked)
+
+
+def test_wrapped_text_never_outgrows_its_width_and_keeps_paragraphs() -> None:
+    lines = wrap_text("one two three four five\n\nsix", 10)
+
+    assert lines == ("one two", "three four", "five", "", "six")
+
+
+def test_a_word_longer_than_the_line_is_broken_so_a_url_never_overflows() -> None:
+    url = "https://example.com/" + "a" * 50
+
+    lines = wrap_text(url, 20)
+
+    assert all(len(line) <= 20 for line in lines)
+    assert "".join(lines) == url
+
+
+def test_empty_text_wraps_to_nothing() -> None:
+    assert wrap_text("", 20) == ("",)
+
+
+def test_a_link_is_plain_text_after_a_lead_and_wrapped_to_the_line() -> None:
+    url = "https://example.com/" + "a" * 50
+
+    link = link_text(url, 30, "no link")
+
+    lines = link.splitlines()
+    assert lines[0].startswith("link  https://example.com/")
+    assert all(len(line) <= 30 for line in lines)
+    assert "".join(lines).removeprefix("link  ") == url
+
+
+@pytest.mark.parametrize("url", [None, "", "   "])
+def test_a_missing_link_is_the_sentence_given(url: str | None) -> None:
+    assert link_text(url, 30, "no link here") == "no link here"
+
+
+def test_a_link_loses_control_characters_and_is_cut_at_a_bound() -> None:
+    hostile = link_text("http://x/\x1b[2J\x07" + "u" * 10_000, 60, "none")
+
+    assert "\x1b" not in hostile
+    assert "\x07" not in hostile
+    assert len(hostile.replace("\n", "")) < 3_000
+    assert hostile.endswith("…")

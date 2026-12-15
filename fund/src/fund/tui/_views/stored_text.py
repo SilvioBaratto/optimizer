@@ -18,6 +18,7 @@ Textual.
 from __future__ import annotations
 
 import datetime as dt
+import textwrap
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COLUMN_GAP",
+    "CURSOR_WIDTH",
     "LINE_WIDTH",
     "MAX_LINE_WIDTH",
     "NO_VALUE",
@@ -38,14 +40,26 @@ __all__ = [
     "bounded_width",
     "header_text",
     "layout_width",
+    "link_text",
     "rule",
     "stamp_text",
     "table_lines",
+    "with_cursor",
+    "wrap_text",
 ]
 
 NO_VALUE = "-"
 COLUMN_GAP = 2
+# The room a screen with a row cursor keeps in front of its table for the mark, so the
+# table is laid out one cursor narrower than the line.
+CURSOR_WIDTH = 2
 
+_CURSOR_MARK = "▸ "
+_NO_MARK = " " * CURSOR_WIDTH
+_LINK_LEAD = "link  "
+# Far above any real address; the bound keeps a hostile stored link from filling a pane,
+# not from being read.
+_URL_CHARS = 2_000
 _RULE = "─"
 # The rule's leading glyph and space, and the space after the title.
 _RULE_FRAME = 3
@@ -134,6 +148,8 @@ def header_text(
     domain: Domain,
     now: dt.datetime,
     width: int,
+    label: str = "updated",
+    note: str | None = None,
 ) -> str:
     """Build the pinned header of a screen: its code, symbol, name and stamp.
 
@@ -145,6 +161,11 @@ def header_text(
         domain: The refresh rhythm of the figures.
         now: The current time the age is measured against.
         width: The width of a line.
+        label: The word before the stamp's day, ``updated`` unless the stamp is of
+            another kind, such as ``fetched``.
+        note: A short text of the screen's own, shown after the stamp, such as the date
+            of the newest article; ``None`` for none. It is made by the screen from
+            figures, so it is not cut.
 
     Returns:
         One line, or two when the name does not fit beside the rest: the name is the
@@ -153,11 +174,71 @@ def header_text(
     """
     lead = f"{code} {safe(symbol, _SYMBOL_CHARS)}"
     shown_name = one_line(name, width)
-    stamped = stamp_text(stamp, domain, now)
-    inline = _pack((lead, shown_name, stamped), width)
+    tail = [stamp_text(stamp, domain, now, label)]
+    if note is not None:
+        tail.append(note)
+    inline = _pack((lead, shown_name, *tail), width)
     if len(inline) == 1:
         return inline[0]
-    return "\n".join((*_pack((lead, stamped), width), shown_name))
+    return "\n".join((*_pack((lead, *tail), width), shown_name))
+
+
+def with_cursor(lines: Sequence[str], row: int) -> tuple[str, ...]:
+    """Put the row cursor's mark in front of a table.
+
+    Args:
+        lines: The table as :func:`table_lines` made it: the heading line, then one line
+            for each row. It must have been laid out :data:`CURSOR_WIDTH` narrower than
+            the line, which is the room the mark takes.
+        row: The zero-based row the cursor is on; a row that does not exist marks none.
+
+    Returns:
+        The same lines, each in front of a mark column: ``▸`` on the cursor's row and
+        blanks on every other line, the heading included.
+    """
+    at = row + 1
+    return tuple(
+        (_CURSOR_MARK if number == at and row >= 0 else _NO_MARK) + line
+        for number, line in enumerate(lines)
+    )
+
+
+def link_text(url: str | None, width: int, missing: str) -> str:
+    """Spell a stored link as plain text, which is never opened.
+
+    Args:
+        url: The stored address, or ``None`` for none.
+        width: The width of a line.
+        missing: The sentence for a screen whose row has no link.
+
+    Returns:
+        ``link  <url>`` folded to one line, stripped of control characters, cut at a
+        bound and wrapped to the width, a word longer than the line broken at it; the
+        sentence ``missing`` for no address or a blank one.
+    """
+    if url is None or not url.strip():
+        return missing
+    return "\n".join(wrap_text(_LINK_LEAD + one_line(url, _URL_CHARS), width))
+
+
+def wrap_text(text: str, width: int) -> tuple[str, ...]:
+    """Fold text to lines of at most ``width`` characters, keeping its paragraphs.
+
+    Args:
+        text: Plain text; a line feed ends a paragraph and a blank line stays blank.
+        width: The most characters in a line.
+
+    Returns:
+        The lines. A word longer than the line, such as a URL, is broken at the width
+        instead of overflowing it, and empty text is one empty line.
+    """
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        wrapped = textwrap.wrap(
+            paragraph, max(width, 1), break_long_words=True, break_on_hyphens=False
+        )
+        lines.extend(wrapped or [""])
+    return tuple(lines)
 
 
 def table_lines(columns: Sequence[Column], width: int) -> tuple[str, ...]:

@@ -75,6 +75,7 @@ from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
 from fund.tui._views.fa import FaView
+from fund.tui._views.fil import FilView
 from fund.tui._views.gp import GpView
 from fund.tui._views.hds import HdsView
 from fund.tui._views.ins import InsView
@@ -85,6 +86,7 @@ from fund.tui._views.mandate import MandateView
 from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
+from fund.tui._views.news import NewsView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
 from fund.tui._views.performance import _PERF_FLAT as _PERF_FLAT
 from fund.tui._views.performance import _PERF_HORIZONS as _PERF_HORIZONS
@@ -190,8 +192,8 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "hds": HdsView,
     "ins": InsView,
     "omon": StoredPlaceholderView,
-    "fil": StoredPlaceholderView,
-    "n": StoredPlaceholderView,
+    "fil": FilView,
+    "n": NewsView,
     "evt": StoredPlaceholderView,
     "cal": CalendarsPlaceholderView,
     "table": TableView,
@@ -223,11 +225,13 @@ __all__ = [
     "DeliberationView",
     "DesView",
     "FaView",
+    "FilView",
     "GpView",
     "HdsView",
     "InsView",
     "InstrumentView",
     "MandateView",
+    "NewsView",
     "PerformanceView",
     "PostureView",
     "SecView",

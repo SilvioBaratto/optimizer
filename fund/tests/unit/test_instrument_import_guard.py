@@ -34,6 +34,8 @@ _PURE_MODULES = (
     "fund.tui._views.stored_text",
     "fund.tui._views.hds_model",
     "fund.tui._views.ins_model",
+    "fund.tui._views.fil_model",
+    "fund.tui._views.news_model",
 )
 _FORBIDDEN = (
     "textual",

@@ -149,6 +149,27 @@ The entries under Security affect privacy or configuration and come first.
   narrow panel instead of wrapping. Insider names are text, not links. The screen is
   read-only. A count above 999 now carries a thousands separator in the paging status of
   the stored-data list screens.
+- `FIL` (SEC filings) replaces its placeholder. For the linked ticker it shows the newest
+  stored filings (date, form, title), 25 to a page with `n`, `p` or the `Previous` and
+  `Next` buttons through the newest 200, under a header with the age of the data and a
+  stale flag after ten days. Seven chips, `All` and the six most frequent forms, carry
+  the filing counts of the whole table and limit the table to one form (keys `1` to `7`
+  or a click); the filter applies to the 200 filings that were loaded, and the status
+  line says so when the table holds more. The up and down arrows or a click select a
+  row, whose link is shown under the table as plain wrapped text that is never opened.
+  The screen is read-only and adds no table or migration. `fund.tui._views.pick_list`
+  and the cursor and wrapping helpers of `stored_text` are shared by the screens after
+  it.
+- `N` (news) replaces its placeholder. For the linked ticker it lists the newest 100 stored
+  headlines (time in UTC, publisher, title, and whether a body is stored), 25 to a page,
+  under a header whose stale flag is judged on when the news was last fetched, not on the
+  newest article's date, so a quiet stock fetched today is current. `enter` or a click
+  chooses a headline and reads its article only then; the list stays on screen while it
+  loads and an answer for a headline left behind is dropped. The article pane shows the
+  title, source, time, body (plain wrapped text, cut at 20,000 characters) and link (never
+  opened), and chips for up to 24 other instruments that carried the same article; a
+  click on a chip links the workspace to that instrument. The screen is read-only and adds
+  no table or migration.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has
