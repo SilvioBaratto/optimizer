@@ -50,20 +50,34 @@ __all__ = [
 # instrument screens' lines do.
 LINE_WIDTH = 76
 MARKER = "▸"
-ROW_KEYS = ("gp", "des", "fa", "anr")
+ROW_KEYS = ("gp", "des", "fa", "anr", "hds", "ins", "omon", "fil", "n", "evt")
 SEPARATOR = "  "
 
 _TITLE = "SEC"
 _NO_VALUE = "-"
 _SYMBOL_CHARS = 16
-_CODE_WIDTH = 3
-_CODES = {"gp": "GP", "des": "DES", "fa": "FA", "anr": "ANR"}
+_CODES = {
+    "gp": "GP",
+    "des": "DES",
+    "fa": "FA",
+    "anr": "ANR",
+    "hds": "HDS",
+    "ins": "INS",
+    "omon": "OMON",
+    "fil": "FIL",
+    "n": "N",
+    "evt": "EVT",
+}
+# Every label is as wide as the longest code, so the texts line up.
+_CODE_WIDTH = max(len(code) for code in _CODES.values())
 _CHART_TEXT = "price chart"
 _NOT_STORED = "not stored"
 _NO_STATEMENTS = "no statements stored"
 _FUND_NO_STATEMENTS = "no statements (fund)"
 _NO_ANALYSTS = "no analyst data stored"
-# The profile and the analyst data are rewritten every day, the statements every week.
+_NONE_STORED = "none stored"
+# The profile, the analyst data, the holders, insiders, news and events are rewritten
+# every day, the statements and the options snapshot every week.
 _DAILY = Domain.DAILY
 _WEEKLY = Domain.WEEKLY
 _LATEST = dt.timedelta.max
@@ -96,6 +110,9 @@ class SecRow:
             figure to age.
         age_text: The age spelled for the line (``4 h``, ``1.4 d`` or ``unknown``), or
             empty for a row with no age to show.
+        after_age: What follows the freshness, for a row whose age belongs to a figure
+            in the middle of it: the news row puts the age beside its fetch stamp and
+            the newest article after it, so the age is never read as the article's.
     """
 
     key: str
@@ -103,11 +120,12 @@ class SecRow:
     segments: tuple[str, ...]
     stale: bool
     age_text: str
+    after_age: tuple[str, ...] = ()
 
     @property
     def summary(self) -> str:
         """What is stored, without its freshness, the segments apart by two spaces."""
-        return SEPARATOR.join(self.segments)
+        return SEPARATOR.join((*self.segments, *self.after_age))
 
     @property
     def freshness_text(self) -> str:
@@ -119,9 +137,13 @@ class SecRow:
 
     @property
     def parts(self) -> tuple[str, ...]:
-        """The segments, then the freshness when there is one; a row wraps by these."""
+        """The segments, the freshness when there is one, then what follows it.
+
+        A row wraps by these, so a part moves to the next line whole.
+        """
         freshness_text = self.freshness_text
-        return (*self.segments, freshness_text) if freshness_text else self.segments
+        age = (freshness_text,) if freshness_text else ()
+        return (*self.segments, *age, *self.after_age)
 
     @property
     def text(self) -> str:
@@ -159,14 +181,21 @@ def build_sec_rows(
         now: The current time the ages are measured against.
 
     Returns:
-        The rows in the order of :data:`ROW_KEYS`, always four: a screen with nothing
-        stored for it says so in its own row.
+        The rows in the order of :data:`ROW_KEYS`, one for each key whatever is stored:
+        a screen with nothing stored for it says so in its own row. ``CAL`` has no row,
+        because it follows no listing.
     """
     return (
         _plain_row("gp", _CHART_TEXT),
         _profile_row(summary, now),
         _statements_row(instrument_type, summary, now),
         _analysts_row(summary, now),
+        _holders_row(summary, now),
+        _insiders_row(summary, now),
+        _options_row(summary, now),
+        _filings_row(summary),
+        _news_row(summary, now),
+        _events_row(summary, now),
     )
 
 
@@ -220,8 +249,15 @@ def _plain_row(key: str, *segments: str) -> SecRow:
     return SecRow(key, _CODES[key], segments, stale=False, age_text="")
 
 
-def _aged_row(key: str, segments: tuple[str, ...], seen: Freshness) -> SecRow:
-    return SecRow(key, _CODES[key], segments, seen.stale, age_words(seen.age))
+def _aged_row(
+    key: str,
+    segments: tuple[str, ...],
+    seen: Freshness,
+    after_age: tuple[str, ...] = (),
+) -> SecRow:
+    return SecRow(
+        key, _CODES[key], segments, seen.stale, age_words(seen.age), after_age
+    )
 
 
 def _profile_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
@@ -250,6 +286,83 @@ def _analysts_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     stamps = (summary.recommendations_updated_at, summary.target_updated_at)
     seen = _newest(stamps, _DAILY, now)
     return _aged_row("anr", _analyst_segments(summary), seen)
+
+
+def _holders_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
+    stamp = None if summary is None else summary.holders_updated_at
+    if stamp is None:
+        return _plain_row("hds", _NONE_STORED)
+    segments = (f"updated {_stamp_day(stamp)}",)
+    return _aged_row("hds", segments, freshness(stamp, _DAILY, now))
+
+
+def _insiders_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
+    if summary is None or (
+        summary.insiders_updated_at is None and summary.insider_transactions == 0
+    ):
+        return _plain_row("ins", _NONE_STORED)
+    stamp = summary.insiders_updated_at
+    segments = (
+        _counted(summary.insider_transactions, "transaction", "transactions"),
+        f"updated {_stamp_day(stamp)}",
+    )
+    return _aged_row("ins", segments, freshness(stamp, _DAILY, now))
+
+
+def _options_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
+    if summary is None or summary.options_as_of is None:
+        return _plain_row("omon", _NONE_STORED)
+    as_of = summary.options_as_of
+    segments = (
+        _counted(summary.options_expiries, "expiry", "expiries"),
+        f"snapshot {as_of.isoformat()}",
+    )
+    # The table stores a date, not a time, so the snapshot counts from the start of its
+    # day in UTC, as the OMON header does.
+    snapshot = dt.datetime.combine(as_of, dt.time.min, tzinfo=dt.timezone.utc)
+    return _aged_row("omon", segments, freshness(snapshot, _WEEKLY, now))
+
+
+def _filings_row(summary: SecuritySummary | None) -> SecRow:
+    if summary is None or summary.filings_total == 0:
+        return _plain_row("fil", _NONE_STORED)
+    # No age and no flag: the summary dates the newest filing, not the last fetch, and a
+    # filer that is quiet for a fortnight would read stale while the FIL screen, which
+    # holds the fetch stamp, says its data is current.
+    return _plain_row(
+        "fil",
+        _counted(summary.filings_total, "filing", "filings"),
+        f"newest {_day(summary.filings_newest)}",
+    )
+
+
+def _news_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
+    if summary is None or (summary.news_total == 0 and summary.news_fetched_at is None):
+        return _plain_row("n", _NONE_STORED)
+    fetched = summary.news_fetched_at
+    segments = (
+        _counted(summary.news_total, "article", "articles"),
+        f"fetched {_stamp_day(fetched)}",
+    )
+    # The flag is judged on the fetch, as on the N screen: a quiet stock fetched today
+    # is current, and a stalled fetch shows on a busy one.
+    newest = (f"newest {_utc_day(summary.news_newest)}",)
+    return _aged_row("n", segments, freshness(fetched, _DAILY, now), newest)
+
+
+def _events_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
+    if summary is None or (
+        summary.events_updated_at is None
+        and summary.dividends_total == 0
+        and summary.next_earnings is None
+    ):
+        return _plain_row("evt", _NONE_STORED)
+    segments = (
+        _counted(summary.dividends_total, "dividend", "dividends"),
+        f"next earnings {_day(summary.next_earnings)}",
+    )
+    seen = freshness(summary.events_updated_at, _DAILY, now)
+    return _aged_row("evt", segments, seen)
 
 
 def _has_analyst_data(summary: SecuritySummary) -> bool:
@@ -315,6 +428,20 @@ def _newest(
 def _age_or_latest(seen: Freshness) -> dt.timedelta:
     # A stamp that is not None always has an age; the fallback only satisfies the types.
     return _LATEST if seen.age is None else seen.age
+
+
+def _counted(count: int, singular: str, plural: str) -> str:
+    return f"{count:,} {singular if count == 1 else plural}"
+
+
+def _utc_day(moment: dt.datetime | None) -> str:
+    # An article time is timestamptz, so its day is the UTC day whatever zone it
+    # carries; a naive time is read as UTC, as the freshness check reads it.
+    if moment is None:
+        return _NO_VALUE
+    if moment.tzinfo is None:
+        return moment.date().isoformat()
+    return moment.astimezone(dt.timezone.utc).date().isoformat()
 
 
 def _stamp_day(stamp: dt.datetime | None) -> str:

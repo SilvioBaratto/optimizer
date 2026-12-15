@@ -11,6 +11,7 @@ workspace with the linked symbol already set.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
 import threading
@@ -20,14 +21,16 @@ from collections.abc import Callable
 import pytest
 from _instrument_fakes import (
     FakeInstrumentWorld,
+    make_empty_summary,
     make_profile,
     make_statement_summary,
-    make_summary,
+    make_stored_summary,
 )
 from _workspace_helpers import open_view
 from portopt_db.instrument_views import PeriodKind, StatementKind
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``sec_env``)
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 
 from fund.tui import views as tui_views
@@ -45,13 +48,19 @@ from fund.tui.workspace import Arrangement
 
 _FULL = (188, 48)
 _COMPACT = (80, 24)
+# Too short for the rows of a full stock, so the hub has to scroll.
+_SHORT = (80, 14)
 _COLUMNS = 80
 _WAIT_SECONDS = 10.0
 _DELISTED_ON = dt.date(2026, 6, 30)
 _NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=dt.timezone.utc)
 _ELEVEN_DAYS_LATER = dt.datetime(2026, 12, 23, 7, 0, tzinfo=dt.timezone.utc)
-_ROW_START = re.compile(r"(?:▸| ) (GP|DES|FA|ANR) {2,}\S")
-_CURSOR = re.compile(r"▸ (GP|DES|FA|ANR) {2,}")
+_STORED_CODES = ["HDS", "INS", "OMON", "FIL", "N", "EVT"]
+_ALL_CODES = ["GP", "DES", "FA", "ANR", *_STORED_CODES]
+_CODE_ALTERNATIVES = "|".join(_ALL_CODES)
+_ROW_START = re.compile(rf"(?:▸| ) ({_CODE_ALTERNATIVES}) {{2,}}\S")
+_CURSOR = re.compile(rf"▸ ({_CODE_ALTERNATIVES}) {{2,}}")
+_STAMP = dt.datetime(2026, 12, 12, 7, 0)
 _FULL_FA_ROW = (
     "4 statements  annual to 2026-09-27  quarterly to 2026-09-30  valuation 2026-12-12"
 )
@@ -106,17 +115,24 @@ def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
     for symbol in ("AAA", "BBB"):
         listing = world.add_instrument(symbol, name=f"{symbol} Inc")
         world.profiles[listing.id] = make_profile(symbol=symbol)
-        world.summaries[listing.id] = make_summary(statements=_every_group())
+        world.summaries[listing.id] = make_stored_summary(statements=_every_group())
     fund = world.add_instrument("ETFX", name="Fund Inc")
     world.profiles[fund.id] = make_profile(symbol="ETFX", instrument_type="ETF")
-    world.summaries[fund.id] = make_summary(
+    world.summaries[fund.id] = make_stored_summary(
         statements=(), estimates_updated_at=None, **_NO_ANALYSTS
     )
     markup = world.add_instrument("MARK", name="[red]Mark[/]\x1b[31m Corp")
-    world.summaries[markup.id] = make_summary(statements=_every_group())
+    world.summaries[markup.id] = make_stored_summary(statements=_every_group())
     world.add_instrument("EMPTY", name="Empty Inc")
     old = world.add_instrument("OLD", name="Old Inc", delisted_at=_DELISTED_ON)
-    world.summaries[old.id] = make_summary(statements=_every_group())
+    world.summaries[old.id] = make_stored_summary(statements=_every_group())
+    only_news = world.add_instrument("NEWS", name="News Inc")
+    world.summaries[only_news.id] = dataclasses.replace(
+        make_empty_summary(),
+        news_total=3,
+        news_fetched_at=_STAMP,
+        news_newest=_NOW,
+    )
     return world
 
 
@@ -213,17 +229,35 @@ async def test_a_stock_shows_its_header_and_one_row_for_each_screen(
         rows = _screen_lines(app)
         assert any(row.strip() == build_sec_header("AAA", "AAA Inc") for row in rows)
         starts = _row_starts(app)
-        assert list(starts) == ["GP", "DES", "FA", "ANR"]
+        assert list(starts) == _ALL_CODES
         assert list(starts.values()) == sorted(starts.values())
         text = {code: _row_block(app, code) for code in starts}
-        assert [len(block) for block in text.values()] == [1, 1, 1, 1]
-        assert text["GP"][0].strip() == "▸ GP   price chart"
-        assert text["DES"][0].strip() == "DES  profile updated 2026-12-12  age 4 h"
-        assert text["FA"][0].strip() == f"FA   {_FULL_FA_ROW}  age 4 h"
+        assert [len(block) for block in text.values()] == [1] * len(_ALL_CODES)
+        assert text["GP"][0].strip() == "▸ GP    price chart"
+        assert text["DES"][0].strip() == "DES   profile updated 2026-12-12  age 4 h"
+        assert text["FA"][0].strip() == f"FA    {_FULL_FA_ROW}  age 4 h"
         assert text["ANR"][0].strip() == (
-            "ANR  30 analysts  last action 2026-12-11  targets updated 2026-12-12"
+            "ANR   30 analysts  last action 2026-12-11  targets updated 2026-12-12"
             "  age 4 h"
         )
+
+
+@pytest.mark.asyncio
+async def test_a_stock_shows_one_row_for_each_stored_data_screen(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert [_trimmed(app, code) for code in _STORED_CODES] == [
+            ["HDS   updated 2026-12-12  age 4 h"],
+            ["INS   187 transactions  updated 2026-12-12  age 4 h"],
+            ["OMON  24 expiries  snapshot 2026-12-12  age 11 h"],
+            ["FIL   310 filings  newest 2026-12-09"],
+            ["N     262 articles  fetched 2026-12-12  age 4 h  newest 2026-12-11"],
+            ["EVT   93 dividends  next earnings 2027-01-28  age 4 h"],
+        ]
 
 
 @pytest.mark.asyncio
@@ -308,6 +342,121 @@ async def test_the_rows_are_wrapped_again_when_the_terminal_is_resized(
         assert len(_row_block(app, "FA")) == 2
 
 
+def _body(view: SecView) -> VerticalScroll:
+    """The scrolling body the hub rows sit in."""
+    assert view.BODY_SCROLL_ID is not None
+    return view.query_one(f"#{view.BODY_SCROLL_ID}", VerticalScroll)
+
+
+@pytest.mark.asyncio
+async def test_at_188_by_48_the_hub_shows_every_row_without_scrolling(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        assert list(_row_starts(app)) == _ALL_CODES
+        assert _body(view).max_scroll_y == 0
+        assert all(len(_row_block(app, code)) == 1 for code in _ALL_CODES)
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_every_row_fits_the_width_and_the_last_row_is_in_view(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        assert list(_row_starts(app)) == _ALL_CODES
+        assert all(len(row.rstrip()) <= _COLUMNS for row in _screen_lines(app))
+        assert view.max_scroll_x == 0
+        assert _body(view).max_scroll_x == 0
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_a_stale_listing_still_fits_the_width_with_every_row_in_view(
+    sec_env, world, monkeypatch
+) -> None:
+    monkeypatch.setattr(SecView, "_now", lambda self: _ELEVEN_DAYS_LATER)
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert all(len(row.rstrip()) <= _COLUMNS for row in _screen_lines(app))
+        assert list(_row_starts(app)) == _ALL_CODES
+        assert "stale" in "".join(_row_block(app, "N"))
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_the_last_row_is_clickable(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        await pilot.click("#sec-row-evt")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("evt",)
+        assert app.workspace.view("evt").symbol == "AAA"
+
+
+@pytest.mark.asyncio
+async def test_on_a_short_terminal_the_cursor_scrolls_the_last_row_into_view(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_SHORT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        assert _body(view).max_scroll_y > 0
+        assert "EVT" not in _row_starts(app)
+
+        await pilot.press(*["down"] * (len(ROW_KEYS) - 1))
+        await pilot.pause()
+
+        assert view.selected_key == "evt"
+        assert _cursor(app) == ["EVT"]
+        assert _row_block(app, "EVT")[0].strip().startswith("▸ EVT   93 dividends")
+
+
+@pytest.mark.asyncio
+async def test_on_a_short_terminal_the_last_row_is_clickable_once_scrolled_to(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_SHORT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        await pilot.press("end")
+        await pilot.pause()
+        assert "EVT" in _row_starts(app)
+        await pilot.click("#sec-row-evt")
+        await pilot.pause()
+
+        assert app.workspace.visible_keys() == ("evt",)
+        assert app.workspace.view("evt").symbol == "AAA"
+
+
+@pytest.mark.asyncio
+async def test_the_page_keys_scroll_the_hub_and_the_arrows_still_move_the_cursor(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_SHORT) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        await pilot.press("pagedown")
+        await pilot.pause()
+        assert _body(view).scroll_y > 0
+        await pilot.press("home")
+        await pilot.pause()
+        assert _body(view).scroll_y == 0
+
+        await pilot.press("down")
+        assert view.selected_key == "des"
+
+
 @pytest.mark.asyncio
 async def test_a_fund_shows_its_statement_row_as_no_statements_fund(
     sec_env, world
@@ -316,26 +465,50 @@ async def test_a_fund_shows_its_statement_row_as_no_statements_fund(
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "ETFX")
 
-        assert _trimmed(app, "FA") == ["FA   no statements (fund)"]
-        assert _trimmed(app, "ANR") == ["ANR  no analyst data stored"]
-        assert _row_block(app, "DES")[0].strip().startswith("DES  profile updated")
+        assert _trimmed(app, "FA") == ["FA    no statements (fund)"]
+        assert _trimmed(app, "ANR") == ["ANR   no analyst data stored"]
+        assert _row_block(app, "DES")[0].strip().startswith("DES   profile updated")
+        assert _trimmed(app, "HDS") == ["HDS   updated 2026-12-12  age 4 h"]
+        assert _trimmed(app, "FIL") == ["FIL   310 filings  newest 2026-12-09"]
 
 
 @pytest.mark.asyncio
-async def test_a_listing_with_nothing_stored_still_shows_four_rows(
+async def test_a_listing_with_nothing_stored_still_shows_every_row(
     sec_env, world
 ) -> None:
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "EMPTY")
 
-        assert [_trimmed(app, code) for code in ("GP", "DES", "FA", "ANR")] == [
-            ["▸ GP   price chart"],
-            ["DES  not stored"],
-            ["FA   no statements stored"],
-            ["ANR  no analyst data stored"],
+        assert [_trimmed(app, code) for code in _ALL_CODES] == [
+            ["▸ GP    price chart"],
+            ["DES   not stored"],
+            ["FA    no statements stored"],
+            ["ANR   no analyst data stored"],
+            ["HDS   none stored"],
+            ["INS   none stored"],
+            ["OMON  none stored"],
+            ["FIL   none stored"],
+            ["N     none stored"],
+            ["EVT   none stored"],
         ]
         assert any("SEC EMPTY  Empty Inc" in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_stores_only_news_still_shows_the_hub(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "NEWS")
+
+        assert view.message_text == ""
+        assert _trimmed(app, "N") == [
+            "N     3 articles  fetched 2026-12-12  age 4 h  newest 2026-12-12"
+        ]
+        assert _trimmed(app, "DES") == ["DES   not stored"]
+        assert _trimmed(app, "HDS") == ["HDS   none stored"]
 
 
 @pytest.mark.asyncio
@@ -348,7 +521,7 @@ async def test_a_delisted_listing_shows_its_banner_and_the_rows_it_has(
 
         assert view.banner_text == delisted_banner("OLD", _DELISTED_ON)
         assert any(view.banner_text in row for row in _screen_lines(app))
-        assert _row_block(app, "FA")[0].strip().startswith("FA   4 statements")
+        assert _row_block(app, "FA")[0].strip().startswith("FA    4 statements")
 
 
 @pytest.mark.asyncio
@@ -360,12 +533,17 @@ async def test_stale_rows_carry_the_flag_and_the_age_and_the_chart_row_does_not(
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "AAA")
 
-        for code in ("DES", "FA", "ANR"):
+        for code in ("DES", "FA", "ANR", "HDS", "INS", "EVT"):
             block = _row_block(app, code)[0]
             assert block.endswith("  stale, age 11.0 d"), code
-        gp = _row_block(app, "GP")[0]
-        assert "stale" not in gp
-        assert "age" not in gp
+        omon = _row_block(app, "OMON")[0]
+        assert omon.endswith("  stale, age 11.3 d")
+        news = _row_block(app, "N")[0]
+        assert "fetched 2026-12-12  stale, age 11.0 d  newest 2026-12-11" in news
+        for code in ("GP", "FIL"):
+            plain = _row_block(app, code)[0]
+            assert "stale" not in plain, code
+            assert "age" not in plain, code
 
 
 @pytest.mark.asyncio
@@ -374,10 +552,12 @@ async def test_a_fresh_row_shows_its_age_and_no_flag(sec_env, world) -> None:
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "AAA")
 
-        for code in ("DES", "FA", "ANR"):
+        for code in ("DES", "FA", "ANR", "HDS", "INS", "EVT"):
             block = _row_block(app, code)[0]
             assert block.endswith("  age 4 h"), code
             assert "stale" not in block
+        assert _row_block(app, "OMON")[0].endswith("  age 11 h")
+        assert "stale" not in _row_block(app, "N")[0]
 
 
 @pytest.mark.asyncio
@@ -459,9 +639,9 @@ async def test_the_cursor_stops_at_the_first_and_the_last_row(sec_env, world) ->
 
         await pilot.press("up", "up")
         assert view.selected_key == ROW_KEYS[0]
-        await pilot.press("down", "down", "down", "down", "down", "down")
+        await pilot.press(*["down"] * (len(ROW_KEYS) + 2))
         assert view.selected_key == ROW_KEYS[-1]
-        assert _cursor(app) == ["ANR"]
+        assert _cursor(app) == ["EVT"]
 
 
 @pytest.mark.asyncio
@@ -526,7 +706,29 @@ async def test_a_click_on_the_statement_row_opens_it_with_the_linked_symbol(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", ("des", "fa", "anr"))
+@pytest.mark.parametrize("key", [code.lower() for code in _STORED_CODES])
+async def test_a_click_on_a_stored_data_row_opens_it_with_the_linked_symbol(
+    sec_env, world, key: str
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "BBB")
+
+        await pilot.click(f"#sec-row-{key}")
+        await pilot.pause()
+
+        workspace = app.workspace
+        assert workspace.visible_keys() == (key,)
+        view = workspace.view(key)
+        assert isinstance(view, InstrumentView)
+        assert view.symbol == "BBB"
+        await _load(app, pilot)
+        assert view.shown_symbol == "BBB"
+        assert workspace.view("sec").symbol == "BBB"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ROW_KEYS[1:])
 async def test_a_chosen_row_shows_its_data_without_waiting_for_a_tick(
     sec_env, world, key
 ) -> None:

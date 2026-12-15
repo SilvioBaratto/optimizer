@@ -224,6 +224,7 @@ __all__ = [
     "DecisionsView",
     "DeliberationView",
     "DesView",
+    "EvtView",
     "FaView",
     "FilView",
     "GpView",

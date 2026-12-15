@@ -216,6 +216,21 @@ The entries under Security affect privacy or configuration and come first.
   and events as well as the profile, statements, estimates and analyst data, so a listing
   that stores only some of them (only filings, say) is no longer reported as having
   nothing stored.
+- The `SEC` hub gains a row for each stored-data screen, `HDS`, `INS`, `OMON`, `FIL`, `N`
+  and `EVT`, after `GP`, `DES`, `FA` and `ANR` (ten rows). Each row is built from the one
+  summary read, with no new query, and says what is stored: `HDS` the update date, `INS`
+  the transaction count and update date, `OMON` the expiry count and snapshot date, `FIL`
+  the filing count and newest filing date, `N` the article count, the fetch date and the
+  newest article's date (UTC), `EVT` the dividend count and the next earnings date. A row
+  shows its age and, after four days for holders, insiders, news and events or ten for the
+  options snapshot, a `stale` flag; the `N` flag is judged on the fetch, as on the `N`
+  screen, so a quiet stock fetched today is current. `FIL` shows no age, because the
+  summary dates the newest filing, not the last fetch, and the `FIL` screen carries its
+  own flag. A missing date prints `-`, a count above 999 has a thousands separator and a
+  domain with nothing stored reads `none stored`. `enter` or a click opens the screen with
+  the linked ticker. The rows sit in the screen's scrolling body, so a terminal too short
+  for them scrolls under the cursor (`home`, `end` and the page keys scroll it too), and
+  the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

@@ -159,6 +159,34 @@ def make_empty_summary() -> SecuritySummary:
     )
 
 
+def make_stored_summary(**overrides: Any) -> SecuritySummary:
+    """Build a summary with the six stored-data domains stored as well as the 3b ones.
+
+    Args:
+        **overrides: ``SecuritySummary`` field values that differ from the defaults.
+
+    Returns:
+        :func:`make_summary` with holders, insiders, options, filings, news and events
+        stored, every stamp at 2026-12-12 07:00 and the newest article a day older.
+    """
+    stored_domains: dict[str, Any] = {
+        "holders_updated_at": _STAMP,
+        "insiders_updated_at": _STAMP,
+        "insider_transactions": 187,
+        "options_as_of": dt.date(2026, 12, 12),
+        "options_expiries": 24,
+        "filings_total": 310,
+        "filings_newest": dt.date(2026, 12, 9),
+        "news_total": 262,
+        "news_fetched_at": _STAMP,
+        "news_newest": dt.datetime(2026, 12, 11, 18, 30, tzinfo=dt.timezone.utc),
+        "events_updated_at": _STAMP,
+        "dividends_total": 93,
+        "next_earnings": dt.date(2027, 1, 28),
+    }
+    return make_summary(**{**stored_domains, **overrides})
+
+
 def make_statement_table(**overrides: Any) -> StatementTable:
     """Build an annual income statement of two periods; ``overrides`` replace fields.
 
