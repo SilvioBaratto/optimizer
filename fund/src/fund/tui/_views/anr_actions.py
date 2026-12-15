@@ -43,6 +43,9 @@ _DATE_HEADING = "date"
 _FIRM_HEADING = "firm"
 _GRADES_HEADING = "from -> to"
 _ACTION_HEADING = "action"
+_HEADINGS = (_DATE_HEADING, _FIRM_HEADING, _GRADES_HEADING, _ACTION_HEADING)
+# One gap between each pair of neighbouring columns.
+_GAPS_WIDTH = (len(_HEADINGS) - 1) * _COLUMN_GAP
 _ACTION_WORDS = {
     "up": "upgrade",
     "down": "downgrade",
@@ -88,15 +91,13 @@ def actions_table(shown: Sequence[AnalystAction], width: int) -> str:
     if not shown:
         return _NO_VALUE
     columns = _columns(shown, width)
-    header = _line(
-        _DATE_HEADING, _FIRM_HEADING, _GRADES_HEADING, _ACTION_HEADING, columns
-    )
+    header = _line(*_HEADINGS, columns)
     return "\n".join([header, *(_row(change, columns) for change in shown)])
 
 
 def _columns(shown: Sequence[AnalystAction], width: int) -> _Columns:
     action = _widest(_ACTION_HEADING, (_action_word(change.action) for change in shown))
-    room = min(width, MAX_TABLE_WIDTH) - _DATE_WIDTH - action - 3 * _COLUMN_GAP
+    room = min(width, MAX_TABLE_WIDTH) - _DATE_WIDTH - action - _GAPS_WIDTH
     wanted = _widest(_GRADES_HEADING, (_whole_grades(change) for change in shown))
     grades = min(wanted, room * _GRADES_SHARE_PERCENT // 100)
     return _Columns(firm=min(_FIRM_CAP, room - grades), grades=grades)

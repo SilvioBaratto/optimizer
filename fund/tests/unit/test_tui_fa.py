@@ -786,7 +786,7 @@ async def test_the_chips_stay_on_screen_and_usable_when_the_read_fails(
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "AAA")
 
-        assert "OperationalError" in view.message_text
+        assert "could not read AAA" in view.message_text
         screen = "\n".join(_screen_lines(app))
         for chip in _CHIPS:
             assert chip in screen

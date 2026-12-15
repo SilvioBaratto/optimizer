@@ -122,7 +122,7 @@ The entries under Security affect privacy or configuration and come first.
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has
   sixteen functions; the entries below describe each part.
 - **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
-  `ANR` and `SEC`, still to come). It adds no table and no migration.
+  `ANR` and `SEC`, all four registered in the cockpit). It adds no table and no migration.
   - `portopt_db.instrument_views` holds the result types (profile, statement tables and
     summaries, estimates, earnings surprises, analyst ratings, price target and actions,
     and a one-line summary of what is stored) and the limits that bound each read; it
@@ -160,8 +160,10 @@ The entries under Security affect privacy or configuration and come first.
   (analysts). Each follows the workspace's linked ticker through one shared base view:
   it reads only while it is visible, drops an answer that arrives for an older symbol,
   says in plain words when no instrument is linked, the symbol is unknown or the listing
-  is delisted, and on a failed read shows the cause once (the error class and SQLSTATE,
-  never a bound value) with a hidden `r` and a `Reload` button to read again. `DES` and
+  is delisted, and on a failed read says so in one plain sentence (`could not read AAA;
+  press Reload (r)`) with no cause in it, because a driver message can carry a host and a
+  port; the error class and SQLSTATE go to the log, never a bound value. A hidden `r` and
+  a `Reload` button read again. `DES` and
   `FA` are now command words in the command bar. The screens themselves come with the
   entries that follow.
 - **fund**: `DES` shows a listing's stored profile: a header (symbol, name, exchange,
@@ -184,7 +186,8 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: `FA` shows a listing's stored financials in a grid of line items by period:
   income statement, balance sheet, cash flow (annual or quarterly, `y` and `m`) and the
   valuation panels (`Current <date>` first, then the quarter-ends). Modes are chosen by
-  chip or by the keys `1` to `4`; a mode the listing stores nothing for is greyed with its
+  chip or by the keys `1` to `6` (the six modes: income statement, balance sheet, cash
+  flow, valuation, estimates and surprises); a mode the listing stores nothing for is greyed with its
   reason, and a fund says it has no statements. Each row gets its unit from a catalogue of
   Yahoo's line items (money scaled `K`/`M`/`B`/`T` with the table's currency, per-share
   values with two decimals, counts and ratios with no currency), a line the catalogue

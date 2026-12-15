@@ -205,14 +205,14 @@ def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]
     """
     from fund.readers import profile_reader
 
-    result = _read(
+    profile_answer = _read(
         session,
         symbol,
         lambda instrument_id: profile_reader(session).profile(instrument_id),
     )
-    if result.view is None or not result.view.name:
-        return result
-    return dataclasses.replace(result, name=result.view.name)
+    if profile_answer.view is None or not profile_answer.view.name:
+        return profile_answer
+    return dataclasses.replace(profile_answer, name=profile_answer.view.name)
 
 
 def statement_overview(

@@ -27,8 +27,8 @@ def _read(
     return observe.InstrumentRead(symbol, status, "Aaa Inc", "USD", delisted_at, None)
 
 
-def _failed(cause: str = "OperationalError: Driver (sqlstate 57014)") -> Failed:
-    return Failed("AAA", _KEY, cause)
+def _failed() -> Failed:
+    return Failed("AAA", _KEY)
 
 
 def test_no_symbol_says_nothing_is_linked_and_hides_the_content() -> None:
@@ -44,13 +44,10 @@ def test_a_symbol_without_an_answer_says_it_is_reading() -> None:
     assert (screen.banner, screen.show_content) == ("", False)
 
 
-def test_a_failure_before_any_answer_names_the_cause_and_offers_reload() -> None:
+def test_a_failure_before_any_answer_offers_reload_and_names_no_cause() -> None:
     screen = screen_for("AAA", None, _failed())
 
-    assert screen.message == (
-        "could not read AAA: OperationalError: Driver (sqlstate 57014); "
-        "press Reload (r)"
-    )
+    assert screen.message == "could not read AAA; press Reload (r)"
     assert screen.show_content is False
 
 
@@ -80,8 +77,9 @@ def test_an_unknown_symbol_gets_its_sentence_and_no_content() -> None:
 def test_a_failed_reload_keeps_the_content_and_says_the_last_read_is_shown() -> None:
     screen = screen_for("AAA", _read(_STATUS.OK), _failed())
 
-    assert screen.message.startswith("could not refresh AAA: OperationalError")
-    assert "showing the last read" in screen.message
+    assert screen.message == (
+        "could not refresh AAA; showing the last read; press Reload (r)"
+    )
     assert screen.show_content is True
 
 
@@ -98,14 +96,13 @@ def test_a_failed_reload_of_a_delisted_listing_keeps_the_banner() -> None:
     assert screen.show_content is True
 
 
-def test_a_symbol_and_a_cause_with_escapes_and_a_great_length_are_made_safe() -> None:
+def test_a_symbol_with_escapes_and_a_great_length_is_made_safe_in_a_failure() -> None:
     symbol = "A\x1b[2J" + "X" * 100
-    cause = "Boom: \x1b[31m" + "y" * 400
 
-    screen = screen_for(symbol, None, Failed(symbol, _KEY, cause))
+    screen = screen_for(symbol, None, Failed(symbol, _KEY))
 
     assert "\x1b" not in screen.message
-    assert len(screen.message) < 300
+    assert len(screen.message) < 100
 
 
 def test_markup_in_a_symbol_stays_in_the_text_as_literal_characters() -> None:

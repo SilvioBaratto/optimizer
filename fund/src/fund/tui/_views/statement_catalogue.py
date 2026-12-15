@@ -341,7 +341,7 @@ def arrange(kind: StatementKind, rows: Sequence[StatementRow]) -> list[ArrangedR
         same label keep their given order, and an empty input gives an empty list.
     """
     positions = _POSITIONS[kind]
-    items = CATALOGUE[kind]
+    catalogue_items = CATALOGUE[kind]
     listed = sorted(
         (row for row in rows if row.line_item in positions),
         key=lambda row: positions[row.line_item],
@@ -350,7 +350,9 @@ def arrange(kind: StatementKind, rows: Sequence[StatementRow]) -> list[ArrangedR
         (row for row in rows if row.line_item not in positions),
         key=lambda row: row.line_item,
     )
-    arranged = [_known(row, items[positions[row.line_item]]) for row in listed]
+    arranged = [
+        _known(row, catalogue_items[positions[row.line_item]]) for row in listed
+    ]
     arranged.extend(
         ArrangedRow(row, UnitKind.UNKNOWN, False, OTHER_SECTION) for row in unlisted
     )

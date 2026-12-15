@@ -143,19 +143,6 @@ class FaState:
         self.period = period
         return True
 
-    def toggle_period(self) -> bool:
-        """Switch between annual and quarterly columns.
-
-        Returns:
-            ``False`` when the mode in force has no period, so nothing changed.
-        """
-        other = (
-            PeriodKind.QUARTERLY
-            if self.period is PeriodKind.ANNUAL
-            else PeriodKind.ANNUAL
-        )
-        return self.select_period(other)
-
     def read_key(self) -> Hashable:
         """Name what a read depends on besides the symbol.
 

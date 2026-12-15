@@ -246,7 +246,7 @@ def test_exports_are_listed() -> None:
         for name, member in vars(instrument_views).items()
         if not name.startswith("_")
         and (
-            (name.isupper() and isinstance(member, int))
+            (name.isupper() and isinstance(member, int | str))
             or getattr(member, "__module__", None) == instrument_views.__name__
         )
     }

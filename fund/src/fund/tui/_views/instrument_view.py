@@ -35,7 +35,7 @@ from textual.widgets import Button, Static
 from fund import observe
 from fund.tui._views.instrument_screen import DRAWN_STATUSES, Failed, Screen, screen_for
 from fund.tui._views.shell import ShellView, _short_session
-from fund.tui._views.table_failures import FailureLog, failure_cause
+from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_reads import ReadCounter
 from fund.tui._views.table_widgets import toolbar_button
 
@@ -411,8 +411,7 @@ class InstrumentView(ShellView):
         # An answer settles its request, so a failure is not read again by itself.
         self._requested = identity
         if isinstance(outcome, Exception):
-            cause = failure_cause(outcome)
-            self._failed = Failed(answer.symbol, answer.key, cause)
+            self._failed = Failed(answer.symbol, answer.key)
             self._sync_screen()
             return
         self._failures.clear()

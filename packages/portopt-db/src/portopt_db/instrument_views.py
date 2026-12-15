@@ -38,6 +38,9 @@ VALUATION_QUARTER_ENDS = 8
 EARNINGS_HISTORY_QUARTERS = 12
 EARNINGS_DATES_PER_SIDE = 8
 ANALYST_ACTION_LIMIT = 200
+# The period code of the newest snapshot of Yahoo's recommendation trend; the older ones
+# count back in months (``-1m``, ``-2m``, ``-3m``).
+CURRENT_RATINGS_PERIOD = "0m"
 
 
 class StatementKind(str, Enum):
@@ -556,6 +559,7 @@ class SecuritySummary:
 __all__ = [
     "ANALYST_ACTION_LIMIT",
     "ANNUAL_PERIODS",
+    "CURRENT_RATINGS_PERIOD",
     "EARNINGS_DATES_PER_SIDE",
     "EARNINGS_HISTORY_QUARTERS",
     "QUARTERLY_PERIODS",

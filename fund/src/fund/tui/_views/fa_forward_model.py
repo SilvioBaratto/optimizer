@@ -88,6 +88,9 @@ _FORWARD_HEADINGS = (
 _GROWTH_HEADINGS = (_PERIOD, "stock trend", "index trend")
 _TREND_HEADINGS = (_PERIOD, "now", "7d ago", "30d ago", "60d ago", "90d ago")
 _REVISION_HEADINGS = (_PERIOD, "up 7d", "down 7d", "up 30d", "down 30d")
+# The first heading names the row (the period), so it has no figure of its own.
+_TREND_FIGURES = len(_TREND_HEADINGS) - 1
+_REVISION_FIGURES = len(_REVISION_HEADINGS) - 1
 _HISTORY_HEADINGS = ("quarter", "estimate", "actual", "difference", "surprise")
 _DATES_HEADINGS = ("date", "estimate", "actual", "surprise", "status")
 # The two revision windows end at the same fetch, so a reader must not add them.
@@ -285,7 +288,7 @@ def _trend_block(rows: Sequence[EpsTrendRow], code: str | None) -> tuple[str, ..
 
 def _trend_values(row: EpsTrendRow | None) -> tuple[Decimal | None, ...]:
     if row is None:
-        return (None,) * 5
+        return (None,) * _TREND_FIGURES
     return (
         row.current,
         row.days_ago_7,
@@ -301,7 +304,7 @@ def _revisions_block(rows: Sequence[EpsRevisionRow]) -> tuple[str, ...]:
     for period, label in _FORWARD_PERIODS:
         row = by_period.get(period)
         counts = (
-            (None,) * 4
+            (None,) * _REVISION_FIGURES
             if row is None
             else (row.up_7, row.down_7, row.up_30, row.down_30)
         )

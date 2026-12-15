@@ -157,8 +157,8 @@ class SecView(InstrumentView):
         summary = answer.view
         if summary is None:
             return answer
-        data = SecData(summary, _type_to_tell_a_fund(session, symbol, summary))
-        return dataclasses.replace(answer, view=data)
+        sec_read = SecData(summary, _type_to_tell_a_fund(session, symbol, summary))
+        return dataclasses.replace(answer, view=sec_read)
 
     def paint(self, result: observe.InstrumentRead[Any]) -> None:
         """Draw the header and the four rows of a listing.
@@ -167,9 +167,9 @@ class SecView(InstrumentView):
             result: The read of the symbol on screen; its status is ``OK``, ``DELISTED``
                 or ``NO_DATA``.
         """
-        data = result.view if isinstance(result.view, SecData) else None
-        summary = None if data is None else data.summary
-        instrument_type = None if data is None else data.instrument_type
+        sec_read = result.view if isinstance(result.view, SecData) else None
+        summary = None if sec_read is None else sec_read.summary
+        instrument_type = None if sec_read is None else sec_read.instrument_type
         self._rows = build_sec_rows(instrument_type, summary, self._now())
         self._drawn_for = result.symbol
         header = self.query_one(f"#{_HEADER_ID}", Static)

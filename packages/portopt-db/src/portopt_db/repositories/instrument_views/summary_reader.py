@@ -15,7 +15,11 @@ import uuid
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from portopt_db.instrument_views import READ_TIMEOUT_MS, SecuritySummary
+from portopt_db.instrument_views import (
+    CURRENT_RATINGS_PERIOD,
+    READ_TIMEOUT_MS,
+    SecuritySummary,
+)
 from portopt_db.models.market_data.yfinance_data import (
     AnalystPriceTarget,
     AnalystRecommendation,
@@ -32,7 +36,6 @@ from portopt_db.repositories.instrument_views._statement_groups import (
 )
 from portopt_db.repositories.read_only import reading
 
-_CURRENT_RATINGS_PERIOD = "0m"
 _ESTIMATE_TABLES = (
     EarningsEstimate,
     RevenueEstimate,
@@ -82,7 +85,7 @@ def _analyst_count(session: Session, instrument_id: uuid.UUID) -> int | None:
             AnalystRecommendation.strong_sell,
         ).where(
             AnalystRecommendation.instrument_id == instrument_id,
-            AnalystRecommendation.period == _CURRENT_RATINGS_PERIOD,
+            AnalystRecommendation.period == CURRENT_RATINGS_PERIOD,
         )
     ).first()
     # A snapshot whose five counts are all empty says nothing about coverage, so it is

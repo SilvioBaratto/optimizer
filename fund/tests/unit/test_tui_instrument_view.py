@@ -369,7 +369,7 @@ async def test_the_controls_stay_on_screen_when_the_read_fails(
         view = await _open(app, pilot, "AAA")
         await _load(app, pilot)
 
-        assert "OperationalError" in view.message_text
+        assert "could not read AAA" in view.message_text
         assert not view.query_one(_CONTENT).display
         assert any("controls" in row for row in _screen_lines(app))
 
@@ -959,7 +959,7 @@ async def test_the_screen_says_it_is_reading_until_the_answer_comes(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_read_says_what_class_of_error_and_never_a_value(
+async def test_a_failed_read_offers_reload_and_shows_no_technical_detail(
     instrument_env, world, probe_keys, caplog
 ) -> None:
     caplog.set_level(logging.WARNING, logger=_LOGGER)
@@ -969,21 +969,40 @@ async def test_a_failed_read_says_what_class_of_error_and_never_a_value(
         view = await _open(app, pilot, "AAA")
         await _load(app, pilot)
 
-        text = view.message_text
-        assert "AAA" in text
-        assert "OperationalError" in text
-        assert "sqlstate 57014" in text
-        assert "Reload" in text
-        assert "hunter2" not in text
-        assert "SELECT" not in text
+        assert view.message_text == "could not read AAA; press Reload (r)"
         assert not view.query_one(_CONTENT).display
         assert view.painted == []
-        assert any("OperationalError" in row for row in _screen_lines(app))
+        screen = "\n".join(_screen_lines(app))
+        assert "could not read AAA" in screen
+        for detail in ("OperationalError", "sqlstate", "57014", "hunter2", "SELECT"):
+            assert detail not in screen
     assert len(_messages(caplog)) == 1
     logged = _messages(caplog)[0]
     assert "OperationalError" in logged
+    assert "sqlstate 57014" in logged
     assert "hunter2" not in logged
     assert "SELECT" not in logged
+
+
+@pytest.mark.asyncio
+async def test_a_failure_that_names_a_host_and_port_shows_none_of_it_on_screen(
+    instrument_env, world, probe_keys, caplog
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    world.errors["instrument_for"] = ConnectionError(
+        'connection to server at "10.0.0.5", port 5432 failed'
+    )
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open(app, pilot, "AAA")
+        await _load(app, pilot)
+
+        screen = "\n".join(_screen_lines(app))
+        assert view.message_text == "could not read AAA; press Reload (r)"
+        for detail in ("10.0.0.5", "5432", "ConnectionError"):
+            assert detail not in screen
+            assert detail not in view.message_text
+    assert any("10.0.0.5" in line for line in _messages(caplog))
 
 
 @pytest.mark.asyncio
@@ -1045,14 +1064,16 @@ async def test_a_failed_reload_keeps_what_was_painted_and_says_so(
         view.action_reload()
         await _load(app, pilot)
 
-        assert "ConnectionError" in view.message_text
-        assert "last read" in view.message_text
+        assert view.message_text == (
+            "could not refresh AAA; showing the last read; press Reload (r)"
+        )
+        assert "ConnectionError" not in view.message_text
         assert view.query_one(_CONTENT).display
         assert view.shown_symbol == "AAA"
 
 
 @pytest.mark.asyncio
-async def test_the_text_of_a_failure_loses_its_terminal_escapes(
+async def test_the_text_of_a_failure_never_reaches_the_screen(
     instrument_env, world, probe_keys
 ) -> None:
     world.errors["instrument_for"] = ConnectionError("down \x1b[2J now")
@@ -1061,8 +1082,8 @@ async def test_the_text_of_a_failure_loses_its_terminal_escapes(
         view = await _open(app, pilot, "AAA")
         await _load(app, pilot)
 
-        assert "\x1b" not in view.message_text
-        assert "ConnectionError" in view.message_text
+        assert view.message_text == "could not read AAA; press Reload (r)"
+        assert "\x1b" not in "\n".join(_screen_lines(app))
 
 
 @pytest.mark.asyncio

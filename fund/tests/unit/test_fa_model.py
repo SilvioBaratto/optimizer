@@ -150,7 +150,7 @@ def test_a_statement_mode_reads_its_statement_for_the_chosen_period(
     state.select_mode(mode)
 
     assert state.statement_args() == (kind, PeriodKind.ANNUAL)
-    state.toggle_period()
+    state.select_period(PeriodKind.QUARTERLY)
     assert state.statement_args() == (kind, PeriodKind.QUARTERLY)
 
 
@@ -169,15 +169,15 @@ def test_the_forward_modes_read_no_statement(mode: FaMode) -> None:
     assert state.statement_args() is None
 
 
-def test_toggling_the_period_flips_it_and_changes_the_read_key() -> None:
+def test_choosing_the_other_period_changes_the_read_key_and_back_restores_it() -> None:
     state = FaState()
     before = state.read_key()
 
-    assert state.toggle_period() is True
+    assert state.select_period(PeriodKind.QUARTERLY) is True
 
     assert state.period is PeriodKind.QUARTERLY
     assert state.read_key() != before
-    assert state.toggle_period() is True
+    assert state.select_period(PeriodKind.ANNUAL) is True
     assert state.period is PeriodKind.ANNUAL
     assert state.read_key() == before
 
@@ -192,12 +192,11 @@ def test_choosing_the_period_in_force_changes_nothing() -> None:
 
 
 @pytest.mark.parametrize("mode", [FaMode.VALUATION, FaMode.ESTIMATES, FaMode.SURPRISES])
-def test_a_mode_with_no_period_ignores_the_period_toggle(mode: FaMode) -> None:
+def test_a_mode_with_no_period_ignores_the_period_choice(mode: FaMode) -> None:
     state = FaState()
     state.select_mode(mode)
     before = (state.read_key(), state.statement_args(), state.period)
 
-    assert state.toggle_period() is False
     assert state.select_period(PeriodKind.QUARTERLY) is False
 
     assert (state.read_key(), state.statement_args(), state.period) == before
@@ -215,7 +214,7 @@ def test_switching_the_mode_changes_the_read_key() -> None:
 
 def test_the_period_is_kept_while_another_mode_is_shown() -> None:
     state = FaState()
-    state.toggle_period()
+    state.select_period(PeriodKind.QUARTERLY)
     state.select_mode(FaMode.VALUATION)
     state.select_mode(FaMode.BALANCE)
 

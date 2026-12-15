@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import TYPE_CHECKING
 
+from portopt_db.instrument_views import CURRENT_RATINGS_PERIOD
+
 from fund.tui._views.anr_actions import actions_table, one_line
 from fund.tui._views.instrument_format import UnitKind, currency_label, format_value
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
@@ -188,11 +190,11 @@ def analyst_count(rows: Sequence[RecommendationRow]) -> int | None:
         rows: The rating snapshots in the order they were read.
 
     Returns:
-        The sum of the five buckets of the first ``0m`` row, a bucket that is not
-        stored counting as nothing, or ``None`` when there is no such row or none of
-        its buckets is stored.
+        The sum of the five buckets of the first current-snapshot row (period ``0m``),
+        a bucket that is not stored counting as nothing, or ``None`` when there is no
+        such row or none of its buckets is stored.
     """
-    current = next((row for row in rows if row.period == "0m"), None)
+    current = next((row for row in rows if row.period == CURRENT_RATINGS_PERIOD), None)
     if current is None:
         return None
     stored = [count for count in _bucket_counts(current) if count is not None]
@@ -351,7 +353,7 @@ def _count_text(count: int | None) -> str:
 
 
 def _period_label(period: str) -> str:
-    if period == "0m":
+    if period == CURRENT_RATINGS_PERIOD:
         return _NOW_LABEL
     offset = _PERIOD_OFFSET.fullmatch(period)
     if offset is None:
