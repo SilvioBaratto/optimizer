@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import TYPE_CHECKING
 
+from fund.tui._views.anr_actions import actions_table, one_line
 from fund.tui._views.instrument_format import UnitKind, currency_label, format_value
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
 from fund.tui._views.instrument_text import currency_not_stored, safe
@@ -30,7 +31,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from portopt_db.instrument_views import (
-        AnalystAction,
         AnalystView,
         PriceTarget,
         RecommendationRow,
@@ -50,13 +50,14 @@ __all__ = [
     "page_count",
 ]
 
-# The view of an 80-column terminal is 78 wide and its scroll bar takes two.
-LINE_WIDTH = 76
+# The view of an 80-column terminal is 78 wide; its scroll bar takes two columns and a
+# blank one keeps the longest line from touching the bar.
+LINE_WIDTH = 75
 # Past this a line is harder to read than the extra bar length is worth.
 MAX_LINE_WIDTH = 120
 PAGE_SIZE = 25
 
-_SCROLLBAR_COLUMNS = 2
+_SCROLLBAR_COLUMNS = 3
 _NO_VALUE = "-"
 _RULE = "─"
 _TITLE = "ANR"
@@ -96,22 +97,6 @@ _PERCENT = Decimal(100)
 # Exact for any stored figure, so a value near the limit of a numeric column never
 # raises where the default 28 digits would.
 _CONTEXT = Context(prec=400, rounding=ROUND_HALF_UP)
-
-_DATE_WIDTH = 10
-_ACTION_WIDTH = 10
-_COLUMN_GAP = 2
-_GRADES_SEPARATOR = " -> "
-# What the date, the action and the three gaps leave to the firm and the grades.
-_FIXED_ACTION_COLUMNS = _DATE_WIDTH + _ACTION_WIDTH + 3 * _COLUMN_GAP
-# Grades are longer than firm names ("Market Perform -> Outperform"), so they get more.
-_FIRM_SHARE_PERCENT = 40
-_ACTION_WORDS = {
-    "up": "upgrade",
-    "down": "downgrade",
-    "init": "initiated",
-    "main": "maintained",
-    "reit": "reiterated",
-}
 
 
 @dataclass(frozen=True)
@@ -268,7 +253,7 @@ def actions_page(
         status=_status(
             first, len(shown), len(analysts.actions), analysts.actions_total
         ),
-        table=_actions_table(shown, line_width),
+        table=actions_table(shown, line_width),
         page=shown_page,
         pages=pages,
     )
@@ -276,11 +261,6 @@ def actions_page(
 
 def _bounded(width: int) -> int:
     return min(max(width, LINE_WIDTH), MAX_LINE_WIDTH)
-
-
-def _text(text: str | None, limit: int) -> str:
-    """Make one line of stored text: line breaks become spaces, controls are removed."""
-    return safe(None if text is None else " ".join(text.split()), limit)
 
 
 def _titled(title: str, width: int) -> str:
@@ -299,7 +279,7 @@ def _header(symbol: str, analysts: AnalystView, now: dt.datetime) -> str:
     people = _NO_VALUE if count is None else str(count)
     noun = "analyst" if count == 1 else "analysts"
     parts = (
-        f"{_TITLE} {_text(symbol, _SYMBOL_CHARS)}",
+        f"{_TITLE} {one_line(symbol, _SYMBOL_CHARS)}",
         f"{people} {noun}",
         _stamp(_stamp_of(analysts), now),
     )
@@ -375,10 +355,10 @@ def _period_label(period: str) -> str:
         return _NOW_LABEL
     offset = _PERIOD_OFFSET.fullmatch(period)
     if offset is None:
-        return _text(period, _LABEL_WIDTH - 1)
+        return one_line(period, _LABEL_WIDTH - 1)
     months = int(offset[1])
     unit = "month" if months == 1 else "months"
-    return _text(f"{months} {unit} ago", _LABEL_WIDTH - 1)
+    return one_line(f"{months} {unit} ago", _LABEL_WIDTH - 1)
 
 
 def _changes(
@@ -426,7 +406,7 @@ def _target(
     width: int,
 ) -> str:
     unit = currency_label(currency) or currency_not_stored()
-    title = _titled(f"Price target ({_text(unit, _UNIT_CHARS)})", width)
+    title = _titled(f"Price target ({one_line(unit, _UNIT_CHARS)})", width)
     if target is None:
         return "\n".join([title, _NO_VALUE])
     bar = _range_bar(target, price, width)
@@ -506,62 +486,3 @@ def _status(first: int, shown: int, loaded: int, total: int) -> str:
     known = max(total, loaded)
     text = f"showing {first + 1}-{first + shown} of {known}"
     return f"{text} (newest {loaded} loaded)" if known > loaded else text
-
-
-def _actions_table(shown: Sequence[AnalystAction], width: int) -> str:
-    if not shown:
-        return _NO_VALUE
-    firm_width, grades_width = _action_columns(width)
-    header = _action_line(
-        "date", "firm", "from -> to", "action", firm_width, grades_width
-    )
-    rows = [_action_row(change, firm_width, grades_width) for change in shown]
-    return "\n".join([header, *rows])
-
-
-def _action_columns(width: int) -> tuple[int, int]:
-    room = width - _FIXED_ACTION_COLUMNS
-    firm_width = room * _FIRM_SHARE_PERCENT // 100
-    return firm_width, room - firm_width
-
-
-def _action_row(change: AnalystAction, firm_width: int, grades_width: int) -> str:
-    before, after = _fit_pair(
-        change.from_grade, change.to_grade, grades_width - len(_GRADES_SEPARATOR)
-    )
-    return _action_line(
-        change.action_date.isoformat(),
-        _text(change.firm, firm_width),
-        f"{before}{_GRADES_SEPARATOR}{after}",
-        _action_word(change.action),
-        firm_width,
-        grades_width,
-    )
-
-
-def _action_line(
-    day: str, firm: str, grades: str, action: str, firm_width: int, grades_width: int
-) -> str:
-    gap = " " * _COLUMN_GAP
-    return (
-        f"{day:<{_DATE_WIDTH}}{gap}{firm:<{firm_width}}{gap}"
-        f"{grades:<{grades_width}}{gap}{action}"
-    ).rstrip()
-
-
-def _action_word(code: str | None) -> str:
-    word = None if code is None else _ACTION_WORDS.get(code)
-    return word or _text(code, _ACTION_WIDTH)
-
-
-def _fit_pair(first: str | None, second: str | None, room: int) -> tuple[str, str]:
-    """Cut two grades to share ``room``; a short one leaves its slack to the other."""
-    left, right = _text(first, room), _text(second, room)
-    if len(left) + len(right) <= room:
-        return left, right
-    half = room // 2
-    if len(left) <= half:
-        return left, _text(second, room - len(left))
-    if len(right) <= room - half:
-        return _text(first, room - len(right)), right
-    return _text(first, half), _text(second, room - half)

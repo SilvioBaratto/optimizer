@@ -27,7 +27,7 @@ from fund.tui._views.fa_forward import ForwardBody
 from fund.tui._views.fa_grid import StatementGrid
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Sequence
+    from collections.abc import Callable, Hashable, Sequence
 
     from portopt_db.instrument_views import StatementTable
     from textual.app import ComposeResult
@@ -70,6 +70,7 @@ class FaContent(Vertical):
         self._forward = ForwardBody(id=FORWARD_ID)
         self._dock = LineItemChart(id=CHART_ID)
         self._table: StatementTable | None = None
+        self._header_for: Callable[[int | None], str] | None = None
         self._painted: Hashable | None = None
 
     def compose(self) -> ComposeResult:
@@ -97,7 +98,7 @@ class FaContent(Vertical):
 
     def show_table(
         self,
-        header: str,
+        header: Callable[[int | None], str],
         table: StatementTable,
         width: int,
         key: Hashable,
@@ -105,7 +106,9 @@ class FaContent(Vertical):
         """Draw a statement or the valuation in the grid.
 
         Args:
-            header: The line above the grid.
+            header: Builds the line above the grid from how many periods the grid
+                drew (``None`` when it drew none); asked again whenever the grid is
+                laid out for a new width, so the line never states a stale count.
             table: The stored table.
             width: Characters the grid may use, its scroll bar already taken off.
             key: What the table was made for; the same key as the last paint keeps the
@@ -114,8 +117,9 @@ class FaContent(Vertical):
         keep_place = key == self._painted
         self._painted = key
         self._table = table
-        self._set_header(header)
+        self._header_for = header
         self._grid.show(table, width, keep_place=keep_place)
+        self._refresh_header()
         self._set_surface(_Surface.GRID)
 
     def show_forward(
@@ -132,6 +136,7 @@ class FaContent(Vertical):
         restart = key != self._painted
         self._painted = key
         self._table = None
+        self._header_for = None
         self._set_header(header)
         self._set_surface(_Surface.FORWARD)
         self._forward.show(blocks, restart=restart)
@@ -144,6 +149,7 @@ class FaContent(Vertical):
         """
         self._painted = None
         self._table = None
+        self._header_for = None
         self.query_one(f"#{_EMPTY_ID}", Static).update(sentence)
         self._grid.show(None, 0)
         self._set_surface(_Surface.SENTENCE)
@@ -156,6 +162,7 @@ class FaContent(Vertical):
             view_rows: The height of the FA panel in rows.
         """
         self._grid.fit(width)
+        self._refresh_header()
         self._dock.refit(view_rows)
 
     def move_cursor(self, grid_action: str) -> None:
@@ -185,6 +192,10 @@ class FaContent(Vertical):
 
     def _set_header(self, header: str) -> None:
         self.query_one(f"#{HEADER_ID}", Static).update(header)
+
+    def _refresh_header(self) -> None:
+        if self._header_for is not None:
+            self._set_header(self._header_for(self._grid.shown_periods))
 
     def _set_surface(self, surface: _Surface) -> None:
         self.query_one(f"#{HEADER_ID}").display = surface is not _Surface.SENTENCE

@@ -377,9 +377,17 @@ class FaView(InstrumentView):
     def _paint_table(self, symbol: str, fa_read: FaData) -> None:
         if fa_read.table is None:
             return
-        header = header_line(symbol, self.state, fa_read.table, self._now())
+        table = fa_read.table
+        # A copy, so a later mode choice never rewrites the header of a table already
+        # on screen when the grid is laid out again.
+        state = dataclasses.replace(self.state)
+        now = self._now()
+
+        def header(shown_periods: int | None) -> str:
+            return header_line(symbol, state, table, now, shown_periods)
+
         key = (symbol, self.state.read_key())
-        self._content.show_table(header, fa_read.table, self._grid_width(), key)
+        self._content.show_table(header, table, self._grid_width(), key)
 
     def _paint_forward(
         self, result: observe.InstrumentRead[Any], fa_read: FaData

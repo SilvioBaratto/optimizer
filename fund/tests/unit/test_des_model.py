@@ -105,10 +105,84 @@ def test_a_pence_quote_is_named_pence_in_the_header_too() -> None:
     assert "  pence  " in _text(currency="GBp").header
 
 
-def test_a_missing_name_exchange_and_currency_print_dashes() -> None:
-    header = _text(name=None, exchange=None, currency=None).header
+def test_a_missing_name_and_exchange_print_dashes() -> None:
+    header = _text(name=None, exchange=None).header
 
-    assert header.startswith("DES AAPL  -  -  -  updated 2026-12-12")
+    assert header.startswith("DES AAPL  -  -  USD  updated 2026-12-12")
+
+
+def test_a_currency_that_is_not_stored_is_said_in_the_header_and_the_quote_title() -> (
+    None
+):
+    text = _text(currency=None)
+
+    assert text.header == (
+        "DES AAPL  Apple Inc.  NMS  currency not stored  updated 2026-12-12  age 4 h"
+    )
+    assert text.quote.splitlines()[0].startswith(
+        "─ Quote and valuation (currency not stored) ─"
+    )
+    assert "USD" not in text.quote
+    assert _grid(text.quote)["Price"] == "198.50"
+
+
+def test_a_currency_that_is_stored_leaves_the_quote_title_plain() -> None:
+    assert _text().quote.splitlines()[0].startswith("─ Quote and valuation ─")
+    assert "currency" not in _text().quote.splitlines()[0]
+
+
+def test_a_name_that_does_not_fit_the_first_line_goes_on_a_second_line() -> None:
+    name = "Taiwan Semiconductor Manufacturing Company Limited"
+
+    first, second = _text(symbol="LONGNAME.MI", name=name).header.splitlines()
+
+    assert first == "DES LONGNAME.MI  NMS  USD  updated 2026-12-12  age 4 h"
+    assert second == name
+
+
+def test_the_stale_flag_and_the_age_stay_on_the_first_line_beside_a_long_name() -> None:
+    name = "Taiwan Semiconductor Manufacturing Company Limited"
+
+    text = build_des_text("TSM", name, make_profile(), _FIVE_DAYS_LATER)
+
+    first = text.header.splitlines()[0]
+    assert "stale, age 5.0 d" in first
+    assert "…" not in first
+    assert max(len(line) for line in text.header.splitlines()) <= LINE_WIDTH
+
+
+def test_a_name_that_fits_stays_on_the_first_line() -> None:
+    # The rest of the line is 47 columns and the separator 2, so 27 fill the 76.
+    fitting = _text(name="N" * 27).header
+    overflowing = _text(name="N" * 28).header
+
+    assert len(fitting.splitlines()) == 1
+    assert len(fitting) == LINE_WIDTH
+    assert fitting.startswith("DES AAPL  " + "N" * 27 + "  NMS  USD  updated")
+    assert len(overflowing.splitlines()) == 2
+
+
+def test_a_name_longer_than_the_line_is_cut_on_its_own_line() -> None:
+    header = _text(name="N" * 500).header
+
+    second = header.splitlines()[1]
+    assert len(second) == LINE_WIDTH
+    assert second.endswith("…")
+
+
+def test_a_first_line_that_overflows_breaks_between_its_parts_not_inside_one() -> None:
+    text = build_des_text(
+        "LONGNAME.MI",
+        "Some Company",
+        make_profile(currency=None, exchange="NASDAQ"),
+        _FIVE_DAYS_LATER,
+    )
+
+    lines = text.header.splitlines()
+    assert max(len(line) for line in lines) <= LINE_WIDTH
+    assert "…" not in text.header
+    assert "stale, age 5.0 d" in lines[-2] + lines[-1]
+    assert lines[0].startswith("DES LONGNAME.MI")
 
 
 # --- the identity block ----------------------------------------------------------

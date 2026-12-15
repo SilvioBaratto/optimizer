@@ -61,6 +61,9 @@ _TOTAL = 981
 _LAST_PAGE_PRESSES = 7
 _BUTTON_LIT_SECONDS = 0.3
 _BARS = re.compile("[█▏▎▍▌▋▊▉]+")
+_TABLE_ROW = re.compile(r"^\s*\d{4}-\d{2}-\d{2}  ")
+_TABLE_LIMIT = 90
+_ACTION_GAP = 12
 _RATINGS = (
     RecommendationRow("0m", 12, 22, 10, 1, 0),
     RecommendationRow("-1m", 11, 21, 12, 1, 0),
@@ -665,6 +668,58 @@ async def test_at_80_by_24_every_line_fits_and_the_body_scrolls(anr_env, world) 
         assert max(len(line) for line in _model_lines(text, page)) <= LINE_WIDTH
         for line in _model_lines(text, page):
             assert any(line.rstrip() in row for row in rows), line
+
+
+async def _scrolled_to_the_end(pilot: Pilot, view: AnrView) -> VerticalScroll:
+    scroll = view.query_one(_SCROLL, VerticalScroll)
+    scroll.scroll_end(animate=False)
+    await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y)
+    return scroll
+
+
+def _table_rows(app: ShellApp) -> list[str]:
+    return [row for row in _screen_lines(app) if _TABLE_ROW.match(row)]
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_a_blank_column_separates_the_table_from_the_scroll_bar(
+    anr_env, world
+) -> None:
+    # Long grades and firms make every column as wide as it may be, so the row that
+    # reaches furthest right is the one the scroll bar would touch.
+    changes = tuple(
+        AnalystAction(dt.date(2026, 12, 11), "F" * 60, "G" * 60, "H" * 60, "reit")
+        for _ in range(3)
+    )
+    _store(world, "AAA", actions=changes, actions_total=3)
+    app = _make_shell(anr_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        scroll = await _scrolled_to_the_end(pilot, view)
+
+        rows = _table_rows(app)
+        last_text_column = scroll.region.right - scroll.scrollbar_size_vertical - 1
+        assert len(rows) == 3
+        assert all(row[last_text_column] == " " for row in rows)
+        assert all(row[last_text_column - 1] != " " for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_at_188_by_48_the_table_is_compact_and_the_action_stays_near_the_grades(
+    anr_env, world
+) -> None:
+    app = _make_shell(anr_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+        await _scrolled_to_the_end(pilot, view)
+
+        rows = _table_rows(app)
+        assert rows
+        for row in rows:
+            text = row.strip()
+            assert len(text) <= _TABLE_LIMIT, text
+            before_action = text[: -len(text.split()[-1])]
+            assert len(before_action) - len(before_action.rstrip()) <= _ACTION_GAP
 
 
 @pytest.mark.asyncio

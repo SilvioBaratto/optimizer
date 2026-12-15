@@ -194,6 +194,40 @@ async def test_a_missing_isin_and_fiscal_year_print_their_own_words(
         assert _row_with(app, "Last FY ended").split("Last FY ended")[1].strip() == "-"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [_COMPACT, _FULL])
+async def test_a_long_company_name_is_shown_whole_on_a_second_header_line(
+    des_env, world, size
+) -> None:
+    name = "Taiwan Semiconductor Manufacturing Company Limited"
+    _profile_of(world, "AAA", name=name)
+    app = _make_shell(des_env)
+    async with app.run_test(size=size) as pilot:
+        await _show(app, pilot, "AAA")
+
+        rows = _screen_lines(app)
+        first_at = next(at for at, row in enumerate(rows) if "DES AAA" in row)
+        assert "age 4 h" in rows[first_at]
+        assert name not in rows[first_at]
+        assert rows[first_at + 1].strip() == name
+
+
+@pytest.mark.asyncio
+async def test_a_currency_that_is_not_stored_is_said_on_the_screen(
+    des_env, world
+) -> None:
+    _profile_of(world, "AAA", currency=None)
+    app = _make_shell(des_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert "currency not stored" in _row_with(app, "DES AAA")
+        assert "Quote and valuation (currency not stored)" in "\n".join(
+            _screen_lines(app)
+        )
+        assert _row_with(app, "Price ").split("Price")[1].split()[0] == "198.50"
+
+
 # --- a listing that is delisted or has no profile ----------------------------------
 
 

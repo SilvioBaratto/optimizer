@@ -75,6 +75,12 @@ class StatementGrid(DataTable[Text]):
         self._table: StatementTable | None = None
         self._laid_out_for = -1
         self._lines: tuple[GridLine, ...] = ()
+        self._shown_periods: int | None = None
+
+    @property
+    def shown_periods(self) -> int | None:
+        """How many period columns the last layout drew, or ``None`` when none drew."""
+        return self._shown_periods
 
     def show(
         self, table: StatementTable | None, width: int, *, keep_place: bool = False
@@ -115,11 +121,13 @@ class StatementGrid(DataTable[Text]):
         self.clear(columns=True)
         self._laid_out_for = width
         self._lines = ()
+        self._shown_periods = None
         # A panel that has not been laid out has no width; its resize event draws.
         if self._table is None or width <= 0:
             return
         layout = build_layout(self._table, width)
         self._lines = layout.lines
+        self._shown_periods = len(layout.headings)
         self._add_columns(layout)
         for line in layout.lines:
             self.add_row(*_row_cells(line, layout))

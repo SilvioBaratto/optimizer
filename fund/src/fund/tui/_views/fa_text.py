@@ -52,7 +52,11 @@ _STATEMENT_NOUNS: dict[FaMode, str] = {
 
 
 def header_line(
-    symbol: str, state: FaState, table: StatementTable | None, now: dt.datetime
+    symbol: str,
+    state: FaState,
+    table: StatementTable | None,
+    now: dt.datetime,
+    shown_periods: int | None = None,
 ) -> str:
     """Build the line above the grid.
 
@@ -61,10 +65,14 @@ def header_line(
         state: The mode in force.
         table: The stored table on screen, or ``None`` for a mode that reads none.
         now: The current time, which the age of the table is measured against.
+        shown_periods: How many period columns the grid draws, or ``None`` when that
+            is not known (before the grid has been laid out).
 
     Returns:
         The symbol and the mode, then for a table its period, currency, newest period
-        date and age; a table older than ten days is flagged ``stale`` next to its age.
+        date, ``showing <k> of <n> periods`` when the grid cannot draw every stored
+        period, and age; a table older than ten days is flagged ``stale`` next to its
+        age.
     """
     parts = [f"{_TITLE} {safe(symbol, _SYMBOL_CHARS)}", MODE_LABELS[state.mode]]
     if table is not None:
@@ -72,9 +80,20 @@ def header_line(
             PERIOD_WORDS[table.period_kind],
             _currency_text(table.currency),
             f"latest {_newest_period(table)}",
+            *_hidden_periods_note(table, shown_periods),
             fetched_text(table.fetched_at, now),
         ]
     return _SEPARATOR.join(parts)
+
+
+def _hidden_periods_note(
+    table: StatementTable, shown_periods: int | None
+) -> tuple[str, ...]:
+    # A grid that hides older periods without saying so reads as if the history ended.
+    stored = len(table.periods)
+    if shown_periods is None or shown_periods >= stored:
+        return ()
+    return (f"showing {shown_periods} of {stored} periods",)
 
 
 def _currency_text(currency: str | None) -> str:

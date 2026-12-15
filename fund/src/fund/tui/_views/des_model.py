@@ -29,7 +29,7 @@ from fund.tui._views.instrument_format import (
     major_unit,
 )
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
-from fund.tui._views.instrument_text import safe
+from fund.tui._views.instrument_text import currency_not_stored, safe
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,7 +59,7 @@ _ISIN_NOT_STORED = "not stored"
 _RULE = "─"
 _HEADER_WORDS = "DES"
 _HEADER_SEPARATOR = "  "
-_MIN_NAME_CHARS = 12
+_QUOTE_TITLE = "Quote and valuation"
 # Yahoo's symbols, exchange codes and currency codes are a few characters long.
 _SYMBOL_CHARS = 16
 _EXCHANGE_CHARS = 8
@@ -76,7 +76,9 @@ class DesText:
     """The lines of the DES screen, one string for each part.
 
     Attributes:
-        header: The one-line identity header with the stale flag and the age.
+        header: The identity header: symbol, name, exchange, currency, update stamp
+            with the stale flag and the age, on one line; the name goes on a second
+            line when it does not fit the first.
         identity: The identity block: a rule, then one label/value row per field.
         quote: The quote and valuation block, two cells to a row.
         ownership: The ownership and risk block, two cells to a row.
@@ -108,7 +110,7 @@ def build_des_text(
     return DesText(
         header=_header(symbol, name, profile, now),
         identity=_identity(profile),
-        quote=_titled("Quote and valuation", _quote_rows(profile)),
+        quote=_titled(_quote_title(profile), _quote_rows(profile)),
         ownership=_titled(_OWNERSHIP_TITLE, _ownership_rows(profile)),
         summary=_summary(profile),
     )
@@ -117,19 +119,39 @@ def build_des_text(
 def _header(
     symbol: str, name: str | None, profile: ProfileView, now: dt.datetime
 ) -> str:
-    # The name is the only part of unbounded length, so it takes what the rest leaves.
-    rest = _HEADER_SEPARATOR.join(
-        (
-            safe(profile.exchange, _EXCHANGE_CHARS),
-            safe(currency_label(profile.currency), _CURRENCY_CHARS),
-            _stamp(profile.updated_at, now),
-        )
-    )
     lead = f"{_HEADER_WORDS} {safe(symbol, _SYMBOL_CHARS)}"
-    room = LINE_WIDTH - len(lead) - len(rest) - 2 * len(_HEADER_SEPARATOR)
-    shown_name = safe(name, max(room, _MIN_NAME_CHARS))
-    # Only an absurd stamp or code can still overflow; the bound keeps the promise.
-    return safe(_HEADER_SEPARATOR.join((lead, shown_name, rest)), LINE_WIDTH)
+    rest = (
+        safe(profile.exchange, _EXCHANGE_CHARS),
+        _header_currency(profile.currency),
+        _stamp(profile.updated_at, now),
+    )
+    shown_name = safe(name, LINE_WIDTH)
+    inline = _pack((lead, shown_name, *rest))
+    if len(inline) == 1:
+        return inline[0]
+    # The name is the only part of unbounded length. Cutting it to fit the line cost the
+    # reader the company's identity, so it takes a line of its own instead.
+    return "\n".join((*_pack((lead, *rest)), shown_name))
+
+
+def _pack(parts: Sequence[str]) -> list[str]:
+    """Join parts with the header separator, starting a line where one would overflow.
+
+    A line breaks between parts, never inside one, so the stale flag and the age of the
+    stamp are never cut off however long the symbol or the exchange code is.
+    """
+    lines: list[str] = []
+    for part in parts:
+        if lines and len(lines[-1]) + len(_HEADER_SEPARATOR) + len(part) <= LINE_WIDTH:
+            lines[-1] = f"{lines[-1]}{_HEADER_SEPARATOR}{part}"
+        else:
+            lines.append(part)
+    return lines
+
+
+def _header_currency(currency: str | None) -> str:
+    label = currency_label(currency)
+    return safe(label, _CURRENCY_CHARS) if label else currency_not_stored()
 
 
 def _stamp(updated_at: dt.datetime | None, now: dt.datetime) -> str:
@@ -152,6 +174,13 @@ def _identity(profile: ProfileView) -> str:
         ("Last FY ended", _day(profile.last_fiscal_year_end)),
     ]
     return _titled("Identity", [_row(label, value) for label, value in fields])
+
+
+def _quote_title(profile: ProfileView) -> str:
+    # Figures carry no unit when none is stored, so the title is where that is said.
+    if currency_label(profile.currency):
+        return _QUOTE_TITLE
+    return f"{_QUOTE_TITLE} ({currency_not_stored()})"
 
 
 def _quote_rows(profile: ProfileView) -> list[str]:

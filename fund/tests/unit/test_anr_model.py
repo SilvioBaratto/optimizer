@@ -600,7 +600,7 @@ def test_a_short_from_grade_leaves_its_room_to_a_long_to_grade() -> None:
         from_grade="Buy", to_grade="Market Perform Plus Rated Now Please"
     )
 
-    assert "Buy -> Market Perform Plus Ra…" in page.table
+    assert "Buy -> Market Perform Plus Rat…" in page.table
 
 
 def test_the_first_page_shows_the_newest_25_and_the_total() -> None:
@@ -669,8 +669,93 @@ def test_the_layout_width_leaves_room_for_the_scroll_bar_and_is_bounded() -> Non
     assert layout_width(78) == LINE_WIDTH
     assert layout_width(10) == LINE_WIDTH
     assert layout_width(0) == LINE_WIDTH
-    assert layout_width(100) == 98
+    assert layout_width(100) == 97
     assert layout_width(500) == MAX_LINE_WIDTH
+
+
+def test_the_layout_width_keeps_a_blank_column_before_the_scroll_bar() -> None:
+    scroll_bar_columns = 2
+    panel_of_an_80_column_terminal = 78
+
+    assert layout_width(panel_of_an_80_column_terminal) == (
+        panel_of_an_80_column_terminal - scroll_bar_columns - 1
+    )
+    assert layout_width(100) == 100 - scroll_bar_columns - 1
+
+
+# --- the rating-change table on a wide panel ---------------------------------------
+
+_WIDE = layout_width(188)
+_TABLE_LIMIT = 90
+_FIRM_LIMIT = 36
+_DATE_COLUMNS = 10
+_GAP_COLUMNS = 2
+
+
+def _wide_table(changes: tuple[AnalystAction, ...]) -> list[str]:
+    analysts = make_analysts(actions=changes, actions_total=len(changes))
+    return actions_page(analysts, 0, _WIDE).table.splitlines()
+
+
+def _mixed_changes() -> tuple[AnalystAction, ...]:
+    grades = (
+        ("Market Perform", "Outperform", "up"),
+        ("Buy", "Hold", "down"),
+        ("Neutral", "Buy", "reit"),
+        ("Hold", "Buy", "init"),
+    )
+    return tuple(
+        AnalystAction(_DAY, f"Firm {number}", before, after, code)
+        for number, (before, after, code) in enumerate(grades)
+    )
+
+
+def test_a_wide_panel_keeps_the_table_compact_and_left_aligned() -> None:
+    rows = _wide_table(_actions(25).actions)
+
+    assert max(len(row) for row in rows) <= _TABLE_LIMIT
+    for row in rows[1:]:
+        before_action = row[: -len(row.split()[-1])]
+        blanks = len(before_action) - len(before_action.rstrip())
+        assert blanks <= 12, row
+
+
+def test_the_firm_column_takes_the_spare_width_up_to_36_columns() -> None:
+    change = AnalystAction(_DAY, "F" * 80, "Hold", "Buy", "up")
+
+    header, row = _wide_table((change,))
+
+    grades_at = _DATE_COLUMNS + _GAP_COLUMNS + _FIRM_LIMIT + _GAP_COLUMNS
+    assert header.index("from -> to") == grades_at
+    assert row[_DATE_COLUMNS + _GAP_COLUMNS : grades_at].rstrip() == "F" * 35 + "…"
+
+
+def test_the_grades_and_action_columns_are_as_wide_as_their_longest_content() -> None:
+    header, *rows = _wide_table(_mixed_changes())
+
+    grades_at = _DATE_COLUMNS + _GAP_COLUMNS + _FIRM_LIMIT + _GAP_COLUMNS
+    longest_grades = len("Market Perform -> Outperform")
+    action_at = grades_at + longest_grades + _GAP_COLUMNS
+    assert header.index("action") == action_at
+    assert [row[action_at:] for row in rows] == [
+        "upgrade",
+        "downgrade",
+        "reiterated",
+        "initiated",
+    ]
+    assert all(len(row) <= action_at + len("reiterated") for row in [header, *rows])
+
+
+def test_a_narrow_panel_gives_the_grades_no_more_than_their_share_of_the_room() -> None:
+    change = AnalystAction(_DAY, "Bank", "A" * 60, "B" * 60, "up")
+
+    header, row = actions_page(
+        make_analysts(actions=(change,), actions_total=1)
+    ).table.splitlines()
+
+    assert len(row) <= LINE_WIDTH
+    assert row.endswith("upgrade")
+    assert header.index("firm") == _DATE_COLUMNS + _GAP_COLUMNS
 
 
 @pytest.mark.parametrize("panel", [10, 78, 100, 122, 400])

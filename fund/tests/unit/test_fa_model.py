@@ -376,6 +376,39 @@ def test_a_table_with_no_currency_says_so() -> None:
     assert "currency not stored" in header
 
 
+def test_the_header_says_how_many_periods_the_grid_shows_of_those_stored() -> None:
+    header = header_line("AAA", FaState(), _income(), _NOW, shown_periods=4)
+
+    assert header == (
+        "FA AAA  Income  annual  USD  latest 2026-09-27  "
+        "showing 4 of 8 periods  fetched 4 h"
+    )
+
+
+@pytest.mark.parametrize("shown", [8, 9, None])
+def test_the_header_adds_nothing_when_every_stored_period_is_shown(
+    shown: int | None,
+) -> None:
+    header = header_line("AAA", FaState(), _income(), _NOW, shown_periods=shown)
+
+    assert header == "FA AAA  Income  annual  USD  latest 2026-09-27  fetched 4 h"
+
+
+def test_the_periods_note_keeps_the_stale_flag_and_the_age_last() -> None:
+    header = header_line(
+        "AAA", FaState(), _income(), _ELEVEN_DAYS_LATER, shown_periods=4
+    )
+
+    assert header.endswith("showing 4 of 8 periods  stale, fetched 11.0 d")
+
+
+def test_the_header_of_a_mode_with_no_table_ignores_the_shown_periods() -> None:
+    state = FaState()
+    state.select_mode(FaMode.ESTIMATES)
+
+    assert header_line("AAA", state, None, _NOW, shown_periods=2) == "FA AAA  Estimates"
+
+
 def test_the_header_of_the_valuation_names_its_point_in_time_columns() -> None:
     state = FaState()
     state.select_mode(FaMode.VALUATION)

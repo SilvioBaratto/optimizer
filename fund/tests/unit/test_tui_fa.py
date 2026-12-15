@@ -984,6 +984,73 @@ async def test_at_80_by_24_the_grid_never_scrolls_sideways_and_shows_four_period
 
 
 @pytest.mark.asyncio
+async def test_at_80_by_24_the_header_says_four_of_eight_periods_are_shown(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        # The longer header wraps at a space, so the age lands whole on a second row.
+        rows = _screen_lines(app)
+        first = next(at for at, row in enumerate(rows) if "FA AAA" in row)
+        assert rows[first].strip() == (
+            "FA AAA  Income  annual  USD  latest 2026-09-27  showing 4 of 8 periods"
+        )
+        assert rows[first + 1].strip() == "fetched 4 h"
+
+
+@pytest.mark.asyncio
+async def test_a_quarterly_table_names_how_many_of_its_periods_fit(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        await _choose(app, pilot, "m")
+
+        shown = len(_cells(view)[0]) - 1
+        assert f"showing {shown} of 12 periods" in "\n".join(_screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_at_188_by_48_the_header_adds_no_periods_note_when_all_are_shown(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert "showing" not in _screen_row(app, "FA AAA")
+
+
+@pytest.mark.asyncio
+async def test_the_valuation_header_adds_nothing_while_every_panel_fits(
+    fa_env, world
+) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        await _choose(app, pilot, "4")
+
+        assert len(_cells(view)[0]) - 1 == len(_VALUATION_PERIODS)
+        assert "showing" not in _screen_row(app, "FA AAA")
+
+
+@pytest.mark.asyncio
+async def test_resizing_the_panel_updates_the_periods_note(fa_env, world) -> None:
+    app = _make_shell(fa_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+        assert "showing 4 of 8 periods" in _screen_row(app, "FA AAA")
+
+        await pilot.resize_terminal(*_FULL)
+        await pilot.pause()
+
+        assert "showing" not in _screen_row(app, "FA AAA")
+
+
+@pytest.mark.asyncio
 async def test_at_80_by_24_the_valuation_and_a_quarterly_table_fit_too(
     fa_env, world
 ) -> None:
