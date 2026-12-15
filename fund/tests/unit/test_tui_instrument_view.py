@@ -54,9 +54,6 @@ _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
 # The stored-data screens that follow the workspace ticker; ``cal`` follows none.
 _STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt")
-# The stored-data functions whose real screen is not built yet: each opens as a sentence
-# and reads nothing, so a key leaves this tuple when its screen lands.
-_PLACEHOLDER_KEYS = ("cal",)
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
@@ -303,26 +300,6 @@ def test_each_stored_data_key_has_an_instrument_view_class(key: str) -> None:
 
 def test_the_calendars_have_a_view_that_does_not_follow_an_instrument() -> None:
     assert not issubclass(tui_views._VIEW_CLASSES["cal"], InstrumentView)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("key", _PLACEHOLDER_KEYS)
-async def test_each_stored_data_function_opens_and_reads_nothing_yet(
-    instrument_env, world, key
-) -> None:
-    app = _make_shell(instrument_env)
-    async with app.run_test(size=_SIZE) as pilot:
-        view = await open_view(app, key, pilot)
-
-        app.workspace.set_ticker("AAA")
-        await _load(app, pilot)
-        await _load(app, pilot)
-
-        assert view.view_key == key
-        assert view.display
-        assert world.calls == []
-        if isinstance(view, InstrumentView):
-            assert view.message_text == ""
 
 
 @pytest.mark.asyncio

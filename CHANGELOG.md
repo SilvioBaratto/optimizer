@@ -199,6 +199,19 @@ The entries under Security affect privacy or configuration and come first.
   called a forward split `N:1` above one and a reverse split below it. A missing figure
   prints `-`, and a block with no row says so in one sentence. The screen is read-only
   and adds no table or migration.
+- `CAL` (calendars) replaces its placeholder and is the one stored-data screen that follows
+  no ticker. It shows one market-wide calendar at a time, earnings, IPOs, splits or
+  economic events (chips or keys `1` to `4`), for the next 7 days, the next 30 days or
+  the past 7 days (`w` cycles; never over 30 days, the reader's limit), 25 rows to a page
+  with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
+  the window and the age of the newest stored row with a stale flag after ten days, or
+  `no rows`; a window with no row says `no <calendar> between <date> and <date>`, and a
+  window with more than 2,000 rows says `showing the first 2,000 of N; narrow the
+  window`. A click or `enter` on a row with a ticker links the workspace to it only when
+  the ticker is a stored listing (one lookup on a worker per click, never one per row);
+  otherwise the screen says `<ticker> is not in the universe`. An economic row has no
+  ticker and does nothing. A failed read is one line without its cause and keeps the
+  rows on screen. The screen is read-only and adds no table or migration.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

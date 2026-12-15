@@ -23,7 +23,6 @@ stays free of the database layer.
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from fund.observe_instrument import InstrumentRead, read_instrument
@@ -41,18 +40,6 @@ if TYPE_CHECKING:
         OptionsExpiryView,
         OptionsView,
     )
-
-
-@dataclass(frozen=True)
-class CalendarRead:
-    """One market-wide calendar window as the CAL screen holds it.
-
-    Attributes:
-        view: The rows of the window, the exact count and the newest stamp; see
-            :class:`portopt_db.stored_views.CalendarView`.
-    """
-
-    view: CalendarView
 
 
 def _holders_are_empty(view: HoldersView) -> bool:
@@ -365,7 +352,6 @@ def calendar_ticker_known(session: Any, symbol: str) -> bool:
 
 
 __all__ = [
-    "CalendarRead",
     "calendar_rows",
     "calendar_ticker_known",
     "instrument_events",

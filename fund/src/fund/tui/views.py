@@ -35,6 +35,7 @@ from fund.tui._views.audit import _audit_cell as _audit_cell
 from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
+from fund.tui._views.cal import CalView
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
@@ -134,7 +135,6 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
-from fund.tui._views.stored_placeholder import CalendarsPlaceholderView
 from fund.tui._views.table import TableView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
@@ -194,7 +194,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "fil": FilView,
     "n": NewsView,
     "evt": EvtView,
-    "cal": CalendarsPlaceholderView,
+    "cal": CalView,
     "table": TableView,
 }
 
@@ -218,6 +218,7 @@ __all__ = [
     "AnrView",
     "AskView",
     "AuditView",
+    "CalView",
     "DailyBriefView",
     "DataView",
     "DecisionsView",

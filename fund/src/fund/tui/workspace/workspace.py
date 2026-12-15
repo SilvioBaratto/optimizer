@@ -372,7 +372,7 @@ class Workspace(Container):
     def on_grid_table_instrument_chosen(
         self, message: GridTable.InstrumentChosen
     ) -> None:
-        """Load the instrument of a clicked table cell into the whole workspace."""
+        """Load the instrument of a clicked table cell or calendar row everywhere."""
         message.stop()
         self.set_ticker(message.symbol)
 

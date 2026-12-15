@@ -624,15 +624,6 @@ def test_a_calendar_read_error_propagates_unchanged(world: FakeStoredWorld) -> N
     assert caught.value is failure
 
 
-def test_a_calendar_read_is_a_frozen_wrapper_of_its_view() -> None:
-    view = make_calendar()
-    answer = observe.CalendarRead(view=view)
-
-    assert answer.view is view
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        answer.view = make_calendar()  # type: ignore[misc]
-
-
 def test_a_stored_symbol_is_a_known_calendar_ticker(world: FakeStoredWorld) -> None:
     world.add_instrument("AAPL")
 
@@ -689,7 +680,6 @@ def test_the_stored_world_keeps_the_instrument_fakes_installed(
 
 
 _NEW_FUNCTIONS = (
-    "CalendarRead",
     "calendar_rows",
     "calendar_ticker_known",
     "instrument_events",

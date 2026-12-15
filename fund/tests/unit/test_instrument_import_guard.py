@@ -38,6 +38,8 @@ _PURE_MODULES = (
     "fund.tui._views.news_model",
     "fund.tui._views.omon_model",
     "fund.tui._views.evt_model",
+    "fund.tui._views.cal_model",
+    "fund.tui._views.cal_reads",
 )
 _FORBIDDEN = (
     "textual",

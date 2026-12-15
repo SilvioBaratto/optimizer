@@ -52,7 +52,6 @@ from fund.observe_instrument import (
     statement_overview,
 )
 from fund.observe_stored import (
-    CalendarRead,
     calendar_rows,
     calendar_ticker_known,
     instrument_events,
@@ -2091,7 +2090,6 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 __all__ = [
     "TABLE_STALE_DAYS",
     "AuditEntry",
-    "CalendarRead",
     "DailyBrief",
     "DataJobRow",
     "EventDigest",
