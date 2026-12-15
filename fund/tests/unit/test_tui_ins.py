@@ -327,6 +327,23 @@ async def test_markup_in_a_name_and_a_transaction_type_is_drawn_literally(
 
 
 @pytest.mark.asyncio
+async def test_markup_on_the_roster_is_drawn_literally(ins_env, world) -> None:
+    roster = (
+        RosterRow("[red]Roster[/]", "[/b]CFO", "[link=y]Sale[/]", _DAY, 1),
+        RosterRow("[@click=quit]x", None, None, None, None),
+    )
+    _store(world, "AAA", _insiders("AAA", roster=roster))
+    app = _make_shell(ins_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        row = _row_with(app, "[red]Roster[/]")
+        assert "[/b]CFO" in row
+        assert "[link=y]Sale[/]" in row
+        assert _has(app, "[@click=quit]x")
+
+
+@pytest.mark.asyncio
 async def test_a_terminal_escape_in_a_stored_field_never_reaches_the_screen(
     ins_env, world
 ) -> None:

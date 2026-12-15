@@ -30,6 +30,8 @@ from portopt_db.stored_views import (
     CalendarKind,
     EarningsCalendarRow,
     EconomicCalendarRow,
+    IpoCalendarRow,
+    SplitCalendarRow,
 )
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``cal_env``)
@@ -70,6 +72,26 @@ _HEADINGS = {
     CalendarKind.IPO: ["date", "ticker", "company", "exchange", "currency"],
     CalendarKind.SPLITS: ["date", "ticker", "company", "ratio"],
     CalendarKind.ECONOMIC: ["date", "country", "event", "actual", "prior"],
+}
+# Every text column of each calendar holds text that would raise or attach an action if
+# it were read as markup; the words are what the rows must show unchanged.
+_HOSTILE_ROWS = {
+    CalendarKind.EARNINGS: (
+        (EarningsCalendarRow(_TODAY, "[/b]", "[red]Co[/]", None, None, None),),
+        ("[/b]", "[red]Co[/]"),
+    ),
+    CalendarKind.IPO: (
+        (IpoCalendarRow(_TODAY, "[/b]", "[red]Co[/]", "[i]NYQ", "[link=x]USD"),),
+        ("[/b]", "[red]Co[/]", "[i]NYQ", "[link=x]USD"),
+    ),
+    CalendarKind.SPLITS: (
+        (SplitCalendarRow(_TODAY, "[/b]", "[red]Co[/]", "[b]4:1"),),
+        ("[/b]", "[red]Co[/]", "[b]4:1"),
+    ),
+    CalendarKind.ECONOMIC: (
+        (EconomicCalendarRow(_TODAY, "[red]US", "[/b]Rate", "[i]3%", "[link=x]2%"),),
+        ("[red]US", "[/b]Rate", "[i]3%", "[link=x]2%"),
+    ),
 }
 _KIND_KEYS = {
     CalendarKind.EARNINGS: "1",
@@ -986,6 +1008,23 @@ async def test_a_failed_check_says_so_without_the_cause(cal_env, world, caplog) 
 
 
 # --- text from the database -----------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", list(_HOSTILE_ROWS))
+async def test_markup_in_every_text_column_of_each_calendar_is_drawn_literally(
+    cal_env, world, kind
+) -> None:
+    rows, literals = _HOSTILE_ROWS[kind]
+    _seed(world, kind, rows)
+    app = _make_shell(cal_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot)
+        await _press(app, pilot, _KIND_KEYS[kind])
+
+        row = _row_with(app, literals[0])
+        assert all(literal in row for literal in literals)
+        assert app.is_running
 
 
 @pytest.mark.asyncio

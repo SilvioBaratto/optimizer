@@ -45,6 +45,10 @@ _PAGER = "#fil-pager"
 _URL = "#fil-url"
 _BUTTON_LIT_SECONDS = 0.3
 _ROWS_BELOW_THE_FIRST_SCREEN = 12
+# Each would raise or attach an action if a chip label were read as markup; the last
+# carries a control character the label must drop.
+_HOSTILE_FORMS = ("[/b]", "[@click=quit]x", "[red]x", "8\x07-K")
+_FIRST_HOSTILE_COUNT = 2
 
 
 @pytest.fixture(autouse=True)
@@ -144,6 +148,10 @@ def _cursor_rows(app: ShellApp) -> list[str]:
 
 def _url_text(view: FilView) -> str:
     return str(view.query_one(_URL).render())
+
+
+def _chips(view: FilView) -> list[Button]:
+    return list(view.query("#fil-chips Button").results(Button))
 
 
 async def _click_text(pilot: Pilot, app: ShellApp, text: str) -> None:
@@ -584,6 +592,36 @@ async def test_markup_in_a_title_a_form_and_a_link_is_drawn_literally(
         assert "[b]10-K[/b]" in row
         assert "[link=x]report" in row
         assert _url_text(view) == "link  [i]http://x[/i]"
+
+
+@pytest.mark.asyncio
+async def test_a_stored_form_type_is_drawn_on_its_chip_as_literal_text(
+    fil_env, world
+) -> None:
+    forms = tuple(
+        FormCount(form, count)
+        for count, form in enumerate(_HOSTILE_FORMS, start=_FIRST_HOSTILE_COUNT)
+    )
+    _store(world, "AAA", make_filings(forms=forms))
+    app = _make_shell(fil_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        shown = [chip for chip in _chips(view) if chip.display]
+        assert [str(chip.label) for chip in shown[1:]] == [
+            "  2 [/b] (2)",
+            "  3 [@click=quit]x (3)",
+            "  4 [red]x (4)",
+            "  5 8-K (5)",
+        ]
+        assert not any(chip.label.spans for chip in shown)
+        assert _has(app, "[/b] (2)")
+
+        await pilot.click("#fil-chip-2")
+        await pilot.pause()
+
+        assert app.is_running
+        assert _has(app, "● 3 [@click=quit]x (3)")
 
 
 @pytest.mark.asyncio

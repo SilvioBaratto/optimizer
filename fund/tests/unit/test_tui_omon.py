@@ -815,6 +815,21 @@ async def test_a_listing_with_no_stored_currency_says_so_over_the_strike_column(
         assert max(len(row) for row in _screen_lines(app)) <= _COLUMNS
 
 
+@pytest.mark.asyncio
+async def test_markup_in_a_name_and_a_currency_is_drawn_literally(
+    omon_env, world
+) -> None:
+    world.add_instrument("EVIL", name="[red]Evil[/] [link=x]y", currency="[/b]")
+    _add_options(world, "EVIL", count=_SHORT_LIST)
+    app = _make_shell(omon_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "EVIL")
+
+        assert _has(app, "OMON EVIL  [red]Evil[/] [link=x]y")
+        assert _band(app) == ["calls", "[/b]", "puts"]
+        assert _has(app, "● 1 2026-12-18")
+
+
 # --- the 80x24 terminal --------------------------------------------------------------
 
 

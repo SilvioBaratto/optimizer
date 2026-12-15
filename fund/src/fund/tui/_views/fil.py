@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.content import Content
 from textual.events import Resize
 from textual.widgets import Button, Static
 
@@ -281,7 +282,9 @@ class FilView(InstrumentView):
                 continue
             form, count = page.forms[position]
             chosen = chip_form(page, position) == self._state.form
-            button.label = chip_text(position + 1, form, count, chosen=chosen)
+            # Content, not a string: Button parses a string as markup, and a stored form
+            # type can hold brackets that raise an error or attach an action.
+            button.label = Content(chip_text(position + 1, form, count, chosen=chosen))
             button.variant = "primary" if chosen else "default"
 
     def _show_missing(self, symbol: str) -> None:

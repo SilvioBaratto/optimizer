@@ -165,6 +165,8 @@ The entries under Security affect privacy or configuration and come first.
   or a click); the filter applies to the 200 filings that were loaded, and the status
   line says so when the table holds more. The up and down arrows or a click select a
   row, whose link is shown under the table as plain wrapped text that is never opened.
+  A form type from the data is drawn on its chip as literal text, so a form such as
+  `[/b]` shows as it is stored instead of raising an error or styling the chip.
   The screen is read-only and adds no table or migration. `fund.tui._views.pick_list`
   and the cursor and wrapping helpers of `stored_text` are shared by the screens after
   it.

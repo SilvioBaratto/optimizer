@@ -57,6 +57,8 @@ _ARTICLE = "#n-article"
 _BUTTON_LIT_SECONDS = 0.3
 _THE_ARTICLE_SENTENCE = "could not read the article; press Reload (r)"
 _NOTHING_CHOSEN = "press enter or click a headline to read the article"
+# Each would raise or attach an action if a chip were read as markup.
+_HOSTILE_SYMBOLS = ("[/b]", "[@click=quit]x", "[red]x")
 
 
 @pytest.fixture(autouse=True)
@@ -661,6 +663,27 @@ async def test_the_chip_that_is_clicked_is_the_one_it_names(news_env, world) -> 
         await _load(app, pilot)
 
         assert app.workspace.ticker == "GOOG"
+
+
+@pytest.mark.asyncio
+async def test_markup_in_a_sibling_symbol_is_drawn_literally_and_runs_no_action(
+    news_env, world
+) -> None:
+    siblings = tuple(Sibling(symbol, None) for symbol in _HOSTILE_SYMBOLS)
+    _article_of(world, "AAA", 0, siblings=siblings, siblings_total=len(siblings))
+    app = _make_shell(news_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        await _read_article(app, pilot)
+
+        chips = _row_with(app, "[/b]")
+        assert all(symbol in chips for symbol in _HOSTILE_SYMBOLS)
+
+        await _click_text(pilot, app, _HOSTILE_SYMBOLS[1])
+        await _load(app, pilot)
+
+        assert app.is_running
+        assert app.workspace.ticker == _HOSTILE_SYMBOLS[1].upper()
 
 
 # --- a listing that has little or nothing stored -------------------------------------
