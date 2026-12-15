@@ -38,6 +38,7 @@ _GET_ISIN = "get_isin"
 _ISIN_RECEIVERS: dict[str, str] = {
     "Instrument": "the ORM model, filtered on its isin column in add_instrument",
     "row": "the instruments row add_instrument stores the operator's ISIN on",
+    "profile": "the stored ProfileView of the DES screen, from instruments.isin",
 }
 
 
