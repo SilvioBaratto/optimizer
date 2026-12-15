@@ -24,7 +24,7 @@ from _stored_fakes import (
     make_options,
     make_options_expiry,
 )
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from portopt_db.stored_views import (
     OPTIONS_EXPIRY_LIMIT,
     ExpiryCount,
@@ -33,6 +33,7 @@ from portopt_db.stored_views import (
 )
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``omon_env``)
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button
 
@@ -873,9 +874,11 @@ async def test_at_80_by_24_a_long_ladder_scrolls_under_a_pinned_heading(
         view = await _show(app, pilot, "LONG")
         assert not _has(app, last)
 
+        scroll = view.query_one(f"#{OmonView.BODY_SCROLL_ID}", VerticalScroll)
         view.action_scroll_body("scroll_end")
-        await pilot.pause()
-        await pilot.pause()
+        await scrolled_until(
+            pilot, scroll, lambda: scroll.scroll_y == scroll.max_scroll_y
+        )
 
         assert _has(app, last)
         assert _has(app, "strike")
