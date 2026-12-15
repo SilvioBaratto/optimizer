@@ -11,7 +11,8 @@ journal repositories, and the price and table readers of ``fund.readers`` — ar
 **inside** the functions, mirroring ``fund.agents.graph``'s lazy builders: the bare
 import stays clean, and the call path still routes through the repositories. The reads
 of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`
-and are re-exported here.
+and those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
+:mod:`fund.observe_stored`; both are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -49,6 +50,19 @@ from fund.observe_instrument import (
     instrument_surprises,
     security_summary,
     statement_overview,
+)
+from fund.observe_stored import (
+    CalendarRead,
+    calendar_rows,
+    calendar_ticker_known,
+    instrument_events,
+    instrument_filings,
+    instrument_holders,
+    instrument_insiders,
+    instrument_news,
+    instrument_options,
+    news_article,
+    options_expiry,
 )
 
 if TYPE_CHECKING:
@@ -2077,6 +2091,7 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 __all__ = [
     "TABLE_STALE_DAYS",
     "AuditEntry",
+    "CalendarRead",
     "DailyBrief",
     "DataJobRow",
     "EventDigest",
@@ -2092,6 +2107,8 @@ __all__ = [
     "TranscriptEntry",
     "audit_timeline",
     "benchmark_symbol",
+    "calendar_rows",
+    "calendar_ticker_known",
     "candidate_set",
     "daily_brief",
     "data_jobs_summary",
@@ -2101,6 +2118,12 @@ __all__ = [
     "holdings_summary",
     "instrument_analysts",
     "instrument_estimates",
+    "instrument_events",
+    "instrument_filings",
+    "instrument_holders",
+    "instrument_insiders",
+    "instrument_news",
+    "instrument_options",
     "instrument_profile",
     "instrument_statement",
     "instrument_surprises",
@@ -2113,6 +2136,8 @@ __all__ = [
     "macro_attribution_summary",
     "mandate_warnings",
     "nav_series",
+    "news_article",
+    "options_expiry",
     "pending_hitl",
     "performance_summary",
     "portfolio_state",
