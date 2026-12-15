@@ -363,7 +363,7 @@ _HELP_WORDS_BY_FUNCTION = {
     "FIL": ("n/p page", "FIL 1-7 form"),
     "N": ("n/p page", "enter opens a row, an article"),
     "EVT": (_SCROLL_WORDS,),
-    "CAL": ("n/p page", "CAL 1-4 calendar", "w window"),
+    "CAL": ("n/p page", "enter opens a row", "CAL 1-4 calendar", "w window"),
 }
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")

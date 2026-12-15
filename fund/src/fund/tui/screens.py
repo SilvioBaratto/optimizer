@@ -561,7 +561,7 @@ VIEW-SCOPED Posture d daily brief  Constraints x remove instruction
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
  SEC DES ANR HDS INS EVT   ↑ ↓ PgUp PgDn Home End scroll   r reload
- ANR INS FIL N CAL         n/p page   SEC N enter opens a row, an article
+ ANR INS FIL N CAL         n/p page  SEC N CAL enter opens a row, an article
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
  OMON FIL CAL  OMON n/p expiry  FIL 1-7 form  CAL 1-4 calendar  w window
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""

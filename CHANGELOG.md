@@ -117,16 +117,23 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
-- Part 3c of the terminal workspace: seven stored-data functions are registered in the
-  cockpit, which now has twenty-three: `HDS` (holders), `INS` (insiders), `OMON` (options),
-  `FIL` (filings), `N` (news) and `EVT` (events) follow the linked ticker, and `CAL`
-  (calendars) follows none. Each opens as a one-line placeholder; the screens follow in
-  later commits of the same change. The instrument view gains a detail read for a choice
-  made inside a screen (the content stays on screen while it runs, and a failure is one
-  line without its cause), `fund.tui._views.list_paging` holds the 25-row paging the list
-  screens share, and the help overlay names the screens in family lines to stay within its
-  21 lines. The folded menu of a short terminal now scrolls inside the screen instead of
-  running past its bottom edge.
+- Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
+  group, which now has twenty-three functions (read-only, stored data, no table and no
+  migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
+  (news) and `EVT` (events) follow the linked ticker, `CAL` (calendars) follows none, and
+  the `SEC` hub has a row for each of the six; the entries below describe each screen.
+  They read through `fund.observe` and `fund.readers` from seven new readers in
+  `portopt_db` (the stdlib-only `portopt_db.stored_views` holds their result types and
+  limits, `portopt_db.ports` their Protocols), every read bounded and run in a `READ ONLY`
+  transaction with a 5-second limit. A figure keeps the unit of the table it came from and
+  nothing is converted (a holder's value in the listing's quote unit, an insider's in US
+  dollars); data older than 4 days (holders, insiders, news, events) or 10 days (options,
+  filings, calendars) is flagged stale, always with its age. The instrument view gains a
+  detail read for a choice made inside a screen (the content stays on screen while it
+  runs, and a failure is one line without its cause), `fund.tui._views.list_paging` holds
+  the 25-row paging the list screens share, and the help overlay names the screens in
+  family lines to stay within its 21 lines. The folded menu of a short terminal now
+  scrolls inside the screen instead of running past its bottom edge.
 - `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
   the linked ticker it shows the stored ownership summary (insiders, institutions, the
   institutions' share of the float, in percent, and the institution count) and the
