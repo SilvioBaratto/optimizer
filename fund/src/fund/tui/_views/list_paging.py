@@ -73,13 +73,15 @@ def page_status(page: int, loaded: int, total: int) -> str:
 
     Returns:
         ``showing 26-50 of 981``; when the database holds more than was loaded,
-        ``showing 26-50 (first 200 of 981)``; ``showing 0 of 0`` for no row.
+        ``showing 26-50 (first 200 of 981)``; ``showing 0 of 0`` for no row. A number
+        of a thousand or more has a thousands separator (``4,213``).
     """
     known = max(total, loaded)
     if loaded == 0:
-        return f"showing 0 of {known}"
+        return f"showing 0 of {known:,}"
     first = clamp_page(page, loaded) * PAGE_SIZE
     last = min(first + PAGE_SIZE, loaded)
+    span = f"{first + 1:,}-{last:,}"
     if known > loaded:
-        return f"showing {first + 1}-{last} (first {loaded} of {known})"
-    return f"showing {first + 1}-{last} of {known}"
+        return f"showing {span} (first {loaded:,} of {known:,})"
+    return f"showing {span} of {known:,}"

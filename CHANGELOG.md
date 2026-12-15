@@ -127,6 +127,17 @@ The entries under Security affect privacy or configuration and come first.
   screens share, and the help overlay names the screens in family lines to stay within its
   21 lines. The folded menu of a short terminal now scrolls inside the screen instead of
   running past its bottom edge.
+- `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
+  the linked ticker it shows the stored ownership summary (insiders, institutions, the
+  institutions' share of the float, in percent, and the institution count) and the
+  institutional and fund holders (holder, date reported, shares, value, percent held; at
+  most 100 of each, largest first), under a header with the age of the data and a stale
+  flag after four days. A holder's value is labelled with the listing's quote currency
+  (pence for a `GBp` listing) and nothing is converted; a percentage above 100 that the
+  source stores is shown as stored with the note `over 100% as stored`. Holder names are
+  text, not links, and a missing figure prints `-`. The screen is read-only and adds no
+  table or migration. Its header, rule and table layout live in the shared
+  `fund.tui._views.stored_text`, which the other stored-data screens use.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

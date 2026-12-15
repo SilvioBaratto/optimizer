@@ -76,6 +76,7 @@ from fund.tui._views.deliberation import _transcript_detail as _transcript_detai
 from fund.tui._views.des import DesView
 from fund.tui._views.fa import FaView
 from fund.tui._views.gp import GpView
+from fund.tui._views.hds import HdsView
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
@@ -185,7 +186,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "des": DesView,
     "fa": FaView,
     "anr": AnrView,
-    "hds": StoredPlaceholderView,
+    "hds": HdsView,
     "ins": StoredPlaceholderView,
     "omon": StoredPlaceholderView,
     "fil": StoredPlaceholderView,
@@ -222,6 +223,7 @@ __all__ = [
     "DesView",
     "FaView",
     "GpView",
+    "HdsView",
     "InstrumentView",
     "MandateView",
     "PerformanceView",

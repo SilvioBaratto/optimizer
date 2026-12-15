@@ -70,6 +70,12 @@ def test_the_status_says_when_only_the_first_rows_of_a_longer_list_are_loaded() 
     assert page_status(7, 200, 981) == "showing 176-200 (first 200 of 981)"
 
 
+def test_a_number_of_a_thousand_or_more_has_a_thousands_separator() -> None:
+    assert page_status(40, 1095, 1095) == "showing 1,001-1,025 of 1,095"
+    assert page_status(0, 100, 4213) == "showing 1-25 (first 100 of 4,213)"
+    assert page_status(0, 2000, 4213) == "showing 1-25 (first 2,000 of 4,213)"
+
+
 def test_a_total_below_the_loaded_rows_does_not_contradict_the_table() -> None:
     assert page_status(0, 30, 10) == "showing 1-25 of 30"
 

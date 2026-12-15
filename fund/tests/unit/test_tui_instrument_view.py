@@ -54,6 +54,9 @@ _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
 # The stored-data screens that follow the workspace ticker; ``cal`` follows none.
 _STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt")
+# The stored-data functions whose real screen is not built yet: each opens as a sentence
+# and reads nothing, so a key leaves this tuple when its screen lands.
+_PLACEHOLDER_KEYS = ("ins", "omon", "fil", "n", "evt", "cal")
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
@@ -303,7 +306,7 @@ def test_the_calendars_have_a_view_that_does_not_follow_an_instrument() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", (*_STORED_KEYS, "cal"))
+@pytest.mark.parametrize("key", _PLACEHOLDER_KEYS)
 async def test_each_stored_data_function_opens_and_reads_nothing_yet(
     instrument_env, world, key
 ) -> None:
