@@ -138,6 +138,17 @@ The entries under Security affect privacy or configuration and come first.
   text, not links, and a missing figure prints `-`. The screen is read-only and adds no
   table or migration. Its header, rule and table layout live in the shared
   `fund.tui._views.stored_text`, which the other stored-data screens use.
+- `INS` (insiders) replaces its placeholder. For the linked ticker it shows the six-month
+  summary (bought, sold, net and total insider shares), the roster (name, position, last
+  transaction and its date, shares held directly) and the insider transactions (date,
+  insider, position, type, shares, value, ownership), 25 to a page with `n`, `p` or the
+  `Previous` and `Next` buttons through the newest 200, with the status `showing 1-25
+  (first 200 of 895)` when the table holds more. A transaction's value is in US dollars
+  whatever currency the listing is quoted in, so it is labelled `USD`; shares are counts
+  and a missing figure prints `-`. The position and ownership columns are dropped on a
+  narrow panel instead of wrapping. Insider names are text, not links. The screen is
+  read-only. A count above 999 now carries a thousands separator in the paging status of
+  the stored-data list screens.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has
