@@ -71,10 +71,7 @@ _CODES = {
 # Every label is as wide as the longest code, so the texts line up.
 _CODE_WIDTH = max(len(code) for code in _CODES.values())
 _CHART_TEXT = "price chart"
-_NOT_STORED = "not stored"
-_NO_STATEMENTS = "no statements stored"
 _FUND_NO_STATEMENTS = "no statements (fund)"
-_NO_ANALYSTS = "no analyst data stored"
 _NONE_STORED = "none stored"
 # The profile, the analyst data, the holders, insiders, news and events are rewritten
 # every day, the statements and the options snapshot every week.
@@ -263,7 +260,7 @@ def _aged_row(
 def _profile_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     stamp = None if summary is None else summary.profile_updated_at
     if stamp is None:
-        return _plain_row("des", _NOT_STORED)
+        return _plain_row("des", _NONE_STORED)
     segments = (f"profile updated {_stamp_day(stamp)}",)
     return _aged_row("des", segments, freshness(stamp, _DAILY, now))
 
@@ -273,7 +270,7 @@ def _statements_row(
 ) -> SecRow:
     statements = () if summary is None else summary.statements
     if not statements:
-        text = _FUND_NO_STATEMENTS if is_fund(instrument_type) else _NO_STATEMENTS
+        text = _FUND_NO_STATEMENTS if is_fund(instrument_type) else _NONE_STORED
         return _plain_row("fa", text)
     fetched = (each.fetched_at for each in statements)
     seen = _newest(fetched, _WEEKLY, now)
@@ -282,7 +279,7 @@ def _statements_row(
 
 def _analysts_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     if summary is None or not _has_analyst_data(summary):
-        return _plain_row("anr", _NO_ANALYSTS)
+        return _plain_row("anr", _NONE_STORED)
     stamps = (summary.recommendations_updated_at, summary.target_updated_at)
     seen = _newest(stamps, _DAILY, now)
     return _aged_row("anr", _analyst_segments(summary), seen)

@@ -38,11 +38,19 @@ from textual.widgets import Button, Static
 from fund import observe
 from fund.tui import views as tui_views
 from fund.tui._views.anr import AnrView
+from fund.tui._views.cal import CalView
 from fund.tui._views.des import DesView
+from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
+from fund.tui._views.fil import FilView
+from fund.tui._views.hds import HdsView
+from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.news import NewsView
+from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
+from fund.tui._views.shell import ShellView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -342,34 +350,58 @@ async def test_a_linked_symbol_reaches_every_instrument_function(
 # The words each help line uses for the keys of its screen, and the Textual keys they
 # stand for. The line is one of at most 76 columns, so the words are short; the keys
 # are looked up in the view's real bindings so a renamed key fails here, not in use.
-_HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[InstrumentView], tuple[str, ...]]] = {
-    "SEC": (SecView, ("up", "down", "enter", "r")),
-    "DES": (DesView, ("up", "down", "pageup", "pagedown", "home", "end", "r")),
+_SCROLL_KEYS = ("up", "down", "pageup", "pagedown", "home", "end")
+_HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
+    "SEC": (SecView, ("up", "down", "enter", "pageup", "pagedown", "home", "end", "r")),
+    "DES": (DesView, (*_SCROLL_KEYS, "r")),
     "FA": (FaView, ("1", "2", "3", "4", "5", "6", "y", "m", "g", "escape", "r")),
-    "ANR": (AnrView, ("n", "p", "up", "down", "pageup", "pagedown", "r")),
+    "ANR": (AnrView, ("n", "p", *_SCROLL_KEYS, "r")),
+    "HDS": (HdsView, (*_SCROLL_KEYS, "r")),
+    "INS": (InsView, ("n", "p", *_SCROLL_KEYS, "r")),
+    "OMON": (OmonView, ("n", "p", *_SCROLL_KEYS, "r")),
+    "FIL": (
+        FilView,
+        ("n", "p", "1", "2", "3", "4", "5", "6", "7", *_SCROLL_KEYS, "r"),
+    ),
+    "N": (NewsView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
+    "EVT": (EvtView, (*_SCROLL_KEYS, "r")),
+    "CAL": (CalView, ("n", "p", "enter", "1", "2", "3", "4", "w", *_SCROLL_KEYS, "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
+_MOVE_WORDS = "↑ ↓ move a row/headline"
+_JUMP_WORDS = "PgUp PgDn Home End jump"
+_ENTER_WORDS = "enter opens a row, article, ticker"
 # The help merges the screens into family lines (scroll, paging, one line for FA, one
 # for the screens with a mode of their own), so a function is named on every line of
-# its family and each word listed here must be on one of them.
+# its family and each word listed here must be on one of them. SEC, FIL, N and CAL keep
+# a row cursor on the arrows, so they never share the line that says the arrows scroll.
 _HELP_WORDS_BY_FUNCTION = {
-    "SEC": (_SCROLL_WORDS, "enter opens a row", "r reload"),
+    "SEC": (_MOVE_WORDS, _JUMP_WORDS, _ENTER_WORDS, "r reload"),
     "DES": (_SCROLL_WORDS, "r reload"),
     "FA": ("1-6 mode", "y annual", "m quarterly", "g chart", "esc back", "r reload"),
     "ANR": ("n/p page", _SCROLL_WORDS, "r reload"),
-    "HDS": (_SCROLL_WORDS,),
-    "INS": ("n/p page", _SCROLL_WORDS),
-    "OMON": ("OMON n/p expiry",),
-    "FIL": ("n/p page", "FIL 1-7 form"),
-    "N": ("n/p page", "enter opens a row, an article"),
-    "EVT": (_SCROLL_WORDS,),
-    "CAL": ("n/p page", "enter opens a row", "CAL 1-4 calendar", "w window"),
+    "HDS": (_SCROLL_WORDS, "r reload"),
+    "INS": ("n/p page", _SCROLL_WORDS, "r reload"),
+    "OMON": ("OMON n/p expiry", _SCROLL_WORDS, "r reload"),
+    "FIL": ("n/p page", "FIL 1-7 form", _MOVE_WORDS, _JUMP_WORDS, "r reload"),
+    "N": ("n/p page", _ENTER_WORDS, _MOVE_WORDS, _JUMP_WORDS, "r reload"),
+    "EVT": (_SCROLL_WORDS, "r reload"),
+    "CAL": (
+        "n/p page",
+        _ENTER_WORDS,
+        "CAL 1-4 calendar",
+        "w window",
+        _MOVE_WORDS,
+        _JUMP_WORDS,
+        "r reload",
+    ),
 }
+_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL")
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 
 
-def _bound_keys(view_class: type[InstrumentView]) -> set[str]:
+def _bound_keys(view_class: type[ShellView]) -> set[str]:
     """Every key the class binds itself or inherits, as Textual spells it."""
     return {
         key
@@ -396,6 +428,12 @@ def test_the_help_names_each_instrument_function_with_the_keys_of_its_family(
     assert lines
     for words in _HELP_WORDS_BY_FUNCTION[code]:
         assert any(words in row for row in lines), words
+
+
+@pytest.mark.parametrize("code", _ROW_CURSOR_FUNCTIONS)
+def test_the_help_never_says_the_arrows_scroll_a_screen_that_moves_a_row(code) -> None:
+    for row in _help_lines_naming(code):
+        assert _SCROLL_WORDS not in row, row
 
 
 def test_the_help_names_every_function_the_registry_adds_to_the_ten() -> None:

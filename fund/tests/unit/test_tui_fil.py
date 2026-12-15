@@ -231,10 +231,17 @@ async def test_the_chips_are_all_and_the_six_most_frequent_forms_with_their_coun
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "AAA")
 
-        row = _row_with(app, "1 All 60")
-        for chip in ("2 10-K 8", "3 8-K 8", "4 10-Q 8", "5 4 8", "6 DEF 14A 7"):
+        row = _row_with(app, "1 All (60)")
+        chips = (
+            "2 10-K (8)",
+            "3 8-K (8)",
+            "4 10-Q (8)",
+            "5 Form 4 (8)",
+            "6 DEF 14A (7)",
+        )
+        for chip in chips:
             assert chip in row
-        assert "7 S-3 7" in row
+        assert "7 S-3 (7)" in row
         assert "424B2" not in row
         assert row.index("1 All") < row.index("2 10-K") < row.index("7 S-3")
 
@@ -253,7 +260,7 @@ async def test_a_listing_with_three_filings_shows_only_the_chips_it_has(
             if button.display
         ]
         assert shown == ["fil-chip-0", "fil-chip-1", "fil-chip-2", "fil-chip-3"]
-        assert _has(app, "1 All 3")
+        assert _has(app, "1 All (3)")
 
 
 @pytest.mark.asyncio
@@ -268,7 +275,7 @@ async def test_a_chip_key_limits_the_table_to_one_form_and_the_all_chip_clears_i
         await pilot.pause()
 
         assert _has(app, "showing 1-8 of 8 (8-K)")
-        assert _has(app, "● 3 8-K 8")
+        assert _has(app, "● 3 8-K (8)")
         assert _has(app, "AAA filing 1 ")
         assert not _has(app, "AAA filing 0 ")
         filings = [row for row in _screen_lines(app) if "AAA filing" in row]
@@ -292,7 +299,7 @@ async def test_a_click_on_a_chip_limits_the_table_like_its_key(fil_env, world) -
         await pilot.pause()
 
         assert _has(app, "showing 1-8 of 8 (8-K)")
-        assert _has(app, "● 3 8-K 8")
+        assert _has(app, "● 3 8-K (8)")
 
 
 @pytest.mark.asyncio
@@ -305,7 +312,7 @@ async def test_a_key_with_no_chip_changes_nothing(fil_env, world) -> None:
         await pilot.pause()
 
         assert "(" not in _row_with(app, "showing 1-3 of 3")
-        assert _row_with(app, "1 All 3").count("●") == 1
+        assert _row_with(app, "1 All (3)").count("●") == 1
 
 
 @pytest.mark.asyncio
@@ -317,7 +324,7 @@ async def test_a_filter_over_a_capped_load_says_it_applies_to_the_loaded_rows(
         await _show(app, pilot, "BIG")
 
         assert _has(app, "showing 1-25 (first 200 of 1,095)")
-        assert _has(app, "1 All 1,095")
+        assert _has(app, "1 All (1,095)")
 
         await pilot.press("2")
         await pilot.pause()
@@ -340,7 +347,7 @@ async def test_a_form_with_no_loaded_row_says_so_and_keeps_its_chip(
         await pilot.pause()
 
         assert _has(app, "no DEF 14A filing among the 2 loaded")
-        assert _has(app, "● 3 DEF 14A 2")
+        assert _has(app, "● 3 DEF 14A (2)")
         assert _cursor_rows(app) == []
         assert _url_text(view) == ""
 
@@ -702,7 +709,7 @@ async def test_at_80_by_24_every_chip_its_key_and_the_pager_are_on_screen(
     async with app.run_test(size=_COMPACT) as pilot:
         await _show(app, pilot, "AAA")
 
-        for chip in ("1 All 60", "2 10-K 8", "5 4 8", "7 S-3 7"):
+        for chip in ("1 All (60)", "2 10-K (8)", "5 Form 4 (8)", "7 S-3 (7)"):
             assert _has(app, chip), chip
         assert _has(app, "Previous")
         assert _has(app, "Next")
@@ -738,8 +745,8 @@ async def test_at_188_by_48_all_seven_chips_sit_on_one_row_and_the_rows_are_wide
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "AAA")
 
-        row = _row_with(app, "1 All 60")
-        assert "7 S-3 7" in row
+        row = _row_with(app, "1 All (60)")
+        assert "7 S-3 (7)" in row
         assert layout_width(view.size.width) > LINE_WIDTH
 
 

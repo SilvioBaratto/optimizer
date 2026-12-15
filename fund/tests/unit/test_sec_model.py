@@ -221,12 +221,8 @@ def test_a_stock_without_any_analyst_data_says_so_and_carries_no_age() -> None:
     )
 
     row = rows["anr"]
-    assert row.summary == "no analyst data stored"
-    assert (row.stale, row.age_text, row.text) == (
-        False,
-        "",
-        "no analyst data stored",
-    )
+    assert row.summary == "none stored"
+    assert (row.stale, row.age_text, row.text) == (False, "", "none stored")
 
 
 # --- a fund and an instrument with nothing stored ----------------------------------
@@ -245,8 +241,8 @@ def test_a_fund_shows_its_statement_row_as_no_statements_fund(
 def test_a_stock_without_statements_says_none_are_stored() -> None:
     without = make_summary(statements=())
 
-    assert _rows(without)["fa"].summary == "no statements stored"
-    assert _rows(without, None)["fa"].summary == "no statements stored"
+    assert _rows(without)["fa"].summary == "none stored"
+    assert _rows(without, None)["fa"].summary == "none stored"
 
 
 def test_a_fund_keeps_its_other_rows() -> None:
@@ -260,18 +256,7 @@ def test_a_fund_keeps_its_other_rows() -> None:
 def test_an_instrument_with_nothing_stored_still_shows_every_row(summary) -> None:
     rows = build_sec_rows(None, summary, _NOW)
 
-    assert [row.summary for row in rows] == [
-        "price chart",
-        "not stored",
-        "no statements stored",
-        "no analyst data stored",
-        "none stored",
-        "none stored",
-        "none stored",
-        "none stored",
-        "none stored",
-        "none stored",
-    ]
+    assert [row.summary for row in rows] == ["price chart"] + ["none stored"] * 9
     for row in rows:
         assert (row.stale, row.age_text) == (False, ""), row.key
         assert "stale" not in row.text

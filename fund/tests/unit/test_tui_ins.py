@@ -47,6 +47,7 @@ _FIVE_DAYS_LATER = dt.datetime(2026, 12, 17, 7, 0, tzinfo=dt.timezone.utc)
 _DAY = dt.date(2026, 12, 11)
 _SCROLL = "#ins-scroll"
 _PAGER = "#ins-pager"
+_TITLE = "#ins-transactions-title"
 _NEXT = "#ins-next"
 _PREVIOUS = "#ins-previous"
 _SCROLL_STEP = 4
@@ -511,6 +512,65 @@ async def test_n_and_p_turn_the_pages_and_stop_at_both_ends(ins_env, world) -> N
         await pilot.pause()
         assert _has(app, "showing 151-175 (first 200 of 895)")
         assert not following.disabled
+
+
+async def _transactions_at_the_top(pilot: Pilot, view: InsView) -> None:
+    """Wait until the transactions heading is the first row of the scrolling body."""
+    scroll = view.query_one(_SCROLL, VerticalScroll)
+    title = view.query_one(_TITLE)
+    await scrolled_until(pilot, scroll, lambda: title.region.y == scroll.region.y)
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_n_and_p_bring_the_new_page_to_the_top_of_the_body(
+    ins_env, world
+) -> None:
+    app = _make_shell(ins_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        scroll = view.query_one(_SCROLL, VerticalScroll)
+
+        await pilot.press("p")
+        await pilot.pause()
+        assert scroll.scroll_y == 0
+
+        await pilot.press("n")
+        await _transactions_at_the_top(pilot, view)
+        assert _has(app, "showing 26-50 (first 200 of 895)")
+        assert _has(app, "AAA Insider 25 ")
+
+        scroll.scroll_home(animate=False)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
+        await pilot.press("p")
+        await _transactions_at_the_top(pilot, view)
+        assert _has(app, "showing 1-25 (first 200 of 895)")
+        assert _has(app, "AAA Insider 0 ")
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_the_buttons_bring_the_new_page_to_the_top_of_the_body(
+    ins_env, world
+) -> None:
+    app = _make_shell(ins_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "AAA")
+        scroll = view.query_one(_SCROLL, VerticalScroll)
+        scroll.scroll_to_widget(view.query_one(_PAGER), animate=False)
+        await scrolled_until(pilot, scroll, lambda: _has(app, "showing 1-25"))
+
+        await pilot.click(_NEXT)
+        await _transactions_at_the_top(pilot, view)
+        assert _has(app, "showing 26-50 (first 200 of 895)")
+        assert _has(app, "AAA Insider 25 ")
+
+        scroll.scroll_home(animate=False)
+        await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
+        scroll.scroll_to_widget(view.query_one(_PAGER), animate=False)
+        await scrolled_until(pilot, scroll, lambda: _has(app, "showing 26-50"))
+        await pilot.pause(_BUTTON_LIT_SECONDS)
+        await pilot.click(_PREVIOUS)
+        await _transactions_at_the_top(pilot, view)
+        assert _has(app, "showing 1-25 (first 200 of 895)")
 
 
 @pytest.mark.asyncio

@@ -73,6 +73,7 @@ _CODE = "FIL"
 # stored filings are called stale.
 _STAMP_DOMAIN = Domain.WEEKLY
 _FORM_CHARS = 16
+_NUMERIC_FORM_PREFIX = "Form "
 _NO_LINK = "no link stored for this filing"
 _CHOSEN_MARK = "● "
 _NO_MARK = "  "
@@ -228,10 +229,15 @@ def chip_text(key: int, label: str, count: int, *, chosen: bool) -> str:
             text too, so the choice never rests on colour.
 
     Returns:
-        ``● 2 10-K 1,234``, with two blanks in place of the mark for a chip not chosen.
+        ``● 2 10-K (1,234)``, with two blanks in place of the mark for a chip not
+        chosen. The count is in brackets so it never runs on from the form, and a form
+        that is a number reads ``Form 4``: ``5 4 8`` would be three bare numbers.
     """
     mark = _CHOSEN_MARK if chosen else _NO_MARK
-    return f"{mark}{key} {one_line(label, _FORM_CHARS)} {count:,}"
+    form = one_line(label, _FORM_CHARS)
+    if form.isdigit():
+        form = f"{_NUMERIC_FORM_PREFIX}{form}"
+    return f"{mark}{key} {form} ({count:,})"
 
 
 def chip_form(page: FilingsPage, position: int) -> str | None:

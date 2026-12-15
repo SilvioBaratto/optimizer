@@ -121,9 +121,15 @@ def test_a_listing_with_two_forms_has_three_chips() -> None:
     assert page.forms == (("All", 3), ("8-K", 2), ("10-K", 1))
 
 
-def test_a_chip_names_its_key_its_form_and_its_count() -> None:
-    assert chip_text(1, "All", 83, chosen=False) == "  1 All 83"
-    assert chip_text(2, "10-K", 1234, chosen=True) == "● 2 10-K 1,234"
+def test_a_chip_names_its_key_its_form_and_its_count_in_brackets() -> None:
+    assert chip_text(1, "All", 83, chosen=False) == "  1 All (83)"
+    assert chip_text(2, "10-K", 1234, chosen=True) == "● 2 10-K (1,234)"
+
+
+def test_a_form_that_is_a_number_is_named_form_so_it_is_not_read_as_a_count() -> None:
+    assert chip_text(5, "4", 8, chosen=False) == "  5 Form 4 (8)"
+    assert chip_text(6, "144", 1234, chosen=True) == "● 6 Form 144 (1,234)"
+    assert chip_text(7, "13F-HR", 3, chosen=False) == "  7 13F-HR (3)"
 
 
 def test_chip_zero_is_every_form_and_the_others_name_theirs() -> None:

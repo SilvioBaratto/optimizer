@@ -141,10 +141,11 @@ The entries under Security affect privacy or configuration and come first.
   most 100 of each, largest first), under a header with the age of the data and a stale
   flag after four days. A holder's value is labelled with the listing's quote currency
   (pence for a `GBp` listing) and nothing is converted; a percentage above 100 that the
-  source stores is shown as stored with the note `over 100% as stored`. Holder names are
-  text, not links, and a missing figure prints `-`. The screen is read-only and adds no
-  table or migration. Its header, rule and table layout live in the shared
-  `fund.tui._views.stored_text`, which the other stored-data screens use.
+  source stores is shown as stored, marked `*`, with the footnote `* over 100% as stored`
+  under the table. Holder names are text, not links, and a missing figure prints `-`.
+  The screen is read-only and adds no table or migration. Its header, rule and table
+  layout live in the shared `fund.tui._views.stored_text`, which the other stored-data
+  screens use.
 - `INS` (insiders) replaces its placeholder. For the linked ticker it shows the six-month
   summary (bought, sold, net and total insider shares), the roster (name, position, last
   transaction and its date, shares held directly) and the insider transactions (date,
@@ -178,8 +179,9 @@ The entries under Security affect privacy or configuration and come first.
   click on a chip links the workspace to that instrument. The screen is read-only and adds
   no table or migration.
 - `OMON` (options) replaces its placeholder. For the linked ticker it shows the newest
-  stored options snapshot under a header with the snapshot date, its age, a stale flag
-  after ten days and the unit of the prices (pence for a `GBp` listing). Up to eight
+  stored options snapshot under a header with the snapshot date, its age and a stale flag
+  after ten days; the unit of the prices (pence for a `GBp` listing, `no currency` when
+  none is stored) is named over the strike column of the ladder. Up to eight
   chips name the nearest expiries (keys `1` to `8` or a click) and `+N more` counts the
   rest; `n`, `p` or the `Previous` and `Next` buttons move through all of them. For the
   expiry on screen it shows the contract count, the volume and open interest of the
@@ -213,8 +215,9 @@ The entries under Security affect privacy or configuration and come first.
   with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
   the window and the age of the newest stored row with a stale flag after ten days, or
   `no rows`; a window with no row says `no <calendar> between <date> and <date>`, and a
-  window with more than 2,000 rows says `showing the first 2,000 of N; narrow the
-  window`. A click or `enter` on a row with a ticker links the workspace to it only when
+  window with more than 2,000 rows says `first 2,000 of N; narrow window` before the
+  page's rows, on one line (the advice is dropped from a later page of a narrow panel,
+  where it would wrap). A click or `enter` on a row with a ticker links the workspace to it only when
   the ticker is a stored listing (one lookup on a worker per click, never one per row);
   otherwise the screen says `<ticker> is not in the universe`. An economic row has no
   ticker and does nothing. A failed read is one line without its cause and keeps the
@@ -234,7 +237,8 @@ The entries under Security affect privacy or configuration and come first.
   screen, so a quiet stock fetched today is current. `FIL` shows no age, because the
   summary dates the newest filing, not the last fetch, and the `FIL` screen carries its
   own flag. A missing date prints `-`, a count above 999 has a thousands separator and a
-  domain with nothing stored reads `none stored`. `enter` or a click opens the screen with
+  row with nothing stored reads `none stored`, the `DES`, `FA` and `ANR` rows too (an ETF's
+  `FA` row stays `no statements (fund)`). `enter` or a click opens the screen with
   the linked ticker. The rows sit in the screen's scrolling body, so a terminal too short
   for them scrolls under the cursor (`home`, `end` and the page keys scroll it too), and
   the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.

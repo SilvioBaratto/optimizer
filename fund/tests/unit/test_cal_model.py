@@ -27,6 +27,7 @@ from portopt_db.stored_views import (
 
 from fund.tui._views.cal_model import (
     CALENDARS,
+    PAGER_CONTROLS_WIDTH,
     CalPage,
     CalState,
     Window,
@@ -54,6 +55,7 @@ _GAP = re.compile(r"\s{2,}")
 _COMPACT = 80
 _WIDE = 188
 _ECONOMIC_ROWS_ABOVE_THE_CAP = 2_100
+_ECONOMIC_TOTAL_WITH_FIVE_DIGITS = 12_345
 _HOSTILE_TEXT_CHARS = 200
 _LONG_COMPANY_REPEATS = 10
 
@@ -472,7 +474,7 @@ def test_a_window_above_the_cap_says_how_many_rows_it_holds_and_to_narrow_it() -
 
     page = _page(view)
 
-    assert page.status.startswith("showing the first 2,000 of 2,100; narrow the window")
+    assert page.status == "first 2,000 of 2,100; narrow window  rows 1-25"
     assert page.pages == CALENDAR_ROW_LIMIT // PAGE_SIZE
     assert page.rows == PAGE_SIZE
 
@@ -486,9 +488,39 @@ def test_the_cap_sentence_still_says_which_loaded_rows_are_on_screen() -> None:
 
     page = _page(view, CalState(CalendarKind.ECONOMIC, page=1))
 
-    assert page.status == (
-        "showing the first 2,000 of 2,100; narrow the window (rows 26-50)"
+    assert page.status == "first 2,000 of 2,100; narrow window  rows 26-50"
+
+
+@pytest.mark.parametrize("page_number", [0, 1, 3, 4, 40, 79])
+def test_the_cap_sentence_fits_the_pager_on_every_page_at_80_columns(
+    page_number: int,
+) -> None:
+    view = make_calendar(
+        CalendarKind.ECONOMIC,
+        rows=_economic(CALENDAR_ROW_LIMIT),
+        total=_ECONOMIC_TOTAL_WITH_FIVE_DIGITS,
     )
+
+    page = _page(view, CalState(CalendarKind.ECONOMIC, page=page_number))
+
+    first = page_number * PAGE_SIZE + 1
+    assert len(page.status) <= LINE_WIDTH - PAGER_CONTROLS_WIDTH
+    assert page.status.endswith(f"rows {first}-{first + PAGE_SIZE - 1}")
+    assert "2,000 of 12,345" in page.status
+
+
+def test_the_cap_sentence_gives_up_the_advice_before_it_wraps() -> None:
+    view = make_calendar(
+        CalendarKind.ECONOMIC,
+        rows=_economic(CALENDAR_ROW_LIMIT),
+        total=_ECONOMIC_ROWS_ABOVE_THE_CAP,
+    )
+
+    narrow = _page(view, CalState(CalendarKind.ECONOMIC, page=4), LINE_WIDTH)
+    wide = _page(view, CalState(CalendarKind.ECONOMIC, page=4), MAX_LINE_WIDTH)
+
+    assert narrow.status == "first 2,000 of 2,100  rows 101-125"
+    assert wide.status == "first 2,000 of 2,100; narrow window  rows 101-125"
 
 
 def test_a_window_that_fits_the_cap_exactly_makes_no_cap_sentence() -> None:

@@ -41,6 +41,7 @@ from fund.tui import views as tui_views
 from fund.tui._views.cal import CalView
 from fund.tui._views.cal_model import CALENDAR_LABELS, Window, window_dates
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.list_paging import PAGE_SIZE
 from fund.tui.app import ShellApp
 from fund.tui.workspace.ticker import TickerAware
 
@@ -587,12 +588,34 @@ async def test_a_window_above_the_cap_says_so_and_still_pages_the_loaded_rows(
         view = await _show(app, pilot)
         await _press(app, pilot, "4")
 
-        status = _line(view, _STATUS)
-        assert status.startswith("showing the first 2,000 of 2,100; narrow the window")
-        assert "(rows 1-25)" in status
+        assert _line(view, _STATUS) == "first 2,000 of 2,100; narrow window  rows 1-25"
 
         await _press(app, pilot, "n")
-        assert "(rows 26-50)" in _line(view, _STATUS)
+        assert _line(view, _STATUS).endswith("rows 26-50")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns", [0, 1, 4])
+async def test_at_80_by_24_the_cap_sentence_fits_the_pager_on_one_line(
+    cal_env, world, turns: int
+) -> None:
+    _seed(
+        world,
+        CalendarKind.ECONOMIC,
+        _economic_rows(CALENDAR_ROW_LIMIT),
+        total=_ECONOMIC_ROWS_ABOVE_THE_CAP,
+    )
+    app = _make_shell(cal_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot)
+        await _press(app, pilot, "4")
+        for _ in range(turns):
+            await _press(app, pilot, "n")
+
+        status = view.query_one(_STATUS)
+        first = turns * PAGE_SIZE + 1
+        assert str(status.render()).endswith(f"rows {first}-{first + PAGE_SIZE - 1}")
+        assert status.size.height == 1
 
 
 @pytest.mark.asyncio

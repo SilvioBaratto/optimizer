@@ -241,6 +241,31 @@ async def test_a_percent_above_one_hundred_is_shown_as_stored_with_its_note(
 
 
 @pytest.mark.asyncio
+async def test_a_holder_row_above_one_hundred_percent_is_marked_and_footnoted(
+    hds_env, world
+) -> None:
+    over = make_holder_row(name="Odd Holder", pct_held=Decimal("1.2"))
+    _store(world, "AAA", _holders("AAA", institutions=(over,)))
+    app = _make_shell(hds_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert _row_with(app, "Odd Holder").rstrip().endswith("120.0%*")
+        assert _row_with(app, f"* {_OVER_NOTE}").strip() == f"* {_OVER_NOTE}"
+
+
+@pytest.mark.asyncio
+async def test_a_holder_table_with_every_row_under_one_hundred_has_no_footnote(
+    hds_env, world
+) -> None:
+    app = _make_shell(hds_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert not _has(app, f"* {_OVER_NOTE}")
+
+
+@pytest.mark.asyncio
 async def test_a_holder_percent_of_99_95_rounds_half_up_to_100(hds_env, world) -> None:
     row = make_holder_row(name="Edge Holder", pct_held=Decimal("0.9995"))
     _store(world, "AAA", _holders("AAA", institutions=(row,)))

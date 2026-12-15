@@ -7,7 +7,8 @@ decided here without a terminal; the view only draws the strings.
 
 Ownership shares are stored as fractions (``0.62`` is 62 %) and shown as percent. A
 figure above 100 percent is a source artefact Yahoo reports for some listings: it is
-shown as stored with a note, never corrected. A holder's ``value`` is shares times the
+shown as stored with a note (a ``*`` and a footnote in the holder tables), never
+corrected. A holder's ``value`` is shares times the
 price in the unit the listing is quoted in, so it is labelled with that unit (pence for
 a ``GBp`` listing) and nothing is converted.
 
@@ -58,6 +59,7 @@ _STAMP_DOMAIN = Domain.DAILY
 _SYMBOL_CHARS = 16
 _WHOLE = Decimal(1)
 _OVER_ONE_HUNDRED = "over 100% as stored"
+_OVER_MARK = "*"
 _NOTE_GAP = "  "
 _SUMMARY_TITLE = "Ownership"
 
@@ -148,9 +150,13 @@ def _row(label: str, value: str) -> str:
     return f"{label:<{LABEL_WIDTH}}{value}"
 
 
+def _over_a_whole(fraction: Decimal | None) -> bool:
+    return fraction is not None and fraction.is_finite() and fraction > _WHOLE
+
+
 def _percent(fraction: Decimal | None) -> str:
     text = format_value(fraction, UnitKind.PERCENT)
-    if fraction is not None and fraction.is_finite() and fraction > _WHOLE:
+    if _over_a_whole(fraction):
         return f"{text}{_NOTE_GAP}{_OVER_ONE_HUNDRED}"
     return text
 
@@ -169,7 +175,10 @@ def _holders_block(
     if not rows:
         return f"{rule(block.title, width)}\nno {block.noun} stored for {symbol}"
     title = rule(f"{block.title} ({_scope(len(rows), currency)})", width)
-    return "\n".join([title, *table_lines(_columns(rows, currency), width)])
+    lines = [title, *table_lines(_columns(rows, currency), width)]
+    if any(_over_a_whole(row.pct_held) for row in rows):
+        lines.append(f"{_OVER_MARK} {_OVER_ONE_HUNDRED}")
+    return "\n".join(lines)
 
 
 def _scope(loaded: int, currency: str | None) -> str:
@@ -195,12 +204,22 @@ def _columns(rows: Sequence[HolderRow], currency: str | None) -> tuple[Column, .
             tuple(format_value(row.value, UnitKind.MONEY, currency) for row in rows),
             right=True,
         ),
-        Column(
-            "% held",
-            tuple(format_value(row.pct_held, UnitKind.PERCENT) for row in rows),
-            right=True,
-        ),
+        Column("% held", _held_cells(rows), right=True),
     )
+
+
+def _held_cells(rows: Sequence[HolderRow]) -> tuple[str, ...]:
+    marked = any(_over_a_whole(row.pct_held) for row in rows)
+    cells = []
+    for row in rows:
+        cell = format_value(row.pct_held, UnitKind.PERCENT)
+        if _over_a_whole(row.pct_held):
+            cell += _OVER_MARK
+        elif marked:
+            # A blank where the marker would be keeps the percent signs in one column.
+            cell += " "
+        cells.append(cell)
+    return tuple(cells)
 
 
 def _day(day: dt.date | None) -> str:

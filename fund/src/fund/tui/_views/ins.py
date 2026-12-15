@@ -179,6 +179,17 @@ class InsView(InstrumentView):
         if 0 <= self._page + step < pages:
             self._page += step
             self._draw_transactions(shown)
+            # The layout is not final until the repaint, so the scroll waits for it.
+            self.call_after_refresh(self._scroll_to_transactions)
+
+    def _scroll_to_transactions(self) -> None:
+        # At 80x24 the new page sits below the roster, so without this the key looks
+        # dead.
+        self.query_one(f"#{_SCROLL_ID}", VerticalScroll).scroll_to_widget(
+            self.query_one(f"#{_TRANSACTIONS_TITLE_ID}", Static),
+            animate=False,
+            top=True,
+        )
 
     def _draw_blocks(self) -> None:
         shown = self._shown

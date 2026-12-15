@@ -228,7 +228,7 @@ def _roster_columns(rows: Sequence[RosterRow], width: int) -> tuple[Column, ...]
         last_text,
         Column("date", tuple(_day(row.latest_transaction_date) for row in rows)),
         Column(
-            "held directly",
+            "held directly (shares)",
             tuple(
                 format_value(row.shares_owned_directly, UnitKind.COUNT) for row in rows
             ),

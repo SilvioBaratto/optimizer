@@ -466,7 +466,7 @@ async def test_a_fund_shows_its_statement_row_as_no_statements_fund(
         await _show(app, pilot, "ETFX")
 
         assert _trimmed(app, "FA") == ["FA    no statements (fund)"]
-        assert _trimmed(app, "ANR") == ["ANR   no analyst data stored"]
+        assert _trimmed(app, "ANR") == ["ANR   none stored"]
         assert _row_block(app, "DES")[0].strip().startswith("DES   profile updated")
         assert _trimmed(app, "HDS") == ["HDS   updated 2026-12-12  age 4 h"]
         assert _trimmed(app, "FIL") == ["FIL   310 filings  newest 2026-12-09"]
@@ -482,9 +482,9 @@ async def test_a_listing_with_nothing_stored_still_shows_every_row(
 
         assert [_trimmed(app, code) for code in _ALL_CODES] == [
             ["▸ GP    price chart"],
-            ["DES   not stored"],
-            ["FA    no statements stored"],
-            ["ANR   no analyst data stored"],
+            ["DES   none stored"],
+            ["FA    none stored"],
+            ["ANR   none stored"],
             ["HDS   none stored"],
             ["INS   none stored"],
             ["OMON  none stored"],
@@ -507,7 +507,7 @@ async def test_a_listing_that_stores_only_news_still_shows_the_hub(
         assert _trimmed(app, "N") == [
             "N     3 articles  fetched 2026-12-12  age 4 h  newest 2026-12-12"
         ]
-        assert _trimmed(app, "DES") == ["DES   not stored"]
+        assert _trimmed(app, "DES") == ["DES   none stored"]
         assert _trimmed(app, "HDS") == ["HDS   none stored"]
 
 

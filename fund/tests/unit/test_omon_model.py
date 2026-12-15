@@ -33,9 +33,9 @@ from fund.tui._views.omon_model import (
     ladder,
     more_label,
     nearest_index,
-    no_options_text,
     options_header,
     pager_status,
+    price_unit,
     selected_expiry,
     stored_contracts,
     summary_text,
@@ -198,6 +198,42 @@ def test_the_heading_names_the_two_sides_over_their_columns() -> None:
     assert band.index("calls") < band.index("puts")
     assert band.index("puts") == headings.index("strike") + len("strike") + 2
     assert headings.split().count("bid") == 2
+
+
+def test_the_heading_names_the_unit_of_the_prices_over_the_strike_column() -> None:
+    both = (_call("100"), _put("100"))
+
+    band, headings = _lines(ladder(both, LINE_WIDTH, "USD").head)
+
+    assert band.split() == ["calls", "USD", "puts"]
+    assert band.index("USD") + len("USD") == headings.index("strike") + len("strike")
+    assert len(band) <= LINE_WIDTH
+
+
+def test_the_heading_has_no_unit_when_the_caller_names_none() -> None:
+    band = _lines(ladder((_call("100"), _put("100")), LINE_WIDTH).head)[0]
+
+    assert band.split() == ["calls", "puts"]
+
+
+@pytest.mark.parametrize(
+    ("currency", "unit"),
+    [("USD", "USD"), ("GBp", "pence"), ("ZAc", "cents"), (None, "no currency")],
+)
+def test_the_unit_of_the_prices_is_the_currency_label_or_says_there_is_none(
+    currency: str | None, unit: str
+) -> None:
+    assert price_unit(currency) == unit
+
+
+def test_a_unit_too_long_for_the_room_over_the_strike_is_cut_not_overflowed() -> None:
+    both = (_call("100"), _put("100"))
+
+    band, headings = _lines(ladder(both, LINE_WIDTH, "x" * _LONG_SYMBOL_CHARS).head)
+
+    assert "…" in band
+    assert band.split()[-1] == "puts"
+    assert band.index("puts") == headings.index("strike") + len("strike") + 2
 
 
 # --- what each cell prints ------------------------------------------------------------
@@ -411,37 +447,34 @@ def test_the_summary_text_never_outgrows_the_width() -> None:
 # --- the header -----------------------------------------------------------------------
 
 
-def test_the_header_names_the_currency_and_the_age_of_the_snapshot() -> None:
-    header = options_header("AAPL", OPTIONS_AS_OF, "USD", _NOW)
+def test_the_header_follows_its_siblings_name_stamp_and_age() -> None:
+    header = options_header("AAPL", "Apple Inc.", OPTIONS_AS_OF, _NOW)
 
-    assert header == "OMON AAPL  USD  snapshot 2026-12-11 (age 1.5 d)"
-
-
-def test_a_listing_quoted_in_pence_says_pence() -> None:
-    assert "  pence  " in options_header("VOD.L", OPTIONS_AS_OF, "GBp", _NOW)
+    assert header == "OMON AAPL  Apple Inc.  snapshot 2026-12-11  age 1.5 d"
 
 
-def test_a_listing_with_no_stored_currency_says_so() -> None:
-    header = options_header("AAPL", OPTIONS_AS_OF, None, _NOW)
+def test_the_header_carries_no_unit_which_sits_over_the_strike_column() -> None:
+    header = options_header("VOD.L", "Vodafone", OPTIONS_AS_OF, _NOW)
 
-    assert "  currency not stored  " in header
+    assert "pence" not in header
+    assert "currency" not in header
 
 
 def test_a_snapshot_eleven_days_old_is_stale() -> None:
-    header = options_header("AAPL", OPTIONS_AS_OF, "USD", _ELEVEN_DAYS_LATER)
+    header = options_header("AAPL", "Apple Inc.", OPTIONS_AS_OF, _ELEVEN_DAYS_LATER)
 
-    assert header.endswith("(stale, age 11.5 d)")
+    assert header.endswith("snapshot 2026-12-11  stale, age 11.5 d")
 
 
 def test_a_snapshot_nine_days_old_is_not_stale() -> None:
-    header = options_header("AAPL", OPTIONS_AS_OF, "USD", _NOW + _EIGHT_DAYS)
+    header = options_header("AAPL", "Apple Inc.", OPTIONS_AS_OF, _NOW + _EIGHT_DAYS)
 
     assert "stale" not in header
-    assert header.endswith("(age 9.5 d)")
+    assert header.endswith("age 9.5 d")
 
 
 def test_a_symbol_with_markup_and_an_escape_is_drawn_literally_and_clean() -> None:
-    header = options_header("[red]X\x1b[2J[/]", OPTIONS_AS_OF, "USD", _NOW)
+    header = options_header("[red]X\x1b[2J[/]", "Apple Inc.", OPTIONS_AS_OF, _NOW)
 
     assert header.startswith("OMON [red]X[2J[/]  ")
     assert "\x1b" not in header
@@ -449,11 +482,19 @@ def test_a_symbol_with_markup_and_an_escape_is_drawn_literally_and_clean() -> No
 
 def test_a_long_header_wraps_instead_of_outgrowing_the_line() -> None:
     header = options_header(
-        "A" * _LONG_SYMBOL_CHARS, OPTIONS_AS_OF, None, _ELEVEN_DAYS_LATER
+        "A" * _LONG_SYMBOL_CHARS, None, OPTIONS_AS_OF, _ELEVEN_DAYS_LATER
     )
 
     assert max(len(line) for line in _lines(header)) <= LINE_WIDTH
     assert "stale" in header
+
+
+def test_a_long_name_takes_a_line_of_its_own_and_the_stale_flag_stays_whole() -> None:
+    name = "A Very Long Listing Name Incorporated " * 3
+    header = options_header("AAPL", name, OPTIONS_AS_OF, _ELEVEN_DAYS_LATER)
+
+    assert max(len(line) for line in _lines(header)) <= LINE_WIDTH
+    assert "stale, age 11.5 d" in _lines(header)[0]
 
 
 # --- the expiries ---------------------------------------------------------------------
@@ -560,8 +601,3 @@ def test_the_pager_status_is_silent_about_the_expiry_on_screen_when_it_is_chosen
 
 def test_the_pager_status_of_no_expiries_is_empty() -> None:
     assert pager_status((), 0) == ""
-
-
-def test_the_sentence_for_no_options_names_the_symbol() -> None:
-    assert no_options_text("AAPL") == "no options stored for AAPL"
-    assert no_options_text("[b]\x1b[2JX") == "no options stored for [b][2JX"

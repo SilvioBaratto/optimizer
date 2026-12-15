@@ -6,9 +6,10 @@ sentences for no link, an unknown symbol, a delisted listing and a failed read, 
 the base's. Its own read, ``observe.instrument_options``, brings the newest snapshot:
 its date, the list of expiries with their contract counts and the contracts of the
 nearest expiry only, so the first paint needs no second read. The screen draws a pinned
-header (symbol, price unit, snapshot date with its stale flag and age), up to eight
-expiry chips, a pager, the totals of the expiry on screen and the strike ladder, calls
-on the left and puts on the right, which scrolls under its own heading.
+header (symbol, name, snapshot date with its stale flag and age), up to eight expiry
+chips, a pager, the totals of the expiry on screen and the strike ladder, calls on the
+left and puts on the right, which scrolls under its own heading; the heading carries the
+unit of the prices over the strike column.
 
 Choosing another expiry (``n``, ``p``, a chip key or a click) is a second read,
 ``observe.options_expiry``, run through the base's detail channel: a chain can hold
@@ -38,6 +39,7 @@ from textual.events import Resize
 from textual.widgets import Button, Static
 
 from fund import observe
+from fund.tui._views.instrument_text import no_data
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.omon_model import (
     EXPIRY_CHIPS,
@@ -47,9 +49,9 @@ from fund.tui._views.omon_model import (
     expiry_summary,
     ladder,
     nearest_index,
-    no_options_text,
     options_header,
     pager_status,
+    price_unit,
     selected_expiry,
     stored_contracts,
     summary_text,
@@ -90,6 +92,7 @@ class _Shown:
     """What the screen was last drawn from, to draw it again at another width."""
 
     symbol: str
+    name: str | None
     currency: str | None
     as_of: dt.date
     options: OptionsView
@@ -192,13 +195,17 @@ class OmonView(InstrumentView):
             self._shown = None
             self._loaded = None
             self.query_one(f"#{_EMPTY_ID}", Static).update(
-                no_options_text(result.symbol)
+                no_data("options", result.symbol)
             )
             self._set_main_shown(False)
             self._settle_body_scroll(None)
             return
         self._shown = _Shown(
-            result.symbol, result.quote_currency, options.as_of, options
+            result.symbol,
+            result.name,
+            result.quote_currency,
+            options.as_of,
+            options,
         )
         self._loaded = options.first
         self._state = OmonState(nearest_index(options))
@@ -313,7 +320,7 @@ class OmonView(InstrumentView):
             return
         self._line_width = layout_width(self.size.width)
         header = options_header(
-            shown.symbol, shown.as_of, shown.currency, self._now(), self._line_width
+            shown.symbol, shown.name, shown.as_of, self._now(), self._line_width
         )
         self.query_one(f"#{_HEADER_ID}", Static).update(header)
         self._draw_expiries()
@@ -352,7 +359,7 @@ class OmonView(InstrumentView):
         if shown is None:
             return
         contracts = () if self._loaded is None else self._loaded.contracts
-        text = ladder(contracts, self._line_width)
+        text = ladder(contracts, self._line_width, price_unit(shown.currency))
         summary = ""
         if self._loaded is not None and contracts:
             expiry = self._loaded.expiry

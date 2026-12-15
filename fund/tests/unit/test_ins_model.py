@@ -132,7 +132,7 @@ def test_a_wide_roster_row_shows_name_position_last_transaction_date_and_shares(
         "position",
         "last transaction",
         "date",
-        "held directly",
+        "held directly (shares)",
     ]
     assert _cells(lines[2]) == ["Cook Timothy D", "CEO", "Sale", "2026-12-11", "3.0M"]
 
@@ -140,7 +140,12 @@ def test_a_wide_roster_row_shows_name_position_last_transaction_date_and_shares(
 def test_a_narrow_roster_drops_the_last_transaction_text_and_keeps_its_date() -> None:
     lines = _text(width=ROSTER_TEXT_WIDTH - 1).roster.splitlines()
 
-    assert _cells(lines[1]) == ["insider", "position", "date", "held directly"]
+    assert _cells(lines[1]) == [
+        "insider",
+        "position",
+        "date",
+        "held directly (shares)",
+    ]
     assert _cells(lines[2]) == ["Cook Timothy D", "CEO", "2026-12-11", "3.0M"]
 
 

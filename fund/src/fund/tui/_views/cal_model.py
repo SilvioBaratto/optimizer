@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CALENDARS",
     "CALENDAR_LABELS",
+    "PAGER_CONTROLS_WIDTH",
     "WINDOWS",
     "CalPage",
     "CalState",
@@ -94,6 +95,11 @@ _TICKER_CHARS = 32
 _CHOSEN_MARK = "● "
 _NO_MARK = "  "
 _WEEK_DAYS = 7
+# What the pager's ``Previous (p)`` and ``Next (n)`` buttons and the status's own
+# padding take of a line; the status gets the rest, and one that is longer wraps and
+# leaves its last words alone on a second row.
+PAGER_CONTROLS_WIDTH = 27
+_CAP_ADVICE = "; narrow window"
 
 CALENDAR_LABELS: dict[CalendarKind, str] = {
     CalendarKind.EARNINGS: "Earnings",
@@ -210,9 +216,9 @@ class CalPage:
     Attributes:
         header: ``CAL  Earnings  next 7 days  updated 2026-12-12  age 4 h``, or
             ``... no rows`` for a window with no row.
-        status: ``showing 26-50 of 450``; ``showing the first 2,000 of 2,100; narrow the
-            window (rows 26-50)`` when the window holds more rows than were loaded;
-            empty when no row is shown.
+        status: ``showing 26-50 of 450``; ``first 2,000 of 2,100; narrow window  rows
+            26-50`` when the window holds more rows than were loaded (the advice is left
+            out when it would not fit the pager's line); empty when no row is shown.
         table: The column names and one row for each entry of the page behind the
             cursor's mark column, or the sentence that the window has none.
         page: The zero-based page this is, after it was pulled inside the rows.
@@ -344,7 +350,7 @@ def build_cal_page(
     row = min(max(state.row, 0), len(shown) - 1) if shown else 0
     return CalPage(
         header=_header(view, state.window, now),
-        status=_status(view, page),
+        status=_status(view, page, line_width),
         table=_table(view, shown, row, line_width),
         page=page,
         pages=page_count(len(loaded)),
@@ -368,7 +374,7 @@ def _header(view: CalendarView, window: Window, now: dt.datetime) -> str:
     return _SEPARATOR.join((_CODE, label, window.value, stamp))
 
 
-def _status(view: CalendarView, page: int) -> str:
+def _status(view: CalendarView, page: int, width: int) -> str:
     loaded = len(view.rows)
     if not loaded:
         return ""
@@ -376,10 +382,12 @@ def _status(view: CalendarView, page: int) -> str:
         return page_status(page, loaded, view.total)
     first = page * PAGE_SIZE + 1
     last = min(first + PAGE_SIZE - 1, loaded)
-    return (
-        f"showing the first {loaded:,} of {view.total:,}; narrow the window "
-        f"(rows {first}-{last})"
-    )
+    counts = f"first {loaded:,} of {view.total:,}"
+    rows = f"{_SEPARATOR}rows {first}-{last}"
+    # The rows and both counts are the honest part; the advice goes first when the line
+    # would wrap.
+    advised = f"{counts}{_CAP_ADVICE}{rows}"
+    return advised if len(advised) <= width - PAGER_CONTROLS_WIDTH else counts + rows
 
 
 def _title(view: CalendarView, width: int) -> str:

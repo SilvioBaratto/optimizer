@@ -38,13 +38,12 @@ from textual.widgets import Button
 
 from fund import observe
 from fund.tui import views as tui_views
-from fund.tui._views.instrument_text import delisted_banner
+from fund.tui._views.instrument_text import delisted_banner, no_data
 from fund.tui._views.omon import OmonView
 from fund.tui._views.omon_model import (
     EXPIRY_CHIPS,
     SIDE_HEADINGS,
     ladder,
-    no_options_text,
     options_header,
 )
 from fund.tui._views.stored_text import LINE_WIDTH, layout_width
@@ -193,6 +192,13 @@ def _row_with(app: ShellApp, text: str) -> str:
     return next(row for row in _screen_lines(app) if text in row)
 
 
+def _band(app: ShellApp) -> list[str]:
+    """The words of the ladder's side-label line, the one that starts with ``calls``."""
+    return next(
+        row.split() for row in _screen_lines(app) if row.split()[:1] == ["calls"]
+    )
+
+
 def _gate_expiry(monkeypatch: pytest.MonkeyPatch, index: int):
     """Make the read of one expiry wait until the test lets it go."""
     started, gate = threading.Event(), threading.Event()
@@ -235,8 +241,10 @@ async def test_the_first_paint_shows_the_header_the_chips_and_the_nearest_ladder
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "AAA")
 
-        header = options_header("AAA", OPTIONS_AS_OF, "USD", _NOW)
+        header = options_header("AAA", "AAA Inc", OPTIONS_AS_OF, _NOW)
+        assert header == "OMON AAA  AAA Inc  snapshot 2026-12-11  age 1.5 d"
         assert _has(app, header)
+        assert _band(app) == ["calls", "USD", "puts"]
         assert _has(app, "● 1 2026-12-18")
         assert _has(app, "  2 2026-12-25")
         assert _has(app, "expiry 2026-12-18 (1 of 24)  +16 more")
@@ -697,8 +705,8 @@ async def test_a_listing_with_no_options_says_none_are_stored(omon_env, world) -
     async with app.run_test(size=_FULL) as pilot:
         view = await _show(app, pilot, "EMPTY")
 
-        assert _has(app, no_options_text("EMPTY"))
-        assert _has(app, "no options stored for EMPTY")
+        assert _has(app, no_data("options", "EMPTY"))
+        assert _has(app, "EMPTY: no options stored")
         assert not _has(app, "OMON EMPTY")
         assert not view.query_one("#omon-main").display
         assert "expiry" not in world.calls
@@ -731,7 +739,7 @@ async def test_a_delisted_listing_without_options_shows_banner_and_sentence(
         view = await _show(app, pilot, "GONE")
 
         assert view.banner_text == delisted_banner("GONE", _DELISTED_ON)
-        assert _has(app, "no options stored for GONE")
+        assert _has(app, "GONE: no options stored")
 
 
 @pytest.mark.asyncio
@@ -764,7 +772,9 @@ async def test_a_snapshot_eleven_days_old_shows_the_stale_flag(omon_env, world) 
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "OLDSNAP")
 
-        assert _has(app, "snapshot 2026-12-01 (stale, age 11.5 d)")
+        assert _has(
+            app, "OLDSNAP  Old Snapshot Inc  snapshot 2026-12-01  stale, age 11.5"
+        )
 
 
 @pytest.mark.asyncio
@@ -773,20 +783,35 @@ async def test_a_snapshot_from_this_week_shows_no_stale_flag(omon_env, world) ->
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "AAA")
 
-        assert _has(app, "snapshot 2026-12-11 (age 1.5 d)")
+        assert _has(app, "snapshot 2026-12-11  age 1.5 d")
         assert not _has(app, "stale")
 
 
 @pytest.mark.asyncio
-async def test_a_listing_quoted_in_pence_says_pence_in_the_header(
+async def test_a_listing_quoted_in_pence_says_pence_over_the_strike_column(
     omon_env, world
 ) -> None:
     app = _make_shell(omon_env)
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "VOD.L")
 
-        assert _has(app, "OMON VOD.L  pence  snapshot")
+        assert _has(app, "OMON VOD.L  Vodafone  snapshot")
+        assert _band(app) == ["calls", "pence", "puts"]
         assert not _has(app, "GBp")
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_no_stored_currency_says_so_over_the_strike_column(
+    omon_env, world
+) -> None:
+    world.add_instrument("NOCUR", name="No Currency Inc", currency=None)
+    _add_options(world, "NOCUR", count=_SHORT_LIST)
+    app = _make_shell(omon_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "NOCUR")
+
+        assert _band(app) == ["calls", "no", "currency", "puts"]
+        assert max(len(row) for row in _screen_lines(app)) <= _COLUMNS
 
 
 # --- the 80x24 terminal --------------------------------------------------------------
@@ -808,7 +833,7 @@ async def test_at_80_by_24_every_line_fits_and_the_first_columns_are_not_clipped
         assert headings == [[*shown, "strike", *shown]]
         assert 2 <= len(shown) < len(SIDE_HEADINGS)
         assert _row_with(app, "105.00").split()[:2] == ["2.50", "2.60"]
-        assert _has(app, "OMON AAA  USD  snapshot 2026-12-11 (age 1.5 d)")
+        assert _has(app, "OMON AAA  AAA Inc  snapshot 2026-12-11  age 1.5 d")
 
 
 @pytest.mark.asyncio

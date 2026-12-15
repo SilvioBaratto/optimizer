@@ -232,12 +232,55 @@ def test_a_percent_held_of_ninety_nine_point_nine_nine_five_rounds_half_up() -> 
     assert lines[-1].endswith("100.0%")
 
 
-def test_a_holder_percent_above_one_is_shown_as_stored() -> None:
+def test_a_holder_percent_above_one_is_shown_as_stored_with_a_marker_and_footnote() -> (
+    None
+):
     row = make_holder_row(pct_held=Decimal("255.87"))
 
     lines = _text(make_holders(institutions=(row,))).institutions.splitlines()
 
-    assert lines[-1].endswith("25587.0%")
+    assert lines[-2].endswith("25587.0%*")
+    assert lines[-1] == f"* {_OVER_NOTE}"
+
+
+def test_the_fund_holders_table_marks_and_footnotes_a_percent_above_one_too() -> None:
+    row = make_holder_row(pct_held=Decimal("1.2"))
+
+    funds = _text(make_holders(funds=(row,))).funds.splitlines()
+
+    assert funds[-2].endswith("120.0%*")
+    assert funds[-1] == f"* {_OVER_NOTE}"
+
+
+def test_a_table_with_no_percent_above_one_has_no_marker_and_no_footnote() -> None:
+    row = make_holder_row(pct_held=Decimal(1))
+
+    text = _text(make_holders(institutions=(row,)))
+
+    assert "*" not in text.institutions
+    assert _OVER_NOTE not in text.institutions
+
+
+def test_the_percent_signs_stay_in_line_when_only_one_row_is_marked() -> None:
+    rows = (
+        make_holder_row(name="Small", pct_held=Decimal("0.5")),
+        make_holder_row(name="Odd", pct_held=Decimal("1.2")),
+    )
+
+    lines = _text(make_holders(institutions=rows)).institutions.splitlines()
+
+    small, odd = lines[2], lines[3]
+    assert small.rindex("%") == odd.rindex("%")
+    assert odd.endswith("120.0%*")
+    assert small.endswith("50.0%")
+
+
+def test_the_footnote_never_outgrows_the_narrowest_line() -> None:
+    row = make_holder_row(pct_held=Decimal("1.2"))
+
+    lines = _text(make_holders(institutions=(row,)), width=LINE_WIDTH).institutions
+
+    assert max(len(line) for line in lines.splitlines()) <= LINE_WIDTH
 
 
 def test_markup_in_a_holder_name_stays_literal_and_escapes_are_removed() -> None:

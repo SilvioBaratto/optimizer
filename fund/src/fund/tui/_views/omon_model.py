@@ -8,11 +8,11 @@ only draws the strings and keeps the expiry the user chose.
 
 Implied volatility is stored as a fraction (``0.3`` is 30 %) and printed as a percent;
 it reaches 13.9 on illiquid contracts, which print as stored (``1387.5%``). Strikes and
-prices are per share in the unit the listing is quoted in, which the header names (pence
-for a ``GBp`` listing); nothing is converted. A missing figure prints ``-`` and is never
-treated as zero: a total over no stored figure is not given, and neither is a put to
-call ratio over a call total of zero. The snapshot is stored once a week, so its age is
-judged against the weekly threshold.
+prices are per share in the unit the listing is quoted in, which the ladder's heading
+names over the strike column (pence for a ``GBp`` listing); nothing is converted. A
+missing figure prints ``-`` and is never treated as zero: a total over no stored figure
+is not given, and neither is a put to call ratio over a call total of zero. The
+snapshot is stored once a week, so its age is judged against the weekly threshold.
 
 Everything the table prints is a figure of the stored contracts or a sum or ratio named
 here; the underlying's price is not shown, because the table stores the in-the-money
@@ -31,16 +31,16 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, NamedTuple
 
 from fund.tui._views.instrument_format import UnitKind, currency_label, format_value
-from fund.tui._views.instrument_fresh import Domain, age_text, freshness
-from fund.tui._views.instrument_text import currency_not_stored, safe
+from fund.tui._views.instrument_fresh import Domain
+from fund.tui._views.instrument_text import safe
 from fund.tui._views.stored_text import (
     COLUMN_GAP,
     LINE_WIDTH,
     NO_VALUE,
     Column,
     bounded_width,
+    header_text,
     table_lines,
-    wrap_text,
 )
 
 if TYPE_CHECKING:
@@ -60,9 +60,9 @@ __all__ = [
     "ladder",
     "more_label",
     "nearest_index",
-    "no_options_text",
     "options_header",
     "pager_status",
+    "price_unit",
     "selected_expiry",
     "stored_contracts",
     "summary_text",
@@ -72,9 +72,10 @@ __all__ = [
 EXPIRY_CHIPS = 8
 
 _CODE = "OMON"
+_SNAPSHOT_LABEL = "snapshot"
+_NO_CURRENCY = "no currency"
 # The options job runs weekly, so ten days is where a snapshot is called stale.
 _STAMP_DOMAIN = Domain.WEEKLY
-_SYMBOL_CHARS = 16
 _SEPARATOR = "  "
 _CALL = "call"
 _PUT = "put"
@@ -249,44 +250,39 @@ SIDE_HEADINGS: tuple[str, ...] = tuple(heading for heading, _ in _SIDE_COLUMNS)
 
 def options_header(
     symbol: str,
+    name: str | None,
     as_of: dt.date,
-    currency: str | None,
     now: dt.datetime,
     width: int = LINE_WIDTH,
 ) -> str:
-    """Build the pinned header: symbol, price unit and the snapshot with its age.
+    """Build the pinned header: symbol, name and the snapshot with its age.
 
     Args:
         symbol: The Yahoo symbol the screen was asked for, as given.
+        name: The listing's name, or ``None`` when it has none.
         as_of: The snapshot date, from ``OptionsView.as_of``.
-        currency: The listing's quote currency, the unit of every strike and price;
-            ``None`` when none is stored, which the header says.
         now: The current time the age of the snapshot is measured against.
         width: The width of a line, from ``stored_text.layout_width``.
 
     Returns:
-        ``OMON AAPL  USD  snapshot 2026-12-11 (age 1.5 d)``, with ``stale,`` before the
-        age once the snapshot is older than ten days; wrapped when it does not fit.
+        ``OMON AAPL  Apple Inc.  snapshot 2026-12-11  age 1.5 d``, with ``stale,``
+        before the age once the snapshot is older than ten days; on two lines when the
+        name does not fit beside the rest. The unit of the prices is not here: it is in
+        the ladder's heading, see :func:`ladder`.
     """
-    unit = currency_label(currency) or currency_not_stored()
-    parts = (
-        f"{_CODE} {safe(symbol, _SYMBOL_CHARS)}",
-        unit,
-        _snapshot_text(as_of, now),
+    # The table stores a date, not a time, so the snapshot counts from the start of its
+    # day in UTC, the zone the database stamps in.
+    stamp = dt.datetime.combine(as_of, dt.time.min, tzinfo=dt.timezone.utc)
+    return header_text(
+        _CODE,
+        symbol,
+        name,
+        stamp,
+        _STAMP_DOMAIN,
+        now,
+        bounded_width(width),
+        label=_SNAPSHOT_LABEL,
     )
-    return "\n".join(wrap_text(_SEPARATOR.join(parts), bounded_width(width)))
-
-
-def no_options_text(symbol: str) -> str:
-    """Say that no options are stored for a listing.
-
-    Args:
-        symbol: The listing's Yahoo symbol.
-
-    Returns:
-        The sentence, with the symbol cleaned of control characters.
-    """
-    return f"no options stored for {safe(symbol, _SYMBOL_CHARS)}"
 
 
 def nearest_index(options: OptionsView) -> int:
@@ -474,13 +470,31 @@ def summary_text(
     return "\n".join(table_lines(columns, bounded_width(width)))
 
 
-def ladder(contracts: Sequence[OptionContract], width: int) -> LadderText:
+def price_unit(currency: str | None) -> str:
+    """Name the unit of every strike and price of a listing's ladder.
+
+    Args:
+        currency: The listing's quote currency as stored, or ``None`` when none is.
+
+    Returns:
+        The currency's label (``pence`` for ``GBp``), or ``no currency`` when none is
+        stored: the longer ``currency not stored`` would not fit over the strike column
+        of a ladder on an 80-column terminal.
+    """
+    return currency_label(currency) or _NO_CURRENCY
+
+
+def ladder(
+    contracts: Sequence[OptionContract], width: int, unit: str = ""
+) -> LadderText:
     """Pair the calls and puts of one expiry by strike and lay them out as a table.
 
     Args:
         contracts: The contracts of one expiry, in any order.
         width: The width of a line, from ``stored_text.layout_width``; a value outside
             the bounds of the instrument screens is brought inside them.
+        unit: The unit of every strike and price, from :func:`price_unit`; it is printed
+            over the strike column in the heading. Empty prints none.
 
     Returns:
         The ladder: calls on the left, the strike in the middle, puts on the right, one
@@ -506,20 +520,10 @@ def ladder(contracts: Sequence[OptionContract], width: int) -> LadderText:
         lines = _laid_out(cells, shown, line_width)
     return LadderText(
         columns=SIDE_HEADINGS[:shown],
-        head=_head(lines[0]),
+        head=_head(lines[0], unit),
         rows="\n".join(lines[1:]),
         strikes=len(rows),
     )
-
-
-def _snapshot_text(as_of: dt.date, now: dt.datetime) -> str:
-    # The table stores a date, not a time, so the snapshot counts from the start of its
-    # day in UTC, the zone the database stamps in.
-    stamp = dt.datetime.combine(as_of, dt.time.min, tzinfo=dt.timezone.utc)
-    seen = freshness(stamp, _STAMP_DOMAIN, now)
-    age = f"age {age_text(seen.age)}"
-    state = f"stale, {age}" if seen.stale else age
-    return f"snapshot {as_of.isoformat()} ({state})"
 
 
 def _kind(contract: OptionContract) -> str:
@@ -598,9 +602,13 @@ def _laid_out(cells: _Cells, shown: int, width: int) -> tuple[str, ...]:
     return table_lines((*calls, strikes, *puts), width)
 
 
-def _head(headings: str) -> str:
+def _head(headings: str, unit: str) -> str:
     # The strike column is right-aligned, so its heading ends where the column does and
-    # the puts start one gap after it.
-    puts_at = headings.index(_STRIKE) + len(_STRIKE) + COLUMN_GAP
-    band = _CALLS_LABEL.ljust(puts_at) + _PUTS_LABEL
+    # the puts start one gap after it. The unit ends there too, over the strikes.
+    strike_ends = headings.index(_STRIKE) + len(_STRIKE)
+    room = strike_ends - len(_CALLS_LABEL) - 1
+    calls = _CALLS_LABEL
+    if unit and room > 0:
+        calls = f"{calls} {safe(unit, room).rjust(room)}"
+    band = calls.ljust(strike_ends + COLUMN_GAP) + _PUTS_LABEL
     return f"{band}\n{headings}"
