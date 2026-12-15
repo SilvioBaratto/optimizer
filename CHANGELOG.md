@@ -170,6 +170,22 @@ The entries under Security affect privacy or configuration and come first.
   opened), and chips for up to 24 other instruments that carried the same article; a
   click on a chip links the workspace to that instrument. The screen is read-only and adds
   no table or migration.
+- `OMON` (options) replaces its placeholder. For the linked ticker it shows the newest
+  stored options snapshot under a header with the snapshot date, its age, a stale flag
+  after ten days and the unit of the prices (pence for a `GBp` listing). Up to eight
+  chips name the nearest expiries (keys `1` to `8` or a click) and `+N more` counts the
+  rest; `n`, `p` or the `Previous` and `Next` buttons move through all of them. For the
+  expiry on screen it shows the contract count, the volume and open interest of the
+  calls and the puts and their put to call ratios, and a strike ladder with the calls on
+  the left and the puts on the right (bid, ask, volume, open interest, implied
+  volatility, last price and an in-the-money mark; a narrow panel drops columns from the
+  right). The snapshot brings only the nearest expiry; every other expiry is read when
+  it is chosen, at most 1,000 contracts, while the ladder stays on screen, an answer for
+  an expiry left behind is dropped and a failure is one line without its cause. A
+  missing figure prints `-`, a total over no stored figure and a ratio over a call total
+  of zero are not given, and implied volatility, which is stored as a fraction, prints
+  as a percent (13.875 is `1387.5%`). The screen is read-only and adds no table or
+  migration.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

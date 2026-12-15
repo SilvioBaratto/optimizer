@@ -56,7 +56,7 @@ _KEYS = ("sec", "des", "fa", "anr")
 _STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt")
 # The stored-data functions whose real screen is not built yet: each opens as a sentence
 # and reads nothing, so a key leaves this tuple when its screen lands.
-_PLACEHOLDER_KEYS = ("omon", "evt", "cal")
+_PLACEHOLDER_KEYS = ("evt", "cal")
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
