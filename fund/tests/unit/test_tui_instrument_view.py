@@ -36,6 +36,9 @@ from textual.widgets import Button, Static
 
 from fund import observe
 from fund.tui import views as tui_views
+from fund.tui._views.anr import AnrView
+from fund.tui._views.des import DesView
+from fund.tui._views.fa import FaView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.sec import SecView
@@ -262,24 +265,50 @@ async def test_a_linked_symbol_reaches_every_instrument_function(
         assert _reads(world) == _LOOKUPS_PER_READ.get(key, 1)
 
 
-def test_the_help_names_the_four_instrument_functions() -> None:
-    lines = [line for line in _HELP_TEXT.splitlines() if line.startswith(" SEC ")]
+# The words each help line uses for the keys of its screen, and the Textual keys they
+# stand for. The line is one of at most 76 columns, so the words are short; the keys
+# are looked up in the view's real bindings so a renamed key fails here, not in use.
+_HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[InstrumentView], tuple[str, ...]]] = {
+    "SEC": (SecView, ("up", "down", "enter", "r")),
+    "DES": (DesView, ("up", "down", "pageup", "pagedown", "home", "end", "r")),
+    "FA": (FaView, ("1", "2", "3", "4", "5", "6", "y", "m", "g", "escape", "r")),
+    "ANR": (AnrView, ("n", "p", "up", "down", "pageup", "pagedown", "r")),
+}
+_HELP_WORDS_BY_FUNCTION = {
+    "SEC": ("↑ ↓ move", "enter opens a row", "r reload"),
+    "DES": ("↑ ↓ PgUp PgDn Home End scroll", "r reload"),
+    "FA": ("1-6 mode", "y annual", "m quarterly", "g chart", "esc back", "r reload"),
+    "ANR": ("n/p page rating changes", "↑ ↓ PgUp PgDn scroll", "r reload"),
+}
 
-    assert len(lines) == 1
-    for code in ("SEC", "DES", "FA", "ANR"):
-        assert code in lines[0]
-    assert "r read again" in lines[0]
 
-
-def test_the_help_names_the_keys_of_the_sec_hub() -> None:
-    line = next(row for row in _HELP_TEXT.splitlines() if row.startswith(" SEC "))
-    bound = {
-        binding.key for binding in SecView.BINDINGS if isinstance(binding, Binding)
+def _bound_keys(view_class: type[InstrumentView]) -> set[str]:
+    """Every key the class binds itself or inherits, as Textual spells it."""
+    return {
+        key
+        for klass in view_class.__mro__
+        for binding in vars(klass).get("BINDINGS", ())
+        if isinstance(binding, Binding)
+        for key in binding.key.split(",")
     }
 
-    assert {"up", "down", "enter"} <= bound
-    assert "enter opens a row" in line
-    assert "↑ ↓ move" in line
+
+@pytest.mark.parametrize("code", list(_HELP_WORDS_BY_FUNCTION))
+def test_the_help_has_one_line_naming_the_keys_of_each_instrument_function(
+    code,
+) -> None:
+    lines = [row for row in _HELP_TEXT.splitlines() if row.startswith(f" {code} ")]
+
+    assert len(lines) == 1
+    for words in _HELP_WORDS_BY_FUNCTION[code]:
+        assert words in lines[0]
+
+
+@pytest.mark.parametrize("code", list(_HELP_KEYS_BY_FUNCTION))
+def test_every_key_the_help_names_for_an_instrument_function_is_bound(code) -> None:
+    view_class, keys = _HELP_KEYS_BY_FUNCTION[code]
+
+    assert set(keys) <= _bound_keys(view_class)
 
 
 def test_the_hooks_of_the_base_are_for_a_subclass_to_fill() -> None:

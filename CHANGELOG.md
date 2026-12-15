@@ -117,6 +117,10 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
+  (read-only, stored data, no migration). They read the stored profile, statements,
+  estimates and analyst data of the workspace's linked ticker, and the cockpit now has
+  sixteen functions; the entries below describe each part.
 - **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
   `ANR` and `SEC`, still to come). It adds no table and no migration.
   - `portopt_db.instrument_views` holds the result types (profile, statement tables and
