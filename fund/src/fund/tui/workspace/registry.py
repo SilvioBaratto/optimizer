@@ -3,8 +3,9 @@
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
 :data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
-price chart ``GP``, the four instrument screens ``SEC``, ``DES``, ``FA`` and ``ANR`` and
-the database table list ``TABLE`` follow them; their keys and titles are in
+price chart ``GP``, the ten instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, the market-wide calendars
+``CAL`` and the database table list ``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -188,8 +189,8 @@ _TABLES = FunctionSpec(
 def _instrument_screen(key: str, title: str) -> FunctionSpec:
     """Build a read-only screen of one listing's stored data.
 
-    The four of them follow the workspace ticker like GP, but they act on nothing, so
-    they have no action chip: ``Reload`` sits inside the screen itself.
+    They follow the workspace ticker like GP, but they act on nothing, so they have no
+    action chip: ``Reload`` sits inside the screen itself.
     """
     return FunctionSpec(
         key=key,
@@ -201,20 +202,39 @@ def _instrument_screen(key: str, title: str) -> FunctionSpec:
     )
 
 
-# Between GP and TABLE, in the order a user reads about a listing: where it stands, what
-# it is, what it earns, what the analysts say. The keys and titles are written again in
-# :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
+# Between GP and the calendars, in the order a user reads about a listing: where it
+# stands, what it is, what it earns, what the analysts say, who holds it, who trades it,
+# its options, its filings, its news and its dated events. The keys and titles are
+# written again in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to
+# this registry.
 _INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
     _instrument_screen("sec", "Security"),
     _instrument_screen("des", "Description"),
     _instrument_screen("fa", "Financials"),
     _instrument_screen("anr", "Analysts"),
+    _instrument_screen("hds", "Holders"),
+    _instrument_screen("ins", "Insiders"),
+    _instrument_screen("omon", "Options"),
+    _instrument_screen("fil", "Filings"),
+    _instrument_screen("n", "News"),
+    _instrument_screen("evt", "Events"),
+)
+
+# Market-wide, so it follows no instrument.
+_CALENDARS = FunctionSpec(
+    key="cal",
+    code="CAL",
+    title="Calendars",
+    group=GROUP_MARKETS,
+    accepts=Accepts.NONE,
+    singleton=True,
 )
 
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
     *_INSTRUMENT_SCREENS,
+    _CALENDARS,
     _TABLES,
 )
 

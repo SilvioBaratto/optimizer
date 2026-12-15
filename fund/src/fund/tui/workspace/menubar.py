@@ -60,11 +60,13 @@ _LAYOUT_LABEL = "Layout"
 _POPUP_ID = "menu-popup"
 _POPUP_BORDER_ROWS = 2
 # The folded menu lists every group heading and every function, the longest list the
-# popup shows; capping it lower would hide the last functions behind a scroll.
+# popup shows. It is capped lower only when the screen has no room for it, see
+# ``_popup_room``.
 _POPUP_MAX_HEIGHT = (
     sum(1 + len(members) for members in functions_by_group().values())
     + _POPUP_BORDER_ROWS
 )
+_POPUP_MIN_HEIGHT = _POPUP_BORDER_ROWS + 1
 
 
 @dataclass(frozen=True)
@@ -365,12 +367,20 @@ class MenuBar(Horizontal):
         )
         self._opener = button
         self._popup.absolute_offset = Offset(button.region.x, button.region.bottom)
+        self._popup.styles.max_height = self._popup_room(button.region.bottom)
         self._popup.display = True
         # A heading cannot be chosen, so the cursor starts on the first row that can.
         self._popup.highlighted = next(
             (at for at, action in enumerate(self._actions) if action is not None), None
         )
         self._popup.focus()
+
+    def _popup_room(self, top: int) -> int:
+        # A list taller than the rest of the screen would run off its bottom edge, where
+        # the last rows can be neither seen nor clicked; it scrolls inside the popup.
+        return max(
+            min(_POPUP_MAX_HEIGHT, self.screen.size.height - top), _POPUP_MIN_HEIGHT
+        )
 
     def _function_rows(self, group: str) -> list[_Row]:
         return [

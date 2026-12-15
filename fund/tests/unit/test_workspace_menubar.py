@@ -40,6 +40,8 @@ from fund.tui.workspace import (
 from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
 _SIZE = (120, 40)
+# Narrow enough to fold the menu and tall enough to show the whole folded list.
+_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 40)
 _WIDE = (200, 50)
 _ARROW = " ▾"
 
@@ -174,7 +176,32 @@ async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) ->
             "DES  Description",
             "FA  Financials",
             "ANR  Analysts",
+            "HDS  Holders",
+            "INS  Insiders",
+            "OMON  Options",
+            "FIL  Filings",
+            "N  News",
+            "EVT  Events",
+            "CAL  Calendars",
         ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_the_markets_menu_fits_an_80_by_24_terminal_without_scrolling(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Markets")
+
+        popup = _popup(app)
+        assert popup.max_scroll_y == 0
+        assert popup.region.height == len(_rows(app)) + 2
+        assert app.screen.region.contains_region(popup.region)
         await pilot.press("escape")
         await pilot.pause()
 
@@ -187,6 +214,13 @@ async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) ->
         ("sec eni.mi", "sec", "eni.mi"),
         ("DES AAPL", "des", "AAPL"),
         ("Analysts msft", "anr", "msft"),
+        ("HDS aapl", "hds", "aapl"),
+        ("N aapl", "n", "aapl"),
+        ("eni.mi insiders", "ins", "eni.mi"),
+        ("OMON nvda", "omon", "nvda"),
+        ("fil nvda", "fil", "nvda"),
+        ("EVT msft", "evt", "msft"),
+        ("CAL", "cal", ""),
     ],
 )
 def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
@@ -205,6 +239,13 @@ def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
         ("sec", ["sec"]),
         ("anal", ["anr"]),
         ("descr", ["des"]),
+        ("holders", ["hds"]),
+        ("insid", ["ins"]),
+        ("opti", ["omon"]),
+        ("filin", ["fil"]),
+        ("news", ["n"]),
+        ("event", ["evt"]),
+        ("calend", ["cal"]),
     ],
 )
 def test_the_command_bar_suggests_an_instrument_screen_from_a_few_letters(
@@ -589,7 +630,7 @@ async def test_the_cursor_skips_the_headings_of_the_collapsed_menu(menu_env) -> 
 @pytest.mark.asyncio
 async def test_a_function_chosen_in_the_collapsed_menu_opens(menu_env) -> None:
     app = _shell(menu_env)
-    async with app.run_test(size=(70, 24)) as pilot:
+    async with app.run_test(size=_TALL_FOLDED_SIZE) as pilot:
         await pilot.pause()
         target = functions_by_group()["Admin"][0]
 
@@ -605,7 +646,7 @@ async def test_the_collapsed_menu_lists_every_function_without_scrolling(
     menu_env,
 ) -> None:
     app = _shell(menu_env)
-    async with app.run_test(size=(70, 24)) as pilot:
+    async with app.run_test(size=_TALL_FOLDED_SIZE) as pilot:
         await pilot.pause()
 
         await _open(pilot, "Menu")
@@ -614,6 +655,30 @@ async def test_the_collapsed_menu_lists_every_function_without_scrolling(
         assert popup.max_scroll_y == 0
         assert popup.region.height == len(_rows(app)) + 2
         assert app.screen.region.contains_region(popup.region)
+
+
+@pytest.mark.asyncio
+async def test_the_collapsed_menu_of_a_short_terminal_scrolls_to_its_last_function(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(70, 24)) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Menu")
+
+        popup = _popup(app)
+        assert app.screen.region.contains_region(popup.region)
+        assert popup.max_scroll_y > 0
+        await pilot.press("end")
+        await pilot.pause()
+        last = list(functions_by_group().values())[-1][-1]
+        assert popup.highlighted == len(_rows(app)) - 1
+        assert _rows(app)[-1] == f"{last.code}  {last.title}"
+        assert popup.scroll_y == popup.max_scroll_y
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.workspace.active_key == last.key
 
 
 @pytest.mark.asyncio

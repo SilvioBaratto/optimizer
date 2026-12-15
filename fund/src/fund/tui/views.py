@@ -128,6 +128,10 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
+from fund.tui._views.stored_placeholder import (
+    CalendarsPlaceholderView,
+    StoredPlaceholderView,
+)
 from fund.tui._views.table import TableView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
@@ -153,6 +157,13 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("des", "Description"),
     ("fa", "Financials"),
     ("anr", "Analysts"),
+    ("hds", "Holders"),
+    ("ins", "Insiders"),
+    ("omon", "Options"),
+    ("fil", "Filings"),
+    ("n", "News"),
+    ("evt", "Events"),
+    ("cal", "Calendars"),
     ("table", "Tables"),
 )
 
@@ -174,6 +185,13 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "des": DesView,
     "fa": FaView,
     "anr": AnrView,
+    "hds": StoredPlaceholderView,
+    "ins": StoredPlaceholderView,
+    "omon": StoredPlaceholderView,
+    "fil": StoredPlaceholderView,
+    "n": StoredPlaceholderView,
+    "evt": StoredPlaceholderView,
+    "cal": CalendarsPlaceholderView,
     "table": TableView,
 }
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Hashable
@@ -44,12 +45,15 @@ from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.sec import SecView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
+from fund.tui.workspace import FUNCTIONS
 
 _SIZE = (120, 40)
 _WAIT_SECONDS = 10.0
 _LOGGER = "fund.tui.views"
 _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
+# The stored-data screens that follow the workspace ticker; ``cal`` follows none.
+_STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt")
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
@@ -289,6 +293,35 @@ def test_each_instrument_key_has_an_instrument_view_class(key: str) -> None:
     assert issubclass(tui_views._VIEW_CLASSES[key], InstrumentView)
 
 
+@pytest.mark.parametrize("key", _STORED_KEYS)
+def test_each_stored_data_key_has_an_instrument_view_class(key: str) -> None:
+    assert issubclass(tui_views._VIEW_CLASSES[key], InstrumentView)
+
+
+def test_the_calendars_have_a_view_that_does_not_follow_an_instrument() -> None:
+    assert not issubclass(tui_views._VIEW_CLASSES["cal"], InstrumentView)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", (*_STORED_KEYS, "cal"))
+async def test_each_stored_data_function_opens_and_reads_nothing_yet(
+    instrument_env, world, key
+) -> None:
+    app = _make_shell(instrument_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await open_view(app, key, pilot)
+
+        app.workspace.set_ticker("AAA")
+        await _load(app, pilot)
+        await _load(app, pilot)
+
+        assert view.view_key == key
+        assert view.display
+        assert world.calls == []
+        if isinstance(view, InstrumentView):
+            assert view.message_text == ""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key", _KEYS)
 async def test_each_instrument_function_opens_and_says_nothing_is_linked(
@@ -335,12 +368,25 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[InstrumentView], tuple[str, ...]]] 
     "FA": (FaView, ("1", "2", "3", "4", "5", "6", "y", "m", "g", "escape", "r")),
     "ANR": (AnrView, ("n", "p", "up", "down", "pageup", "pagedown", "r")),
 }
+_SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
+# The help merges the screens into family lines (scroll, paging, one line for FA, one
+# for the screens with a mode of their own), so a function is named on every line of
+# its family and each word listed here must be on one of them.
 _HELP_WORDS_BY_FUNCTION = {
-    "SEC": ("↑ ↓ move", "enter opens a row", "r reload"),
-    "DES": ("↑ ↓ PgUp PgDn Home End scroll", "r reload"),
+    "SEC": (_SCROLL_WORDS, "enter opens a row", "r reload"),
+    "DES": (_SCROLL_WORDS, "r reload"),
     "FA": ("1-6 mode", "y annual", "m quarterly", "g chart", "esc back", "r reload"),
-    "ANR": ("n/p page rating changes", "↑ ↓ PgUp PgDn scroll", "r reload"),
+    "ANR": ("n/p page", _SCROLL_WORDS, "r reload"),
+    "HDS": (_SCROLL_WORDS,),
+    "INS": ("n/p page", _SCROLL_WORDS),
+    "OMON": ("OMON n/p expiry",),
+    "FIL": ("n/p page", "FIL 1-7 form"),
+    "N": ("n/p page", "enter opens a row, an article"),
+    "EVT": (_SCROLL_WORDS,),
+    "CAL": ("n/p page", "CAL 1-4 calendar", "w window"),
 }
+_HELP_BODY_LINES = 21
+_HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 
 
 def _bound_keys(view_class: type[InstrumentView]) -> set[str]:
@@ -354,15 +400,31 @@ def _bound_keys(view_class: type[InstrumentView]) -> set[str]:
     }
 
 
+def _help_lines_naming(code: str) -> list[str]:
+    """The help lines that carry ``code`` as a word of its own."""
+    return [
+        row for row in _HELP_TEXT.splitlines() if code in _HELP_TOKEN_BREAKS.split(row)
+    ]
+
+
 @pytest.mark.parametrize("code", list(_HELP_WORDS_BY_FUNCTION))
-def test_the_help_has_one_line_naming_the_keys_of_each_instrument_function(
+def test_the_help_names_each_instrument_function_with_the_keys_of_its_family(
     code,
 ) -> None:
-    lines = [row for row in _HELP_TEXT.splitlines() if row.startswith(f" {code} ")]
+    lines = _help_lines_naming(code)
 
-    assert len(lines) == 1
+    assert lines
     for words in _HELP_WORDS_BY_FUNCTION[code]:
-        assert words in lines[0]
+        assert any(words in row for row in lines), words
+
+
+def test_the_help_names_every_function_the_registry_adds_to_the_ten() -> None:
+    for function in FUNCTIONS[len(tui_views.VIEW_SPECS) :]:
+        assert _help_lines_naming(function.code), function.code
+
+
+def test_the_help_body_stays_within_the_dialog_of_an_80_by_24_terminal() -> None:
+    assert len(_HELP_TEXT.splitlines()) <= _HELP_BODY_LINES
 
 
 @pytest.mark.parametrize("code", list(_HELP_KEYS_BY_FUNCTION))

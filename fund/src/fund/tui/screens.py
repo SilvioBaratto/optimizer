@@ -540,7 +540,9 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 # handlers and BINDINGS). It is packed to fit a
 # 24-row, 80-column terminal with the Close button visible, so a line is at most 76
 # columns wide (the dialog's content width) and the body at most 21 lines (24 rows less
-# the border and the header row): a new line needs another one freed.
+# the border and the header row): a new line needs another one freed. The stored-data
+# screens share family lines (scroll, paging, a mode of their own) that name each one by
+# its code, rather than a line each.
 _HELP_TEXT = """\
 GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  o override risk limit  n new portfolio  p inputs  u run now  b barge in
@@ -558,10 +560,10 @@ VIEW-SCOPED Posture d daily brief  Constraints x remove instruction
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
- SEC           ↑ ↓ move, enter opens a row   r reload
- DES           ↑ ↓ PgUp PgDn Home End scroll   r reload
+ SEC DES ANR HDS INS EVT   ↑ ↓ PgUp PgDn Home End scroll   r reload
+ ANR INS FIL N CAL         n/p page   SEC N enter opens a row, an article
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
- ANR           n/p page rating changes  ↑ ↓ PgUp PgDn scroll  r reload
+ OMON FIL CAL  OMON n/p expiry  FIL 1-7 form  CAL 1-4 calendar  w window
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 
