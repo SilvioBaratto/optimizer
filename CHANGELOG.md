@@ -114,6 +114,12 @@ The entries under Security affect privacy or configuration and come first.
   step limit. The tool takes no argument, so the model can name neither another run nor a
   weight, and it records nothing and picks nothing. What a paper ticket places is unchanged:
   only the candidate the user names at the gate reaches it, with the weights of the stored set.
+- The folded menu of a short terminal now scrolls inside the screen instead of running past
+  its bottom edge.
+- The `SEC` summary read now counts the stored holders, insiders, options, filings, news
+  and events as well as the profile, statements, estimates and analyst data, so a listing
+  that stores only some of them (only filings, say) is no longer reported as having
+  nothing stored.
 
 ### Added
 
@@ -132,8 +138,7 @@ The entries under Security affect privacy or configuration and come first.
   detail read for a choice made inside a screen (the content stays on screen while it
   runs, and a failure is one line without its cause), `fund.tui._views.list_paging` holds
   the 25-row paging the list screens share, and the help overlay names the screens in
-  family lines to stay within its 21 lines. The folded menu of a short terminal now
-  scrolls inside the screen instead of running past its bottom edge.
+  family lines to stay within its 21 lines.
 - `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
   the linked ticker it shows the stored ownership summary (insiders, institutions, the
   institutions' share of the float, in percent, and the institution count) and the
@@ -224,10 +229,6 @@ The entries under Security affect privacy or configuration and come first.
   otherwise the screen says `<ticker> is not in the universe`. An economic row has no
   ticker and does nothing. A failed read is one line without its cause and keeps the
   rows on screen. The screen is read-only and adds no table or migration.
-- The `SEC` summary read now counts the stored holders, insiders, options, filings, news
-  and events as well as the profile, statements, estimates and analyst data, so a listing
-  that stores only some of them (only filings, say) is no longer reported as having
-  nothing stored.
 - The `SEC` hub gains a row for each stored-data screen, `HDS`, `INS`, `OMON`, `FIL`, `N`
   and `EVT`, after `GP`, `DES`, `FA` and `ANR` (ten rows). Each row is built from the one
   summary read, with no new query, and says what is stored: `HDS` the update date, `INS`
