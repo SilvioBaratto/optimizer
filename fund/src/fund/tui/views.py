@@ -74,6 +74,7 @@ from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
+from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
 from fund.tui._views.gp import GpView
@@ -133,10 +134,7 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
-from fund.tui._views.stored_placeholder import (
-    CalendarsPlaceholderView,
-    StoredPlaceholderView,
-)
+from fund.tui._views.stored_placeholder import CalendarsPlaceholderView
 from fund.tui._views.table import TableView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
@@ -195,7 +193,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "omon": OmonView,
     "fil": FilView,
     "n": NewsView,
-    "evt": StoredPlaceholderView,
+    "evt": EvtView,
     "cal": CalendarsPlaceholderView,
     "table": TableView,
 }

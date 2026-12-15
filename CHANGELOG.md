@@ -186,6 +186,19 @@ The entries under Security affect privacy or configuration and come first.
   of zero are not given, and implied volatility, which is stored as a fraction, prints
   as a percent (13.875 is `1387.5%`). The screen is read-only and adds no table or
   migration.
+- `EVT` (events) replaces its placeholder. For the linked ticker it shows the stored
+  earnings dates, dividends and splits under a header with the update date, its age and
+  a stale flag after four days. Earnings dates (the newest 12 reported and the next 8)
+  list the estimate, actual and surprise, the surprise in percent points, with the
+  nearest date after today marked `next` and `EPS currency not stored` in the title; a
+  date of today counts as reported, as the reader counts it. Dividends (the newest 40)
+  list the amount per share in the unit the listing is quoted in (pence for a `GBp`
+  listing) with every stored decimal, the sum of those dated within the last 12 months
+  (`at least` when the cut list or a missing amount can hide some) and, when the list is
+  cut, a count such as `showing 40 of 93 (newest 40)`. Splits list the stored factor,
+  called a forward split `N:1` above one and a reverse split below it. A missing figure
+  prints `-`, and a block with no row says so in one sentence. The screen is read-only
+  and adds no table or migration.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has
