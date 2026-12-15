@@ -212,6 +212,10 @@ The entries under Security affect privacy or configuration and come first.
   otherwise the screen says `<ticker> is not in the universe`. An economic row has no
   ticker and does nothing. A failed read is one line without its cause and keeps the
   rows on screen. The screen is read-only and adds no table or migration.
+- The `SEC` summary read now counts the stored holders, insiders, options, filings, news
+  and events as well as the profile, statements, estimates and analyst data, so a listing
+  that stores only some of them (only filings, say) is no longer reported as having
+  nothing stored.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

@@ -90,14 +90,35 @@ def _has_no_items(view: Sized) -> bool:
 
 
 def _summary_is_empty(summary: SecuritySummary) -> bool:
+    # Every domain counts, so a listing that stores only filings or news still opens the
+    # hub instead of reading as unknown; an analyst count of zero is a stored snapshot.
+    stamps = (
+        summary.profile_updated_at,
+        summary.estimates_updated_at,
+        summary.recommendations_updated_at,
+        summary.target_updated_at,
+        summary.holders_updated_at,
+        summary.insiders_updated_at,
+        summary.options_as_of,
+        summary.filings_newest,
+        summary.news_fetched_at,
+        summary.news_newest,
+        summary.events_updated_at,
+        summary.next_earnings,
+    )
+    counts = (
+        len(summary.statements),
+        summary.actions_total,
+        summary.insider_transactions,
+        summary.options_expiries,
+        summary.filings_total,
+        summary.news_total,
+        summary.dividends_total,
+    )
     return (
-        summary.profile_updated_at is None
-        and not summary.statements
-        and summary.estimates_updated_at is None
-        and summary.analyst_count is None
-        and summary.recommendations_updated_at is None
-        and summary.actions_total == 0
-        and summary.target_updated_at is None
+        summary.analyst_count is None
+        and all(stamp is None for stamp in stamps)
+        and not any(counts)
     )
 
 
@@ -178,7 +199,8 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
     The view is the fetch stamps and counts of every domain, never a figure. It is
     ``None``, and the status ``NO_DATA``, when no domain has a row: no profile stamp,
     no statement group, no estimate stamp, no analyst rating or count, no price-target
-    stamp and no rating change.
+    stamp, no rating change, and no holders, insiders, options, filings, news or event
+    stamp or count.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.
