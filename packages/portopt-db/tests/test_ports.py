@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import enum
 import inspect
 import types
 import typing
@@ -22,10 +23,23 @@ from _fixtures import add_and_flush, get_or_create_exchange
 from sqlalchemy.orm import Session
 
 from portopt_db.base import Base
+from portopt_db.instrument_views import (
+    AnalystView,
+    EstimatesView,
+    PeriodKind,
+    ProfileView,
+    SecuritySummary,
+    StatementKind,
+    StatementSummary,
+    StatementTable,
+    SurprisesView,
+)
 from portopt_db.models.market_data.fx_rates import FxRate
 from portopt_db.models.market_data.yfinance_data import PriceHistory, TickerProfile
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import (
+    AnalystReader,
+    FundamentalsReader,
     FxRatePoint,
     FxRateReader,
     InstrumentClass,
@@ -33,8 +47,22 @@ from portopt_db.ports import (
     InstrumentSummary,
     PriceBar,
     PriceReader,
+    ProfileReader,
     ProfileSummary,
+    SecuritySummaryReader,
     UniverseReader,
+)
+from portopt_db.repositories.instrument_views.analyst_reader import (
+    AnalystReadRepository,
+)
+from portopt_db.repositories.instrument_views.fundamentals_reader import (
+    FundamentalsReadRepository,
+)
+from portopt_db.repositories.instrument_views.profile_reader import (
+    ProfileReadRepository,
+)
+from portopt_db.repositories.instrument_views.summary_reader import (
+    SecuritySummaryReadRepository,
 )
 from portopt_db.repositories.market_data.fx_rates_repository import FxRatesRepository
 from portopt_db.repositories.market_data.yfinance_repository import YFinanceRepository
@@ -45,6 +73,10 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (FxRateReader, FxRatesRepository),
     (UniverseReader, UniverseRepository),
     (InstrumentSearchReader, UniverseRepository),
+    (ProfileReader, ProfileReadRepository),
+    (FundamentalsReader, FundamentalsReadRepository),
+    (AnalystReader, AnalystReadRepository),
+    (SecuritySummaryReader, SecuritySummaryReadRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.
@@ -146,8 +178,22 @@ def test_the_hint_walk_visits_every_port_method_and_the_dto_fields() -> None:
     assert {PriceBar, dt.date, float, int, str} <= reached
 
 
+def _is_enum(candidate: object) -> bool:
+    return isinstance(candidate, type) and issubclass(candidate, enum.Enum)
+
+
+def _is_allowed_leaf(candidate: object) -> bool:
+    # ``Ellipsis`` is the second argument of a variable-length ``tuple[X, ...]``.
+    return (
+        candidate in _VALUE_TYPES
+        or candidate is Ellipsis
+        or _is_enum(candidate)
+        or _is_frozen_dataclass(candidate)
+    )
+
+
 def test_ports_return_only_builtins_and_frozen_dataclasses() -> None:
-    """A port returns builtins, stdlib value types and frozen dataclasses only."""
+    """A port returns builtins, stdlib value types, enums and frozen dataclasses."""
     offenders = []
     for method, role, hint in _port_hints():
         if role != "return":
@@ -157,10 +203,103 @@ def test_ports_return_only_builtins_and_frozen_dataclasses() -> None:
             allowed = (
                 origin in _CONTAINER_ORIGINS
                 if origin is not None
-                else candidate in _VALUE_TYPES or _is_frozen_dataclass(candidate)
+                else _is_allowed_leaf(candidate)
             )
             if not allowed:
                 offenders.append((method, candidate))
+
+    assert offenders == []
+
+
+class _ProfileReaderStub:
+    def profile(self, instrument_id: uuid.UUID) -> ProfileView | None:
+        return None
+
+    def quote_currency(self, instrument_id: uuid.UUID) -> str | None:
+        return None
+
+
+class _FundamentalsReaderStub:
+    def statement_summaries(self, instrument_id: uuid.UUID) -> list[StatementSummary]:
+        return []
+
+    def statement_table(
+        self,
+        instrument_id: uuid.UUID,
+        kind: StatementKind,
+        period_kind: PeriodKind,
+    ) -> StatementTable | None:
+        return None
+
+    def estimates(self, instrument_id: uuid.UUID) -> EstimatesView:
+        raise NotImplementedError
+
+    def surprises(self, instrument_id: uuid.UUID) -> SurprisesView:
+        raise NotImplementedError
+
+
+class _AnalystReaderStub:
+    def analysts(self, instrument_id: uuid.UUID) -> AnalystView:
+        raise NotImplementedError
+
+
+class _SecuritySummaryReaderStub:
+    def summary(self, instrument_id: uuid.UUID) -> SecuritySummary:
+        raise NotImplementedError
+
+
+_INSTRUMENT_SCREEN_PORTS: list[tuple[type, object, list[str]]] = [
+    (ProfileReader, _ProfileReaderStub(), ["profile", "quote_currency"]),
+    (
+        FundamentalsReader,
+        _FundamentalsReaderStub(),
+        ["estimates", "statement_summaries", "statement_table", "surprises"],
+    ),
+    (AnalystReader, _AnalystReaderStub(), ["analysts"]),
+    (SecuritySummaryReader, _SecuritySummaryReaderStub(), ["summary"]),
+]
+
+
+@pytest.mark.parametrize(("port", "stub", "methods"), _INSTRUMENT_SCREEN_PORTS)
+def test_instrument_screen_ports_are_satisfied_by_the_exact_method_names(
+    port: type, stub: object, methods: list[str]
+) -> None:
+    """Each instrument-screen port is a runtime-checkable protocol that a class with
+    its method names satisfies without inheriting; an unrelated object does not."""
+    assert _port_methods(port) == methods
+    assert isinstance(stub, port)
+    assert not isinstance(object(), port)
+
+
+@pytest.mark.parametrize(
+    "port", [case[0] for case in _INSTRUMENT_SCREEN_PORTS], ids=lambda p: p.__name__
+)
+def test_instrument_screen_ports_are_keyed_by_instrument_id(port: type) -> None:
+    """Every read of an instrument-screen port takes the instrument's primary key as
+    its first parameter, so one resolved id serves all four readers."""
+    for name in _port_methods(port):
+        method = getattr(port, name)
+        parameters = list(inspect.signature(method).parameters)
+        assert parameters[:2] == ["self", "instrument_id"], name
+        assert typing.get_type_hints(method)["instrument_id"] is uuid.UUID, name
+
+
+def test_instrument_screen_ports_return_no_orm_entities() -> None:
+    """No instrument-screen port names an ORM model, and every dataclass it can
+    return is frozen."""
+    offenders = [
+        (f"{port.__name__}.{name}", candidate)
+        for port, _, _ in _INSTRUMENT_SCREEN_PORTS
+        for name in _port_methods(port)
+        for hint in typing.get_type_hints(getattr(port, name)).values()
+        for candidate in _reachable_types(hint)
+        if (_is_plain_class(candidate) and issubclass(candidate, Base))
+        or (
+            isinstance(candidate, type)
+            and dataclasses.is_dataclass(candidate)
+            and not _is_frozen_dataclass(candidate)
+        )
+    ]
 
     assert offenders == []
 

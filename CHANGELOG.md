@@ -117,8 +117,108 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
-- **fund**: the cockpit now has twelve functions: the ten views, the `GP` price chart and
-  `TABLE`, a browser of the database's own tables (the entries below describe each part).
+- Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
+  (read-only, stored data, no migration). They read the stored profile, statements,
+  estimates and analyst data of the workspace's linked ticker, and the cockpit now has
+  sixteen functions; the entries below describe each part.
+- **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
+  `ANR` and `SEC`, all four registered in the cockpit). It adds no table and no migration.
+  - `portopt_db.instrument_views` holds the result types (profile, statement tables and
+    summaries, estimates, earnings surprises, analyst ratings, price target and actions,
+    and a one-line summary of what is stored) and the limits that bound each read; it
+    imports only the standard library. `portopt_db.ports` gains the four Protocols
+    `ProfileReader`, `FundamentalsReader`, `AnalystReader` and `SecuritySummaryReader`.
+  - The readers (`ProfileReadRepository`, `FundamentalsReadRepository`,
+    `AnalystReadRepository`, `SecuritySummaryReadRepository`) make the session's
+    transaction `READ ONLY` with a 5-second limit through the shared
+    `portopt_db.repositories.read_only` helper, which the table browser now uses too.
+    Money stays in the currency the data carries (no conversion); the valuation table
+    returns the newest weekly panel and up to eight calendar quarter-end panels.
+- **fund**: `fund.observe` gains seven reads for the instrument screens
+  (`security_summary`, `instrument_profile`, `statement_overview`, `instrument_statement`,
+  `instrument_estimates`, `instrument_surprises`, `instrument_analysts`). Each resolves a
+  Yahoo symbol and answers with a status (`OK`, `NO_INSTRUMENT`, `DELISTED` or `NO_DATA`)
+  next to the data, so a screen can say why it has nothing to draw. `fund.readers` gains
+  the four matching factories.
+- **fund**: four small modules under `fund.tui._views` that the instrument screens share
+  (none imports Textual or the database layer).
+  - `instrument_format` spells a figure with its unit: money in K, M, B or T with the
+    currency it is stored in (no conversion), per-share values, counts, ratios and
+    percentages. A price quoted in minor units such as `GBp` is spelled `pence`, and a
+    missing or non-finite value is `-`.
+  - `statement_catalogue` is the curated list of statement lines in reading order for the
+    income statement, balance sheet, cash flow and valuation multiples (47, 70, 52 and 9
+    lines, taken from what Yahoo actually stores). A line outside it is shown after the
+    catalogued ones with its unit marked as not known, never guessed.
+  - `instrument_fresh` marks a read as stale after 4 days for daily data and 10 days for
+    weekly data, and always shows the age.
+  - `instrument_text` holds the plain sentences of the screens (no instrument linked,
+    unknown symbol, delisted, nothing stored) and `safe`, which strips terminal escapes
+    from stored text and cuts it to length.
+- **fund**: four instrument functions join the Markets group of the cockpit, between `GP`
+  and `TABLE`: `SEC` (a security hub), `DES` (description), `FA` (financials) and `ANR`
+  (analysts). Each follows the workspace's linked ticker through one shared base view:
+  it reads only while it is visible, drops an answer that arrives for an older symbol,
+  says in plain words when no instrument is linked, the symbol is unknown or the listing
+  is delisted, and on a failed read says so in one plain sentence (`could not read AAA;
+  press Reload (r)`) with no cause in it, because a driver message can carry a host and a
+  port; the error class and SQLSTATE go to the log, never a bound value. A hidden `r` and
+  a `Reload` button read again. `DES` and
+  `FA` are now command words in the command bar. The screens themselves come with the
+  entries that follow.
+- **fund**: `DES` shows a listing's stored profile: a header (symbol, name, exchange,
+  currency, when it was stored and its age, flagged `stale` after 4 days) and four blocks
+  (identity, quote and valuation, ownership and risk, and the business summary). Market
+  capitalisation and enterprise value are labelled with the major currency unit while a
+  price quoted in minor units reads `pence`; an ISIN that is not stored says `not stored`
+  and any other missing field prints `-`. Text that came from the database is drawn
+  literally, never as markup. At 80 by 24 the body scrolls under a pinned header; a
+  listing with no stored currency says `currency not stored` in the header and the quote
+  block, and a company name that does not fit the first header line takes a second one.
+- **fund**: `ANR` shows the analyst view of a listing: the rating distribution for each
+  stored snapshot (strong buy to strong sell, a bar per bucket and the change against
+  the oldest snapshot; a count that is not stored prints `-`, never `0`), the price
+  target (low, mean, median and high on a range bar with the current price marked, the
+  upside to the mean, in the listing's quote currency or `currency not stored`) and the
+  rating actions (date, firm, grades and what happened: upgrade, downgrade, initiated,
+  maintained, reiterated), 25 to a page with `n` and `p` through the newest 200 and the
+  stored total shown beside them. A snapshot older than 4 days is flagged `stale`.
+- **fund**: `FA` shows a listing's stored financials in a grid of line items by period:
+  income statement, balance sheet, cash flow (annual or quarterly, `y` and `m`) and the
+  valuation panels (`Current <date>` first, then the quarter-ends). Modes are chosen by
+  chip or by the keys `1` to `6` (the six modes: income statement, balance sheet, cash
+  flow, valuation, estimates and surprises); a mode the listing stores nothing for is greyed with its
+  reason, and a fund says it has no statements. Each row gets its unit from a catalogue of
+  Yahoo's line items (money scaled `K`/`M`/`B`/`T` with the table's currency, per-share
+  values with two decimals, counts and ratios with no currency), a line the catalogue
+  does not know comes last as `unit not known` with its raw value, and a missing value
+  prints `-`. The grid shows the periods that fit the panel (4 at 80 columns) and never
+  scrolls sideways; the header carries the newest period, `showing 4 of 8 periods` when
+  older ones are stored, how long ago it was fetched and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
+  and `q` and `a` stay the cockpit's quit and approve keys.
+- **fund**: `FA` also shows the forward-looking modes. Estimates draws the earnings and
+  revenue consensus for the current and next quarter and year (average, low, high,
+  analysts, year-ago and growth), the growth estimates, the EPS trend over 7 to 90 days
+  and the revisions, with the 7 and 30 day windows kept apart because they overlap.
+  Surprises draws the last 12 quarters (estimate, actual, difference and the surprise in
+  percent points, as stored) and the earnings dates, marking the upcoming ones; both say
+  `currency not stored` where the table carries none. `g` on a row of a statement or the
+  valuation panels charts that line item over every loaded period (oldest to newest) when
+  the panel has at least 24 rows, `escape` closes the chart, and a row with fewer than two
+  values says so instead.
+- **fund**: `SEC` is the hub for one listing: a row each for `GP` (the price chart), `DES`
+  (when the profile was stored), `FA` (the statement groups stored, with the newest annual
+  and quarterly period and the valuation date, or `no statements (fund)` for an ETF) and
+  `ANR` (analyst count, last rating change and when the targets were stored), each with its
+  age and a `stale` flag. `up` and `down` move the `▸` marker, and `enter` or a click opens
+  that function with the linked symbol already set: beside the hub when two or more panels
+  are showing (the slot after the hub's, wrapping), in its place when there is one panel,
+  and only activating it when it is already open.
+- **fund**: DES, ANR, FA and SEC now read their listing as soon as the symbol is linked, the
+  function is opened or `Reload` is pressed, instead of at the next two second tick.
+- **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
+  the four instrument functions above and `TABLE`, a browser of the database's own
+  tables (the entries below describe each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
   key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
   a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a

@@ -50,42 +50,48 @@ def _traceback_source(exc: BaseException) -> BaseException | None:
 
 
 class FailureLog:
-    """Logs a table's failed read once for each distinct cause.
+    """Logs a failed read once for each distinct cause.
 
     The same cause on the same table is logged once, however many times the read is
     tried again, until the read succeeds or the grid is cleared. Another table failing
-    with the same cause is a new fault and is logged too.
+    with the same cause is a new fault and is logged too. The instrument screens use it
+    for their own reads, naming the screen and the symbol where a table is named here.
     """
 
-    def __init__(self, action: str = "read") -> None:
+    def __init__(self, action: str = "read", subject: str = "table") -> None:
         """Start with nothing logged.
 
         Args:
             action: What was being done when it failed, as the log line says it
                 (``read``, ``export``); each kind of work keeps a log of its own, so a
                 failed export is not hidden by the failed read before it.
+            subject: What kind of thing the failures are about, as the log line says it
+                (``table``, ``instrument``).
         """
         self._action = action
+        self._subject = subject
         self._last: tuple[str, str] | None = None
 
-    def record(self, ref: TableRef, exc: BaseException) -> None:
+    def record(self, ref: TableRef | str, exc: BaseException) -> None:
         """Log a failure of ``ref`` unless that same fault was the last one logged.
 
         Args:
-            ref: The table whose read failed.
+            ref: The table whose read failed, or for another subject the name the log
+                line gives it.
             exc: What the read raised.
         """
-        table = strip_control(ref.qualified)
+        name = strip_control(ref if isinstance(ref, str) else ref.qualified)
         cause = failure_cause(exc)
-        if self._last != (table, cause):
+        if self._last != (name, cause):
             logger.warning(
-                "table %s %s failed: %s",
-                table,
+                "%s %s %s failed: %s",
+                self._subject,
+                name,
                 self._action,
                 cause,
                 exc_info=_traceback_source(exc),
             )
-        self._last = (table, cause)
+        self._last = (name, cause)
 
     def clear(self) -> None:
         """Forget the last fault, so the next failure is logged afresh."""

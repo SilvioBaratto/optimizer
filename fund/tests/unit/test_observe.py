@@ -2143,6 +2143,12 @@ def test_import_fund_observe_is_agent_stack_free():
         }
         leaked = sorted({m.split(".")[0] for m in sys.modules} & forbidden)
         assert not leaked, leaked
+        # The instrument screens' readers load only when a read asks for one.
+        loaded_readers = sorted(
+            m for m in sys.modules
+            if m.startswith("portopt_db.repositories.instrument_views")
+        )
+        assert not loaded_readers, loaded_readers
         """
     )
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603

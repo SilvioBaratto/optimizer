@@ -82,6 +82,10 @@ class _ShellContext(Protocol):
         """Why the database refuses writes as of the last poll, or ``None``."""
         ...
 
+    def _poll_visible_views(self) -> None:
+        """Start the read of every visible view that has something new to read."""
+        ...
+
 
 # The dataset each polled table last painted, so a repaint can tell a poll of the same
 # data (hold the cursor) from a swap to different data (start at the top). Weak keys let

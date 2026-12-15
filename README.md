@@ -520,12 +520,19 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with twelve functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with sixteen functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
-brief, Data, Stack), the GP price chart and TABLE, a read-only browser of the database's
+brief, Data, Stack), the GP price chart, four read-only screens of one listing's stored
+data and TABLE, a read-only browser of the database's
 71 tables (paged by key, with sort, filters, a column chooser, a chart and CSV export;
 a table of over a million rows is filtered and sorted only on an indexed column, and
-the cockpit adds no index).
+the cockpit adds no index). The four screens follow the linked instrument: SEC is the
+hub (one row for each of the other three and GP), DES the stored profile, FA the
+financial statements, valuation, estimates and earnings surprises (a line-item chart,
+annual or quarterly) and ANR the analyst ratings, price targets and rating changes.
+They read stored data only, in a `READ ONLY` transaction with a 5-second limit, convert
+no currency and flag data older than 4 days (profile, analysts) or 10 days (financials)
+as stale.
 Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
 in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action

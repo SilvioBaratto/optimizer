@@ -24,6 +24,7 @@ must patch the ``fund.tui._views`` module that defines it.
 
 from __future__ import annotations
 
+from fund.tui._views.anr import AnrView
 from fund.tui._views.ask import _ASK_RENDER_LIMIT as _ASK_RENDER_LIMIT
 from fund.tui._views.ask import CLEAR_COMMAND as CLEAR_COMMAND
 from fund.tui._views.ask import AskView
@@ -72,7 +73,10 @@ from fund.tui._views.deliberation import DeliberationView
 from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
+from fund.tui._views.des import DesView
+from fund.tui._views.fa import FaView
 from fund.tui._views.gp import GpView
+from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -113,6 +117,7 @@ from fund.tui._views.posture import _roster_row as _roster_row
 from fund.tui._views.posture import _roster_row_or_error as _roster_row_or_error
 from fund.tui._views.posture import _RosterRow as _RosterRow
 from fund.tui._views.posture import _run_glyph as _run_glyph
+from fund.tui._views.sec import SecView
 from fund.tui._views.shell import _ERROR_TEXT_MAX as _ERROR_TEXT_MAX
 from fund.tui._views.shell import _PAINTED_SCOPE as _PAINTED_SCOPE
 from fund.tui._views.shell import ShellView
@@ -144,6 +149,10 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
 # on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
 EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("gp", "Price chart"),
+    ("sec", "Security"),
+    ("des", "Description"),
+    ("fa", "Financials"),
+    ("anr", "Analysts"),
     ("table", "Tables"),
 )
 
@@ -161,6 +170,10 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
+    "sec": SecView,
+    "des": DesView,
+    "fa": FaView,
+    "anr": AnrView,
     "table": TableView,
 }
 
@@ -181,16 +194,21 @@ def build_views() -> list[ShellView]:
 __all__ = [
     "EXTRA_VIEW_SPECS",
     "VIEW_SPECS",
+    "AnrView",
     "AskView",
     "AuditView",
     "DailyBriefView",
     "DataView",
     "DecisionsView",
     "DeliberationView",
+    "DesView",
+    "FaView",
     "GpView",
+    "InstrumentView",
     "MandateView",
     "PerformanceView",
     "PostureView",
+    "SecView",
     "ShellView",
     "StackView",
     "TableView",

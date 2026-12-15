@@ -542,26 +542,26 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 # columns wide (the dialog's content width) and the body at most 21 lines (24 rows less
 # the border and the header row): a new line needs another one freed.
 _HELP_TEXT = """\
-GLOBAL (each key is also a button under its panel's title, same confirms)
- a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
+GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  o override risk limit  n new portfolio  p inputs  u run now  b barge in
  t audit actor   f audit overrides   g audit this-pf   e export (Audit)
- tab / shift+tab move focus: header, menu bar, command bar, view
- menu bar: ↵ opens its list, ↑ / ↓ move, ↵ chooses, esc closes
- / command bar opens a function (esc clears)   ? / F1 help   q quit
-MOUSE  click a title to pick a panel or a function, a button to run its key
+ tab/shift+tab move focus; menu bar: ↵ opens, ↑/↓ move, ↵ picks, esc closes
+ / command bar: function, instrument or both (esc clears)  ?/F1 help  q quit
+MOUSE  click a title to pick a panel or function; each key is also a button
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
-VIEW-SCOPED
- Posture       d daily brief  Constraints  x remove instruction
+VIEW-SCOPED Posture d daily brief  Constraints x remove instruction
  Deliberation  f follow live  x expand read-out
- Decisions     ↵ select gate / candidate (a then confirms it)
-               e edit weights  s steer the run
- Performance   ↵ drill into a holding (the NAV chart takes the CHARTS keys)
+ Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
+ Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask           ↵ ask  /clear delete history  shift+tab log, then e export
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
+ SEC           ↑ ↓ move, enter opens a row   r reload
+ DES           ↑ ↓ PgUp PgDn Home End scroll   r reload
+ FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
+ ANR           n/p page rating changes  ↑ ↓ PgUp PgDn scroll  r reload
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 

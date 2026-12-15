@@ -25,6 +25,13 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
+_EXTRA_COUNT = 6
+_INSTRUMENT_SCREENS = (
+    ("sec", "SEC", "Security"),
+    ("des", "DES", "Description"),
+    ("fa", "FA", "Financials"),
+    ("anr", "ANR", "Analysts"),
+)
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -47,7 +54,7 @@ def test_registry_keys_match_view_specs_in_order() -> None:
 
 
 def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
-    assert len(FUNCTIONS) == _LEGACY_COUNT + 2
+    assert len(FUNCTIONS) == _LEGACY_COUNT + _EXTRA_COUNT
     gp = FUNCTIONS[_LEGACY_COUNT]
 
     assert gp == FunctionSpec(
@@ -66,7 +73,41 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
     )
 
 
-def test_registry_lists_table_after_gp() -> None:
+def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
+    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -1]
+
+    assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
+        "GP",
+        "SEC",
+        "DES",
+        "FA",
+        "ANR",
+        "TABLE",
+    ]
+    assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
+    for function in screens:
+        assert function == FunctionSpec(
+            key=function.key,
+            code=function.code,
+            title=function.title,
+            group="Markets",
+            accepts=Accepts.INSTRUMENT,
+            singleton=True,
+        )
+        assert function.actions == ()
+        assert function.key not in LEGACY_KEYS
+        assert get_function(function.key) is function
+    assert tuple((f.key, f.title) for f in screens) == EXTRA_VIEW_SPECS[1:-1]
+
+
+def test_instrument_screens_resolve_in_every_spelling() -> None:
+    for key, code, title in _INSTRUMENT_SCREENS:
+        function = get_function(key)
+        for spelling in (code, code.lower(), title, title.upper(), f" {code} "):
+            assert find_function(spelling) is function, spelling
+
+
+def test_registry_lists_table_last() -> None:
     table = FUNCTIONS[-1]
 
     assert table == FunctionSpec(
@@ -77,7 +118,7 @@ def test_registry_lists_table_after_gp() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "gp"
+    assert FUNCTIONS[-2].key == "anr"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 
@@ -130,7 +171,7 @@ def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None
 
     assert tuple(grouped) == ("Markets", "Research", "Fund", "Admin")
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
-    assert [f.key for f in grouped["Markets"]] == ["gp"]
+    assert [f.key for f in grouped["Markets"]] == ["gp", "sec", "des", "fa", "anr"]
     assert [f.key for f in grouped["Research"]] == ["table"]
     assert [f.key for f in grouped["Admin"]] == ["data", "stack"]
     assert sum(len(members) for members in grouped.values()) == len(FUNCTIONS)

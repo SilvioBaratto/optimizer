@@ -119,7 +119,27 @@ the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→
 (`1M 3M 6M 1Y 5Y MAX`). A chart smaller than 24 columns by 6 rows is replaced by one line of
 text. Charts only read and draw.
 
-**TABLE** (database browser) is a twelfth function, in the menu's Research group, one panel
+**SEC, DES, FA and ANR** are the twelfth to fifteenth functions, in the menu's Markets
+group, one panel each. Like GP they follow the workspace's linked ticker (type `FA NVDA`,
+or link an instrument first) and show what is stored for that listing. They only read:
+every query runs in a `READ ONLY` transaction with a 5-second limit, and nothing is
+converted between currencies (a `GBp` quote reads `pence`). A header gives how long ago the
+data was stored and flags it `stale` after 4 days (profile, analysts) or 10 days
+(statements, valuation, estimates, surprises). An unknown symbol, a listing with nothing
+stored and a delisted listing each get a sentence, and a failed read says so and waits for
+`r`, which reads again on all four. **SEC** is the hub: a row each for GP, DES, FA and ANR
+with the age of its data; `↑`/`↓` move and `enter` or a click opens that function on the
+same symbol. **DES** is the profile (identity, quote and valuation, ownership and risk, the
+business summary), scrolled with the arrow, page, `Home` and `End` keys. **FA** is the
+financials: `1` to `6` choose the income statement, balance sheet, cash flow, valuation
+panels, estimates or surprises, `y` shows annual and `m` quarterly periods, and `g` charts
+the selected line item over its periods (the panel needs 24 rows; `Escape` closes it). Each
+line item is spelled in its own unit (money scaled `K`/`M`/`B`/`T`, per share, count, ratio,
+percent); one the catalogue does not know prints raw with `unit not known`. **ANR** is the
+analysts: the rating distribution of each stored snapshot, the price target against the
+current price and the rating changes, 25 a page (`n` and `p`) from the newest 200.
+
+**TABLE** (database browser) is a sixteenth function, in the menu's Research group, one panel
 at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,

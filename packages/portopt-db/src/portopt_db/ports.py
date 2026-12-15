@@ -5,8 +5,11 @@ method returns builtins or a frozen dataclass from this module. ``YFinanceReposi
 implements :class:`PriceReader`, ``FxRatesRepository`` :class:`FxRateReader` and
 ``UniverseRepository`` both :class:`UniverseReader` and
 :class:`InstrumentSearchReader`; ``tests/test_ports.py`` holds them to the same
-signatures. The module imports only the standard library, so a consumer can type
-against a port without importing a repository.
+signatures. The four instrument-screen ports (:class:`ProfileReader`,
+:class:`FundamentalsReader`, :class:`AnalystReader` and :class:`SecuritySummaryReader`)
+return the frozen dataclasses of :mod:`portopt_db.instrument_views`, which carries the
+units. The module imports only the standard library and that sibling, so a consumer can
+type against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -16,6 +19,18 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
+
+from portopt_db.instrument_views import (
+    AnalystView,
+    EstimatesView,
+    PeriodKind,
+    ProfileView,
+    SecuritySummary,
+    StatementKind,
+    StatementSummary,
+    StatementTable,
+    SurprisesView,
+)
 
 
 @dataclass(frozen=True)
@@ -285,7 +300,158 @@ class InstrumentSearchReader(Protocol):
         ...
 
 
+@runtime_checkable
+class ProfileReader(Protocol):
+    """Read-only access to one instrument's stored profile, for the DES screen.
+
+    The reads run inside a read-only transaction under a statement time limit of
+    :data:`portopt_db.instrument_views.READ_TIMEOUT_MS`.
+    """
+
+    def profile(self, instrument_id: uuid.UUID) -> ProfileView | None:
+        """Return the instrument's latest stored profile.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The profile with its extras, share counts and last fiscal year end, or
+            ``None`` when the instrument has no ``ticker_profiles`` row (an instrument
+            with no profile still has a listing).
+        """
+        ...
+
+    def quote_currency(self, instrument_id: uuid.UUID) -> str | None:
+        """Return the currency the instrument's quote fields are in.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            ``ticker_profiles.currency`` as Yahoo spells it, ``GBp`` (pence) included,
+            or ``None`` when there is no profile or it has no currency. It labels the
+            price targets, which carry no currency of their own.
+        """
+        ...
+
+
+@runtime_checkable
+class FundamentalsReader(Protocol):
+    """Read-only access to one instrument's statements, estimates and surprises.
+
+    Every read is bounded by the limits of :mod:`portopt_db.instrument_views` and runs
+    inside a read-only transaction under a statement time limit.
+    """
+
+    def statement_summaries(self, instrument_id: uuid.UUID) -> list[StatementSummary]:
+        """List which statement groups are stored for the instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            One entry per stored ``(kind, period kind)`` group with its period count
+            and newest period date; empty when nothing is stored, as for a fund.
+        """
+        ...
+
+    def statement_table(
+        self,
+        instrument_id: uuid.UUID,
+        kind: StatementKind,
+        period_kind: PeriodKind,
+    ) -> StatementTable | None:
+        """Read the newest periods of one statement group.
+
+        Args:
+            instrument_id: The instrument's primary key.
+            kind: The statement or the valuation panel.
+            period_kind: ``ANNUAL`` or ``QUARTERLY`` for a statement, ``POINT_IN_TIME``
+                for the valuation panel. A pair the ingestion never writes finds no
+                rows.
+
+        Returns:
+            At most ``ANNUAL_PERIODS`` annual or ``QUARTERLY_PERIODS`` quarterly
+            periods, newest first; for the valuation panel the newest weekly panel plus
+            up to ``VALUATION_QUARTER_ENDS`` calendar quarter-end panels. ``None`` when
+            no row matches.
+        """
+        ...
+
+    def estimates(self, instrument_id: uuid.UUID) -> EstimatesView:
+        """Read the forward estimates.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The earnings, revenue, growth, EPS-trend and revision rows, periods in the
+            order ``0q``, ``+1q``, ``0y``, ``+1y`` and then ``+5y``, ``-5y``, ``LTG``;
+            empty tuples and no stamp when the instrument has none.
+        """
+        ...
+
+    def surprises(self, instrument_id: uuid.UUID) -> SurprisesView:
+        """Read the earnings-surprise history and the earnings calendar.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The newest ``EARNINGS_HISTORY_QUARTERS`` reported quarters and up to
+            ``EARNINGS_DATES_PER_SIDE`` earnings dates on each side of today, each list
+            newest first; empty when the instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class AnalystReader(Protocol):
+    """Read-only access to one instrument's analyst ratings, targets and actions.
+
+    The reads run inside a read-only transaction under a statement time limit.
+    """
+
+    def analysts(self, instrument_id: uuid.UUID) -> AnalystView:
+        """Read the analyst data of an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The rating snapshots ordered ``0m``, ``-1m``, ``-2m``, ``-3m``, the price
+            targets or ``None``, the newest ``ANALYST_ACTION_LIMIT`` rating changes and
+            the uncapped count of stored ones; empty tuples, no target and a zero count
+            when the instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class SecuritySummaryReader(Protocol):
+    """Read-only summary of what is stored for one instrument, for the SEC screen.
+
+    The read touches stamps and counts only, never a figure, and runs inside a
+    read-only transaction under a statement time limit.
+    """
+
+    def summary(self, instrument_id: uuid.UUID) -> SecuritySummary:
+        """Summarise the data stored for an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The fetch stamps of each domain, the stored statement groups and the
+            analyst counts; an instrument with nothing stored gets zero counts and
+            ``None`` stamps and dates, never an exception.
+        """
+        ...
+
+
 __all__ = [
+    "AnalystReader",
+    "FundamentalsReader",
     "FxRatePoint",
     "FxRateReader",
     "InstrumentClass",
@@ -294,6 +460,8 @@ __all__ = [
     "InstrumentSummary",
     "PriceBar",
     "PriceReader",
+    "ProfileReader",
     "ProfileSummary",
+    "SecuritySummaryReader",
     "UniverseReader",
 ]

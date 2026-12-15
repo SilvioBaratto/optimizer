@@ -15,9 +15,13 @@ from portopt_db.repositories.universe.universe_repository import UniverseReposit
 
 if TYPE_CHECKING:
     from portopt_db.ports import (
+        AnalystReader,
+        FundamentalsReader,
         FxRateReader,
         InstrumentSearchReader,
         PriceReader,
+        ProfileReader,
+        SecuritySummaryReader,
         UniverseReader,
     )
     from portopt_db.table_browser import TableBrowserReader
@@ -79,10 +83,73 @@ def table_browser_reader(session: Session) -> TableBrowserReader:
     return TableBrowserRepository(session)
 
 
+def profile_reader(session: Session) -> ProfileReader:
+    """Return the read-only profile reader behind the description screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries. Each read marks
+            the session's current transaction read-only until it ends, so pass a
+            short-lived session opened for reading, never one a writer shares.
+    """
+    # Imported here so the four instrument-screen repositories load only when a screen
+    # reads, not with ``import fund.readers``.
+    from portopt_db.repositories.instrument_views.profile_reader import (
+        ProfileReadRepository,
+    )
+
+    return ProfileReadRepository(session)
+
+
+def fundamentals_reader(session: Session) -> FundamentalsReader:
+    """Return the read-only statement, estimate and surprise reader of the FA screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.fundamentals_reader import (
+        FundamentalsReadRepository,
+    )
+
+    return FundamentalsReadRepository(session)
+
+
+def analyst_reader(session: Session) -> AnalystReader:
+    """Return the read-only analyst ratings, targets and actions reader.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.analyst_reader import (
+        AnalystReadRepository,
+    )
+
+    return AnalystReadRepository(session)
+
+
+def security_summary_reader(session: Session) -> SecuritySummaryReader:
+    """Return the read-only summary of what is stored for one instrument.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.summary_reader import (
+        SecuritySummaryReadRepository,
+    )
+
+    return SecuritySummaryReadRepository(session)
+
+
 __all__ = [
+    "analyst_reader",
+    "fundamentals_reader",
     "fx_rate_reader",
     "instrument_search_reader",
     "price_reader",
+    "profile_reader",
+    "security_summary_reader",
     "table_browser_reader",
     "universe_reader",
 ]

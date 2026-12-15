@@ -69,6 +69,32 @@ def test_a_table_name_with_a_terminal_escape_is_logged_without_it(
     assert all("\x1b" not in message for message in _messages(caplog))
 
 
+def test_another_subject_names_itself_and_is_logged_once_for_each_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    instruments = FailureLog(subject="instrument")
+
+    for _ in range(3):
+        instruments.record("sec AAA", ConnectionError("down"))
+    instruments.record("sec BBB", ConnectionError("down"))
+
+    assert _messages(caplog) == [
+        "instrument sec AAA read failed: ConnectionError: down",
+        "instrument sec BBB read failed: ConnectionError: down",
+    ]
+
+
+def test_a_name_given_as_text_is_logged_without_terminal_escapes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+
+    FailureLog(subject="instrument").record("sec A\x1b[2JB", ConnectionError("down"))
+
+    assert all("\x1b" not in message for message in _messages(caplog))
+
+
 def test_a_failure_with_a_driver_error_keeps_only_its_class_and_sqlstate() -> None:
     class DriverError(Exception):
         pgcode = "57014"

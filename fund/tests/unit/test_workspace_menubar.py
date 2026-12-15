@@ -149,7 +149,7 @@ async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) 
 
         assert _shown_labels(app)[0] == "Markets"
         await _open(pilot, "Markets")
-        assert _rows(app) == ["GP  Price chart"]
+        assert _rows(app)[0] == "GP  Price chart"
         await pilot.press("escape")
         await pilot.pause()
 
@@ -159,6 +159,58 @@ async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) 
     parsed = parse_command("GP abc.l")
     assert parsed.function is not None
     assert (parsed.function.key, parsed.query) == ("gp", "abc.l")
+
+
+@pytest.mark.asyncio
+async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Markets")
+        assert _rows(app) == [
+            "GP  Price chart",
+            "SEC  Security",
+            "DES  Description",
+            "FA  Financials",
+            "ANR  Analysts",
+        ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.parametrize(
+    ("typed", "key", "query"),
+    [
+        ("FA nvda", "fa", "nvda"),
+        ("nvda fa", "fa", "nvda"),
+        ("sec eni.mi", "sec", "eni.mi"),
+        ("DES AAPL", "des", "AAPL"),
+        ("Analysts msft", "anr", "msft"),
+    ],
+)
+def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
+    typed: str, key: str, query: str
+) -> None:
+    parsed = parse_command(typed)
+
+    assert parsed.function is not None
+    assert (parsed.function.key, parsed.query) == (key, query)
+
+
+@pytest.mark.parametrize(
+    ("typed", "keys"),
+    [
+        ("fin", ["fa"]),
+        ("sec", ["sec"]),
+        ("anal", ["anr"]),
+        ("descr", ["des"]),
+    ],
+)
+def test_the_command_bar_suggests_an_instrument_screen_from_a_few_letters(
+    typed: str, keys: list[str]
+) -> None:
+    assert [function.key for function in suggest_functions(typed)] == keys
 
 
 @pytest.mark.asyncio
