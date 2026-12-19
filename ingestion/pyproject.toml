@@ -29,9 +29,9 @@ dependencies = [
     # reconstruction imports sklearn.cluster.DBSCAN. Without it, repair raises
     # ModuleNotFoundError on ~22% of tickers -> empty history -> the universe
     # filter silently drops live stocks. (Pulls scipy transitively.)
-    "scikit-learn==1.9.1",
+    "scikit-learn==1.10.0",
     "numpy==2.5.5",
-    "pandas==3.1.1",
+    "pandas==3.1.2",
     # HTTP & Web Scraping
     "httpx==0.28.1",
     "beautifulsoup4==4.15.0",
@@ -150,7 +150,7 @@ module = [
     "reportlab.*",
     "apscheduler",
     "apscheduler.*",
-    "sqlalchemy_utils",
+    "sqlalchemy==2.1.10",
     "sqlalchemy_utils.*",
 ]
 ignore_missing_imports = true
