@@ -26,7 +26,7 @@ from _instrument_fakes import (
     make_statement_summary,
     make_stored_summary,
 )
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from portopt_db.instrument_views import PeriodKind, StatementKind
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``sec_env``)
@@ -413,10 +413,9 @@ async def test_on_a_short_terminal_the_cursor_scrolls_the_last_row_into_view(
         assert "EVT" not in _row_starts(app)
 
         await pilot.press(*["down"] * (len(ROW_KEYS) - 1))
-        await pilot.pause()
+        await scrolled_until(pilot, _body(view), lambda: _cursor(app) == ["EVT"])
 
         assert view.selected_key == "evt"
-        assert _cursor(app) == ["EVT"]
         assert _row_block(app, "EVT")[0].strip().startswith("▸ EVT   93 dividends")
 
 
@@ -426,10 +425,11 @@ async def test_on_a_short_terminal_the_last_row_is_clickable_once_scrolled_to(
 ) -> None:
     app = _make_shell(sec_env)
     async with app.run_test(size=_SHORT) as pilot:
-        await _show(app, pilot, "AAA")
+        body = _body(await _show(app, pilot, "AAA"))
 
         await pilot.press("end")
-        await pilot.pause()
+        # At rest, so that the click lands on a row that is no longer moving.
+        await scrolled_until(pilot, body, lambda: body.scroll_y == body.max_scroll_y)
         assert "EVT" in _row_starts(app)
         await pilot.click("#sec-row-evt")
         await pilot.pause()
@@ -445,13 +445,12 @@ async def test_the_page_keys_scroll_the_hub_and_the_arrows_still_move_the_cursor
     app = _make_shell(sec_env)
     async with app.run_test(size=_SHORT) as pilot:
         view = await _show(app, pilot, "AAA")
+        body = _body(view)
 
         await pilot.press("pagedown")
-        await pilot.pause()
-        assert _body(view).scroll_y > 0
+        await scrolled_until(pilot, body, lambda: body.scroll_y > 0)
         await pilot.press("home")
-        await pilot.pause()
-        assert _body(view).scroll_y == 0
+        await scrolled_until(pilot, body, lambda: body.scroll_y == 0)
 
         await pilot.press("down")
         assert view.selected_key == "des"

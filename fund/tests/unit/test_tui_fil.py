@@ -15,10 +15,11 @@ import datetime as dt
 
 import pytest
 from _stored_fakes import FakeStoredWorld, make_empty_filings, make_filings
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from portopt_db.stored_views import FILINGS_LIMIT, Filing, FormCount
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``fil_env``)
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button
 
@@ -762,11 +763,15 @@ async def test_at_80_by_24_the_cursor_row_stays_on_screen_while_it_moves_down(
     app = _make_shell(fil_env)
     async with app.run_test(size=_COMPACT) as pilot:
         view = await _show(app, pilot, "AAA")
+        body = view.query_one(f"#{view.BODY_SCROLL_ID}", VerticalScroll)
 
         for _ in range(_ROWS_BELOW_THE_FIRST_SCREEN + 6):
             await pilot.press("down")
-        await pilot.pause()
-        await pilot.pause()
+        await scrolled_until(
+            pilot,
+            body,
+            lambda: any("AAA filing 18 " in row for row in _cursor_rows(app)),
+        )
 
         cursor = _cursor_rows(app)
         assert len(cursor) == 1
