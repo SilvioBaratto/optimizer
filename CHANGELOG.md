@@ -91,7 +91,12 @@ The entries under Security affect privacy or configuration and come first.
   `ormsgpack` 1.13.1 no longer spends memory and time on truncated MessagePack arrays (the
   LangGraph checkpoints), `botocore` 1.44 refuses bearer-token authentication on a plain-HTTP
   endpoint, `markdown-it-py` 4.3.0 and `mdit-py-plugins` 0.7.0 carry security releases (unused
-  here), and `wcmatch` 12.0.4 keeps the fix for the ReDoS in 11.x.
+  here), and `wcmatch` 13.0.2 keeps the fix for the ReDoS in 11.x.
+- **deps**: `wcmatch` 12.0.4 → 13.0.2 (with `bracex` 3.2.4 → 3.4) fixes CVE-2026-141598: a
+  pattern with several `**` could take very long to reject a long path. `deepagents` matches
+  the agents' filesystem rules with it. Over 314,874 pattern and path cases under the flags
+  it uses, nothing stopped matching, and only `*` and `***` newly match the empty path, which
+  no file has.
 - **CI**: the `lint` job's `pip-audit --strict` ignores PYSEC-2026-4403 to PYSEC-2026-4406,
   four advisories published on 2026-12-12 against `orjson` 3.13.0. No fixed release exists
   (3.13.0 is the newest and the advisories list no fixed version), and `langgraph`,
@@ -1485,7 +1490,7 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 - Provider SDKs: anthropic 1.6.0 -> 2.14.0 (adds `opentelemetry-api` 1.45.2), groq 0.37.1 -> 1.7.0,
   openai 3.19.2 -> 3.60.0, boto3 and botocore 1.43.101 -> 1.44.12, s3transfer 0.19.2 -> 0.19.3,
   google-auth 2.58.0 -> 2.63.1.
-- Other majors: websockets 16.1.1 -> 17.4, multidict 6.9.1 -> 7.2.1, wcmatch 11.2 -> 12.0.4;
+- Other majors: websockets 16.1.1 -> 17.4, multidict 6.9.1 -> 7.2.1, wcmatch 11.2 -> 13.0.2;
   uuid-utils 0.17.1 -> 0.19.0, jsonpatch 1.33 -> 1.48, jsonpointer 3.1.1 -> 3.12.
 - HTTP and runtime: httpx2 and httpcore2 2.13.0 -> 2.16.2, anyio 4.14.2 -> 4.16.0, idna 3.19 -> 3.20,
   charset-normalizer 3.5.1 -> 3.5.3, truststore 0.10.4 -> 0.10.5, orjson 3.12.0 -> 3.13.0, ormsgpack
