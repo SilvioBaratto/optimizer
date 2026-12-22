@@ -208,10 +208,9 @@ def _row(label: str, shares: int | None) -> str:
 def _roster(rows: Sequence[RosterRow], symbol: str, width: int) -> str:
     if not rows:
         return f"{rule('Roster', width)}\nno insider roster stored for {symbol}"
-    # The loader stops at its cap, so a roster that long may hold more people.
-    count = (
-        f"largest {len(rows)} shown" if len(rows) >= ROSTER_LIMIT else str(len(rows))
-    )
+    # The loader stops at its cap, keeping the most recently active, so a roster that
+    # long may hold more people.
+    count = f"latest {len(rows)} shown" if len(rows) >= ROSTER_LIMIT else str(len(rows))
     title = rule(f"Roster ({count})", width)
     return "\n".join([title, *table_lines(_roster_columns(rows, width), width)])
 

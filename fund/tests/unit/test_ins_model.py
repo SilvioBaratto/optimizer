@@ -158,7 +158,7 @@ def test_the_roster_title_counts_the_people_and_says_when_it_is_capped() -> None
     )
 
     assert _text().roster.startswith("─ Roster (1) ─")
-    assert f"(largest {ROSTER_LIMIT} shown)" in _text(capped).roster.splitlines()[0]
+    assert f"(latest {ROSTER_LIMIT} shown)" in _text(capped).roster.splitlines()[0]
 
 
 def test_a_roster_row_with_nothing_stored_prints_dashes() -> None:
