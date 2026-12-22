@@ -552,6 +552,13 @@ def test_a_symbol_with_a_terminal_escape_is_cleaned_in_the_sentences() -> None:
     assert "no splits stored for A[2JB" in text.splits
 
 
+def test_control_characters_in_the_quote_currency_never_reach_the_dividends() -> None:
+    text = build_evt_text("AAPL", make_events(), "US\x1b[2J\x07D", _TODAY, _NOW)
+
+    assert text.dividends.splitlines()[1].endswith("0.25 US[2JD")
+    assert not any(mark in line for line in _all_lines(text) for mark in "\x1b\x07")
+
+
 def test_no_line_outgrows_the_line_width_at_80_columns() -> None:
     first = _TODAY - dt.timedelta(days=300)
     events = make_events(

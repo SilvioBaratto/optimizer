@@ -226,6 +226,13 @@ def test_a_failed_check_of_a_ticker_names_no_cause() -> None:
     assert lookup_failed("AAPL") == "could not look up AAPL; click it again"
 
 
+def test_control_characters_in_a_ticker_do_not_split_the_sentence() -> None:
+    hostile = "A\x1b\x07\n\tB"
+
+    assert not_in_universe(hostile) == "A B is not in the universe"
+    assert lookup_failed(hostile) == "could not look up A B; click it again"
+
+
 # --- the header ---------------------------------------------------------------------
 
 

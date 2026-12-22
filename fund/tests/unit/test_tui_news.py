@@ -686,6 +686,20 @@ async def test_markup_in_a_sibling_symbol_is_drawn_literally_and_runs_no_action(
         assert app.workspace.ticker == _HOSTILE_SYMBOLS[1].upper()
 
 
+@pytest.mark.asyncio
+async def test_control_characters_in_a_sibling_symbol_stay_off_its_chip(
+    news_env, world
+) -> None:
+    siblings = (Sibling("BA\x1b[2J\x07\n\tX", None),)
+    _article_of(world, "AAA", 0, siblings=siblings, siblings_total=1)
+    app = _make_shell(news_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        await _read_article(app, pilot)
+
+        assert _has(app, "BA[2J X")
+
+
 # --- a listing that has little or nothing stored -------------------------------------
 
 

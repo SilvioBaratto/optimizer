@@ -13,9 +13,9 @@ and has no ticker. EPS figures are per share with no currency (none is stored) a
 surprise is already in percent points; ``actual`` and ``prior`` of an economic release
 are Yahoo's text, with its own unit, and are shown as stored.
 
-Text that came from the database passes through ``instrument_text.safe`` after its line
-breaks are folded to spaces. Rich markup is left in as literal characters and the widget
-layer draws the lines with markup interpretation off.
+Text that came from the database passes through ``anr_actions.one_line``, which folds
+its line breaks to spaces and removes its control characters. Rich markup is left in as
+literal characters and the widget layer draws the lines with markup interpretation off.
 
 This module imports only the standard library and the pure instrument modules, never
 Textual.
@@ -31,9 +31,10 @@ from typing import TYPE_CHECKING, cast
 
 from portopt_db.stored_views import CALENDAR_MAX_DAYS, CalendarKind, EconomicCalendarRow
 
+from fund.tui._views.anr_actions import one_line
 from fund.tui._views.instrument_format import UnitKind, format_value
 from fund.tui._views.instrument_fresh import Domain
-from fund.tui._views.instrument_text import currency_not_stored, safe
+from fund.tui._views.instrument_text import currency_not_stored
 from fund.tui._views.list_paging import (
     PAGE_SIZE,
     clamp_page,
@@ -283,7 +284,7 @@ def not_in_universe(ticker: str) -> str:
     Args:
         ticker: The ticker of the calendar row, as stored.
     """
-    return f"{safe(ticker, _TICKER_CHARS)} is not in the universe"
+    return f"{one_line(ticker, _TICKER_CHARS)} is not in the universe"
 
 
 def lookup_failed(ticker: str) -> str:
@@ -295,7 +296,7 @@ def lookup_failed(ticker: str) -> str:
     Returns:
         A sentence that names no cause; the log keeps it.
     """
-    return f"could not look up {safe(ticker, _TICKER_CHARS)}; click it again"
+    return f"could not look up {one_line(ticker, _TICKER_CHARS)}; click it again"
 
 
 def kind_chip_text(key: int, kind: CalendarKind, *, chosen: bool) -> str:

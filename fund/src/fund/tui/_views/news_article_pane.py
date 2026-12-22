@@ -25,7 +25,7 @@ from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widgets import Static
 
-from fund.tui._views.instrument_text import safe
+from fund.tui._views.anr_actions import one_line
 from fund.tui._views.table_widgets import set_line
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ class SiblingChips(Static):
             # The click names the chip by its place, never by the stored symbol, so a
             # hostile symbol cannot become part of an action string.
             style = _CHIP_STYLE + Style(meta={"@click": f"{_CHIP_ACTION}({position})"})
-            line.append(safe(symbol, _SYMBOL_CHARS), style=style)
+            line.append(one_line(symbol, _SYMBOL_CHARS), style=style)
             line.append(_CHIP_GAP)
         if text.more_label:
             line.append(text.more_label)

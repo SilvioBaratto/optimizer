@@ -5,14 +5,15 @@ block with a rule and align a table of stored rows. This module holds those piec
 every rule about stamps, long names and column widths is decided once and tested
 without a terminal; a screen only chooses its columns.
 
-A table shrinks its text columns to fit the line and never touches a figure: a number
+A table shrinks its text columns to fit the line and never cuts a figure: a number
 cut to fit would print a different number. Text that came from the database is folded
-to one line and passes through ``instrument_text.safe``; Rich markup is left in as
-literal characters and the widget layer draws the lines with markup interpretation
-off.
+to one line and passes through ``instrument_text.safe``; a figure cell keeps its width
+but loses its control characters too, because its unit can be stored text. Rich markup
+is left in as literal characters and the widget layer draws the lines with markup
+interpretation off.
 
-This module imports only the standard library and the pure instrument modules, never
-Textual.
+This module imports only the standard library and the pure instrument and table text
+modules, never Textual.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from fund.tui._views.anr_actions import one_line
 from fund.tui._views.anr_model import LINE_WIDTH, MAX_LINE_WIDTH, layout_width
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
 from fund.tui._views.instrument_text import safe
+from fund.tui._views.table_text import one_line as uncut_line
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -278,7 +280,10 @@ def _pack(parts: Sequence[str], width: int) -> list[str]:
 def _cleaned(column: Column) -> tuple[str, ...]:
     if column.flexible:
         return tuple(one_line(cell, MAX_LINE_WIDTH) for cell in column.cells)
-    return tuple(NO_VALUE if cell is None else cell for cell in column.cells)
+    # Not ``one_line``: it trims, and a caller pads a figure with blanks to line it up.
+    return tuple(
+        NO_VALUE if cell is None else uncut_line(cell) for cell in column.cells
+    )
 
 
 def _widths(

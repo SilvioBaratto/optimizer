@@ -293,6 +293,13 @@ def test_markup_in_a_holder_name_stays_literal_and_escapes_are_removed() -> None
     assert "\x07" not in block
 
 
+def test_control_characters_in_the_quote_currency_never_reach_a_holder_value() -> None:
+    text = _text(currency="US\x1b[2J\x07D")
+
+    assert "250.0B US[2JD" in text.institutions
+    assert not any(mark in line for line in _all_lines(text) for mark in "\x1b\x07")
+
+
 def test_a_line_break_in_a_holder_name_does_not_add_a_row() -> None:
     row = make_holder_row(name="Vanguard\nGroup\r\nInc")
 

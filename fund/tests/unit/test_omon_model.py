@@ -218,7 +218,13 @@ def test_the_heading_has_no_unit_when_the_caller_names_none() -> None:
 
 @pytest.mark.parametrize(
     ("currency", "unit"),
-    [("USD", "USD"), ("GBp", "pence"), ("ZAc", "cents"), (None, "no currency")],
+    [
+        ("USD", "USD"),
+        ("GBp", "pence"),
+        ("ZAc", "cents"),
+        (None, "no currency"),
+        ("US\x1b[2J\x07D", "US[2JD"),
+    ],
 )
 def test_the_unit_of_the_prices_is_the_currency_label_or_says_there_is_none(
     currency: str | None, unit: str

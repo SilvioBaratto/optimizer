@@ -187,6 +187,18 @@ def test_text_in_a_cell_loses_its_control_characters_and_markup_stays_literal() 
     assert "[red]x[/]" in lines[1]
 
 
+def test_a_cell_that_is_never_cut_still_loses_its_control_characters() -> None:
+    columns = (
+        Column("value", ("US\x1b[2J\x07\t\nD", "9% "), right=True),
+        Column("when", ("2026-12-11",) * 2),
+    )
+
+    lines = table_lines(columns, _LINE)
+
+    # The trailing blank is alignment the caller put there, so it has to survive.
+    assert [line.split("  2026")[0] for line in lines[1:]] == ["US[2J  D", "     9% "]
+
+
 def test_a_header_can_name_its_stamp_and_carry_a_note_after_it() -> None:
     header = header_text(
         "N",

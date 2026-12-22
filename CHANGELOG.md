@@ -138,7 +138,8 @@ The entries under Security affect privacy or configuration and come first.
   detail read for a choice made inside a screen (the content stays on screen while it
   runs, and a failure is one line without its cause), `fund.tui._views.list_paging` holds
   the 25-row paging the list screens share, and the help overlay names the screens in
-  family lines to stay within its 21 lines.
+  family lines to stay within its 21 lines. Stored text, the quote currency included, is
+  drawn without its control characters.
 - `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
   the linked ticker it shows the stored ownership summary (insiders, institutions, the
   institutions' share of the float, in percent, and the institution count) and the
