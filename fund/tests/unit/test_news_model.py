@@ -22,7 +22,7 @@ from fund.tui._views.news_model import (
     ArticleText,
     NewsList,
     article_text,
-    item_at,
+    headline_at,
     news_header,
     news_list,
     pending_article,
@@ -36,7 +36,7 @@ _FIVE_DAYS_LATER = dt.datetime(2026, 12, 17, 7, 0, tzinfo=_UTC)
 _PUBLISHED = dt.datetime(2026, 12, 11, 9, 30, tzinfo=_UTC)
 
 
-def _item(number: int = 0, **overrides) -> NewsItem:
+def _headline(number: int = 0, **overrides) -> NewsItem:
     fields = {
         "news_uuid": f"uuid-{number}",
         "publish_time": _PUBLISHED - dt.timedelta(hours=number),
@@ -49,7 +49,7 @@ def _item(number: int = 0, **overrides) -> NewsItem:
 
 
 def _feed(count: int, total: int | None = None, **overrides):
-    rows = tuple(_item(number) for number in range(count))
+    rows = tuple(_headline(number) for number in range(count))
     fields = {
         "articles": rows,
         "total": count if total is None else total,
@@ -72,8 +72,8 @@ def _siblings(count: int) -> tuple[Sibling, ...]:
     return tuple(Sibling(f"SYM{number}", f"Name {number}") for number in range(count))
 
 
-def _text(item=None, article=None, width: int = LINE_WIDTH) -> ArticleText:
-    shown = _item() if item is None else item
+def _text(headline=None, article=None, width: int = LINE_WIDTH) -> ArticleText:
+    shown = _headline() if headline is None else headline
     stored = make_news_article() if article is None else article
     return article_text(shown, stored, width)
 
@@ -143,7 +143,9 @@ def test_a_row_shows_time_publisher_headline_and_whether_a_body_is_stored() -> N
 
 
 def test_an_article_with_no_stored_body_is_marked_with_a_dash() -> None:
-    feed = make_news_feed(articles=(_item(0), _item(1, has_body=False)), total=2)
+    feed = make_news_feed(
+        articles=(_headline(0), _headline(1, has_body=False)), total=2
+    )
 
     rows = _rows(_list(feed))
 
@@ -162,8 +164,10 @@ def test_a_time_is_spelled_in_utc_whatever_zone_it_came_in() -> None:
     plus_two = dt.timezone(dt.timedelta(hours=2))
     feed = make_news_feed(
         articles=(
-            _item(0, publish_time=dt.datetime(2026, 12, 11, 11, 30, tzinfo=plus_two)),
-            _item(1, publish_time=dt.datetime(2026, 12, 11, 8, 15)),
+            _headline(
+                0, publish_time=dt.datetime(2026, 12, 11, 11, 30, tzinfo=plus_two)
+            ),
+            _headline(1, publish_time=dt.datetime(2026, 12, 11, 8, 15)),
         ),
         total=2,
     )
@@ -175,7 +179,7 @@ def test_a_time_is_spelled_in_utc_whatever_zone_it_came_in() -> None:
 
 
 def test_a_missing_time_publisher_and_headline_print_dashes_never_none() -> None:
-    bare = _item(0, publish_time=None, publisher=None, title=None, link=None)
+    bare = _headline(0, publish_time=None, publisher=None, title=None, link=None)
 
     page = _list(make_news_feed(articles=(bare,), total=1))
 
@@ -185,7 +189,7 @@ def test_a_missing_time_publisher_and_headline_print_dashes_never_none() -> None
 
 
 def test_markup_and_escapes_in_a_headline_and_publisher_stay_literal() -> None:
-    hostile = _item(
+    hostile = _headline(
         0, publisher="[b]Reu\x07ters[/b]", title="[red]Big[/]\x1b[2J\nnews\x9b"
     )
 
@@ -235,10 +239,10 @@ def test_the_cursor_marks_one_row_and_stays_inside_the_page() -> None:
 def test_the_headline_under_the_cursor_is_found_by_page_and_row() -> None:
     feed = _feed(60)
 
-    assert item_at(feed, 0, 0) is feed.articles[0]
-    assert item_at(feed, 1, 3) is feed.articles[28]
-    assert item_at(feed, 99, 99) is feed.articles[59]
-    assert item_at(make_empty_news_feed(), 0, 0) is None
+    assert headline_at(feed, 0, 0) is feed.articles[0]
+    assert headline_at(feed, 1, 3) is feed.articles[28]
+    assert headline_at(feed, 99, 99) is feed.articles[59]
+    assert headline_at(make_empty_news_feed(), 0, 0) is None
 
 
 def test_the_title_of_the_block_is_a_rule_as_wide_as_the_line() -> None:
@@ -258,9 +262,9 @@ def test_a_feed_with_no_article_says_so_and_has_no_status() -> None:
 
 @pytest.mark.parametrize("width", [LINE_WIDTH, 100, MAX_LINE_WIDTH])
 def test_no_line_is_wider_than_the_line_even_with_the_longest_text(width: int) -> None:
-    long_item = _item(0, publisher="P" * 300, title="T" * 500)
+    longest = _headline(0, publisher="P" * 300, title="T" * 500)
 
-    page = _list(make_news_feed(articles=(long_item,), total=1), width=width)
+    page = _list(make_news_feed(articles=(longest,), total=1), width=width)
 
     for line in (page.title, page.status, *page.table.splitlines()):
         assert len(line) <= width
@@ -295,16 +299,16 @@ def test_a_body_with_only_blanks_is_no_body() -> None:
 
 
 def test_an_article_with_no_link_says_so() -> None:
-    text = _text(item=_item(0, link=None))
+    text = _text(headline=_headline(0, link=None))
 
     assert text.link == "no link stored for this article"
 
 
 def test_markup_in_a_body_a_title_and_a_link_stays_literal() -> None:
-    item = _item(0, title="[red]Big[/] news", link="https://x.example/[b]a[/b]")
+    headline = _headline(0, title="[red]Big[/] news", link="https://x.example/[b]a[/b]")
     article = make_news_article(body="[link=https://evil]click[/link] [i]now")
 
-    text = article_text(item, article, LINE_WIDTH)
+    text = article_text(headline, article, LINE_WIDTH)
 
     assert text.title == "[red]Big[/] news"
     assert text.body == "[link=https://evil]click[/link] [i]now"
@@ -312,10 +316,12 @@ def test_markup_in_a_body_a_title_and_a_link_stays_literal() -> None:
 
 
 def test_terminal_escapes_are_removed_from_every_stored_field() -> None:
-    item = _item(0, title="Ti\x1b[2Jtle\x07", publisher="Re\x9bu", link="http://x/\x1b")
+    headline = _headline(
+        0, title="Ti\x1b[2Jtle\x07", publisher="Re\x9bu", link="http://x/\x1b"
+    )
     article = make_news_article(body="bo\x1b]0;pwn\x07dy\x00 text")
 
-    text = article_text(item, article, LINE_WIDTH)
+    text = article_text(headline, article, LINE_WIDTH)
 
     for part in (text.title, text.meta, text.body, text.link):
         assert not any(mark in part for mark in "\x1b\x9b\x07\x00")
@@ -360,7 +366,7 @@ def test_a_body_of_exactly_the_limit_is_not_cut() -> None:
 
 def test_a_long_link_is_wrapped_to_the_line() -> None:
     url = "https://example.com/" + "p" * 200
-    text = _text(item=_item(0, link=url), width=LINE_WIDTH)
+    text = _text(headline=_headline(0, link=url), width=LINE_WIDTH)
 
     lines = text.link.splitlines()
     assert len(lines) > 1
@@ -369,9 +375,9 @@ def test_a_long_link_is_wrapped_to_the_line() -> None:
 
 
 def test_the_title_and_the_meta_line_are_wrapped_not_cut() -> None:
-    item = _item(0, title="word " * 80, publisher="Pub " * 40)
+    headline = _headline(0, title="word " * 80, publisher="Pub " * 40)
 
-    text = _text(item=item, width=LINE_WIDTH)
+    text = _text(headline=headline, width=LINE_WIDTH)
 
     for part in (text.title, text.meta):
         assert all(len(line) <= LINE_WIDTH for line in part.splitlines())
@@ -438,7 +444,7 @@ def test_a_total_below_what_was_loaded_never_makes_a_negative_count() -> None:
 
 
 def test_a_headline_waiting_for_its_article_shows_title_meta_and_link_only() -> None:
-    text = pending_article(_item(), LINE_WIDTH)
+    text = pending_article(_headline(), LINE_WIDTH)
 
     assert text.title == "Headline 0"
     assert text.meta == "Reuters  2026-12-11 09:30 UTC"
@@ -447,7 +453,7 @@ def test_a_headline_waiting_for_its_article_shows_title_meta_and_link_only() -> 
 
 
 def test_an_article_the_listing_no_longer_stores_says_so() -> None:
-    text = article_text(_item(), None, LINE_WIDTH)
+    text = article_text(_headline(), None, LINE_WIDTH)
 
     assert text.body == "the article is no longer stored; press Reload (r)"
     assert text.chips == ()

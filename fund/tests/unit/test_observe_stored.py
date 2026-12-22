@@ -724,10 +724,10 @@ def _loaded_modules_after(statement: str) -> set[str]:
         print("\\n".join(sorted(sys.modules)))
         """
     )
-    result = subprocess.run(  # noqa: S603 — fixed argv, our own interpreter
+    probe_run = subprocess.run(  # noqa: S603 — fixed argv, our own interpreter
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
-    return set(result.stdout.split())
+    return set(probe_run.stdout.split())
 
 
 @pytest.mark.parametrize(

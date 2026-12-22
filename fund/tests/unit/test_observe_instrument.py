@@ -427,10 +427,10 @@ def test_a_listing_with_only_one_stored_data_domain_still_shows_the_hub(
     instrument = world.add_instrument("AAPL")
     world.summaries[instrument.id] = dataclasses.replace(make_empty_summary(), **stored)
 
-    result = observe.security_summary(_SESSION, "AAPL")
+    summary_read = observe.security_summary(_SESSION, "AAPL")
 
-    assert result.status is observe.InstrumentStatus.OK
-    assert result.view is not None
+    assert summary_read.status is observe.InstrumentStatus.OK
+    assert summary_read.view is not None
 
 
 def test_a_summary_of_nothing_stored_is_no_data(world: FakeInstrumentWorld) -> None:

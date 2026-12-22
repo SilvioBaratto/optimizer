@@ -158,7 +158,7 @@ def test_more_articles_than_the_limit_return_the_newest_and_the_full_total(
 
     assert len(feed.articles) == NEWS_LIMIT == 100
     assert feed.total == _SEEDED_ARTICLES
-    assert [item.news_uuid for item in feed.articles] == [
+    assert [article.news_uuid for article in feed.articles] == [
         f"news-{_SEEDED_ARTICLES - 1 - rank:03d}" for rank in range(NEWS_LIMIT)
     ]
 
@@ -196,7 +196,8 @@ def test_an_article_without_a_publish_time_sorts_after_every_dated_one(
 
     feed = _feed(db_session, instrument)
 
-    assert [item.news_uuid for item in feed.articles] == ["newer", "older", "undated"]
+    listed = [article.news_uuid for article in feed.articles]
+    assert listed == ["newer", "older", "undated"]
 
 
 def test_articles_with_one_publish_time_are_ordered_by_id_so_a_cut_is_stable(
@@ -213,7 +214,7 @@ def test_articles_with_one_publish_time_are_ordered_by_id_so_a_cut_is_stable(
 
     feed = _feed(db_session, instrument)
 
-    assert [item.news_uuid for item in feed.articles] == [
+    assert [article.news_uuid for article in feed.articles] == [
         f"tie-{index:03d}" for index in range(NEWS_LIMIT)
     ]
 
@@ -233,9 +234,9 @@ def test_an_article_carries_its_stored_fields_without_its_body(
         ),
     )
 
-    (item,) = _feed(db_session, instrument).articles
+    (article,) = _feed(db_session, instrument).articles
 
-    assert item == NewsItem(
+    assert article == NewsItem(
         _ARTICLE_UUID,
         _PUBLISHED,
         "Reuters",
@@ -260,9 +261,9 @@ def test_has_body_is_true_only_for_a_non_empty_stored_body(
     instrument = _instrument(db_session)
     _seed(db_session, _article(instrument, full_content=stored_body))
 
-    (item,) = _feed(db_session, instrument).articles
+    (article,) = _feed(db_session, instrument).articles
 
-    assert item.has_body is has_body
+    assert article.has_body is has_body
 
 
 def test_the_feed_read_never_selects_the_body_column(db_session: Session) -> None:
@@ -333,7 +334,7 @@ def test_the_stamps_count_even_for_an_article_beyond_the_limit(
 
     feed = _feed(db_session, instrument)
 
-    assert all(item.news_uuid != "ancient" for item in feed.articles)
+    assert all(article.news_uuid != "ancient" for article in feed.articles)
     assert feed.fetched_at == _stamp(20)
 
 
@@ -355,9 +356,9 @@ def test_text_that_looks_like_markup_or_an_escape_is_not_altered(
     title = "[red]Headline[/red]\x1b[31m"
     _seed(db_session, _article(instrument, title=title, publisher="[bold]X[/bold]"))
 
-    (item,) = _feed(db_session, instrument).articles
+    (article,) = _feed(db_session, instrument).articles
 
-    assert (item.title, item.publisher) == (title, "[bold]X[/bold]")
+    assert (article.title, article.publisher) == (title, "[bold]X[/bold]")
 
 
 def test_other_instruments_are_ignored_by_the_feed(db_session: Session) -> None:

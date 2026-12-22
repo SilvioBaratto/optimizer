@@ -90,7 +90,7 @@ def _one_of_each_value_type() -> tuple[object, ...]:
     )
     expiry_view = OptionsExpiryView(_DAY, _DAY, (contract,))
     filing = Filing(_DAY, "10-K", "Annual report", "https://example.test/10k")
-    item = NewsItem("uuid-1", _STAMP, "Reuters", "Headline", None, False)
+    headline = NewsItem("uuid-1", _STAMP, "Reuters", "Headline", None, False)
     earnings_row = EarningsCalendarRow(
         _DAY, "AAPL", "Apple", Decimal(1), None, Decimal("2.5")
     )
@@ -109,8 +109,8 @@ def _one_of_each_value_type() -> tuple[object, ...]:
         filing,
         FormCount("10-K", 3),
         FilingsView((filing,), 1, (FormCount("10-K", 1),), _STAMP),
-        item,
-        NewsFeed((item,), 1, _STAMP, _STAMP),
+        headline,
+        NewsFeed((headline,), 1, _STAMP, _STAMP),
         Sibling("MSFT", None),
         NewsArticle("uuid-1", None, (Sibling("MSFT", "Microsoft"),), 1),
         EarningsEvent(_DAY, None, None, None),
@@ -364,7 +364,7 @@ def test_the_port_module_imports_only_the_standard_library() -> None:
     )
 
     # The interpreter and the probe text are fixed; nothing external reaches argv.
-    result = subprocess.run(  # noqa: S603
+    probe_run = subprocess.run(  # noqa: S603
         [sys.executable, "-I", "-c", probe],
         capture_output=True,
         text=True,
@@ -372,7 +372,7 @@ def test_the_port_module_imports_only_the_standard_library() -> None:
         timeout=60,
     )
 
-    assert result.stdout.strip() == "[]"
+    assert probe_run.stdout.strip() == "[]"
 
 
 def test_exports_are_listed() -> None:

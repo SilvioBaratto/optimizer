@@ -225,10 +225,10 @@ def _whole(value: int | None) -> str:
     return NO_VALUE if value is None else f"{value:,}"
 
 
-def _in_the_money(flag: bool | None) -> str:
-    if flag is None:
+def _in_the_money(in_the_money: bool | None) -> str:
+    if in_the_money is None:
         return NO_VALUE
-    return _ITM_MARK if flag else _NO_MARK
+    return _ITM_MARK if in_the_money else _NO_MARK
 
 
 # Listed from the figure a trader reads first to the one read last: a narrow line drops

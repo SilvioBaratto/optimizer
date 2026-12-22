@@ -62,7 +62,7 @@ __all__ = [
     "ArticleText",
     "NewsList",
     "article_text",
-    "item_at",
+    "headline_at",
     "news_header",
     "news_list",
     "pending_article",
@@ -210,7 +210,7 @@ def news_list(feed: NewsFeed, page: int, row: int, width: int) -> NewsList:
     )
 
 
-def item_at(feed: NewsFeed, page: int, row: int) -> NewsItem | None:
+def headline_at(feed: NewsFeed, page: int, row: int) -> NewsItem | None:
     """Find the headline a page and a row of the table stand for.
 
     Args:
@@ -228,12 +228,12 @@ def item_at(feed: NewsFeed, page: int, row: int) -> NewsItem | None:
 
 
 def article_text(
-    item: NewsItem, article: NewsArticle | None, width: int
+    headline: NewsItem, article: NewsArticle | None, width: int
 ) -> ArticleText:
     """Spell the article of a headline once its body has been read.
 
     Args:
-        item: The headline, from the list.
+        headline: The headline, from the list.
         article: The stored article, or ``None`` when the listing no longer stores one
             under the headline's id.
         width: The width of a line, from ``stored_text.layout_width``.
@@ -245,21 +245,21 @@ def article_text(
     line_width = bounded_width(width)
     chips, more, caption = _carriers(article)
     return ArticleText(
-        title=_title(item, line_width),
-        meta=_meta(item, line_width),
+        title=_title(headline, line_width),
+        meta=_meta(headline, line_width),
         body=_body(article, line_width),
-        link=link_text(item.link, line_width, _NO_LINK),
+        link=link_text(headline.link, line_width, _NO_LINK),
         chips=chips,
         more=more,
         caption=caption,
     )
 
 
-def pending_article(item: NewsItem, width: int) -> ArticleText:
+def pending_article(headline: NewsItem, width: int) -> ArticleText:
     """Spell a headline whose article has not been read yet.
 
     Args:
-        item: The headline, from the list.
+        headline: The headline, from the list.
         width: The width of a line, from ``stored_text.layout_width``.
 
     Returns:
@@ -267,7 +267,7 @@ def pending_article(item: NewsItem, width: int) -> ArticleText:
         sits under the headline just chosen.
     """
     return dataclasses.replace(
-        article_text(item, None, width), body="", chips=(), more=0, caption=""
+        article_text(headline, None, width), body="", chips=(), more=0, caption=""
     )
 
 
@@ -280,14 +280,14 @@ def _columns(rows: Sequence[NewsItem]) -> tuple[Column, ...]:
     )
 
 
-def _title(item: NewsItem, width: int) -> str:
-    return "\n".join(wrap_text(one_line(item.title, _TITLE_CHARS), width))
+def _title(headline: NewsItem, width: int) -> str:
+    return "\n".join(wrap_text(one_line(headline.title, _TITLE_CHARS), width))
 
 
-def _meta(item: NewsItem, width: int) -> str:
-    published = item.publish_time
+def _meta(headline: NewsItem, width: int) -> str:
+    published = headline.publish_time
     stamp = NO_VALUE if published is None else f"{_utc_minute(published)} UTC"
-    publisher = one_line(item.publisher, _PUBLISHER_CHARS)
+    publisher = one_line(headline.publisher, _PUBLISHER_CHARS)
     return "\n".join(wrap_text(f"{publisher}  {stamp}", width))
 
 

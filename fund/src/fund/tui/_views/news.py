@@ -41,7 +41,7 @@ from fund.tui._views.news_model import (
     ArticleText,
     NewsList,
     article_text,
-    item_at,
+    headline_at,
     news_header,
     news_list,
     pending_article,
@@ -87,13 +87,13 @@ class _Opened:
     """The headline whose article the pane shows, and what is known of the article.
 
     Attributes:
-        item: The headline that was chosen.
+        headline: The headline that was chosen.
         article: The stored article once it was read; ``None`` before that, and after a
             read that found the listing no longer stores it.
         read: Whether the read of the article has answered.
     """
 
-    item: NewsItem
+    headline: NewsItem
     article: NewsArticle | None = None
     read: bool = False
 
@@ -193,7 +193,7 @@ class NewsView(InstrumentView):
 
     def detail_key(self) -> Hashable | None:
         """Name the article that was chosen, by Yahoo's id, or ``None`` for none."""
-        return None if self._opened is None else self._opened.item.news_uuid
+        return None if self._opened is None else self._opened.headline.news_uuid
 
     def read_detail(
         self, session: Session, symbol: str, key: Hashable
@@ -218,7 +218,7 @@ class NewsView(InstrumentView):
             outcome: What :meth:`read_detail` returned.
         """
         opened = self._opened
-        if opened is None or opened.item.news_uuid != key:
+        if opened is None or opened.headline.news_uuid != key:
             return
         self._opened = dataclasses.replace(opened, article=outcome.view, read=True)
         self._draw_article()
@@ -252,10 +252,10 @@ class NewsView(InstrumentView):
         shown = self._shown
         if shown is None:
             return
-        item = item_at(shown.feed, self._page, self._row)
-        if item is None or (self._opened and self._opened.item == item):
+        headline = headline_at(shown.feed, self._page, self._row)
+        if headline is None or (self._opened and self._opened.headline == headline):
             return
-        self._opened = _Opened(item)
+        self._opened = _Opened(headline)
         self._draw_article()
         self.query_one(f"#{_ARTICLE_ID}", ArticlePane).scroll_home(animate=False)
         self.detail_changed()
@@ -331,8 +331,8 @@ class NewsView(InstrumentView):
 
     def _opened_text(self, opened: _Opened) -> ArticleText:
         if not opened.read:
-            return pending_article(opened.item, self._line_width)
-        return article_text(opened.item, opened.article, self._line_width)
+            return pending_article(opened.headline, self._line_width)
+        return article_text(opened.headline, opened.article, self._line_width)
 
     def _show_missing(self, symbol: str) -> None:
         self.query_one(f"#{_EMPTY_ID}", Static).update(no_data("news", symbol))
