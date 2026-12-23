@@ -768,7 +768,8 @@ class FxBoardReader(Protocol):
     """Read-only access to the stored currency rates, for the FX screen.
 
     Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
-    a read-only transaction under a statement time limit.
+    a read-only transaction under a statement time limit. A non-finite rate is skipped,
+    as if the observation did not exist.
     """
 
     def pairs(self) -> tuple[PairLevel, ...]:

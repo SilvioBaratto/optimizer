@@ -27,6 +27,8 @@ from portopt_db.repositories.macro_views.fx_board_reader import FxBoardReadRepos
 
 _LATEST = dt.date(2026, 12, 11)
 _FETCHED = dt.datetime(2026, 12, 12, 7, 0)
+_LATER_FETCH = dt.datetime(2026, 12, 13, 7, 0)
+_INFINITE = (float("inf"), float("-inf"))
 _READS = (("pairs", ()), ("history", ("EUR", "GBP")))
 
 
@@ -35,7 +37,12 @@ def _day(days_back: int) -> dt.date:
 
 
 def _store(
-    session: Session, quote: str, rates: dict[dt.date, float], *, base: str = "EUR"
+    session: Session,
+    quote: str,
+    rates: dict[dt.date, float],
+    *,
+    base: str = "EUR",
+    stamp: dt.datetime = _FETCHED,
 ) -> None:
     session.execute(
         sa.insert(FxRate),
@@ -46,7 +53,7 @@ def _store(
                 "quote_currency": quote,
                 "date": date,
                 "rate": rate,
-                "updated_at": _FETCHED,
+                "updated_at": stamp,
             }
             for date, rate in rates.items()
         ],
@@ -119,6 +126,74 @@ def test_no_more_pairs_than_the_limit_are_read(db_session: Session) -> None:
         _store(db_session, f"{number:03d}", {_LATEST: 1.0})
 
     assert len(_reader(db_session).pairs()) == PAIR_LIMIT
+
+
+@pytest.mark.parametrize("infinite", _INFINITE)
+def test_a_non_finite_newest_rate_leaves_rate_and_day_ago(
+    db_session: Session, infinite: float
+) -> None:
+    _store(db_session, "GBP", {_day(0): infinite}, stamp=_LATER_FETCH)
+    _store(db_session, "GBP", {_day(1): 1.15, _day(2): 1.14})
+
+    (pair,) = _reader(db_session).pairs()
+
+    assert (pair.date, pair.rate, pair.day_ago) == (_day(1), 1.15, 1.14)
+    assert pair.updated_at == _FETCHED
+
+
+def test_two_non_finite_newest_rates_do_not_drop_the_pair(
+    db_session: Session,
+) -> None:
+    above, below = _INFINITE
+    _store(
+        db_session,
+        "GBP",
+        {_day(0): above, _day(1): below, _day(2): 1.15, _day(3): 1.14},
+    )
+
+    (pair,) = _reader(db_session).pairs()
+
+    assert (pair.date, pair.rate, pair.day_ago) == (_day(2), 1.15, 1.14)
+
+
+@pytest.mark.parametrize("infinite", _INFINITE)
+def test_a_non_finite_rate_on_a_look_back_date_is_passed_over(
+    db_session: Session, infinite: float
+) -> None:
+    _store(
+        db_session,
+        "GBP",
+        {
+            _day(0): 1.16,
+            _day(30): infinite,
+            _day(31): 1.14,
+            _day(365): infinite,
+            _day(366): 1.2,
+        },
+    )
+
+    (pair,) = _reader(db_session).pairs()
+
+    assert (pair.month_ago, pair.year_ago) == (1.14, 1.2)
+
+
+def test_a_pair_with_no_finite_rate_takes_no_place_under_the_pair_limit(
+    db_session: Session,
+) -> None:
+    _store(db_session, "AAA", {_LATEST: float("inf")})
+    for number in range(PAIR_LIMIT):
+        _store(db_session, f"{number:03d}", {_LATEST: 1.0}, base="ZZZ")
+
+    assert len(_reader(db_session).pairs()) == PAIR_LIMIT
+
+
+def test_a_non_finite_rate_takes_no_place_under_the_history_cap(
+    db_session: Session,
+) -> None:
+    finite = {_day(back): 1.0 + back for back in range(1, SERIES_LIMIT + 1)}
+    _store(db_session, "GBP", finite | {_day(0): float("inf")})
+
+    assert len(_reader(db_session).history("EUR", "GBP")) == SERIES_LIMIT
 
 
 def test_nothing_stored_reads_as_no_pairs(db_session: Session) -> None:

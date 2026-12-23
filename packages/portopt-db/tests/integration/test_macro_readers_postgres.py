@@ -22,6 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from portopt_db.instrument_views import READ_TIMEOUT_MS
+from portopt_db.macro_views import MONTH_BACK_DAYS, YEAR_BACK_DAYS
 from portopt_db.models.macro.macro_regime import FredObservation
 from portopt_db.models.market_data.fx_rates import FxRate
 from portopt_db.models.universe.universe import Exchange
@@ -60,6 +61,66 @@ def seeded(pg_session: Session) -> None:
         ]
     )
     pg_session.flush()
+
+
+@pytest.fixture
+def seeded_non_finite(pg_session: Session, seeded: None) -> None:
+    """Non-finite rows where the latest, previous and look-back reads would land.
+
+    ``fx_rates.rate`` is a constrained ``numeric``, which holds ``NaN`` but no
+    infinity.
+    """
+    newest, next_newest = (_LATEST + dt.timedelta(days=ahead) for ahead in (2, 1))
+    month_back = _LATEST - dt.timedelta(days=MONTH_BACK_DAYS)
+    year_back = _LATEST - dt.timedelta(days=YEAR_BACK_DAYS)
+    pg_session.add_all(
+        [
+            FredObservation(series_id=_SERIES, date=date, value=float(value))
+            for date, value in (
+                (newest, "nan"),
+                (next_newest, "inf"),
+                (year_back, "nan"),
+                (year_back - dt.timedelta(days=1), "-inf"),
+            )
+        ]
+    )
+    pg_session.add_all(
+        [
+            FxRate(
+                base_currency=_BASE,
+                quote_currency=_QUOTE,
+                date=date,
+                rate=Decimal("NaN"),
+            )
+            for date in (newest, next_newest, month_back, year_back)
+        ]
+    )
+    pg_session.flush()
+
+
+def test_nan_and_infinity_are_passed_over_by_every_read(
+    pg_session: Session, seeded_non_finite: None
+) -> None:
+    """PostgreSQL sorts ``NaN`` above every number, unlike a Python comparison."""
+    answers = _read_all(pg_session)
+
+    (level,) = answers["levels"]
+    (pair,) = [pair for pair in answers["pairs"] if pair.base == _BASE]
+    assert (level.date, level.latest, level.previous, level.year_ago) == (
+        _LATEST,
+        4.3,
+        3.9,
+        3.9,
+    )
+    assert (pair.date, pair.rate, pair.day_ago, pair.month_ago, pair.year_ago) == (
+        _LATEST,
+        1.1545,
+        1.2,
+        1.2,
+        1.2,
+    )
+    assert [point.value for point in answers["economic_history"]] == [3.9, 4.3]
+    assert [point.value for point in answers["fx_history"]] == [1.2, 1.1545]
 
 
 def _read_all(session: Session) -> dict[str, Any]:

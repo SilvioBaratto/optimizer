@@ -24,8 +24,9 @@ from portopt_db.macro_views import (
 )
 from portopt_db.models.macro.macro_regime import FredObservation
 from portopt_db.repositories.macro_views._series import (
+    is_finite,
     points_of,
-    value_at,
+    standing_of,
     value_back,
 )
 from portopt_db.repositories.read_only import reading
@@ -33,37 +34,31 @@ from portopt_db.repositories.read_only import reading
 if TYPE_CHECKING:
     from portopt_db.repositories.macro_views._series import DatedSelect
 
-_LATEST_AND_PREVIOUS = 2
-
 
 def _newest_first(series_id: str) -> DatedSelect:
     return (
         sa.select(
             FredObservation.date, FredObservation.value, FredObservation.updated_at
         )
-        .where(
-            FredObservation.series_id == series_id, FredObservation.value.is_not(None)
-        )
+        .where(FredObservation.series_id == series_id, is_finite(FredObservation.value))
         .order_by(FredObservation.date.desc())
     )
 
 
 def _level(session: Session, series_id: str) -> SeriesLevel | None:
     newest_first = _newest_first(series_id)
-    rows = session.execute(newest_first.limit(_LATEST_AND_PREVIOUS)).all()
-    points = points_of(rows)
-    if not points:
+    standing = standing_of(session, newest_first)
+    if standing is None:
         return None
-    latest = points[0]
     return SeriesLevel(
         series_id=series_id,
-        latest=latest.value,
-        date=latest.date,
-        previous=value_at(points, 1),
+        latest=standing.latest,
+        date=standing.date,
+        previous=standing.previous,
         year_ago=value_back(
-            session, newest_first, FredObservation.date, latest.date, YEAR_BACK_DAYS
+            session, newest_first, FredObservation.date, standing.date, YEAR_BACK_DAYS
         ),
-        updated_at=rows[0].updated_at,
+        updated_at=standing.updated_at,
     )
 
 
@@ -110,8 +105,8 @@ class EconomicReadRepository:
             series_id: The FRED identifier, matched exactly.
 
         Returns:
-            At most ``SERIES_LIMIT`` observations that have a value, oldest first;
-            empty for a series with nothing stored.
+            At most ``SERIES_LIMIT`` observations with a finite value, oldest first;
+            empty for a series that has none.
 
         Raises:
             sqlalchemy.exc.DBAPIError: As for :meth:`levels`.

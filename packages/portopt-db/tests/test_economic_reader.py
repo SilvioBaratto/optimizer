@@ -30,6 +30,8 @@ from portopt_db.repositories.macro_views.economic_reader import (
 _LATEST = dt.date(2026, 12, 11)
 _FETCHED = dt.datetime(2026, 12, 12, 7, 0)
 _EARLIER_FETCH = dt.datetime(2026, 11, 1, 7, 0)
+_LATER_FETCH = dt.datetime(2026, 12, 13, 7, 0)
+_INFINITE = (float("inf"), float("-inf"))
 _READS = (("levels", (("DGS10",),)), ("history", ("DGS10",)))
 
 
@@ -116,6 +118,52 @@ def test_a_missing_value_is_skipped(db_session: Session) -> None:
         SeriesPoint(_day(3), 4.1),
         SeriesPoint(_day(1), 4.2),
     )
+
+
+@pytest.mark.parametrize("infinite", _INFINITE)
+def test_a_non_finite_newest_value_leaves_latest_and_previous(
+    db_session: Session, infinite: float
+) -> None:
+    _store(db_session, "DGS10", {_day(0): infinite}, stamp=_LATER_FETCH)
+    _store(db_session, "DGS10", {_day(1): 4.2, _day(2): 4.1})
+
+    level = _level(db_session)
+
+    assert (level.date, level.latest, level.previous) == (_day(1), 4.2, 4.1)
+    assert level.updated_at == _FETCHED
+
+
+def test_two_non_finite_newest_values_do_not_drop_the_series(
+    db_session: Session,
+) -> None:
+    above, below = _INFINITE
+    _store(
+        db_session,
+        "DGS10",
+        {_day(0): above, _day(1): below, _day(2): 4.2, _day(3): 4.1},
+    )
+
+    level = _level(db_session)
+
+    assert (level.date, level.latest, level.previous) == (_day(2), 4.2, 4.1)
+
+
+@pytest.mark.parametrize("infinite", _INFINITE)
+def test_a_non_finite_value_on_the_look_back_date_is_passed_over(
+    db_session: Session, infinite: float
+) -> None:
+    _store(db_session, "DGS10", {_day(0): 4.3, _day(365): infinite, _day(366): 3.6})
+
+    assert _level(db_session).year_ago == 3.6
+
+
+def test_a_non_finite_value_takes_no_place_under_the_history_cap(
+    db_session: Session,
+) -> None:
+    finite = {_day(back): float(back) for back in range(1, SERIES_LIMIT + 1)}
+    _store(db_session, "USRECDM", finite | {_day(0): float("inf")})
+
+    assert len(_reader(db_session).history("USRECDM")) == SERIES_LIMIT
 
 
 def test_the_stamp_is_the_fetch_of_the_latest_value(db_session: Session) -> None:

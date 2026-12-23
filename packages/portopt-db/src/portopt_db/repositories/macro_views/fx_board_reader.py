@@ -26,8 +26,9 @@ from portopt_db.macro_views import (
 )
 from portopt_db.models.market_data.fx_rates import FxRate
 from portopt_db.repositories.macro_views._series import (
+    is_finite,
     points_of,
-    value_at,
+    standing_of,
     value_back,
 )
 from portopt_db.repositories.read_only import reading
@@ -35,13 +36,15 @@ from portopt_db.repositories.read_only import reading
 if TYPE_CHECKING:
     from portopt_db.repositories.macro_views._series import DatedSelect
 
-_LATEST_AND_PREVIOUS = 2
-
 
 def _newest_first(base: str, quote: str) -> DatedSelect:
     return (
         sa.select(FxRate.date, FxRate.rate.label("value"), FxRate.updated_at)
-        .where(FxRate.base_currency == base, FxRate.quote_currency == quote)
+        .where(
+            FxRate.base_currency == base,
+            FxRate.quote_currency == quote,
+            is_finite(FxRate.rate),
+        )
         .order_by(FxRate.date.desc())
     )
 
@@ -49,6 +52,7 @@ def _newest_first(base: str, quote: str) -> DatedSelect:
 def _stored_pairs(session: Session) -> list[tuple[str, str]]:
     query = (
         sa.select(FxRate.base_currency, FxRate.quote_currency)
+        .where(is_finite(FxRate.rate))
         .distinct()
         .order_by(FxRate.base_currency, FxRate.quote_currency)
         .limit(PAIR_LIMIT)
@@ -58,24 +62,22 @@ def _stored_pairs(session: Session) -> list[tuple[str, str]]:
 
 def _pair(session: Session, base: str, quote: str) -> PairLevel | None:
     newest_first = _newest_first(base, quote)
-    rows = session.execute(newest_first.limit(_LATEST_AND_PREVIOUS)).all()
-    points = points_of(rows)
-    if not points:
+    standing = standing_of(session, newest_first)
+    if standing is None:
         return None
-    latest = points[0]
     month_ago, year_ago = (
-        value_back(session, newest_first, FxRate.date, latest.date, days)
+        value_back(session, newest_first, FxRate.date, standing.date, days)
         for days in (MONTH_BACK_DAYS, YEAR_BACK_DAYS)
     )
     return PairLevel(
         base=base,
         quote=quote,
-        rate=latest.value,
-        date=latest.date,
-        day_ago=value_at(points, 1),
+        rate=standing.latest,
+        date=standing.date,
+        day_ago=standing.previous,
         month_ago=month_ago,
         year_ago=year_ago,
-        updated_at=rows[0].updated_at,
+        updated_at=standing.updated_at,
     )
 
 
@@ -97,6 +99,9 @@ class FxBoardReadRepository:
 
     def pairs(self) -> tuple[PairLevel, ...]:
         """Read where each stored pair stands.
+
+        A rate that is not finite is skipped, so a pair with no other rate is not
+        listed.
 
         Returns:
             At most ``PAIR_LIMIT`` pairs, ordered by base then quote code.
@@ -120,8 +125,8 @@ class FxBoardReadRepository:
             quote: ISO-4217 code of the unit being priced.
 
         Returns:
-            At most ``SERIES_LIMIT`` rates, oldest first; empty for a pair that is not
-            stored.
+            At most ``SERIES_LIMIT`` finite rates, oldest first; empty for a pair that
+            has none.
 
         Raises:
             sqlalchemy.exc.DBAPIError: As for :meth:`pairs`.
