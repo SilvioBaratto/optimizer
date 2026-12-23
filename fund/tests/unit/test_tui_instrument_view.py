@@ -57,6 +57,7 @@ from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui._views.tickets import TicketsView
+from fund.tui._views.top import TopView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -378,6 +379,7 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "ECO": (EcoView, ("up", "down", "enter", "escape", "r")),
     "FX": (FxView, ("up", "down", "enter", "escape", "r")),
     "MKTS": (MktsView, ("up", "down", "enter", "escape", "r")),
+    "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"

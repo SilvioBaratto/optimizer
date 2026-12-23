@@ -13,8 +13,8 @@ units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersRead
 :class:`EventsReader` and :class:`CalendarReader`) return those of
 :mod:`portopt_db.stored_views`, the ETF port (:class:`EtfReader`) those of
 :mod:`portopt_db.etf_views`, and the macro ports (:class:`EconomicReader`,
-:class:`FxBoardReader` and :class:`MarketBoardReader`) those of
-:mod:`portopt_db.macro_views`. The module imports only the standard library and those
+:class:`FxBoardReader`, :class:`MarketBoardReader` and :class:`MacroNewsReader`) those
+of :mod:`portopt_db.macro_views`. The module imports only the standard library and those
 four siblings, so a consumer can type against a port without importing a repository.
 """
 
@@ -39,6 +39,7 @@ from portopt_db.instrument_views import (
     SurprisesView,
 )
 from portopt_db.macro_views import (
+    MacroNewsFeed,
     PairLevel,
     QuoteBoard,
     SectorBoard,
@@ -843,6 +844,39 @@ class MarketBoardReader(Protocol):
         ...
 
 
+@runtime_checkable
+class MacroNewsReader(Protocol):
+    """Read-only access to the macro news, for the TOP screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit.
+    """
+
+    def headlines(self, theme: str | None) -> MacroNewsFeed:
+        """Read the newest headlines of one theme, or of all.
+
+        Args:
+            theme: The stored theme name, or ``None`` for every article.
+
+        Returns:
+            At most ``MACRO_NEWS_LIMIT`` headlines, the newest first; an empty feed with
+            nothing stored.
+        """
+        ...
+
+    def body(self, news_id: uuid.UUID) -> str | None:
+        """Read the text of one article.
+
+        Args:
+            news_id: The id of a headline of :meth:`headlines`.
+
+        Returns:
+            The full text, else the snippet, else ``None`` when neither is stored or
+            the article is gone.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
     "CalendarReader",
@@ -860,6 +894,7 @@ __all__ = [
     "InstrumentHit",
     "InstrumentSearchReader",
     "InstrumentSummary",
+    "MacroNewsReader",
     "MarketBoardReader",
     "NewsReader",
     "OptionsReader",

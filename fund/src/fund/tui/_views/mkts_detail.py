@@ -13,7 +13,6 @@ agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light.
 
 from __future__ import annotations
 
-from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -22,6 +21,7 @@ from textual.widgets import Static
 
 from fund import observe
 from fund.tui._views.cal_model import not_in_universe
+from fund.tui._views.detail_worker import start_detail_read
 from fund.tui._views.instrument_detail import (
     DetailChannel,
     DetailIdentity,
@@ -37,7 +37,7 @@ from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_widgets import set_line
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable
+    from collections.abc import Hashable
 
     from portopt_db.macro_views import SectorDetail
     from sqlalchemy.orm import Session
@@ -215,16 +215,8 @@ class SectorDetailPane(Vertical):
             request = self._channel.begin(identity)
             scope = partial(_short_session, self._host.shell._session_factory)
             read = make_detail_read(request, identity, scope, _read_detail)
-            self.run_worker(
-                partial(self._fetch, read), thread=True, group=_GROUP, exclusive=True
-            )
+            start_detail_read(self, _GROUP, read, self._apply)
         self.redraw()
-
-    def _fetch(self, read: Callable[[], DetailAnswer]) -> None:
-        answer = read()
-        # The loop is gone once the app has exited while a read was still running.
-        with suppress(RuntimeError):
-            self.app.call_from_thread(self._apply, answer)
 
     def _apply(self, answer: DetailAnswer) -> None:
         outcome = self._channel.accept(

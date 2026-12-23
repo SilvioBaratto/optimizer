@@ -1,14 +1,16 @@
 """In-memory macro readers for the observe and cockpit tests.
 
 :class:`FakeMacroWorld` extends :class:`_etf_fakes.FakeEtfWorld` with a fake of each
-Macro port (``EconomicReader``, ``FxBoardReader`` and ``MarketBoardReader``), so a test
-needs no database and a cockpit test still has listings to open. A reader answers as the
-real one does when nothing is stored: an empty tuple or an empty board.
-:meth:`FakeMacroWorld.install` swaps the ``fund.readers`` factories for the fakes.
+Macro port (``EconomicReader``, ``FxBoardReader``, ``MarketBoardReader`` and
+``MacroNewsReader``), so a test needs no database and a cockpit test still has listings
+to open. A reader answers as the real one does when nothing is stored: an empty tuple,
+board or feed. :meth:`FakeMacroWorld.install` swaps the ``fund.readers`` factories for
+the fakes.
 
 Each reader method is recorded, and can be made to fail, under its own name:
 ``economic_levels``, ``economic_history``, ``fx_pairs``, ``fx_history``,
-``market_quotes``, ``market_sectors`` and ``market_sector_detail``.
+``market_quotes``, ``market_sectors``, ``market_sector_detail``, ``macro_headlines``
+and ``macro_body``.
 
 What it does not model: the read-only transaction, the statement limit, the row caps and
 the ordering of the real readers; it serves whatever it was given.
@@ -17,6 +19,7 @@ the ordering of the real readers; it serves whatever it was given.
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -24,6 +27,8 @@ import pytest
 from _etf_fakes import FakeEtfWorld
 from portopt_db.macro_views import (
     CompanyRow,
+    MacroHeadline,
+    MacroNewsFeed,
     PairLevel,
     QuoteBoard,
     QuoteRow,
@@ -213,6 +218,27 @@ def make_detail(**overrides: Any) -> SectorDetail:
     return SectorDetail(**{**fields, **overrides})
 
 
+def make_headline(**overrides: Any) -> MacroHeadline:
+    """Build a headline about the yield curve.
+
+    Args:
+        **overrides: ``MacroHeadline`` field values that differ from the defaults; an
+            article that is not given an id gets one of its own.
+
+    Returns:
+        The headline.
+    """
+    fields: dict[str, Any] = {
+        "news_id": uuid.uuid4(),
+        "publish_time": _STAMP,
+        "publisher": "Reuters",
+        "title": "Yields rise",
+        "link": "https://example.test/yields",
+        "themes": ("yield_curve",),
+    }
+    return MacroHeadline(**{**fields, **overrides})
+
+
 class FakeMacroWorld(FakeEtfWorld):
     """Listings, plus what is stored of the data the Macro screens read.
 
@@ -225,6 +251,8 @@ class FakeMacroWorld(FakeEtfWorld):
         quote_board: The quote snapshot.
         sector_boards: The sectors by region; a region without one has none.
         sector_details: The industries and companies by sector key and region.
+        news: The macro headlines, newest first.
+        news_bodies: The text by article id; an article without one has none stored.
     """
 
     def __init__(self) -> None:
@@ -238,6 +266,8 @@ class FakeMacroWorld(FakeEtfWorld):
         self.quote_board = make_quote_board()
         self.sector_boards: dict[str, SectorBoard] = {}
         self.sector_details: dict[tuple[str, str], SectorDetail] = {}
+        self.news: tuple[MacroHeadline, ...] = ()
+        self.news_bodies: dict[uuid.UUID, str] = {}
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Make the ``fund.readers`` factories hand out this world's fakes.
@@ -254,6 +284,9 @@ class FakeMacroWorld(FakeEtfWorld):
         )
         monkeypatch.setattr(
             readers, "market_board_reader", self._factory(FakeMarketBoardReader)
+        )
+        monkeypatch.setattr(
+            readers, "macro_news_reader", self._factory(FakeMacroNewsReader)
         )
 
 
@@ -317,3 +350,30 @@ class FakeMarketBoardReader:
         self._world.record("market_sector_detail")
         stored = self._world.sector_details.get((sector_key, region))
         return stored or SectorDetail(sector_key, region, (), (), None)
+
+
+class FakeMacroNewsReader:
+    """A ``MacroNewsReader`` over the world's macro news."""
+
+    def __init__(self, world: FakeMacroWorld) -> None:
+        """Read from ``world``."""
+        self._world = world
+
+    def headlines(self, theme: str | None) -> MacroNewsFeed:
+        """Return the headlines of the theme, or all of them."""
+        self._world.record("macro_headlines")
+        rows = tuple(
+            row for row in self._world.news if theme is None or theme in row.themes
+        )
+        times = [row.publish_time for row in rows if row.publish_time is not None]
+        return MacroNewsFeed(
+            rows,
+            len(rows),
+            _STAMP if self._world.news else None,
+            max(times, default=None),
+        )
+
+    def body(self, news_id: uuid.UUID) -> str | None:
+        """Return the stored text of the article, or ``None``."""
+        self._world.record("macro_body")
+        return self._world.news_bodies.get(news_id)

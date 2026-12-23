@@ -54,6 +54,7 @@ from portopt_db.ports import (
     InstrumentClass,
     InstrumentSearchReader,
     InstrumentSummary,
+    MacroNewsReader,
     MarketBoardReader,
     NewsReader,
     OptionsReader,
@@ -81,6 +82,9 @@ from portopt_db.repositories.macro_views.economic_reader import (
     EconomicReadRepository,
 )
 from portopt_db.repositories.macro_views.fx_board_reader import FxBoardReadRepository
+from portopt_db.repositories.macro_views.macro_news_reader import (
+    MacroNewsReadRepository,
+)
 from portopt_db.repositories.macro_views.market_board_reader import (
     MarketBoardReadRepository,
 )
@@ -113,6 +117,7 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (EconomicReader, EconomicReadRepository),
     (FxBoardReader, FxBoardReadRepository),
     (MarketBoardReader, MarketBoardReadRepository),
+    (MacroNewsReader, MacroNewsReadRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.

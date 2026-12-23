@@ -1,9 +1,9 @@
-"""``fund.observe`` reads for the Macro screens: ECO, FX and MKTS.
+"""``fund.observe`` reads for the Macro screens: ECO, FX, MKTS and TOP.
 
 These screens follow no instrument, so each read hands back what the port of
-``fund.readers`` returned, an empty tuple or board standing for nothing stored. The
-reads never write and never commit; the repository behind the port makes the session's
-transaction read-only and bounds each read in time.
+``fund.readers`` returned, an empty tuple, board or feed standing for nothing stored.
+The reads never write and never commit; the repository behind the port makes the
+session's transaction read-only and bounds each read in time.
 
 The module is re-exported by :mod:`fund.observe`. It imports only the standard library
 at module load; ``fund.readers``, and through it every repository, is imported inside
@@ -16,7 +16,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    import uuid
+
     from portopt_db.macro_views import (
+        MacroNewsFeed,
         PairLevel,
         QuoteBoard,
         SectorBoard,
@@ -156,11 +159,50 @@ def market_sector_detail(session: Any, sector_key: str, region: str) -> SectorDe
     return market_board_reader(session).sector_detail(sector_key, region)
 
 
+def macro_headlines(session: Any, theme: str | None) -> MacroNewsFeed:
+    """Read the newest macro headlines of one theme, or of all, for the TOP screen.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        theme: The stored theme name, or ``None`` for every article.
+
+    Returns:
+        At most ``MACRO_NEWS_LIMIT`` headlines, the newest first; an empty feed with
+        nothing stored.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: As for :func:`economic_levels`.
+    """
+    from fund.readers import macro_news_reader
+
+    return macro_news_reader(session).headlines(theme)
+
+
+def macro_article_body(session: Any, news_id: uuid.UUID) -> str | None:
+    """Read the text of one macro news article, for the TOP screen.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        news_id: The id of a headline of :func:`macro_headlines`.
+
+    Returns:
+        The full text, else the snippet, else ``None``.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: As for :func:`economic_levels`.
+    """
+    from fund.readers import macro_news_reader
+
+    return macro_news_reader(session).body(news_id)
+
+
 __all__ = [
     "economic_history",
     "economic_levels",
     "fx_history",
     "fx_pairs",
+    "macro_article_body",
+    "macro_headlines",
     "market_quotes",
     "market_sector_detail",
     "market_sectors",

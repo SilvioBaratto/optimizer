@@ -23,7 +23,11 @@ from sqlalchemy.orm import Session
 
 from portopt_db.instrument_views import READ_TIMEOUT_MS
 from portopt_db.macro_views import MONTH_BACK_DAYS, YEAR_BACK_DAYS
-from portopt_db.models.macro.macro_regime import FredObservation
+from portopt_db.models.macro.macro_regime import (
+    FredObservation,
+    MacroNews,
+    MacroNewsTheme,
+)
 from portopt_db.models.market_data.fx_rates import FxRate
 from portopt_db.models.market_data.market_structure import (
     SectorIndustry,
@@ -36,6 +40,9 @@ from portopt_db.repositories.macro_views.economic_reader import (
     EconomicReadRepository,
 )
 from portopt_db.repositories.macro_views.fx_board_reader import FxBoardReadRepository
+from portopt_db.repositories.macro_views.macro_news_reader import (
+    MacroNewsReadRepository,
+)
 from portopt_db.repositories.macro_views.market_board_reader import (
     MarketBoardReadRepository,
 )
@@ -268,6 +275,41 @@ def test_no_market_read_scans_a_table(
         _read_market(pg_session)
 
     assert _plans_without_seqscan(pg_connection, statements) == []
+
+
+_THEME = "zz_theme"
+
+
+def test_the_news_reads_answer_and_leave_the_transaction_read_only(
+    pg_session: Session,
+) -> None:
+    article = MacroNews(
+        news_id="zz-news",
+        title="ZZ title",
+        publish_time=dt.datetime(2199, 1, 1, tzinfo=dt.timezone.utc),
+        full_content=" ",
+        snippet="ZZ snippet",
+        theme_entries=[MacroNewsTheme(theme=_THEME)],
+    )
+    pg_session.add(article)
+    pg_session.flush()
+    reader = MacroNewsReadRepository(pg_session)
+
+    feed = reader.headlines(_THEME)
+    everything = reader.headlines(None)
+    body = reader.body(article.id)
+    limit = pg_session.execute(text("SHOW statement_timeout")).scalar_one()
+    pg_session.add(Exchange(name="zz written after a read"))
+    with pytest.raises(DBAPIError) as refused:
+        pg_session.flush()
+
+    assert [(row.title, row.themes) for row in feed.articles] == [
+        ("ZZ title", (_THEME,))
+    ]
+    assert (feed.total, everything.articles[0].news_id) == (1, article.id)
+    assert body == "ZZ snippet"
+    assert limit == _STATEMENT_LIMIT
+    assert isinstance(refused.value.orig, pg_errors.ReadOnlySqlTransaction)
 
 
 @contextmanager

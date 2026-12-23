@@ -1,4 +1,4 @@
-"""Tests for the ``observe`` reads of the ECO, FX and MKTS screens.
+"""Tests for the ``observe`` reads of the ECO, FX, MKTS and TOP screens.
 
 Each read passes through one ``fund.readers`` port, so the tests replace the factories
 with the in-memory fakes of ``_macro_fakes``. A last group runs the real readers on the
@@ -11,14 +11,17 @@ import datetime as dt
 import subprocess
 import sys
 import textwrap
+import uuid
 
 import pytest
 from _macro_fakes import (
     FakeEconomicReader,
     FakeFxBoardReader,
+    FakeMacroNewsReader,
     FakeMacroWorld,
     FakeMarketBoardReader,
     make_detail,
+    make_headline,
     make_level,
     make_pair,
     make_points,
@@ -28,10 +31,15 @@ from _macro_fakes import (
     make_sector_board,
 )
 from portopt_db.macro_views import SeriesPoint
-from portopt_db.models.macro.macro_regime import FredObservation
+from portopt_db.models.macro.macro_regime import FredObservation, MacroNews
 from portopt_db.models.market_data.fx_rates import FxRate
 from portopt_db.models.market_data.market_summary import MarketSummary
-from portopt_db.ports import EconomicReader, FxBoardReader, MarketBoardReader
+from portopt_db.ports import (
+    EconomicReader,
+    FxBoardReader,
+    MacroNewsReader,
+    MarketBoardReader,
+)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -55,6 +63,7 @@ def test_the_fakes_satisfy_the_ports() -> None:
     assert isinstance(FakeEconomicReader(world), EconomicReader)
     assert isinstance(FakeFxBoardReader(world), FxBoardReader)
     assert isinstance(FakeMarketBoardReader(world), MarketBoardReader)
+    assert isinstance(FakeMacroNewsReader(world), MacroNewsReader)
 
 
 def test_economic_levels_asks_for_the_series_given(world: FakeMacroWorld) -> None:
@@ -120,6 +129,24 @@ def test_a_sector_detail_is_that_of_the_sector_and_region_asked(
     assert observe.market_sector_detail(_SESSION, "technology", "GB").companies == ()
 
 
+def test_macro_headlines_are_those_of_the_theme_asked(
+    world: FakeMacroWorld,
+) -> None:
+    world.news = (make_headline(themes=("yield_curve",)),)
+
+    assert observe.macro_headlines(_SESSION, "yield_curve").total == 1
+    assert observe.macro_headlines(_SESSION, "business_cycle").articles == ()
+    assert observe.macro_headlines(_SESSION, None).articles == world.news
+
+
+def test_a_macro_article_body_is_that_of_the_id_asked(world: FakeMacroWorld) -> None:
+    article = make_headline()
+    world.news_bodies[article.news_id] = "The text."
+
+    assert observe.macro_article_body(_SESSION, article.news_id) == "The text."
+    assert observe.macro_article_body(_SESSION, uuid.uuid4()) is None
+
+
 def test_a_database_error_reaches_the_caller(world: FakeMacroWorld) -> None:
     world.errors["fx_pairs"] = OperationalError("SELECT 1", {}, Exception("lost"))
 
@@ -162,6 +189,7 @@ def test_importing_observe_loads_no_macro_repository() -> None:
         ("economic_reader", "economic_reader"),
         ("fx_board_reader", "fx_board_reader"),
         ("market_board_reader", "market_board_reader"),
+        ("macro_news_reader", "macro_news_reader"),
     ],
 )
 def test_calling_a_factory_loads_the_repository_it_needs(
@@ -206,3 +234,14 @@ def test_the_real_market_reader_composes(db_session: Session) -> None:
     assert (quote.symbol, quote.price) == ("^GSPC", 7000.0)
     assert observe.market_sectors(db_session, "US").rows == ()
     assert observe.market_sector_detail(db_session, "energy", "US").as_of is None
+
+
+def test_the_real_news_reader_composes(db_session: Session) -> None:
+    db_session.add(MacroNews(news_id="n1", title="Title", snippet="Text."))
+    db_session.flush()
+
+    (article,) = observe.macro_headlines(db_session, None).articles
+
+    assert isinstance(readers.macro_news_reader(db_session), MacroNewsReader)
+    assert (article.title, article.themes) == ("Title", ())
+    assert observe.macro_article_body(db_session, article.news_id) == "Text."

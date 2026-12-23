@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         HoldersReader,
         InsidersReader,
         InstrumentSearchReader,
+        MacroNewsReader,
         MarketBoardReader,
         NewsReader,
         OptionsReader,
@@ -303,6 +304,20 @@ def market_board_reader(session: Session) -> MarketBoardReader:
     return MarketBoardReadRepository(session)
 
 
+def macro_news_reader(session: Session) -> MacroNewsReader:
+    """Return the read-only macro news reader behind the TOP screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.macro_news_reader import (
+        MacroNewsReadRepository,
+    )
+
+    return MacroNewsReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
     "calendar_reader",
@@ -316,6 +331,7 @@ __all__ = [
     "holders_reader",
     "insiders_reader",
     "instrument_search_reader",
+    "macro_news_reader",
     "market_board_reader",
     "news_reader",
     "options_reader",

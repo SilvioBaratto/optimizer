@@ -1,12 +1,13 @@
 """The result types and limits of the cockpit's Macro screens.
 
-The ECO, FX and MKTS screens read the stored economic series, currency rates, index
-quotes and sector rollups without writing anything.
-:class:`portopt_db.ports.EconomicReader`, :class:`portopt_db.ports.FxBoardReader` and
-:class:`portopt_db.ports.MarketBoardReader` are the readers the cockpit types against
-and they return the frozen dataclasses defined here. This module imports only the
-standard library, so a view can name the types and a test can fake a reader without
-importing SQLAlchemy or a repository.
+The ECO, FX, MKTS and TOP screens read the stored economic series, currency rates, index
+quotes, sector rollups and macro news without writing anything.
+:class:`portopt_db.ports.EconomicReader`, :class:`portopt_db.ports.FxBoardReader`,
+:class:`portopt_db.ports.MarketBoardReader` and
+:class:`portopt_db.ports.MacroNewsReader` are the readers the cockpit types against and
+they return the frozen dataclasses defined here. This module imports only the standard
+library, so a view can name the types and a test can fake a reader without importing
+SQLAlchemy or a repository.
 
 Values follow the stored columns and nothing is converted:
 
@@ -26,6 +27,7 @@ before it, or the newest one on or before the latest date minus ``MONTH_BACK_DAY
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass
 
 SERIES_LIMIT = 5_000
@@ -36,6 +38,9 @@ QUOTE_LIMIT = 500
 SECTOR_LIMIT = 50
 INDUSTRY_LIMIT = 100
 COMPANY_LIMIT = 100
+MACRO_NEWS_LIMIT = 200
+# The most themes of one article the headline read takes.
+THEME_LIMIT = 20
 # The order the market groups are listed in; a market not named here follows them.
 MARKET_ORDER = (
     "US",
@@ -228,17 +233,60 @@ class SectorDetail:
     as_of: dt.date | None
 
 
+@dataclass(frozen=True)
+class MacroHeadline:
+    """One macro news article without its text (``macro_news``).
+
+    Attributes:
+        news_id: The id of the article's row, which the body is read by.
+        publish_time: When it was published, or ``None``.
+        publisher: Who published it, or ``None``.
+        title: Its headline, or ``None``.
+        link: Its address, or ``None``.
+        themes: The macro themes it was tagged with, by name.
+    """
+
+    news_id: uuid.UUID
+    publish_time: dt.datetime | None
+    publisher: str | None
+    title: str | None
+    link: str | None
+    themes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MacroNewsFeed:
+    """The newest macro headlines, of one theme or of all.
+
+    Attributes:
+        articles: The newest headlines, at most ``MACRO_NEWS_LIMIT``; an article with no
+            publication time comes after every dated one.
+        total: How many articles of the theme are stored.
+        fetched_at: The newest fetch of any macro article, ``None`` with none stored.
+        newest_article: The newest publication time among the theme's articles.
+    """
+
+    articles: tuple[MacroHeadline, ...]
+    total: int
+    fetched_at: dt.datetime | None
+    newest_article: dt.datetime | None
+
+
 __all__ = [
     "COMPANY_LIMIT",
     "INDUSTRY_LIMIT",
+    "MACRO_NEWS_LIMIT",
     "MARKET_ORDER",
     "MONTH_BACK_DAYS",
     "PAIR_LIMIT",
     "QUOTE_LIMIT",
     "SECTOR_LIMIT",
     "SERIES_LIMIT",
+    "THEME_LIMIT",
     "YEAR_BACK_DAYS",
     "CompanyRow",
+    "MacroHeadline",
+    "MacroNewsFeed",
     "PairLevel",
     "QuoteBoard",
     "QuoteRow",

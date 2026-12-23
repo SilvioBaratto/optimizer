@@ -12,6 +12,7 @@ import dataclasses
 import datetime as dt
 import subprocess
 import sys
+import uuid
 
 import pytest
 
@@ -19,14 +20,18 @@ from portopt_db import macro_views
 from portopt_db.macro_views import (
     COMPANY_LIMIT,
     INDUSTRY_LIMIT,
+    MACRO_NEWS_LIMIT,
     MARKET_ORDER,
     MONTH_BACK_DAYS,
     PAIR_LIMIT,
     QUOTE_LIMIT,
     SECTOR_LIMIT,
     SERIES_LIMIT,
+    THEME_LIMIT,
     YEAR_BACK_DAYS,
     CompanyRow,
+    MacroHeadline,
+    MacroNewsFeed,
     PairLevel,
     QuoteBoard,
     QuoteRow,
@@ -38,6 +43,7 @@ from portopt_db.macro_views import (
 )
 
 _DAY = dt.date(2026, 12, 11)
+_ID = uuid.UUID(int=1)
 _STAMP = dt.datetime(2026, 12, 12, 7, 0, tzinfo=dt.timezone.utc)
 
 _FIELD_ORDER: dict[type, tuple[str, ...]] = {
@@ -83,6 +89,15 @@ _FIELD_ORDER: dict[type, tuple[str, ...]] = {
     SectorBoard: ("region", "rows", "as_of", "updated_at"),
     CompanyRow: ("symbol", "name", "weight", "rating", "known"),
     SectorDetail: ("sector_key", "region", "industries", "companies", "as_of"),
+    MacroHeadline: (
+        "news_id",
+        "publish_time",
+        "publisher",
+        "title",
+        "link",
+        "themes",
+    ),
+    MacroNewsFeed: ("articles", "total", "fetched_at", "newest_article"),
 }
 
 
@@ -97,6 +112,8 @@ def _one_of_each_value_type() -> tuple[object, ...]:
         SectorBoard("US", (), _DAY, _STAMP),
         CompanyRow("XOM", "Exxon", 0.2, "Buy", True),
         SectorDetail("energy", "US", (), (), _DAY),
+        MacroHeadline(_ID, _STAMP, "Reuters", "Title", "https://example.test", ()),
+        MacroNewsFeed((), 0, _STAMP, _STAMP),
     )
 
 
@@ -105,6 +122,7 @@ def test_the_limits_and_look_back_spans_have_the_agreed_values() -> None:
     assert (MONTH_BACK_DAYS, YEAR_BACK_DAYS) == (30, 365)
     assert (QUOTE_LIMIT, SECTOR_LIMIT) == (500, 50)
     assert (INDUSTRY_LIMIT, COMPANY_LIMIT) == (100, 100)
+    assert (MACRO_NEWS_LIMIT, THEME_LIMIT) == (200, 20)
     assert MARKET_ORDER == (
         "US",
         "GB",

@@ -142,6 +142,7 @@ from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
 from fund.tui._views.table import TableView
 from fund.tui._views.tickets import TicketsView
+from fund.tui._views.top import TopView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -213,6 +214,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "eco": EcoView,
     "fx": FxView,
     "mkts": MktsView,
+    "top": TopView,
     "cal": CalView,
     "table": TableView,
 }
@@ -265,5 +267,6 @@ __all__ = [
     "StackView",
     "TableView",
     "TicketsView",
+    "TopView",
     "build_views",
 ]

@@ -190,8 +190,8 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
   that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
   `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
-  `TOP` is a placeholder for now. The menu titles sit closer together, so the command
-  bar keeps its room at 80 columns, and the help overlay names the new codes.
+  The menu titles sit closer together, so the command bar keeps its room at 80 columns,
+  and the help overlay names the new codes.
 - **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
   `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
   `fx_history`, over the new `portopt_db.ports.EconomicReader` and `FxBoardReader`; their
@@ -225,6 +225,16 @@ The entries under Security affect privacy or configuration and come first.
   its industries and largest companies below, `escape` closes them, and choosing a
   company of the universe opens its `DES`. A market or sector fetched more than 10 days
   ago says it is stale, with its age.
+- **portopt-db**, **fund**: the reads behind `TOP` (no table and no migration).
+  `fund.observe` gains `macro_headlines` and `macro_article_body`, over the new
+  `portopt_db.ports.MacroNewsReader`; their result types are in `portopt_db.macro_views`.
+  The newest 200 macro news items, of one theme or of all, with at most 20 themes each;
+  an article's text is its full content, else its summary. Each read runs in a
+  `READ ONLY` transaction with a 5-second limit.
+- **fund**: the `TOP` screen. The newest macro news, 25 a page with `n`/`p`, each with its
+  time, publisher, themes and title, under a chip for each of the nine themes and `All`;
+  enter or a click shows the article below, cut at 20,000 characters, with the link as
+  text. News fetched more than 4 days ago says it is stale, with its age.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
