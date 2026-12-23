@@ -12,6 +12,9 @@ import datetime as dt
 from dataclasses import dataclass
 from enum import Enum
 
+# The decimals of a price, for a pane whose caller does not ask for its own.
+DEFAULT_DECIMALS = 2
+
 
 class SeriesKind(str, Enum):
     """How one series is drawn inside a pane."""
@@ -114,6 +117,9 @@ class Pane:
             labels of such a pane are plain index numbers with no unit.
         priority: Order in which a pane is dropped when the chart is too small;
             a higher number goes first.
+        decimals: Decimals the readout spells a value and its change with.
+        draw_flat: Whether two or more equal values are drawn as a level line rather
+            than reported as not enough data.
     """
 
     series: tuple[Series, ...]
@@ -123,6 +129,8 @@ class Pane:
     unit: str = ""
     rebase: bool = False
     priority: int = 0
+    decimals: int = DEFAULT_DECIMALS
+    draw_flat: bool = False
 
 
 @dataclass(frozen=True)

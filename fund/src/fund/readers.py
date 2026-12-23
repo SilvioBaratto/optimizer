@@ -17,14 +17,18 @@ if TYPE_CHECKING:
     from portopt_db.ports import (
         AnalystReader,
         CalendarReader,
+        EconomicReader,
         EtfReader,
         EventsReader,
         FilingsReader,
         FundamentalsReader,
+        FxBoardReader,
         FxRateReader,
         HoldersReader,
         InsidersReader,
         InstrumentSearchReader,
+        MacroNewsReader,
+        MarketBoardReader,
         NewsReader,
         OptionsReader,
         PriceReader,
@@ -258,17 +262,77 @@ def etf_reader(session: Session) -> EtfReader:
     return EtfReadRepository(session)
 
 
+def economic_reader(session: Session) -> EconomicReader:
+    """Return the read-only economic series reader behind the ECO screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.economic_reader import (
+        EconomicReadRepository,
+    )
+
+    return EconomicReadRepository(session)
+
+
+def fx_board_reader(session: Session) -> FxBoardReader:
+    """Return the read-only currency pair reader behind the FX screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.fx_board_reader import (
+        FxBoardReadRepository,
+    )
+
+    return FxBoardReadRepository(session)
+
+
+def market_board_reader(session: Session) -> MarketBoardReader:
+    """Return the read-only quote and sector reader behind the MKTS screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.market_board_reader import (
+        MarketBoardReadRepository,
+    )
+
+    return MarketBoardReadRepository(session)
+
+
+def macro_news_reader(session: Session) -> MacroNewsReader:
+    """Return the read-only macro news reader behind the TOP screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.macro_news_reader import (
+        MacroNewsReadRepository,
+    )
+
+    return MacroNewsReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
     "calendar_reader",
+    "economic_reader",
     "etf_reader",
     "events_reader",
     "filings_reader",
     "fundamentals_reader",
+    "fx_board_reader",
     "fx_rate_reader",
     "holders_reader",
     "insiders_reader",
     "instrument_search_reader",
+    "macro_news_reader",
+    "market_board_reader",
     "news_reader",
     "options_reader",
     "price_reader",

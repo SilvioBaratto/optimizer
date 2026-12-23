@@ -40,6 +40,7 @@ from portopt_db.models.market_data.etf_metadata import (
     ETFSectorWeight,
 )
 from portopt_db.models.universe.universe import Instrument
+from portopt_db.repositories._listed_symbols import listed_symbols
 from portopt_db.repositories.instrument_views._values import to_float
 from portopt_db.repositories.read_only import reading
 
@@ -87,17 +88,6 @@ def _newest_snapshot(
         )
         .scalars()
         .all()
-    )
-
-
-def _known_symbols(session: Session, symbols: Sequence[str]) -> set[str | None]:
-    return set(
-        session.execute(
-            sa.select(Instrument.yfinance_ticker)
-            .where(Instrument.yfinance_ticker.in_(symbols))
-            .distinct()
-            .limit(len(symbols))
-        ).scalars()
     )
 
 
@@ -247,7 +237,7 @@ class EtfReadRepository:
             if not stored:
                 return None
             symbols = [row.holding_symbol for row in stored]
-            known = _known_symbols(self._session, symbols)
+            known = listed_symbols(self._session, symbols)
             return HoldingsView(
                 rows=tuple(
                     _holding(row, row.holding_symbol in known) for row in stored

@@ -116,8 +116,8 @@ benchmark, both rebased to 100. It reads five years, opens on `1Y`, and `MAX` re
 every stored bar. Charts, GP's and the Performance NAV chart alike: the wheel zooms about
 the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→` move it,
 `+`/`-` zoom, `0` shows everything, and the buttons above the plot set the range
-(`1M 3M 6M 1Y 5Y MAX`). A chart smaller than 24 columns by 6 rows is replaced by one line of
-text. Charts only read and draw.
+(`1M 3M 6M 1Y 5Y MAX`); the charts of FA, ECO, FX and TABLE take the same. A chart smaller
+than 24 columns by 6 rows is replaced by one line of text. Charts only read and draw.
 
 **SEC, DES, FA and ANR** are the twelfth to fifteenth functions, in the menu's Markets
 group, one panel each. Like GP they follow the workspace's linked ticker (type `FA NVDA`,
@@ -142,12 +142,12 @@ percent); one the catalogue does not know prints raw with `unit not known`. **AN
 analysts: the rating distribution of each stored snapshot, the price target against the
 current price and the rating changes, 25 a page (`n` and `p`) from the newest 200.
 
-**HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions and **CAL**
-the twenty-fifth, in the menu's Markets group, one panel each. They read on the same
+**HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions, in the
+menu's Markets group, one panel each. They read on the same
 terms as SEC to ANR (a sentence for an unknown symbol, a listing with nothing stored and a
 delisted listing; `r` reads again; a missing figure prints `-`) and flag data `stale` after
 4 days (holders, insiders, news judged on the last fetch, events) or 10 days (options,
-filings, calendars). **HDS** is the holders: the ownership summary and the institutional
+filings). **HDS** is the holders: the ownership summary and the institutional
 and fund holders, 100 of each, largest first. **INS** is the insiders: the six-month
 summary, the roster and the newest 200 transactions, 25 a page (`n` and `p`); a
 transaction's value is in US dollars whatever the listing's currency, a holder's value in
@@ -156,10 +156,7 @@ ladder, calls left and puts right, one expiry at a time (`1` to `8`, `n` and `p`
 is the filings: the newest 200, 25 a page, and `1` to `7` limit the table to one form.
 **N** is the news: the newest 100 headlines, and `enter` or a click reads one article as
 plain text with chips for up to 24 other instruments that carried it. **EVT** is the
-earnings dates, dividends and splits. **CAL** follows no ticker: one calendar at a time
-(earnings, IPOs, splits or economic events, `1` to `4`) for the next 7 days, the next 30
-or the past 7 (`w`), 25 rows a page; a click or `enter` on a row with a ticker links the
-workspace to it when the ticker is a stored listing.
+earnings dates, dividends and splits.
 
 **HOLD and MIX** are the twenty-second and twenty-third functions, in the menu's Markets
 group, one panel each. They follow the linked ticker and read stored ETF data only, flagged
@@ -175,7 +172,46 @@ for the open one its lines, the sold-out names, the drift and the narrative. `�
 `enter` or a click opens a ticket or a ticker's `DES` (a ticker no listing carries says it
 is not in the universe) and `r` reads again. It only reads.
 
-**TABLE** (database browser) is a twenty-sixth function, in the menu's Research group, one
+**ECO, FX, MKTS, TOP and CAL** are the twenty-fifth to twenty-ninth functions, in the
+menu's Macro group, between Markets and Research. They are market-wide: none follows a
+ticker, and each shows one panel at a time. Their titles are Economy, Currencies, Market
+summary, Macro news and Calendars. They read on the same terms as the screens of the
+Markets group (`READ ONLY`, a 5-second limit, no currency conversion); `r` or `Reload`
+reads again, and old data is flagged `stale` with its age.
+
+**ECO** lists 18 stored economic series in groups (rates, credit and volatility, leading
+indicators, recession, growth, dollar), each with its latest value, unit, observation date
+and the change since the previous observation and since a year earlier, in the series' own
+unit; a series with nothing stored prints `-`. **FX** lists the stored currency pairs (at
+most 100) as `1 GBP = 1.1545 EUR`, with the change in percent since the previous rate, a
+month and a year earlier; no rate is inverted. On both, `↑`/`↓` move and `enter` or a
+click opens the row's history as a chart under the list, on five years at first and from at
+most the newest 5,000 observations; `escape` or `Close chart` closes it. Data is `stale`
+after 4 days, a monthly series after 40.
+
+**MKTS** has two chips, `Quotes` and `Sectors`. Quotes are the newest stored index,
+rate, commodity, currency and crypto quotes, grouped by market, with price, change, change
+percent and market state; their currency is not stored, and the header says so.
+Sectors show one region at a time (`US GB DE FR IT ES SE CA`), with market weight and
+company count only where stored. `enter` or a click on a sector opens its industries and
+largest companies below, and `↑`/`↓` and `enter` then act on the companies: one that is in
+the universe opens `DES`, any other says it is not. `escape` or `Close detail` closes the
+sector. Data is `stale` after 10 days.
+
+**TOP** lists the newest 200 stored macro news items, 25 a page (`n` and `p`, or `Previous`
+and `Next`), with time (UTC), publisher, themes and title. Click a chip to narrow the list:
+`All`, monetary policy, growth, credit, yield curve, sector rotation, volatility,
+commodity inflation, geography or business cycle. `enter` or a click on a headline shows
+the article below: its full text, else its snippet, cut at 20,000 characters, with the
+link written as text and never opened; `PageUp`, `PageDown`, `Home` and `End` scroll it.
+`r` also returns to the first page. News last fetched more than 4 days ago is `stale`.
+
+**CAL** shows one calendar at a time (earnings, IPOs, splits or economic events, `1` to
+`4`) for the next 7 days, the next 30 or the past 7 (`w`), 25 rows a page, flagged `stale`
+after 10 days; a click or `enter` on a row with a ticker links the workspace to it when
+the ticker is a stored listing.
+
+**TABLE** (database browser) is a thirtieth function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
@@ -208,4 +244,8 @@ always **dot + label**, never colour alone.
 
 Every data surface reads through the agent-stack-free `fund.observe` seam; the model and
 the `optimizer`/`skfolio` performance tracker are lazy-imported inside workers / method
-bodies, so `import fund.tui.*` stays agent-stack-light (guarded in `test_tui.py`).
+bodies, so `import fund.tui.*` stays agent-stack-light (guarded in `test_tui.py`). The
+reads behind `ECO`, `FX`, `MKTS` and `TOP` are in `fund/observe_macro.py`; behind them are
+the result types of `portopt_db/macro_views.py` and the read-only repositories of
+`portopt_db/repositories/macro_views/`, which write nothing and never hand on a non-finite
+figure.

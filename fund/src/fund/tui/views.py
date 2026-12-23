@@ -75,9 +75,11 @@ from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
+from fund.tui._views.eco import EcoView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
+from fund.tui._views.fx import FxView
 from fund.tui._views.gp import GpView
 from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
@@ -90,6 +92,7 @@ from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
 from fund.tui._views.mix import ExposureView
+from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
@@ -139,6 +142,7 @@ from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
 from fund.tui._views.table import TableView
 from fund.tui._views.tickets import TicketsView
+from fund.tui._views.top import TopView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -172,6 +176,10 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("hold", "Holdings"),
     ("mix", "Exposure"),
     ("tickets", "Tickets"),
+    ("eco", "Economy"),
+    ("fx", "Currencies"),
+    ("mkts", "Market summary"),
+    ("top", "Macro news"),
     ("cal", "Calendars"),
     ("table", "Tables"),
 )
@@ -203,6 +211,10 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "hold": HoldView,
     "mix": ExposureView,
     "tickets": TicketsView,
+    "eco": EcoView,
+    "fx": FxView,
+    "mkts": MktsView,
+    "top": TopView,
     "cal": CalView,
     "table": TableView,
 }
@@ -233,16 +245,19 @@ __all__ = [
     "DecisionsView",
     "DeliberationView",
     "DesView",
+    "EcoView",
     "EvtView",
     "ExposureView",
     "FaView",
     "FilView",
+    "FxView",
     "GpView",
     "HdsView",
     "HoldView",
     "InsView",
     "InstrumentView",
     "MandateView",
+    "MktsView",
     "NewsView",
     "OmonView",
     "PerformanceView",
@@ -252,5 +267,6 @@ __all__ = [
     "StackView",
     "TableView",
     "TicketsView",
+    "TopView",
     "build_views",
 ]

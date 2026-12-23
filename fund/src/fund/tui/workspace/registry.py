@@ -5,8 +5,8 @@ ten existing cockpit views are the first ten functions, derived from
 :data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
 price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
-tickets ``TICKETS``, the market-wide calendars ``CAL`` and the database table list
-``TABLE`` follow them; their keys and titles are in
+tickets ``TICKETS``, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
+``CAL`` and the database table list ``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -22,6 +22,7 @@ from enum import Enum
 from fund.tui.views import VIEW_SPECS
 
 GROUP_MARKETS = "Markets"
+GROUP_MACRO = "Macro"
 GROUP_PORTFOLIO = "Portfolio"
 GROUP_RESEARCH = "Research"
 GROUP_ANALYTICS = "Analytics"
@@ -30,6 +31,7 @@ GROUP_ADMIN = "Admin"
 
 GROUPS: tuple[str, ...] = (
     GROUP_MARKETS,
+    GROUP_MACRO,
     GROUP_PORTFOLIO,
     GROUP_RESEARCH,
     GROUP_ANALYTICS,
@@ -235,14 +237,27 @@ _INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
     _instrument_screen("mix", "Exposure"),
 )
 
-# Market-wide, so it follows no instrument.
-_CALENDARS = FunctionSpec(
-    key="cal",
-    code="CAL",
-    title="Calendars",
-    group=GROUP_MARKETS,
-    accepts=Accepts.NONE,
-    singleton=True,
+
+def _macro_screen(key: str, title: str) -> FunctionSpec:
+    """Build a read-only screen of market-wide data, which follows no instrument."""
+    return FunctionSpec(
+        key=key,
+        code=key.upper(),
+        title=title,
+        group=GROUP_MACRO,
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+
+
+# The order of the Macro menu; the keys and titles are written again in
+# :data:`fund.tui.views.EXTRA_VIEW_SPECS`.
+_MACRO_SCREENS: tuple[FunctionSpec, ...] = (
+    _macro_screen("eco", "Economy"),
+    _macro_screen("fx", "Currencies"),
+    _macro_screen("mkts", "Market summary"),
+    _macro_screen("top", "Macro news"),
+    _macro_screen("cal", "Calendars"),
 )
 
 FUNCTIONS: tuple[FunctionSpec, ...] = (
@@ -250,7 +265,7 @@ FUNCTIONS: tuple[FunctionSpec, ...] = (
     _PRICE_CHART,
     *_INSTRUMENT_SCREENS,
     _TICKETS,
-    _CALENDARS,
+    *_MACRO_SCREENS,
     _TABLES,
 )
 

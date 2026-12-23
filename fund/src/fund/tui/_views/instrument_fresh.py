@@ -2,8 +2,9 @@
 
 Staleness is measured against the wall clock, per domain: the daily domains (profile,
 analyst ratings, targets, actions) are stale after four days, the weekly ones
-(statements, valuation, estimates, revisions, surprises) after ten. The age is always
-spelled next to the flag, so a stale figure is never told by colour alone.
+(statements, valuation, estimates, revisions, surprises) after ten and the monthly ones
+(the slow economic series) after forty. The age is always spelled next to the flag, so a
+stale figure is never told by colour alone.
 
 The caller passes the current time in, so nothing here reads a clock and every case is
 testable. This module imports only the standard library.
@@ -35,11 +36,16 @@ class Domain(str, Enum):
 
     DAILY = "daily"
     WEEKLY = "weekly"
+    MONTHLY = "monthly"
 
 
 # A figure is stale once it is older than this many days, so a weekly sweep that ran a
-# few days late still reads as current.
-STALE_AFTER_DAYS: dict[Domain, int] = {Domain.DAILY: 4, Domain.WEEKLY: 10}
+# few days late still reads as current, and so does a monthly one that ran a week late.
+STALE_AFTER_DAYS: dict[Domain, int] = {
+    Domain.DAILY: 4,
+    Domain.WEEKLY: 10,
+    Domain.MONTHLY: 40,
+}
 
 
 @dataclass(frozen=True)

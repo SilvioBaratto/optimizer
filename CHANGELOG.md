@@ -148,10 +148,9 @@ The entries under Security affect privacy or configuration and come first.
   flagged stale after 10 days. A fund with nothing stored says so, and the fund's own
   description stands in for a missing business summary. A share is unchanged.
 - **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
-  (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
-  help overlay names them. A screen can ask for a listed instrument to be opened: the
-  workspace links it and shows `DES` beside that screen, or in its place when one panel is
-  shown.
+  (exposure) in the Markets group and `TICKETS` in the Fund group; the help overlay names
+  them. A screen can ask for a listed instrument to be opened: the workspace links it and
+  shows `DES` beside that screen, or in its place when one panel is shown.
 - **fund**: `HOLD` shows its screen. For the linked ETF it shows the newest stored
   holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
   10 days, and what the weights add up to; a weight above 100% is shown as stored with a
@@ -187,11 +186,60 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: on `TICKETS`, choosing a ticker that no listing of the universe carries says it
   is not in the universe instead of opening `DES`; a delisted listing still opens.
   `TicketBook` gains `unlisted`, those tickers, read in one query.
-- Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
-  group, which now has twenty-three functions (read-only, stored data, no table and no
-  migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
-  (news) and `EVT` (events) follow the linked ticker, `CAL` (calendars) follows none, and
-  the `SEC` hub has a row for each of the six; the entries below describe each screen.
+- **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
+  that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
+  `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
+  The menu titles sit closer together, so the command bar keeps its room at 80 columns,
+  and the help overlay names the new codes.
+- **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
+  `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
+  `fx_history`, over the new `portopt_db.ports.EconomicReader` and `FxBoardReader`; their
+  result types are in `portopt_db.macro_views`. A series or a pair comes with its latest
+  figure, the one before it and the one a year back (a pair also a month back), and a
+  history is at most the newest 5,000 observations. Every read runs in a `READ ONLY`
+  transaction with a 5-second limit, and a rate stays in base units per one quote unit.
+- **fund**: the `ECO` and `FX` screens. `ECO` lists the 18 stored economic
+  series in groups, each with its latest value, unit, observation date and the change
+  since the previous observation and since a year earlier; `FX` lists every stored pair
+  as `1 GBP = 1.1545 EUR` with its change over a day, a month and a year. Enter or a
+  click opens the history as a chart under the list, on five years, and `escape` closes
+  it. A series or pair fetched more than 4 days ago (40 for a monthly series) says it is
+  stale, with its age. The chart engine gains two opt-ins, `decimals` and `draw_flat`,
+  so a rate such as 0.000581 keeps its digits in the readout and a flag that stayed at
+  zero is drawn as a line; other charts are unchanged. A history read that fails is
+  logged under the series or pair it was for, also when another row was chosen or the
+  chart was closed before it answered.
+- **portopt-db**, **fund**: the reads behind `MKTS` (no table and no migration).
+  `fund.observe` gains `market_quotes`, `market_sectors` and `market_sector_detail`, over
+  the new `portopt_db.ports.MarketBoardReader`; their result types are in
+  `portopt_db.macro_views`. Each market, and each sector of a region, is read at its own
+  newest snapshot, a sector's industries and companies are those of that snapshot, and a
+  figure that is not finite reads as not stored. At most 500 quotes, 50 sectors, 100
+  industries and 100 companies, each read in a `READ ONLY` transaction with a 5-second
+  limit.
+- **fund**: the `MKTS` screen. Chips switch between quotes and sectors. Quotes are grouped
+  by market with price, change, change percent and market state, and the header says that
+  the currency is not stored. Sectors have region chips (US first) and show the market
+  weight and company count only where they are stored; enter or a click on a sector shows
+  its industries and largest companies below, `escape` closes them, and choosing a
+  company of the universe opens its `DES`. A market or sector fetched more than 10 days
+  ago says it is stale, with its age.
+- **portopt-db**, **fund**: the reads behind `TOP` (no table and no migration).
+  `fund.observe` gains `macro_headlines` and `macro_article_body`, over the new
+  `portopt_db.ports.MacroNewsReader`; their result types are in `portopt_db.macro_views`.
+  The newest 200 macro news items, of one theme or of all, with at most 20 themes each;
+  an article's text is its full content, else its summary. Each read runs in a
+  `READ ONLY` transaction with a 5-second limit.
+- **fund**: the `TOP` screen. The newest macro news, 25 a page with `n`/`p`, each with its
+  time, publisher, themes and title, under a chip for each of the nine themes and `All`;
+  enter or a click shows the article below, cut at 20,000 characters, with the link as
+  text; `PageUp`, `PageDown`, `Home` and `End` scroll the article. News fetched more than
+  4 days ago says it is stale, with its age.
+- Part 3c of the terminal workspace: seven stored-data functions (read-only, stored data,
+  no table and no migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL`
+  (filings), `N` (news) and `EVT` (events) follow the linked ticker and are in the Markets
+  group, and the `SEC` hub has a row for each of the six; `CAL` (calendars) follows no
+  ticker and is in the Macro menu. The entries below describe each screen.
   They read through `fund.observe` and `fund.readers` from seven new readers in
   `portopt_db` (the stdlib-only `portopt_db.stored_views` holds their result types and
   limits, `portopt_db.ports` their Protocols), every read bounded and run in a `READ ONLY`
@@ -280,9 +328,9 @@ The entries under Security affect privacy or configuration and come first.
   called a forward split `N:1` above one and a reverse split below it. A missing figure
   prints `-`, and a block with no row says so in one sentence. The screen is read-only
   and adds no table or migration.
-- `CAL` (calendars) replaces its placeholder and is the one stored-data screen that follows
-  no ticker. It shows one market-wide calendar at a time, earnings, IPOs, splits or
-  economic events (chips or keys `1` to `4`), for the next 7 days, the next 30 days or
+- `CAL` (calendars) replaces its placeholder and follows no ticker. It shows one
+  market-wide calendar at a time, earnings, IPOs, splits or economic events (chips or keys
+  `1` to `4`), for the next 7 days, the next 30 days or
   the past 7 days (`w` cycles; never over 30 days, the reader's limit), 25 rows to a page
   with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
   the window and the age of the newest stored row with a stale flag after ten days, or
@@ -312,8 +360,8 @@ The entries under Security affect privacy or configuration and come first.
   the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
-  estimates and analyst data of the workspace's linked ticker, and the cockpit now has
-  sixteen functions; the entries below describe each part.
+  estimates and analyst data of the workspace's linked ticker; the entries below describe
+  each part.
 - **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
   `ANR` and `SEC`, all four registered in the cockpit). It adds no table and no migration.
   - `portopt_db.instrument_views` holds the result types (profile, statement tables and
@@ -409,9 +457,9 @@ The entries under Security affect privacy or configuration and come first.
   and only activating it when it is already open.
 - **fund**: DES, ANR, FA and SEC now read their listing as soon as the symbol is linked, the
   function is opened or `Reload` is pressed, instead of at the next two second tick.
-- **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
-  the four instrument functions above and `TABLE`, a browser of the database's own
-  tables (the entries below describe each part).
+- **fund**: `TABLE`, a browser of the database's own tables, joins the ten views, the
+  `GP` price chart and the four instrument functions above (the entries below describe
+  each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
   key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
   a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
@@ -610,7 +658,8 @@ The entries under Security affect privacy or configuration and come first.
   keys. A clickable menu bar sits under the header, on one row with the command bar
   (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
   `Menu` button below 80 columns). The menu bar has a button for each group that has
-  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  functions (Markets, Macro, Research, Fund and Admin) and a `Layout` button, each with a
+  `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
   four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the

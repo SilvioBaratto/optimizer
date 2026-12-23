@@ -1,8 +1,8 @@
 """How old a stored instrument figure is, and when it counts as stale.
 
 Staleness is measured against the wall clock the caller passes in, per domain: the daily
-domains are stale after four days, the weekly ones after ten. The age is always shown
-beside the flag, so a figure is never only coloured.
+domains are stale after four days, the weekly ones after ten and the monthly ones after
+forty. The age is always shown beside the flag, so a figure is never only coloured.
 """
 
 from __future__ import annotations
@@ -27,8 +27,12 @@ def _ago(days: float) -> dt.datetime:
     return NOW - dt.timedelta(days=days)
 
 
-def test_the_thresholds_are_four_days_daily_and_ten_days_weekly() -> None:
-    assert STALE_AFTER_DAYS == {Domain.DAILY: 4, Domain.WEEKLY: 10}
+def test_the_thresholds_are_four_ten_and_forty_days() -> None:
+    assert STALE_AFTER_DAYS == {
+        Domain.DAILY: 4,
+        Domain.WEEKLY: 10,
+        Domain.MONTHLY: 40,
+    }
 
 
 @pytest.mark.parametrize(
@@ -43,6 +47,8 @@ def test_the_thresholds_are_four_days_daily_and_ten_days_weekly() -> None:
         (Domain.WEEKLY, 10.0, False),
         (Domain.WEEKLY, 10.1, True),
         (Domain.WEEKLY, 4.1, False),
+        (Domain.MONTHLY, 40.0, False),
+        (Domain.MONTHLY, 40.1, True),
     ],
 )
 def test_a_stamp_is_stale_only_strictly_above_the_threshold(

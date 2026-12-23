@@ -184,6 +184,26 @@ async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) ->
             "EVT  Events",
             "HOLD  Holdings",
             "MIX  Exposure",
+        ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_the_macro_menu_follows_markets_and_lists_the_market_wide_screens(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        assert _shown_labels(app)[:2] == ["Markets", "Macro"]
+        await _open(pilot, "Macro")
+        assert _rows(app) == [
+            "ECO  Economy",
+            "FX  Currencies",
+            "MKTS  Market summary",
+            "TOP  Macro news",
             "CAL  Calendars",
         ]
         await pilot.press("escape")
@@ -203,14 +223,15 @@ async def test_tickets_closes_the_fund_menu(menu_env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_markets_menu_fits_an_80_by_24_terminal_without_scrolling(
-    menu_env,
+@pytest.mark.parametrize("group", ["Markets", "Macro"])
+async def test_a_long_group_menu_fits_an_80_by_24_terminal_without_scrolling(
+    menu_env, group
 ) -> None:
     app = _shell(menu_env)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
 
-        await _open(pilot, "Markets")
+        await _open(pilot, group)
 
         popup = _popup(app)
         assert popup.max_scroll_y == 0
@@ -239,6 +260,12 @@ async def test_the_markets_menu_fits_an_80_by_24_terminal_without_scrolling(
         ("vwce.de mix", "mix", "vwce.de"),
         ("Exposure VWCE.DE", "mix", "VWCE.DE"),
         ("TICKETS", "tickets", ""),
+        ("ECO", "eco", ""),
+        ("economy", "eco", ""),
+        ("FX", "fx", ""),
+        ("currencies", "fx", ""),
+        ("mkts", "mkts", ""),
+        ("TOP", "top", ""),
     ],
 )
 def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
@@ -261,8 +288,12 @@ def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
         ("insid", ["ins"]),
         ("opti", ["omon"]),
         ("filin", ["fil"]),
-        ("news", ["n"]),
+        ("news", ["n", "top"]),
         ("event", ["evt"]),
+        ("econ", ["eco"]),
+        ("curren", ["fx"]),
+        ("market s", ["mkts"]),
+        ("macro", ["top"]),
         ("calend", ["cal"]),
         ("holdin", ["hold"]),
         ("expos", ["mix"]),
@@ -787,6 +818,9 @@ async def test_a_view_opens_with_the_keyboard_alone(menu_env) -> None:
         app.focus_navigation()
         await pilot.pause()
         assert app.focused is _button(app, "Markets")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Macro")
         await pilot.press("tab")
         await pilot.pause()
         assert app.focused is _button(app, "Research")

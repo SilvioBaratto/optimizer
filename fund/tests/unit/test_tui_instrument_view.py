@@ -40,20 +40,24 @@ from fund.tui import views as tui_views
 from fund.tui._views.anr import AnrView
 from fund.tui._views.cal import CalView
 from fund.tui._views.des import DesView
+from fund.tui._views.eco import EcoView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
+from fund.tui._views.fx import FxView
 from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mix import ExposureView
+from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui._views.tickets import TicketsView
+from fund.tui._views.top import TopView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -372,16 +376,19 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "HOLD": (HoldView, ("up", "down", "enter", "r")),
     "MIX": (ExposureView, (*_SCROLL_KEYS, "r")),
     "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
+    "ECO": (EcoView, ("up", "down", "enter", "escape", "r")),
+    "FX": (FxView, ("up", "down", "enter", "escape", "r")),
+    "MKTS": (MktsView, ("up", "down", "enter", "escape", "r")),
+    "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
-_MOVE_WORDS = "↑ ↓ move a row/headline"
+_MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
-_ENTER_WORDS = "enter opens a row, article, ticker"
-# The help merges the screens into family lines (scroll, paging, one line for FA, one
-# for the screens with a mode of their own), so a function is named on every line of
-# its family and each word listed here must be on one of them. SEC, FIL, N, CAL, HOLD
-# and TICKETS keep a row cursor on the arrows, so they never share the line that says
-# the arrows scroll.
+_ENTER_WORDS = "↵ opens"
+# The help merges the screens into family lines (scroll, row cursor, paging and one line
+# for FA), so a function is named on every line of its family and each word listed here
+# must be on one of them. The screens of _ROW_CURSOR_FUNCTIONS keep a row cursor on the
+# arrows, so they never share the line that says the arrows scroll.
 _HELP_WORDS_BY_FUNCTION = {
     "SEC": (_MOVE_WORDS, _JUMP_WORDS, _ENTER_WORDS, "r reload"),
     "DES": (_SCROLL_WORDS, "r reload"),
@@ -402,11 +409,26 @@ _HELP_WORDS_BY_FUNCTION = {
         _JUMP_WORDS,
         "r reload",
     ),
-    "HOLD": ("HOLD ↑ ↓ ↵ r",),
+    "HOLD": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
     "MIX": (_SCROLL_WORDS, "r reload"),
-    "TICKETS": ("TICKETS ↑ ↓ ↵ r",),
+    "TICKETS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "ECO": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
+    "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
+    "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
+    "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
 }
-_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL", "HOLD", "TICKETS")
+_ROW_CURSOR_FUNCTIONS = (
+    "SEC",
+    "FIL",
+    "N",
+    "CAL",
+    "HOLD",
+    "TICKETS",
+    "ECO",
+    "FX",
+    "MKTS",
+    "TOP",
+)
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 

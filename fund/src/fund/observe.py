@@ -12,8 +12,9 @@ journal repositories, and the price and table readers of ``fund.readers`` — ar
 import stays clean, and the call path still routes through the repositories. The reads
 of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`,
 those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
-:mod:`fund.observe_stored`, those of the ETF screens in :mod:`fund.observe_etf` and that
-of the TICKETS screen in :mod:`fund.observe_tickets`; all four are re-exported here.
+:mod:`fund.observe_stored`, those of the ETF screens in :mod:`fund.observe_etf`, those
+of the Macro screens in :mod:`fund.observe_macro` and that of the TICKETS screen in
+:mod:`fund.observe_tickets`; all five are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -57,6 +58,17 @@ from fund.observe_instrument import (
     instrument_surprises,
     security_summary,
     statement_overview,
+)
+from fund.observe_macro import (
+    economic_history,
+    economic_levels,
+    fx_history,
+    fx_pairs,
+    macro_article_body,
+    macro_headlines,
+    market_quotes,
+    market_sector_detail,
+    market_sectors,
 )
 from fund.observe_stored import (
     calendar_rows,
@@ -2135,6 +2147,10 @@ __all__ = [
     "data_jobs_summary",
     "default_decision_bar",
     "drift_l1",
+    "economic_history",
+    "economic_levels",
+    "fx_history",
+    "fx_pairs",
     "get_mandate",
     "holdings_summary",
     "instrument_analysts",
@@ -2157,8 +2173,13 @@ __all__ = [
     "list_portfolios",
     "live_gate_id",
     "load_run_transcript",
+    "macro_article_body",
     "macro_attribution_summary",
+    "macro_headlines",
     "mandate_warnings",
+    "market_quotes",
+    "market_sector_detail",
+    "market_sectors",
     "nav_series",
     "news_article",
     "options_expiry",

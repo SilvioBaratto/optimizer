@@ -11,9 +11,11 @@ return the frozen dataclasses of :mod:`portopt_db.instrument_views`, which carri
 units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersReader`,
 :class:`OptionsReader`, :class:`FilingsReader`, :class:`NewsReader`,
 :class:`EventsReader` and :class:`CalendarReader`) return those of
-:mod:`portopt_db.stored_views`, and the ETF port (:class:`EtfReader`) those of
-:mod:`portopt_db.etf_views`. The module imports only the standard library and those
-three siblings, so a consumer can type against a port without importing a repository.
+:mod:`portopt_db.stored_views`, the ETF port (:class:`EtfReader`) those of
+:mod:`portopt_db.etf_views`, and the macro ports (:class:`EconomicReader`,
+:class:`FxBoardReader`, :class:`MarketBoardReader` and :class:`MacroNewsReader`) those
+of :mod:`portopt_db.macro_views`. The module imports only the standard library and those
+four siblings, so a consumer can type against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -35,6 +37,15 @@ from portopt_db.instrument_views import (
     StatementSummary,
     StatementTable,
     SurprisesView,
+)
+from portopt_db.macro_views import (
+    MacroNewsFeed,
+    PairLevel,
+    QuoteBoard,
+    SectorBoard,
+    SectorDetail,
+    SeriesLevel,
+    SeriesPoint,
 )
 from portopt_db.stored_views import (
     CalendarKind,
@@ -727,13 +738,154 @@ class EtfReader(Protocol):
         ...
 
 
+@runtime_checkable
+class EconomicReader(Protocol):
+    """Read-only access to the stored economic series, for the ECO screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit. A missing or non-finite value
+    is skipped, as if the observation did not exist.
+    """
+
+    def levels(self, series_ids: Sequence[str]) -> tuple[SeriesLevel, ...]:
+        """Read where each of the named series stands.
+
+        Args:
+            series_ids: FRED identifiers, matched exactly.
+
+        Returns:
+            One level per series that has a value, in the order asked.
+        """
+        ...
+
+    def history(self, series_id: str) -> tuple[SeriesPoint, ...]:
+        """Read one series' newest observations.
+
+        Args:
+            series_id: The FRED identifier, matched exactly.
+
+        Returns:
+            At most ``SERIES_LIMIT`` observations, oldest first; empty for a series
+            with nothing stored.
+        """
+        ...
+
+
+@runtime_checkable
+class FxBoardReader(Protocol):
+    """Read-only access to the stored currency rates, for the FX screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit. A non-finite rate is skipped,
+    as if the observation did not exist.
+    """
+
+    def pairs(self) -> tuple[PairLevel, ...]:
+        """Read where each stored pair stands.
+
+        Returns:
+            At most ``PAIR_LIMIT`` pairs, ordered by base then quote code.
+        """
+        ...
+
+    def history(self, base: str, quote: str) -> tuple[SeriesPoint, ...]:
+        """Read one pair's newest rates.
+
+        Args:
+            base: ISO-4217 code the rate is expressed in.
+            quote: ISO-4217 code of the unit being priced.
+
+        Returns:
+            At most ``SERIES_LIMIT`` rates, oldest first; empty for a pair that is not
+            stored.
+        """
+        ...
+
+
+@runtime_checkable
+class MarketBoardReader(Protocol):
+    """Read-only access to the index quotes and sector rollups, for the MKTS screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit. A figure that is not finite
+    reads as ``None``, and it takes no place ahead of a finite one.
+    """
+
+    def quotes(self) -> QuoteBoard:
+        """Read the newest quote snapshot of every market.
+
+        Returns:
+            At most ``QUOTE_LIMIT`` quotes; an empty board with nothing stored.
+        """
+        ...
+
+    def sectors(self, region: str) -> SectorBoard:
+        """Read the sectors of one region, each at its newest snapshot.
+
+        Args:
+            region: ISO 3166 alpha-2 code, matched exactly.
+
+        Returns:
+            At most ``SECTOR_LIMIT`` sectors; an empty board for a region with none.
+        """
+        ...
+
+    def sector_detail(self, sector_key: str, region: str) -> SectorDetail:
+        """Read the industries and largest companies of one sector.
+
+        Args:
+            sector_key: Yahoo's sector slug, matched exactly.
+            region: ISO 3166 alpha-2 code, matched exactly.
+
+        Returns:
+            The lists of the sector's newest snapshot, at most ``INDUSTRY_LIMIT`` and
+            ``COMPANY_LIMIT`` long; both empty for a sector that is not stored.
+        """
+        ...
+
+
+@runtime_checkable
+class MacroNewsReader(Protocol):
+    """Read-only access to the macro news, for the TOP screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit.
+    """
+
+    def headlines(self, theme: str | None) -> MacroNewsFeed:
+        """Read the newest headlines of one theme, or of all.
+
+        Args:
+            theme: The stored theme name, or ``None`` for every article.
+
+        Returns:
+            At most ``MACRO_NEWS_LIMIT`` headlines, the newest first; an empty feed with
+            nothing stored.
+        """
+        ...
+
+    def body(self, news_id: uuid.UUID) -> str | None:
+        """Read the text of one article.
+
+        Args:
+            news_id: The id of a headline of :meth:`headlines`.
+
+        Returns:
+            The full text, else the snippet, else ``None`` when neither is stored or
+            the article is gone.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
     "CalendarReader",
+    "EconomicReader",
     "EtfReader",
     "EventsReader",
     "FilingsReader",
     "FundamentalsReader",
+    "FxBoardReader",
     "FxRatePoint",
     "FxRateReader",
     "HoldersReader",
@@ -742,6 +894,8 @@ __all__ = [
     "InstrumentHit",
     "InstrumentSearchReader",
     "InstrumentSummary",
+    "MacroNewsReader",
+    "MarketBoardReader",
     "NewsReader",
     "OptionsReader",
     "PriceBar",

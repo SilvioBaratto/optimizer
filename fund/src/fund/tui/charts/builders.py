@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from fund.tui.charts.model import (
+    DEFAULT_DECIMALS,
     ChartSpec,
     Ohlc,
     Pane,
@@ -300,6 +301,8 @@ def column_spec(
     label: str,
     unit: str = "",
     asof: dt.date | None = None,
+    decimals: int = DEFAULT_DECIMALS,
+    draw_flat: bool = False,
 ) -> ChartSpec:
     """Build the chart of one table column: a single line over its dates.
 
@@ -312,6 +315,10 @@ def column_spec(
             series label.
         unit: The pane's unit as stored, shown on the readout; empty when unknown.
         asof: Date of the newest row, or ``None`` when there is none.
+        decimals: Decimals the readout spells a value and its change with; a column of
+            small figures needs more than the two of a price.
+        draw_flat: Whether a column whose values are all equal is drawn as a level
+            line rather than reported as not enough data.
 
     Returns:
         A spec with one linear pane that draws the values unchanged on a date axis.
@@ -326,5 +333,5 @@ def column_spec(
     line = Series(
         SeriesKind.LINE, label, _PRICE_STYLE, _ordinals(dates), y=tuple(values)
     )
-    pane = Pane((line,), title=label, unit=unit)
+    pane = Pane((line,), title=label, unit=unit, decimals=decimals, draw_flat=draw_flat)
     return ChartSpec((pane,), XAxis.DATE, label, asof)
