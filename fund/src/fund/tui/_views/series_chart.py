@@ -26,6 +26,7 @@ from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_reads import ReadCounter
 from fund.tui.charts import ChartView, column_spec
 from fund.tui.charts.controller import RangeKey
+from fund.tui.charts.model import DEFAULT_DECIMALS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -173,19 +174,21 @@ class SeriesChartPane(Vertical):
             self.app.call_from_thread(self._apply, HistoryAnswer(request, key, outcome))
 
     def _apply(self, answer: HistoryAnswer) -> None:
+        # Logged even when the answer is dropped: it failed, whoever is still looking.
+        if isinstance(answer.outcome, Exception):
+            self._failures.record(answer.key, answer.outcome)
         labels = self._labels
         if labels is None or not self._reads.is_current(answer.request):
             return
         if isinstance(answer.outcome, Exception):
-            self._failed(labels, answer.outcome)
+            self._failed(labels)
             return
         self._failures.clear()
         self._refresh_failed = False
         self._label(labels)
         self._draw(labels, answer.outcome)
 
-    def _failed(self, labels: ChartLabels, exc: Exception) -> None:
-        self._failures.record(labels.name, exc)
+    def _failed(self, labels: ChartLabels) -> None:
         # With a chart of this row on screen the chart stays and the heading says so.
         self._refresh_failed = self._drawn == self.key
         if self._refresh_failed:
@@ -206,7 +209,9 @@ class SeriesChartPane(Vertical):
                 label=labels.label,
                 unit=labels.unit,
                 asof=points[-1].date,
-                decimals=labels.decimals,
+                decimals=DEFAULT_DECIMALS
+                if labels.decimals is None
+                else labels.decimals,
                 draw_flat=True,
             )
         )

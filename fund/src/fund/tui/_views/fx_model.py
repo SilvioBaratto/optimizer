@@ -39,8 +39,9 @@ from fund.tui._views.stored_text import (
 if TYPE_CHECKING:
     from portopt_db.macro_views import PairLevel
 
-__all__ = ["build_fx_text"]
+__all__ = ["build_fx_text", "pair_key", "split_pair_key"]
 
+_PAIR_SEPARATOR = "/"
 _TITLE = "FX  currency pairs"
 _FOOTNOTE = "1d 1m 1y: since the previous rate, a month and a year earlier"
 _CODE_CHARS = 8
@@ -77,6 +78,32 @@ def build_fx_text(
     return BoardText(f"{_TITLE}  {fetched}", lines[0], rows, _FOOTNOTE)
 
 
+def pair_key(base: str, quote: str) -> str:
+    """Name a pair's row.
+
+    Args:
+        base: ISO-4217 code the rate is expressed in, as stored.
+        quote: ISO-4217 code of the unit being priced, as stored.
+
+    Returns:
+        The key :func:`split_pair_key` takes apart again.
+    """
+    return f"{base}{_PAIR_SEPARATOR}{quote}"
+
+
+def split_pair_key(key: str) -> tuple[str, str]:
+    """Give back the codes a row's key was made of.
+
+    Args:
+        key: A key of :func:`pair_key`.
+
+    Returns:
+        The base and the quote code.
+    """
+    base, quote = key.split(_PAIR_SEPARATOR, 1)
+    return base, quote
+
+
 def _code(code: str) -> str:
     return one_line(code, _CODE_CHARS)
 
@@ -95,7 +122,7 @@ def _spell(rate: float) -> str:
 
 def _row(pair: PairLevel, line: str, now: dt.datetime) -> BoardRow:
     return BoardRow(
-        f"{pair.base}/{pair.quote}",
+        pair_key(pair.base, pair.quote),
         line,
         _chart(pair, now),
         note=stale_note(pair.updated_at, Domain.DAILY, now),

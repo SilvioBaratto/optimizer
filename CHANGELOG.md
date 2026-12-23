@@ -207,7 +207,9 @@ The entries under Security affect privacy or configuration and come first.
   it. A series or pair fetched more than 4 days ago (40 for a monthly series) says it is
   stale, with its age. The chart engine gains two opt-ins, `decimals` and `draw_flat`,
   so a rate such as 0.000581 keeps its digits in the readout and a flag that stayed at
-  zero is drawn as a line; other charts are unchanged.
+  zero is drawn as a line; other charts are unchanged. A history read that fails is
+  logged under the series or pair it was for, also when another row was chosen or the
+  chart was closed before it answered.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

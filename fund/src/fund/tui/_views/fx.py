@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from fund import observe
-from fund.tui._views.fx_model import build_fx_text
+from fund.tui._views.fx_model import build_fx_text, split_pair_key
 from fund.tui._views.series_board import SeriesBoard
 
 if TYPE_CHECKING:
@@ -67,5 +67,4 @@ class FxView(SeriesBoard):
         Returns:
             The rates, base units per one quote unit, oldest first.
         """
-        base, quote = key.split("/", 1)
-        return observe.fx_history(session, base, quote)
+        return observe.fx_history(session, *split_pair_key(key))

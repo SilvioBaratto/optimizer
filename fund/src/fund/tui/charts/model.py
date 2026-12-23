@@ -12,6 +12,9 @@ import datetime as dt
 from dataclasses import dataclass
 from enum import Enum
 
+# The decimals of a price, for a pane whose caller does not ask for its own.
+DEFAULT_DECIMALS = 2
+
 
 class SeriesKind(str, Enum):
     """How one series is drawn inside a pane."""
@@ -126,7 +129,7 @@ class Pane:
     unit: str = ""
     rebase: bool = False
     priority: int = 0
-    decimals: int = 2
+    decimals: int = DEFAULT_DECIMALS
     draw_flat: bool = False
 
 

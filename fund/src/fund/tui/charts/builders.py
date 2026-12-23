@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from fund.tui.charts.model import (
+    DEFAULT_DECIMALS,
     ChartSpec,
     Ohlc,
     Pane,
@@ -300,7 +301,7 @@ def column_spec(
     label: str,
     unit: str = "",
     asof: dt.date | None = None,
-    decimals: int = 2,
+    decimals: int = DEFAULT_DECIMALS,
     draw_flat: bool = False,
 ) -> ChartSpec:
     """Build the chart of one table column: a single line over its dates.

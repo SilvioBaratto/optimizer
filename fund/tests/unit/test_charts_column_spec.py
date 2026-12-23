@@ -8,7 +8,14 @@ import pytest
 
 from fund.tui.charts import column_spec as exported_column_spec
 from fund.tui.charts.builders import column_spec
-from fund.tui.charts.model import SeriesKind, Window, XAxis, YScale
+from fund.tui.charts.model import (
+    DEFAULT_DECIMALS,
+    Pane,
+    SeriesKind,
+    Window,
+    XAxis,
+    YScale,
+)
 from fund.tui.charts.raster import FLOOR_WIDTH, render, render_text
 from fund.tui.charts.readout import build_readout
 from fund.tui.charts.static_rows import build_static_rows
@@ -127,6 +134,15 @@ def test_the_readout_spells_a_small_value_with_the_decimals_asked_for() -> None:
 
     assert "rate 0.000583" in text
     assert "▲ +0.000002" in text
+
+
+def test_a_column_and_a_pane_share_one_default_for_the_decimals() -> None:
+    days = _days(2)
+
+    spec = column_spec(days, [1.0, 2.0], label="rate")
+
+    assert spec.panes[0].decimals == DEFAULT_DECIMALS
+    assert Pane(spec.panes[0].series).decimals == DEFAULT_DECIMALS
 
 
 def test_hostile_label_is_left_to_the_engine_to_clean() -> None:

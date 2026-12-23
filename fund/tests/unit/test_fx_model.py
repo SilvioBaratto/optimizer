@@ -12,11 +12,18 @@ import datetime as dt
 import pytest
 from _macro_fakes import make_pair
 
-from fund.tui._views.fx_model import build_fx_text
+from fund.tui._views.fx_model import build_fx_text, pair_key, split_pair_key
 
 _NOW = dt.datetime(2026, 12, 12, 12, 0, tzinfo=dt.timezone.utc)
 _COMPACT_LINE = 75
 _CURSOR_WIDTH = 2
+
+
+def test_a_row_key_splits_back_into_the_codes_it_was_made_of() -> None:
+    (row,) = build_fx_text((make_pair(),), _NOW, _COMPACT_LINE).rows
+
+    assert row.key == pair_key("EUR", "GBP")
+    assert split_pair_key(row.key) == ("EUR", "GBP")
 
 
 def test_the_pair_line_reads_base_units_per_quote() -> None:

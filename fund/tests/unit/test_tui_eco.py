@@ -269,6 +269,38 @@ async def test_a_late_history_is_dropped(eco_env, world, monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("moved_on", [("down", "enter"), ("escape",)])
+async def test_a_history_that_fails_after_the_user_moved_on_is_still_logged(
+    eco_env, world, monkeypatch, caplog, moved_on
+) -> None:
+    release, delivered = threading.Event(), []
+    read_history, apply_history = observe.economic_history, SeriesChartPane._apply
+
+    def _fails_late(session: Any, series_id: str) -> Any:
+        if series_id != "DGS3MO":
+            return read_history(session, series_id)
+        release.wait(_WAIT_SECONDS)
+        raise RuntimeError("db.internal refused")
+
+    def _noted(pane: SeriesChartPane, answer: Any) -> None:
+        apply_history(pane, answer)
+        delivered.append(answer.key)
+
+    monkeypatch.setattr(observe, "economic_history", _fails_late)
+    monkeypatch.setattr(SeriesChartPane, "_apply", _noted)
+    app = _make_shell(eco_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _open(app, pilot)
+        await pilot.press("enter", *moved_on)
+
+        release.set()
+        await waited_until(pilot, lambda: "DGS3MO" in delivered, "the late failure")
+
+        assert "series DGS3MO history read failed" in caplog.text
+        assert not _has(app, "could not read")
+
+
+@pytest.mark.asyncio
 async def test_the_chart_of_the_series_before_is_dropped_at_once(
     eco_env, world, monkeypatch
 ) -> None:

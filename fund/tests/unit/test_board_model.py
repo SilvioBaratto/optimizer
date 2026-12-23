@@ -36,6 +36,10 @@ def _text(*rows: BoardRow) -> BoardText:
     return BoardText("header", "names", rows)
 
 
+def test_a_chart_leaves_its_decimals_to_the_chart_engine_unless_it_asks() -> None:
+    assert ChartLabels(heading="h", name="n", label="l").decimals is None
+
+
 def test_the_cursor_marks_the_line_of_its_row_only() -> None:
     drawn = board_lines(_text(_row("a"), _row("b")), 1)
 

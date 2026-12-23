@@ -48,14 +48,15 @@ class ChartLabels:
         name: What a sentence about the chart calls it.
         label: The name of the line in the chart's readout.
         unit: The suffix of the chart's figures; empty for none.
-        decimals: The decimals the readout spells a figure and its change with.
+        decimals: The decimals the readout spells a figure and its change with, or
+            ``None`` for the chart engine's own default.
     """
 
     heading: str
     name: str
     label: str
     unit: str = ""
-    decimals: int = 2
+    decimals: int | None = None
 
 
 @dataclass(frozen=True)
