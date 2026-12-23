@@ -150,8 +150,9 @@ jobs:
 
   fund-test:
     runs-on: ubuntu-latest
-    # 54 to 76 minutes depending on runner load; push and pull-request runs compete for
-    # runners, and a run cancelled at the limit blocks a pull request until a manual rerun.
+    # About 40 to 55 minutes depending on runner load; push and pull-request runs compete
+    # for runners, and a run cancelled at the limit blocks a pull request until a manual
+    # rerun.
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -165,7 +166,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked --all-packages --all-extras --python ${{ matrix.python-version }}
-      - run: cd fund && uv run --python ${{ matrix.python-version }} pytest tests/ -v --tb=short --cov=fund --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=80
+      # One worker per vCPU of the runner. Most of the suite boots the whole cockpit,
+      # so run one test at a time it no longer fits under the job's time limit.
+      - run: cd fund && uv run --python ${{ matrix.python-version }} pytest tests/ -n auto -v --tb=short --cov=fund --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=80
 
   # The unit suites run on in-memory SQLite with hand-built prerequisite tables,
   # so only this job proves the whole Alembic chain applies to an empty

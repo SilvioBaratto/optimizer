@@ -887,12 +887,13 @@ async def test_a_stalled_store_does_not_hold_the_quit_beyond_the_bound(
             _show(app, ("audit", "ask"))
             await pilot.pause()
 
-            started = time.monotonic()
-            await pilot.press("q")
-            waited = time.monotonic() - started
+            with _timing_the_flush(app) as spent:
+                await pilot.press("q")
+                await _until(pilot, lambda: bool(spent))
         finally:
             release.set()
 
+    waited = max(spent)
     assert _SHORT_FLUSH_BOUND * 0.75 <= waited < _SHORT_FLUSH_BOUND + 0.5
     assert app.return_code == 0
 
@@ -983,17 +984,39 @@ async def _hand_off(app: ShellApp, pilot: Pilot) -> None:
     await pilot.pause()
 
 
+@contextmanager
+def _timing_the_flush(app: ShellApp) -> Iterator[list[float]]:
+    """Record how long each layout flush of ``app`` takes before it leaves.
+
+    The flush is timed rather than the key press around it: the pilot's own idle waits
+    would count against the bound on a loaded runner.
+    """
+    spent: list[float] = []
+    flush = app._save_layout_now
+
+    def timed_flush() -> None:
+        started = time.monotonic()
+        try:
+            flush()
+        finally:
+            spent.append(time.monotonic() - started)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(app, "_save_layout_now", timed_flush)
+        yield spent
+
+
 async def _seconds_leaving(
     app: ShellApp,
     pilot: Pilot,
     leave: Callable[[ShellApp, Pilot], Awaitable[None]],
     release: threading.Event,
 ) -> float:
-    """How long ``leave`` takes while ``release`` opens a moment after it starts."""
-    with _released_soon(release):
-        started = time.monotonic()
+    """How long the flush takes when ``release`` opens soon after ``leave`` starts."""
+    with _released_soon(release), _timing_the_flush(app) as spent:
         await leave(app, pilot)
-        return time.monotonic() - started
+        await _until(pilot, lambda: bool(spent))
+    return max(spent)
 
 
 def _stored_when_exit_returns(

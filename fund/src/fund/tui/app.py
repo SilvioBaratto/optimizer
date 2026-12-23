@@ -623,7 +623,9 @@ class ShellApp(
     ) -> None:
         """Free the view's poll slot and paint ``result`` (``None`` means it failed)."""
         self._poll_inflight.discard(key)
-        if result is not None:
+        # A read can come back while the cockpit is closing: as for a timer tick (see
+        # ``_poll``), the widgets it would paint are being removed.
+        if result is not None and self.is_running:
             apply(result)
 
     def _refresh(self) -> None:

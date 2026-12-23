@@ -11,7 +11,7 @@ from typing import ClassVar
 
 import pytest
 from _fund_fakes import PORTFOLIO_ID, NoToolsChatModel, threaded_sqlite_engine
-from _workspace_helpers import open_view
+from _workspace_helpers import open_view, scrolled_until
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import MemorySaver
@@ -446,7 +446,7 @@ async def test_opening_a_long_conversation_shows_its_newest_message(parts) -> No
         wrap = view.query_one("#ask-log-wrap")
 
         assert wrap.max_scroll_y > 0
-        assert wrap.scroll_y == wrap.max_scroll_y
+        await scrolled_until(pilot, wrap, lambda: wrap.scroll_y == wrap.max_scroll_y)
 
 
 async def _finish(app: ShellApp, pilot) -> None:
