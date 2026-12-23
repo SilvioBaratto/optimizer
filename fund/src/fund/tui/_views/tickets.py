@@ -9,9 +9,9 @@ the reader.
 The upper list holds the tickets, newest first, and the lower one the open ticket. One
 row cursor runs from the first ticket on into the open ticket's tickers: ``enter`` or a
 click opens a ticket or, on a ticker, posts
-:class:`~fund.tui._views.open_instrument.OpenInstrument`. Past the last ticker ``down``
-scrolls on to the end of the narrative. The screen has no action: nothing here changes
-a ticket.
+:class:`~fund.tui._views.open_instrument.OpenInstrument`; a ticker that no listing of
+the universe carries says so instead. Past the last ticker ``down`` scrolls on to the
+end of the narrative. The screen has no action: nothing here changes a ticket.
 
 The text is made by :mod:`fund.tui._views.tickets_model`; this module puts it into
 widgets and keeps what the user chose. At module scope it imports Textual, the stdlib,
@@ -31,6 +31,7 @@ from textual.message import Message
 from textual.widgets import Button, Static
 
 from fund import observe
+from fund.tui._views.cal_model import not_in_universe
 from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.pick_list import PickList
 from fund.tui._views.shell import ShellView, _short_session
@@ -60,6 +61,7 @@ _LIST_SCROLL_ID = "tickets-list-scroll"
 _TITLE_ID = "tickets-title"
 _DETAIL_ID = "tickets-detail"
 _DETAIL_SCROLL_ID = "tickets-detail-scroll"
+_CHOICE_ID = "tickets-choice"
 # More tickets scroll, so the lines of the open one keep most of a short panel.
 _LIST_ROWS_SHOWN = 4
 
@@ -117,6 +119,7 @@ class TicketsView(ShellView):
     TicketsView #{_LIST_ID} {{ height: auto; }}
     TicketsView #{_LIST_SCROLL_ID} {{ height: auto; max-height: {_LIST_ROWS_SHOWN}; }}
     TicketsView #{_TITLE_ID} {{ height: auto; text-style: bold; }}
+    TicketsView #{_CHOICE_ID} {{ height: auto; color: $warning; }}
     """
 
     def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
@@ -142,6 +145,7 @@ class TicketsView(ShellView):
             yield TicketPicks(_LIST_SCROLL_ID, id=_LIST_ID)
             yield Static("", id=_TITLE_ID, markup=False)
             yield TicketPicks(_DETAIL_SCROLL_ID, id=_DETAIL_ID)
+            yield Static("", id=_CHOICE_ID, markup=False)
 
     # --- the poll loop -----------------------------------------------------------
 
@@ -197,6 +201,7 @@ class TicketsView(ShellView):
         place = min(max(self._place + step, 0), last)
         if place != self._place:
             self._place = place
+            self._say("")
             self._draw()
         elif step > 0:
             scroll = self.query_one(f"#{_DETAIL_SCROLL_ID}", VerticalScroll)
@@ -282,6 +287,7 @@ class TicketsView(ShellView):
             self._book, book, self._opened, self._place
         )
         self._book = book
+        self._say("")
         self._draw()
 
     def _sync_message(self) -> None:
@@ -301,12 +307,21 @@ class TicketsView(ShellView):
 
     def _open_ticket(self, at: int) -> None:
         self._opened = self._place = at
+        self._say("")
         self._draw()
 
     def _open_ticker(self, row: int) -> None:
         ticker = self._tickers[row]
-        if ticker is not None:
-            self.post_message(OpenInstrument(ticker, self.view_key))
+        if ticker is None or self._book is None:
+            return
+        if ticker in self._book.unlisted:
+            self._say(not_in_universe(ticker))
+            return
+        self._say("")
+        self.post_message(OpenInstrument(ticker, self.view_key))
+
+    def _say(self, sentence: str) -> None:
+        set_line(self.query_one(f"#{_CHOICE_ID}", Static), sentence)
 
     def _ticker_rows(self) -> list[int]:
         return [row for row, ticker in enumerate(self._tickers) if ticker is not None]

@@ -28,6 +28,7 @@ from test_observe_tickets import (
     _THIRD_BAR,
     _at,
     _journal,
+    _list_instrument,
     _place,
 )
 from test_tui import _screen_lines
@@ -54,6 +55,7 @@ _WAIT_SECONDS = 10.0
 _NEWEST = "ticket 1 of 2  bar 2026-12-08"
 _OLDER = "ticket 2 of 2  bar 2026-12-01"
 _EMPTY = "no paper tickets for this portfolio yet"
+_BBB_UNKNOWN = "BBB is not in the universe"
 _NO_PORTFOLIO = "(no portfolio focused — pick one in the header)"
 _FIRST = {"AAA": 0.75, "BBB": 0.25}
 _SECOND = {"AAA": 1.0, "BBB": 0.0}
@@ -61,9 +63,13 @@ _SECOND = {"AAA": 1.0, "BBB": 0.0}
 
 @pytest.fixture
 def tickets_env(request):
-    """Two portfolios with a mandate; ``_PID`` has two tickets, the other none."""
+    """Two portfolios with a mandate; ``_PID`` has two tickets, the other none.
+
+    AAA is a listing of the universe and BBB, sold out by the newest ticket, is not.
+    """
     env = request.getfixturevalue("shell_env")
     with env.get_session() as session:
+        _list_instrument(session, "AAA")
         for portfolio_id in (_PID, _OTHER):
             mandate = make_mandate(portfolio_id)
             MandateRepository(session).upsert(
@@ -358,6 +364,47 @@ async def test_down_past_the_last_ticker_scrolls_to_the_narrative(
         await pilot.press("up")
         await scrolled_until(pilot, scroll, lambda: scroll.scroll_y == 0)
         assert _has(app, "▸ 2026-12-08")
+
+
+@pytest.mark.asyncio
+async def test_a_ticker_outside_the_universe_says_so(tickets_env) -> None:
+    app = _shell(tickets_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _open(app, pilot)
+        await _shows(pilot, app, _NEWEST)
+
+        await _click(pilot, _DETAIL_ROWS, 1)
+
+        await _shows(pilot, app, _BBB_UNKNOWN)
+        assert app.workspace.ticker is None
+        assert app.workspace.visible_keys() == ("tickets",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("move", ["the cursor", "the ticket", "the portfolio"])
+async def test_the_universe_sentence_goes_when_the_reader_moves_on(
+    tickets_env, move: str
+) -> None:
+    app = _shell(tickets_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _open(app, pilot)
+        await _shows(pilot, app, _NEWEST)
+        await pilot.press("down", "down", "down", "enter")
+        await _shows(pilot, app, _BBB_UNKNOWN)
+
+        if move == "the cursor":
+            await pilot.press("up")
+        elif move == "the ticket":
+            await _click(pilot, _LIST_ROWS, 1)
+        else:
+            app.focus_portfolio(_OTHER)
+            await _shows(pilot, app, _EMPTY)
+            app.focus_portfolio(_PID)
+            await _shows(pilot, app, _NEWEST)
+
+        await waited_until(
+            pilot, lambda: not _has(app, _BBB_UNKNOWN), "the sentence to go"
+        )
 
 
 # --- reads -----------------------------------------------------------------------

@@ -283,7 +283,7 @@ async def test_the_rows_agree_with_the_pure_model(sec_env, world) -> None:
         await _show(app, pilot, "AAA")
 
         summary = world.summaries[world.instruments["AAA"].id]
-        for row in build_sec_rows("STOCK", summary, _NOW):
+        for row in build_sec_rows(summary, _NOW):
             label = row_label(row, selected=row.key == "gp")
             assert _row_block(app, row.code)[0].strip() == f"{label}{row.text}".strip()
 
@@ -590,12 +590,13 @@ async def test_database_text_in_a_name_is_drawn_literally(sec_env, world) -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_stock_with_statements_is_read_without_reading_its_profile(
-    sec_env, world
+@pytest.mark.parametrize("symbol", ["AAA", "ETFX", "EMPTY"])
+async def test_the_hub_reads_the_summary_and_no_profile(
+    sec_env, world, symbol: str
 ) -> None:
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "AAA")
+        await _show(app, pilot, symbol)
 
         assert world.calls.count("instrument_for") == 1
         assert "summary" in world.calls
@@ -603,23 +604,20 @@ async def test_a_stock_with_statements_is_read_without_reading_its_profile(
 
 
 @pytest.mark.asyncio
-async def test_a_listing_without_statements_reads_its_profile_to_tell_a_fund(
+async def test_a_fund_without_a_profile_has_no_statements_and_its_fund_rows(
     sec_env, world
 ) -> None:
+    fund_id = world.instruments["ETFX"].id
+    del world.profiles[fund_id]
+    world.summaries[fund_id] = dataclasses.replace(
+        world.summaries[fund_id], profile_updated_at=None
+    )
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "ETFX")
 
-        assert world.calls.count("profile") == 1
-
-
-@pytest.mark.asyncio
-async def test_a_listing_with_nothing_stored_reads_no_profile(sec_env, world) -> None:
-    app = _make_shell(sec_env)
-    async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "EMPTY")
-
-        assert "profile" not in world.calls
+        assert _trimmed(app, "FA") == ["FA    no statements (fund)"]
+        assert {"HOLD", "MIX"} <= set(_row_starts(app))
 
 
 # --- the cursor -----------------------------------------------------------------

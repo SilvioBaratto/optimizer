@@ -6,11 +6,14 @@ money it traded, a row for every name the ticket sold out, and the drift and nar
 the journal keeps for that bar. A ticket line is stored for the names held only, so a
 sold-out name is found by comparing the ticket with the one before it. Everything is in
 the portfolio's base currency except the close and effective price of a line, which are
-in the listing's quote unit. The read never writes and never commits.
+in the listing's quote unit. The book also names the tickers no listing of the universe
+carries, so the screen does not offer to open them. The read never writes and never
+commits.
 
 The module is re-exported by :mod:`fund.observe`. It imports only the standard library
-and :mod:`fund.pricing` at module load; every repository is imported inside the function
-bodies, so ``import fund.observe`` stays free of the database layer.
+and :mod:`fund.pricing` at module load; ``fund.readers`` and every repository are
+imported inside the function bodies, so ``import fund.observe`` stays free of the
+database layer.
 """
 
 from __future__ import annotations
@@ -140,11 +143,15 @@ class TicketBook:
             money is in; ``None`` for a portfolio without a mandate.
         tickets: The newest tickets, last stored first, at most ``TICKET_LIMIT``.
         total: How many tickets the portfolio has, listed or not.
+        unlisted: The tickers on the listed tickets' rows and drift that no listing of
+            the instrument universe carries. A delisted listing counts as carrying its
+            ticker.
     """
 
     base_currency: str | None
     tickets: tuple[Ticket, ...]
     total: int
+    unlisted: frozenset[str] = frozenset()
 
 
 def ticket_book(session: Any, portfolio_id: uuid.UUID) -> TicketBook:
@@ -172,14 +179,24 @@ def ticket_book(session: Any, portfolio_id: uuid.UUID) -> TicketBook:
     listed = orders[:TICKET_LIMIT]
     entries = _journal_by_bar(session, portfolio_id, listed)
     mandate = MandateRepository(session).get(portfolio_id)
+    tickets = tuple(
+        _ticket(order, _previous_ticket(order, orders), entries.get(order.asof))
+        for order in listed
+    )
     return TicketBook(
         base_currency=None if mandate is None else mandate.base_currency,
-        tickets=tuple(
-            _ticket(order, _previous_ticket(order, orders), entries.get(order.asof))
-            for order in listed
-        ),
+        tickets=tickets,
         total=len(orders),
+        unlisted=_unlisted_tickers(session, tickets),
     )
+
+
+def _unlisted_tickers(session: Any, tickets: Sequence[Ticket]) -> frozenset[str]:
+    from fund.readers import universe_reader
+
+    shown = {row.ticker for ticket in tickets for row in (*ticket.rows, *ticket.drift)}
+    listings = universe_reader(session).instrument_classes_for(shown)
+    return frozenset(shown - {listing.yfinance_ticker for listing in listings})
 
 
 def _journal_by_bar(

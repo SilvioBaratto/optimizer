@@ -38,7 +38,6 @@ __all__ = [
     "MARKER",
     "ROW_KEYS",
     "SEPARATOR",
-    "SecData",
     "SecRow",
     "build_sec_header",
     "build_sec_rows",
@@ -93,20 +92,6 @@ _NONE_STORED = "none stored"
 _DAILY = Domain.DAILY
 _WEEKLY = Domain.WEEKLY
 _LATEST = dt.timedelta.max
-
-
-@dataclass(frozen=True)
-class SecData:
-    """What the SEC hub reads for one listing.
-
-    Attributes:
-        summary: The stamps and counts stored for the listing.
-        instrument_type: The profile's ``STOCK`` or ``ETF``, read only while the listing
-            has no statement group, else ``None``.
-    """
-
-    summary: SecuritySummary
-    instrument_type: str | None
 
 
 @dataclass(frozen=True)
@@ -181,16 +166,15 @@ def build_sec_header(symbol: str, name: str | None) -> str:
 
 
 def build_sec_rows(
-    instrument_type: str | None, summary: SecuritySummary | None, now: dt.datetime
+    summary: SecuritySummary | None, now: dt.datetime
 ) -> tuple[SecRow, ...]:
     """Lay what is stored for one listing out as one row for each screen.
 
     Args:
-        instrument_type: The profile's ``STOCK`` or ``ETF`` when it was read, else
-            ``None``; it only tells a fund from a stock that stores no statement.
         summary: The stamps and counts stored for the listing, or ``None`` for a listing
-            with nothing stored. Its ``instrument_type`` decides whether the listing
-            has the two rows of a fund.
+            with nothing stored. Its ``instrument_type`` decides whether the listing is
+            a fund: the two rows of a fund, and what a statement row with no statement
+            says.
         now: The current time the ages are measured against.
 
     Returns:
@@ -199,19 +183,19 @@ def build_sec_rows(
         nothing stored for it says so in its own row. ``CAL`` has no row, because it
         follows no listing.
     """
-    rows = _rows_of_every_listing(instrument_type, summary, now)
+    rows = _rows_of_every_listing(summary, now)
     if summary is None or not is_fund(summary.instrument_type):
         return rows
     return (*rows, _fund_holdings_row(summary, now), _mix_row(summary, now))
 
 
 def _rows_of_every_listing(
-    instrument_type: str | None, summary: SecuritySummary | None, now: dt.datetime
+    summary: SecuritySummary | None, now: dt.datetime
 ) -> tuple[SecRow, ...]:
     return (
         _plain_row("gp", _CHART_TEXT),
         _profile_row(summary, now),
-        _statements_row(instrument_type, summary, now),
+        _statements_row(summary, now),
         _analysts_row(summary, now),
         _holders_row(summary, now),
         _insiders_row(summary, now),
@@ -291,13 +275,11 @@ def _profile_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     return _aged_row("des", segments, freshness(stamp, _DAILY, now))
 
 
-def _statements_row(
-    instrument_type: str | None, summary: SecuritySummary | None, now: dt.datetime
-) -> SecRow:
+def _statements_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     statements = () if summary is None else summary.statements
     if not statements:
-        text = _FUND_NO_STATEMENTS if is_fund(instrument_type) else _NONE_STORED
-        return _plain_row("fa", text)
+        fund = summary is not None and is_fund(summary.instrument_type)
+        return _plain_row("fa", _FUND_NO_STATEMENTS if fund else _NONE_STORED)
     fetched = (each.fetched_at for each in statements)
     seen = _newest(fetched, _WEEKLY, now)
     return _aged_row("fa", _statement_segments(statements), seen)

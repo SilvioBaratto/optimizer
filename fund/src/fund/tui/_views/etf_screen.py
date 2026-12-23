@@ -27,6 +27,7 @@ from textual.widgets import Static
 
 from fund import observe
 from fund.tui._views.instrument_text import (
+    delisted_banner,
     is_fund,
     linked_not_an_etf,
     none_stored_for,
@@ -56,6 +57,16 @@ def fund_content(result: observe.InstrumentRead[Any]) -> Any:
     """
     view = result.view
     return None if view is None else view.content
+
+
+def _kept_note(view: observe.EtfRead[Any], result: observe.InstrumentRead[Any]) -> str:
+    """Note the linked listing, and the kept fund's delisting, over a kept fund."""
+    if not view.kept_etf:
+        return ""
+    note = linked_not_an_etf(result.symbol)
+    if result.delisted_at is None:
+        return note
+    return f"{note}\n{delisted_banner(view.kept_etf, result.delisted_at)}"
 
 
 class EtfScreen(InstrumentView):
@@ -152,7 +163,8 @@ class EtfScreen(InstrumentView):
         Returns:
             The read of the listing. For a listing that is not an ETF, once a fund was
             drawn, that fund's read under the linked symbol, with ``kept_etf`` naming
-            it.
+            it. Its status is ``OK``, while its name and delisting date stay the kept
+            fund's.
         """
         answer = self.fetch(session, symbol)
         # An unknown symbol has no view, and the base says that itself.
@@ -167,8 +179,8 @@ class EtfScreen(InstrumentView):
         return dataclasses.replace(
             kept,
             symbol=symbol,
+            # Not ``DELISTED``: the base's banner would name the linked listing.
             status=observe.InstrumentStatus.OK,
-            delisted_at=None,
             view=dataclasses.replace(kept.view, kept_etf=self.fund_symbol),
         )
 
@@ -183,9 +195,8 @@ class EtfScreen(InstrumentView):
         if view is None:
             return
         symbol = view.kept_etf or result.symbol
-        note = linked_not_an_etf(result.symbol) if view.kept_etf else ""
         sentence = self._sentence(view, symbol)
-        set_line(self.query_one(f"#{_NOTE_ID}", Static), note)
+        set_line(self.query_one(f"#{_NOTE_ID}", Static), _kept_note(view, result))
         set_line(self.query_one(f"#{_SENTENCE_ID}", Static), sentence)
         self.query_one(f"#{_BODY_ID}").display = not sentence
         self._drawn_for = None if sentence else result.symbol

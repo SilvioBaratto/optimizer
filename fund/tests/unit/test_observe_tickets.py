@@ -18,7 +18,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from portopt_db.models import PaperOrder
+from portopt_db.models import Exchange, Instrument, PaperOrder
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
@@ -408,6 +408,56 @@ def test_no_mandate_means_no_currency(db_session: Session) -> None:
     _place(db_session, {"AAA": 1.0}, created_at=_at(1))
 
     assert observe.ticket_book(db_session, _PID).base_currency is None
+
+
+# --- the tickers no listing carries --------------------------------------------------
+
+
+def _list_instrument(
+    session: Session, symbol: str, *, delisted_at: date | None = None
+) -> None:
+    exchange = Exchange(name=f"EX-{symbol}")
+    session.add(
+        Instrument(
+            ticker=symbol,
+            short_name=symbol,
+            exchange=exchange,
+            yfinance_ticker=symbol,
+            delisted_at=delisted_at,
+        )
+    )
+    session.flush()
+
+
+def test_a_ticker_without_a_listing_is_told_apart(db_session: Session) -> None:
+    _list_instrument(db_session, "AAA")
+    _list_instrument(db_session, "GONE", delisted_at=date(2026, 6, 30))
+    weights = {"AAA": 0.5, "GONE": 0.25, "BBB": 0.25}
+    _place(db_session, weights, created_at=_at(1))
+    # OLD is on no line, only in the drift the journal keeps for the bar.
+    _journal(db_session, weights, prior={"OLD": 1.0})
+
+    book = observe.ticket_book(db_session, _PID)
+
+    assert book.unlisted == {"BBB", "OLD"}
+
+
+def test_the_universe_is_asked_once_for_every_ticket(db_session: Session) -> None:
+    _place(db_session, {"AAA": 1.0}, created_at=_at(1))
+    _place(db_session, {"BBB": 1.0}, asof=_NEXT_BAR, created_at=_at(8))
+    statements: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *_rest: object) -> None:
+        statements.append(statement)
+
+    bind = db_session.get_bind()
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        observe.ticket_book(db_session, _PID)
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+
+    assert len([each for each in statements if "FROM instruments" in each]) == 1
 
 
 # --- what the read may do ------------------------------------------------------------

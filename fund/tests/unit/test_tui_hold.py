@@ -54,9 +54,16 @@ def hold_env(request):
     return request.getfixturevalue("shell_env")
 
 
-def _fund(world: FakeEtfWorld, symbol: str, *rows: HoldingRow) -> None:
+def _fund(
+    world: FakeEtfWorld,
+    symbol: str,
+    *rows: HoldingRow,
+    delisted_at: dt.date | None = None,
+) -> None:
     """Add an ETF under ``symbol``; with no rows it has no holdings stored."""
-    listing = world.add_instrument(symbol, name=f"{symbol} Fund")
+    listing = world.add_instrument(
+        symbol, name=f"{symbol} Fund", delisted_at=delisted_at
+    )
     world.kinds[listing.id] = "ETF"
     if rows:
         world.holdings[listing.id] = make_holdings(rows=rows)
@@ -198,6 +205,23 @@ async def test_a_share_after_an_etf_keeps_the_etf_on_screen(hold_env, world) -> 
         assert _has(app, "linked: BBB is not an ETF")
         assert _has(app, "HOLD AAA  AAA Fund")
         assert _has(app, "Nestle SA")
+        assert not _has(app, "delisted")
+
+
+@pytest.mark.asyncio
+async def test_a_kept_delisted_etf_still_says_it_is_delisted(hold_env, world) -> None:
+    _fund(world, "OLD", *_rows_of_aaa(), delisted_at=dt.date(2026, 6, 30))
+    app = _make_shell(hold_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "OLD")
+        assert _has(app, "OLD: delisted on 2026-06-30")
+
+        app.workspace.set_ticker("BBB")
+        await _drawn(pilot, view, "BBB")
+
+        assert _has(app, "linked: BBB is not an ETF")
+        assert _has(app, "OLD: delisted on 2026-06-30; showing what was last stored")
+        assert not _has(app, "BBB: delisted")
 
 
 @pytest.mark.asyncio

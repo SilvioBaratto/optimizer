@@ -45,8 +45,15 @@ def mix_env(request):
     return request.getfixturevalue("shell_env")
 
 
-def _fund(world: FakeEtfWorld, symbol: str, mix: MixView | None) -> None:
-    listing = world.add_instrument(symbol, name=f"{symbol} Fund")
+def _fund(
+    world: FakeEtfWorld,
+    symbol: str,
+    mix: MixView | None,
+    delisted_at: dt.date | None = None,
+) -> None:
+    listing = world.add_instrument(
+        symbol, name=f"{symbol} Fund", delisted_at=delisted_at
+    )
     world.kinds[listing.id] = "ETF"
     if mix is not None:
         world.mixes[listing.id] = mix
@@ -134,6 +141,20 @@ async def test_a_share_after_an_etf_keeps_the_mix(mix_env, world) -> None:
         assert _has(app, "linked: BBB is not an ETF")
         assert _has(app, "MIX AAA  AAA Fund")
         assert _has(app, "Technology")
+
+
+@pytest.mark.asyncio
+async def test_a_kept_delisted_etf_still_says_it_is_delisted(mix_env, world) -> None:
+    _fund(world, "OLD", make_mix(), delisted_at=dt.date(2026, 6, 30))
+    app = _make_shell(mix_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "OLD")
+
+        app.workspace.set_ticker("BBB")
+        await _drawn(pilot, view, "BBB")
+
+        assert _has(app, "linked: BBB is not an ETF")
+        assert _has(app, "OLD: delisted on 2026-06-30; showing what was last stored")
 
 
 @pytest.mark.asyncio

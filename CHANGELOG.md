@@ -165,6 +165,8 @@ The entries under Security affect privacy or configuration and come first.
   flagged stale after 10 days; a section that holds only zeros is left out, and a weight
   above 100% is shown as stored with a note. It stays on the last ETF while a share is
   linked, as `HOLD` does. `FA` on a fund now points at `HOLD` and `MIX`.
+- **fund**: when `HOLD` or `MIX` stays on a delisted ETF while a share is linked, its note
+  still says that the ETF is delisted, and since when.
 - **fund**: the `SEC` hub has a `HOLD` and a `MIX` row for an ETF (how many holdings are
   stored and when the holdings and the mix were last fetched, flagged stale after 10
   days); a share has neither row and reads no fund table. An ETF that stores only fund
@@ -182,6 +184,9 @@ The entries under Security affect privacy or configuration and come first.
   the drift and the narrative; a narrow panel leaves whole columns out. The arrows move
   from the tickets into the open ticket's tickers, `enter` or a click opens a ticket or a
   ticker's `DES`, and `r` or `Reload` reads again. Nothing on it changes a ticket.
+- **fund**: on `TICKETS`, choosing a ticker that no listing of the universe carries says it
+  is not in the universe instead of opening `DES`; a delisted listing still opens.
+  `TicketBook` gains `unlisted`, those tickers, read in one query.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
