@@ -128,10 +128,12 @@ data was stored and flags it `stale` after 4 days (profile, analysts) or 10 days
 (statements, valuation, estimates, surprises). An unknown symbol, a listing with nothing
 stored and a delisted listing each get a sentence, and a failed read says so and waits for
 `r`, which reads again on all four. **SEC** is the hub: a row each for GP, DES, FA, ANR,
-HDS, INS, OMON, FIL, N and EVT with what is stored and the age of its data (`none stored`
-for an empty domain); `↑`/`↓` move and `enter` or a click opens that function on the
-same symbol. **DES** is the profile (identity, quote and valuation, ownership and risk, the
-business summary), scrolled with the arrow, page, `Home` and `End` keys. **FA** is the
+HDS, INS, OMON, FIL, N and EVT, and for an ETF also HOLD and MIX, with what is stored and
+the age of its data (`none stored` for an empty domain); `↑`/`↓` move and `enter` or a
+click opens that function on the same symbol. **DES** is the profile (identity, quote and
+valuation, ownership and risk, the business summary), scrolled with the arrow, page, `Home`
+and `End` keys; a fund also gets an `ETF facts` block (family, category, expense ratio,
+assets, net asset value and turnover, stale after 10 days). **FA** is the
 financials: `1` to `6` choose the income statement, balance sheet, cash flow, valuation
 panels, estimates or surprises, `y` shows annual and `m` quarterly periods, and `g` charts
 the selected line item over its periods (the panel needs 24 rows; `Escape` closes it). Each
@@ -141,7 +143,7 @@ analysts: the rating distribution of each stored snapshot, the price target agai
 current price and the rating changes, 25 a page (`n` and `p`) from the newest 200.
 
 **HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions and **CAL**
-the twenty-second, in the menu's Markets group, one panel each. They read on the same
+the twenty-fifth, in the menu's Markets group, one panel each. They read on the same
 terms as SEC to ANR (a sentence for an unknown symbol, a listing with nothing stored and a
 delisted listing; `r` reads again; a missing figure prints `-`) and flag data `stale` after
 4 days (holders, insiders, news judged on the last fetch, events) or 10 days (options,
@@ -159,8 +161,22 @@ earnings dates, dividends and splits. **CAL** follows no ticker: one calendar at
 or the past 7 (`w`), 25 rows a page; a click or `enter` on a row with a ticker links the
 workspace to it when the ticker is a stored listing.
 
-**TABLE** (database browser) is a twenty-third function, in the menu's Research group, one panel
-at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
+**HOLD and MIX** are the twenty-second and twenty-third functions, in the menu's Markets
+group, one panel each. They follow the linked ticker and read stored ETF data only, flagged
+`stale` after 10 days. **HOLD** lists the newest stored holdings of the ETF (rank, symbol,
+name and weight). **MIX** shows its asset classes, sectors, valuation ratios and the
+duration, maturity and credit ratings of its bonds, each section under its own date. While a
+share is linked, both stay on the last ETF and say so. `enter` or a click on a holding that
+is in the universe opens `DES` on it; any other says it is not in the universe.
+
+**TICKETS** is the twenty-fourth function, in the menu's Fund group. It follows the
+portfolio picked in the header and shows its paper tickets, newest first (at most 100), and
+for the open one its lines, the sold-out names, the drift and the narrative. `↑`/`↓` move,
+`enter` or a click opens a ticket or a ticker's `DES` (a ticker no listing carries says it
+is not in the universe) and `r` reads again. It only reads.
+
+**TABLE** (database browser) is a twenty-sixth function, in the menu's Research group, one
+panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
 with a search box; a click or Enter opens the table in a grid in the same panel. The grid
