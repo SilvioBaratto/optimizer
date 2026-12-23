@@ -39,7 +39,7 @@ _ELLIPSIS = "…"
 _SYMBOL_CHARS = 32
 _DATE_CHARS = 10
 _FUND_TYPE = "ETF"
-_FUND_NO_STATEMENTS = "funds report no statements here; the ETF screens come later"
+_FUND_NO_STATEMENTS = "funds report no statements here; see HOLD and MIX"
 
 
 def safe(text: str | None, limit: int) -> str:
@@ -117,7 +117,7 @@ def is_fund(instrument_type: str | None) -> bool:
 
 
 def fund_has_no_statements(symbol: str) -> str:
-    """Say that a fund has no statements and that its screens come later.
+    """Say that a fund has no statements and which screens describe it instead.
 
     Args:
         symbol: The fund's Yahoo symbol.

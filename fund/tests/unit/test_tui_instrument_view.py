@@ -48,6 +48,7 @@ from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.mix import ExposureView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
@@ -62,7 +63,7 @@ _LOGGER = "fund.tui.views"
 _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
 # The stored-data screens that follow the workspace ticker; ``cal`` follows none.
-_STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt", "hold")
+_STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt", "hold", "mix")
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
@@ -368,6 +369,7 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "EVT": (EvtView, (*_SCROLL_KEYS, "r")),
     "CAL": (CalView, ("n", "p", "enter", "1", "2", "3", "4", "w", *_SCROLL_KEYS, "r")),
     "HOLD": (HoldView, ("up", "down", "enter", "r")),
+    "MIX": (ExposureView, (*_SCROLL_KEYS, "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move a row/headline"

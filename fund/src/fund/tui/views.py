@@ -89,6 +89,7 @@ from fund.tui._views.mandate import MandateView
 from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
+from fund.tui._views.mix import ExposureView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
@@ -199,6 +200,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "n": NewsView,
     "evt": EvtView,
     "hold": HoldView,
+    "mix": ExposureView,
     "cal": CalView,
     "table": TableView,
 }
@@ -230,6 +232,7 @@ __all__ = [
     "DeliberationView",
     "DesView",
     "EvtView",
+    "ExposureView",
     "FaView",
     "FilView",
     "GpView",

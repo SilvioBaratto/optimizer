@@ -16,6 +16,7 @@ from fund.tui._views.instrument_fresh import (
     Domain,
     Freshness,
     age_text,
+    day_start,
     freshness,
 )
 
@@ -89,6 +90,12 @@ def test_a_naive_now_is_compared_with_a_naive_stamp() -> None:
     result = freshness(dt.datetime(2026, 12, 13, 12, 0), Domain.DAILY, naive_now)
 
     assert result.age == dt.timedelta(days=1)
+
+
+def test_a_date_counts_from_the_start_of_its_day_in_utc() -> None:
+    start = day_start(dt.date(2026, 12, 11))
+
+    assert start == dt.datetime(2026, 12, 11, tzinfo=dt.timezone.utc)
 
 
 @pytest.mark.parametrize(

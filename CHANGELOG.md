@@ -159,6 +159,12 @@ The entries under Security affect privacy or configuration and come first.
   other says so. While a share is linked, the screen stays on the last ETF and says so. A
   `DES` panel that does not follow the linked instrument is still shown the chosen
   holding, and stays unlinked.
+- **fund**: `MIX` replaces its placeholder. For the linked ETF it shows the newest stored
+  asset classes, sectors (largest first, each with a bar), valuation ratios, and the
+  duration, maturity and credit ratings of its bonds, each section under its own date and
+  flagged stale after 10 days; a section that holds only zeros is left out, and a weight
+  above 100% is shown as stored with a note. It stays on the last ETF while a share is
+  linked, as `HOLD` does. `FA` on a fund now points at `HOLD` and `MIX`.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
