@@ -138,6 +138,10 @@ The entries under Security affect privacy or configuration and come first.
   each table at its own newest snapshot, at most 100 holdings and 20 sectors or ratings,
   in a `READ ONLY` transaction with a 5-second limit. Weights and the expense ratio stay
   fractions and money stays in the fund's reporting currency.
+- **fund**: the reads the ETF screens call. `fund.observe` gains `instrument_holdings`,
+  `instrument_mix` and `instrument_facts`, each answering an `EtfRead` (the listing's
+  type and what is stored for the fund) through the new `fund.readers.etf_reader`; a
+  listing that is not an ETF has nothing read about it. No screen calls them yet.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

@@ -10,9 +10,10 @@ lazily, through a PEP 562 ``__getattr__``), the ``portopt_db`` market and portfo
 journal repositories, and the price and table readers of ``fund.readers`` — are imported
 **inside** the functions, mirroring ``fund.agents.graph``'s lazy builders: the bare
 import stays clean, and the call path still routes through the repositories. The reads
-of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`
-and those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
-:mod:`fund.observe_stored`; both are re-exported here.
+of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`,
+those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
+:mod:`fund.observe_stored` and those of the ETF screens in :mod:`fund.observe_etf`; all
+three are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -40,6 +41,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from fund.observe_etf import (
+    EtfRead,
+    instrument_facts,
+    instrument_holdings,
+    instrument_mix,
+)
 from fund.observe_instrument import (
     InstrumentRead,
     InstrumentStatus,
@@ -2092,6 +2099,7 @@ __all__ = [
     "AuditEntry",
     "DailyBrief",
     "DataJobRow",
+    "EtfRead",
     "EventDigest",
     "InstrumentRead",
     "InstrumentStatus",
@@ -2117,9 +2125,12 @@ __all__ = [
     "instrument_analysts",
     "instrument_estimates",
     "instrument_events",
+    "instrument_facts",
     "instrument_filings",
     "instrument_holders",
+    "instrument_holdings",
     "instrument_insiders",
+    "instrument_mix",
     "instrument_news",
     "instrument_options",
     "instrument_profile",
