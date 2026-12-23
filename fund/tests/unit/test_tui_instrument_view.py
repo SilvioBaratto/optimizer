@@ -374,14 +374,13 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
-_MOVE_WORDS = "↑ ↓ move a row/headline"
+_MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
-_ENTER_WORDS = "enter opens a row, article, ticker"
-# The help merges the screens into family lines (scroll, paging, one line for FA, one
-# for the screens with a mode of their own), so a function is named on every line of
-# its family and each word listed here must be on one of them. SEC, FIL, N, CAL, HOLD
-# and TICKETS keep a row cursor on the arrows, so they never share the line that says
-# the arrows scroll.
+_ENTER_WORDS = "↵ opens"
+# The help merges the screens into family lines (scroll, row cursor, paging and one line
+# for FA), so a function is named on every line of its family and each word listed here
+# must be on one of them. The screens of _ROW_CURSOR_FUNCTIONS keep a row cursor on the
+# arrows, so they never share the line that says the arrows scroll.
 _HELP_WORDS_BY_FUNCTION = {
     "SEC": (_MOVE_WORDS, _JUMP_WORDS, _ENTER_WORDS, "r reload"),
     "DES": (_SCROLL_WORDS, "r reload"),
@@ -402,11 +401,26 @@ _HELP_WORDS_BY_FUNCTION = {
         _JUMP_WORDS,
         "r reload",
     ),
-    "HOLD": ("HOLD ↑ ↓ ↵ r",),
+    "HOLD": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
     "MIX": (_SCROLL_WORDS, "r reload"),
-    "TICKETS": ("TICKETS ↑ ↓ ↵ r",),
+    "TICKETS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "ECO": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "FX": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
 }
-_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL", "HOLD", "TICKETS")
+_ROW_CURSOR_FUNCTIONS = (
+    "SEC",
+    "FIL",
+    "N",
+    "CAL",
+    "HOLD",
+    "TICKETS",
+    "ECO",
+    "FX",
+    "MKTS",
+    "TOP",
+)
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 

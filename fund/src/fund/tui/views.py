@@ -172,6 +172,10 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("hold", "Holdings"),
     ("mix", "Exposure"),
     ("tickets", "Tickets"),
+    ("eco", "Economy"),
+    ("fx", "Currencies"),
+    ("mkts", "Market summary"),
+    ("top", "Macro news"),
     ("cal", "Calendars"),
     ("table", "Tables"),
 )

@@ -162,7 +162,9 @@ class MenuBar(Horizontal):
         width: auto;
         min-width: 0;
         height: 1;
-        padding: 0 1;
+        /* A button already pads its label by one cell; more would leave the command
+           bar no room beside the titles at 80 columns. */
+        padding: 0;
     }}
     MenuBar > .menu-collapsed {{
         display: none;

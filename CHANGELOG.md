@@ -187,6 +187,11 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: on `TICKETS`, choosing a ticker that no listing of the universe carries says it
   is not in the universe instead of opening `DES`; a delisted listing still opens.
   `TicketBook` gains `unlisted`, those tickers, read in one query.
+- **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
+  that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
+  `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
+  The four new ones are placeholders for now. The menu titles sit closer together, so
+  the command bar keeps its room at 80 columns, and the help overlay names the new codes.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
