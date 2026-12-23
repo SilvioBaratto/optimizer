@@ -190,7 +190,7 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
   that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
   `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
-  The four new ones are placeholders for now. The menu titles sit closer together, so
+  `MKTS` and `TOP` are placeholders for now. The menu titles sit closer together, so
   the command bar keeps its room at 80 columns, and the help overlay names the new codes.
 - **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
   `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
@@ -199,6 +199,15 @@ The entries under Security affect privacy or configuration and come first.
   figure, the one before it and the one a year back (a pair also a month back), and a
   history is at most the newest 5,000 observations. Every read runs in a `READ ONLY`
   transaction with a 5-second limit, and a rate stays in base units per one quote unit.
+- **fund**: the `ECO` and `FX` screens. `ECO` lists the 18 stored economic
+  series in groups, each with its latest value, unit, observation date and the change
+  since the previous observation and since a year earlier; `FX` lists every stored pair
+  as `1 GBP = 1.1545 EUR` with its change over a day, a month and a year. Enter or a
+  click opens the history as a chart under the list, on five years, and `escape` closes
+  it. A series or pair fetched more than 4 days ago (40 for a monthly series) says it is
+  stale, with its age. The chart engine gains two opt-ins, `decimals` and `draw_flat`,
+  so a rate such as 0.000581 keeps its digits in the readout and a flag that stayed at
+  zero is drawn as a line; other charts are unchanged.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

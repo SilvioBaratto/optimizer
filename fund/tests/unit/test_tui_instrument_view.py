@@ -40,9 +40,11 @@ from fund.tui import views as tui_views
 from fund.tui._views.anr import AnrView
 from fund.tui._views.cal import CalView
 from fund.tui._views.des import DesView
+from fund.tui._views.eco import EcoView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
+from fund.tui._views.fx import FxView
 from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
@@ -372,6 +374,8 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "HOLD": (HoldView, ("up", "down", "enter", "r")),
     "MIX": (ExposureView, (*_SCROLL_KEYS, "r")),
     "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
+    "ECO": (EcoView, ("up", "down", "enter", "escape", "r")),
+    "FX": (FxView, ("up", "down", "enter", "escape", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
@@ -404,8 +408,8 @@ _HELP_WORDS_BY_FUNCTION = {
     "HOLD": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
     "MIX": (_SCROLL_WORDS, "r reload"),
     "TICKETS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
-    "ECO": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
-    "FX": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "ECO": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
+    "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
     "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
 }
