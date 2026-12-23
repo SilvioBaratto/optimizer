@@ -114,6 +114,17 @@ async def _until(pilot: Pilot, condition: Callable[[], bool]) -> None:
         await pilot.pause(0.02)
 
 
+async def _click(pilot: Pilot, app: App[Any], selector: str) -> None:
+    """Click ``selector`` once the front screen has laid it out.
+
+    A dialog is in place before it is drawn, and a click sent in between lands nowhere.
+    """
+    await _until(
+        pilot, lambda: any(node.region.area for node in app.screen.query(selector))
+    )
+    await pilot.click(selector)
+
+
 def _seed(store: Any, *names: str) -> None:
     layouts = _layouts(store)
     for name in names:
@@ -166,7 +177,7 @@ async def test_the_save_button_dismisses_the_cleaned_and_clipped_name() -> None:
     async with host.run_test(size=_SIZE) as pilot:
         await pilot.pause()
         host.screen.query_one("#layout-name", Input).value = raw
-        await pilot.click("#layout-save")
+        await _click(pilot, host, "#layout-save")
         await pilot.pause()
 
         (name,) = host.results
@@ -209,7 +220,7 @@ async def test_cancelling_the_name_dialog_dismisses_nothing(how) -> None:
         await pilot.pause()
         await pilot.press(*"abc")
         if how == "button":
-            await pilot.click("#layout-cancel")
+            await _click(pilot, host, "#layout-cancel")
         else:
             await pilot.press("escape")
         await pilot.pause()
@@ -231,7 +242,7 @@ async def test_the_open_dialog_offers_only_close_without_saved_layouts() -> None
         )
         assert [str(button.label) for button in host.screen.query(Button)] == ["Close"]
         assert not host.screen.query(OptionList)
-        await pilot.click("#layout-close")
+        await _click(pilot, host, "#layout-close")
         await pilot.pause()
 
         assert host.results == [None]
@@ -273,7 +284,7 @@ async def test_the_open_dialog_buttons_name_the_highlighted_layout(
     host = _Host(OpenLayoutScreen(["alpha", "beta"]))
     async with host.run_test(size=_SIZE) as pilot:
         await pilot.pause()
-        await pilot.click(button)
+        await _click(pilot, host, button)
         await pilot.pause()
 
         assert host.results == [outcome]
@@ -390,7 +401,7 @@ async def test_cancelling_the_save_changes_nothing(dialog_env) -> None:
 
         await _start_save(pilot, app)
         await pilot.press(*"mine")
-        await pilot.click("#layout-cancel")
+        await _click(pilot, app, "#layout-cancel")
         await pilot.pause()
         await _flush_layout_io(app)
 
@@ -552,7 +563,7 @@ async def test_opening_with_no_saved_layouts_says_so(dialog_env) -> None:
             app.screen.query_one("#layout-none", Static).render()
         )
         assert [str(button.label) for button in app.screen.query(Button)] == ["Close"]
-        await pilot.click("#layout-close")
+        await _click(pilot, app, "#layout-close")
         await pilot.pause()
         assert len(app.screen_stack) == 1
         assert app.last_status == ""
@@ -608,12 +619,12 @@ async def test_delete_asks_first_and_cancel_keeps_the_layout(dialog_env) -> None
         await pilot.pause()
 
         await _start_open(pilot, app)
-        await pilot.click("#layout-delete")
+        await _click(pilot, app, "#layout-delete")
         await _until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
 
         prompt = app.screen.query_one(".confirm-prompt", Static)
         assert str(prompt.render()) == 'Delete layout "mine"? It cannot be restored.'
-        await pilot.click("#confirm-no")
+        await _click(pilot, app, "#confirm-no")
         await pilot.pause()
         await _flush_layout_io(app)
 
@@ -631,9 +642,9 @@ async def test_a_confirmed_delete_removes_the_layout_and_says_so(dialog_env) -> 
         await pilot.pause()
 
         await _start_open(pilot, app)
-        await pilot.click("#layout-delete")
+        await _click(pilot, app, "#layout-delete")
         await _until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
-        await pilot.click("#confirm-yes")
+        await _click(pilot, app, "#confirm-yes")
         await _until(pilot, lambda: app.last_status == 'layout "mine" deleted')
         await _flush_layout_io(app)
 
@@ -673,9 +684,9 @@ async def test_a_delete_the_store_refuses_says_so(dialog_env) -> None:
 
         await _start_open(pilot, app)
         store.delete = refuse  # type: ignore[method-assign]
-        await pilot.click("#layout-delete")
+        await _click(pilot, app, "#layout-delete")
         await _until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
-        await pilot.click("#confirm-yes")
+        await _click(pilot, app, "#confirm-yes")
         await _until(pilot, lambda: bool(app.last_status))
 
         assert app.last_status == "layout not deleted"

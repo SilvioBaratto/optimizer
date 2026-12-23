@@ -111,6 +111,9 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **fund**: closing the cockpit while a background repaint was still reading no longer
+  ends it with an error. The read's result is now dropped, as a late timer tick already
+  was.
 - **fund**: the executor now reads the run's candidate weights itself with a read-only
   `get_candidates` tool, instead of receiving them retyped in the orchestrator's brief. A
   garbled copy made the executor report transcription defects and the orchestrator send the
@@ -1421,12 +1424,18 @@ Behaviour changes to know about:
 - **ci**: the `fund-test` job timeout goes from 45 to 75 minutes. The suite grew to
   about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
   jobs of one pull-request run were cancelled at the 45-minute limit although the tests
-  were passing. Splitting or parallelising the suite is the lasting fix and is not done.
+  were passing.
 - **ci**: the `fund-test` job timeout goes from 75 to 120 minutes. The suite now has
   about 6,040 tests and the job took 54 to 76 minutes on the runners: the 3.12 job of one
   push run was cancelled twice at the 75-minute limit with about 5,950 tests done and none
-  failed, which left the pull request blocked on the required check. Splitting or
-  parallelising the suite is still the lasting fix and is not done.
+  failed, which left the pull request blocked on the required check.
+- **ci**: the `fund-test` job runs its tests in parallel with `pytest-xdist` (`-n auto`,
+  one worker per vCPU of the runner). Run one at a time, a suite of about 8,200 tests ran
+  past the 120-minute limit although every test passed; on four workers the same suite
+  took 40 and 54 minutes. Tests that passed only while the runner kept up
+  (a scroll read before Textual had applied it, a stopwatch around a whole key press,
+  typing assumed faster than the command bar's search delay) now wait for what they
+  check.
 
 Wording only, no behaviour change:
 
