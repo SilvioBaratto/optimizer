@@ -520,23 +520,26 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with twenty-three functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with twenty-six functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
-brief, Data, Stack), the GP price chart, ten read-only screens of one listing's stored
-data, CAL (the stored market calendars) and TABLE, a read-only browser of the database's
-71 tables (paged by key, with sort, filters, a column chooser, a chart and CSV export;
-a table of over a million rows is filtered and sorted only on an indexed column, and
-the cockpit adds no index). The ten screens follow the linked instrument: SEC is the
-hub (one row for GP and for each of the other nine), DES the stored profile, FA the
-financial statements, valuation, estimates and earnings surprises (a line-item chart,
-annual or quarterly), ANR the analyst ratings, price targets and rating changes, HDS the
-holders, INS the insider transactions, OMON the options by expiry, FIL the SEC filings,
-N the news with the article text and EVT the earnings dates, dividends and splits. CAL
-follows no instrument: it shows the earnings, IPO, split or economic calendar for a
-window of up to 30 days. All of them read stored data only, in a `READ ONLY` transaction
-with a 5-second limit, convert no currency and flag data older than 4 days (profile,
-analysts, holders, insiders, news, events) or 10 days (financials, options, filings,
-calendars) as stale.
+brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
+data, TICKETS (a portfolio's paper tickets), CAL (the stored market calendars) and TABLE,
+a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
+chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
+on an indexed column, and the cockpit adds no index). The twelve screens follow the linked
+instrument: SEC is the hub (a row for GP and for each screen; HOLD and MIX only for an
+ETF), DES the stored profile (with the fee and size of an ETF), FA the financial
+statements, valuation, estimates and earnings surprises (a line-item chart, annual or
+quarterly), ANR the analyst ratings, price targets and rating changes, HDS the holders,
+INS the insider transactions, OMON the options by expiry, FIL the SEC filings, N the news
+with the article text, EVT the earnings dates, dividends and splits, HOLD an ETF's
+holdings and MIX its asset, sector, valuation and bond mix. TICKETS follows the portfolio
+picked in the header: each paper ticket's lines, costs, sold-out names and drift. A holding
+or a ticker opens its DES when it is in the universe. CAL follows no instrument: it shows
+the earnings, IPO, split or economic calendar for a window of up to 30 days. The screens of
+stored market data read it in a `READ ONLY` transaction with a 5-second limit, convert no
+currency and flag data older than 4 days (profile, analysts, holders, insiders, news,
+events) or 10 days (financials, options, filings, calendars, ETF data) as stale.
 Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
 in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action

@@ -13,7 +13,9 @@ import datetime as dt
 from decimal import Decimal
 
 import pytest
+from _etf_fakes import make_facts
 from _instrument_fakes import make_profile
+from portopt_db.etf_views import EtfFacts
 
 from fund.tui._views.des_model import (
     CELL_WIDTH,
@@ -62,12 +64,18 @@ def _every_line(text: DesText) -> list[str]:
         for part in (
             text.header,
             text.identity,
+            text.etf,
             text.quote,
             text.ownership,
             text.summary,
         )
         for line in part.splitlines()
     ]
+
+
+def _etf(facts: EtfFacts | None, **overrides) -> DesText:
+    profile = make_profile(instrument_type="ETF", **overrides)
+    return build_des_text("VWCE.DE", "Vanguard FTSE All-World", profile, _NOW, facts)
 
 
 # --- the header ------------------------------------------------------------------
@@ -356,6 +364,109 @@ def test_an_etf_profile_renders_like_a_stock_with_dashes_and_no_statement_wordin
     assert _grid(text.quote)["Price"] == "-"
     assert _grid(text.ownership)["Overall risk"] == "-"
     assert "statement" not in "\n".join(_every_line(text)).lower()
+
+
+# --- the ETF facts block ---------------------------------------------------------
+
+
+def test_an_etf_shows_fee_and_size() -> None:
+    text = _etf(make_facts(turnover=7.5))
+
+    assert text.etf.splitlines()[0].startswith("─ ETF facts ")
+    assert len(text.etf.splitlines()[0]) == LINE_WIDTH
+    assert "0.22%" in text.etf
+    assert "750%" in text.etf
+    assert _single(text.etf) == {
+        "Family": "Vanguard",
+        "Category": "Global Large-Cap Blend",
+        "Legal type": "Exchange Traded Fund",
+        "Expense ratio": "0.22% a year",
+        "Assets": "15.0B USD",
+        "NAV": "110.25 USD",
+        "Turnover": "750%",
+        "As of": "2026-12-11  age 1.5 d",
+    }
+
+
+def test_a_share_has_no_etf_block() -> None:
+    assert _text().etf == ""
+
+
+def test_a_missing_currency_says_so() -> None:
+    rows = _single(_etf(make_facts(currency=None)).etf)
+
+    assert rows["Assets"] == "15.0B  currency not stored"
+    assert rows["NAV"] == "110.25  currency not stored"
+
+
+def test_a_fact_that_is_not_stored_is_a_dash_and_carries_no_note() -> None:
+    nothing = {field.name: None for field in dataclasses.fields(EtfFacts)}
+
+    rows = _single(_etf(make_facts(**nothing)).etf)
+
+    assert set(rows.values()) == {"-"}
+
+
+def test_etf_facts_older_than_ten_days_are_stale() -> None:
+    rows = _single(_etf(make_facts(as_of=dt.date(2026, 12, 1))).etf)
+
+    assert rows["As of"] == "2026-12-01  stale, age 11.5 d"
+
+
+def test_an_etf_with_no_stored_facts_says_so() -> None:
+    lines = _etf(None).etf.splitlines()
+
+    assert lines[0].startswith("─ ETF facts ")
+    assert lines[1:] == ["VWCE.DE: no ETF facts stored"]
+
+
+def test_description_is_used_only_without_a_summary() -> None:
+    facts = make_facts(description="Tracks an index.")
+
+    with_summary = _etf(facts, summary="Own words.")
+    without_summary = _etf(facts, summary=None)
+    with_blank_summary = _etf(facts, summary="  ")
+
+    assert with_summary.summary.splitlines()[1:] == ["Own words."]
+    assert without_summary.summary.splitlines()[1:] == ["Tracks an index."]
+    assert with_blank_summary.summary.splitlines()[1:] == ["Tracks an index."]
+
+
+def test_hostile_and_oversized_facts_are_cleaned_and_fit_the_line() -> None:
+    facts = make_facts(
+        fund_family="[red]x[/]\x1b[31m" + "F" * 300,
+        category="C" * 300,
+        legal_type="L" * 300,
+        currency="Z" * 100,
+        total_assets=1e300,
+        net_asset_value=1e300,
+        turnover=1e300,
+        expense_ratio=1e300,
+        description="word " * 3000,
+    )
+
+    text = _etf(facts, summary=None)
+
+    assert _single(text.etf)["Family"].startswith("[red]x[/]")
+    assert "\x1b" not in "\n".join(_every_line(text))
+    assert max(len(line) for line in _every_line(text)) <= LINE_WIDTH
+
+
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("fund_family", "Family"),
+        ("category", "Category"),
+        ("legal_type", "Legal type"),
+    ],
+)
+def test_a_line_break_in_a_stored_fund_text_does_not_break_its_row(
+    field: str, label: str
+) -> None:
+    text = _etf(make_facts(**{field: "a\nb\tc\r\n  d"}))
+
+    assert _single(text.etf)[label] == "a b c d"
+    assert len(text.etf.splitlines()) == len(_etf(make_facts()).etf.splitlines())
 
 
 # --- text that came from the database --------------------------------------------

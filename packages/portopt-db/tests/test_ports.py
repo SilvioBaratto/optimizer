@@ -23,6 +23,7 @@ from _fixtures import add_and_flush, get_or_create_exchange
 from sqlalchemy.orm import Session
 
 from portopt_db.base import Base
+from portopt_db.etf_views import EtfFacts, HoldingsView, MixView
 from portopt_db.instrument_views import (
     AnalystView,
     EstimatesView,
@@ -40,6 +41,7 @@ from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import (
     AnalystReader,
     CalendarReader,
+    EtfReader,
     EventsReader,
     FilingsReader,
     FundamentalsReader,
@@ -62,6 +64,7 @@ from portopt_db.ports import (
 from portopt_db.repositories.instrument_views.analyst_reader import (
     AnalystReadRepository,
 )
+from portopt_db.repositories.instrument_views.etf_reader import EtfReadRepository
 from portopt_db.repositories.instrument_views.fundamentals_reader import (
     FundamentalsReadRepository,
 )
@@ -96,6 +99,7 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (FundamentalsReader, FundamentalsReadRepository),
     (AnalystReader, AnalystReadRepository),
     (SecuritySummaryReader, SecuritySummaryReadRepository),
+    (EtfReader, EtfReadRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.
@@ -312,6 +316,20 @@ class _CalendarReaderStub:
         raise NotImplementedError
 
 
+class _EtfReaderStub:
+    def instrument_type(self, instrument_id: uuid.UUID) -> str | None:
+        return None
+
+    def holdings(self, instrument_id: uuid.UUID) -> HoldingsView | None:
+        return None
+
+    def mix(self, instrument_id: uuid.UUID) -> MixView | None:
+        return None
+
+    def facts(self, instrument_id: uuid.UUID) -> EtfFacts | None:
+        return None
+
+
 _INSTRUMENT_SCREEN_PORTS: list[tuple[type, object, list[str]]] = [
     (ProfileReader, _ProfileReaderStub(), ["profile", "quote_currency"]),
     (
@@ -327,6 +345,7 @@ _INSTRUMENT_SCREEN_PORTS: list[tuple[type, object, list[str]]] = [
     (FilingsReader, _FilingsReaderStub(), ["filings"]),
     (NewsReader, _NewsReaderStub(), ["article", "news"]),
     (EventsReader, _EventsReaderStub(), ["events"]),
+    (EtfReader, _EtfReaderStub(), ["facts", "holdings", "instrument_type", "mix"]),
 ]
 
 # The calendars are market-wide, so their port is not keyed by an instrument.

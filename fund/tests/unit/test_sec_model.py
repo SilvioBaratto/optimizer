@@ -36,6 +36,12 @@ _COLUMNS = 80
 # Four hours after the stamps of ``make_summary``.
 _NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=_UTC)
 _STAMP = dt.datetime(2026, 12, 12, 7, 0)
+_FUND_STAMPS = ("holdings_updated_at", "mix_updated_at")
+_FUND_STORES = {
+    "instrument_type": "ETF",
+    "holdings_count": 10,
+    **dict.fromkeys(_FUND_STAMPS, _STAMP),
+}
 
 
 def _days_before_now(days: int) -> dt.datetime:
@@ -65,8 +71,8 @@ def _every_group() -> tuple[StatementSummary, ...]:
     return tuple(statements)
 
 
-def _rows(summary=None, instrument_type="STOCK", now=_NOW) -> dict[str, SecRow]:
-    rows = build_sec_rows(instrument_type, summary, now)
+def _rows(summary=None, now=_NOW) -> dict[str, SecRow]:
+    rows = build_sec_rows(summary, now)
     return {row.key: row for row in rows}
 
 
@@ -74,7 +80,7 @@ def _rows(summary=None, instrument_type="STOCK", now=_NOW) -> dict[str, SecRow]:
 
 
 def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None:
-    rows = build_sec_rows("STOCK", make_summary(), _NOW)
+    rows = build_sec_rows(make_summary(**_FUND_STORES), _NOW)
 
     assert ROW_KEYS == (
         "gp",
@@ -87,6 +93,8 @@ def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None
         "fil",
         "n",
         "evt",
+        "hold",
+        "mix",
     )
     assert tuple(row.key for row in rows) == ROW_KEYS
     assert tuple(row.code for row in rows) == (
@@ -100,7 +108,65 @@ def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None
         "FIL",
         "N",
         "EVT",
+        "HOLD",
+        "MIX",
     )
+
+
+# --- the rows of a fund ------------------------------------------------------------
+
+
+def test_a_fund_has_hold_and_mix_rows() -> None:
+    rows = _rows(make_summary(**_FUND_STORES))
+
+    assert rows["hold"].text == "10 holdings  updated 2026-12-12  age 4 h"
+    assert rows["mix"].text == "updated 2026-12-12  age 4 h"
+
+
+@pytest.mark.parametrize("instrument_type", ["STOCK", None])
+def test_a_share_has_neither(instrument_type: str | None) -> None:
+    summary = make_stored_summary(instrument_type=instrument_type)
+
+    rows = build_sec_rows(summary, _NOW)
+
+    assert tuple(row.key for row in rows) == ROW_KEYS[:-2]
+
+
+def test_a_fund_without_a_profile_is_a_fund_in_every_row() -> None:
+    summary = make_summary(
+        statements=(), profile_updated_at=None, instrument_type="ETF"
+    )
+
+    rows = _rows(summary)
+
+    assert tuple(rows) == ROW_KEYS
+    assert rows["fa"].summary == "no statements (fund)"
+
+
+def test_a_fund_with_nothing_stored_for_a_screen_says_so() -> None:
+    rows = _rows(make_summary(instrument_type="ETF"))
+
+    for key in ("hold", "mix"):
+        row = rows[key]
+        assert (row.text, row.stale, row.age_text) == ("none stored", False, ""), key
+
+
+def test_the_fund_rows_follow_the_weekly_rhythm() -> None:
+    nine_days = dict.fromkeys(_FUND_STAMPS, _days_before_now(9))
+    eleven_days = dict.fromkeys(_FUND_STAMPS, _days_before_now(11))
+
+    fresh = _rows(make_summary(**{**_FUND_STORES, **nine_days}))
+    old = _rows(make_summary(**{**_FUND_STORES, **eleven_days}))
+
+    for key in ("hold", "mix"):
+        assert fresh[key].stale is False, key
+        assert old[key].text.endswith("  stale, age 11.0 d"), key
+
+
+def test_one_holding_is_singular() -> None:
+    summary = make_summary(**{**_FUND_STORES, "holdings_count": 1})
+
+    assert _rows(summary)["hold"].summary == "1 holding  updated 2026-12-12"
 
 
 def test_every_row_key_is_a_function_of_the_registry() -> None:
@@ -232,21 +298,23 @@ def test_a_stock_without_any_analyst_data_says_so_and_carries_no_age() -> None:
 def test_a_fund_shows_its_statement_row_as_no_statements_fund(
     instrument_type: str,
 ) -> None:
-    row = _rows(make_summary(statements=()), instrument_type)["fa"]
+    summary = make_summary(statements=(), instrument_type=instrument_type)
+
+    row = _rows(summary)["fa"]
 
     assert row.summary == "no statements (fund)"
     assert (row.stale, row.age_text) == (False, "")
 
 
 def test_a_stock_without_statements_says_none_are_stored() -> None:
-    without = make_summary(statements=())
+    for instrument_type in ("STOCK", None):
+        without = make_summary(statements=(), instrument_type=instrument_type)
 
-    assert _rows(without)["fa"].summary == "none stored"
-    assert _rows(without, None)["fa"].summary == "none stored"
+        assert _rows(without)["fa"].summary == "none stored", instrument_type
 
 
 def test_a_fund_keeps_its_other_rows() -> None:
-    rows = _rows(make_summary(statements=()), "ETF")
+    rows = _rows(make_summary(statements=(), instrument_type="ETF"))
 
     assert rows["des"].summary == "profile updated 2026-12-12"
     assert rows["anr"].summary.startswith("30 analysts")
@@ -254,7 +322,7 @@ def test_a_fund_keeps_its_other_rows() -> None:
 
 @pytest.mark.parametrize("summary", [None, make_empty_summary()])
 def test_an_instrument_with_nothing_stored_still_shows_every_row(summary) -> None:
-    rows = build_sec_rows(None, summary, _NOW)
+    rows = build_sec_rows(summary, _NOW)
 
     assert [row.summary for row in rows] == ["price chart"] + ["none stored"] * 9
     for row in rows:
@@ -471,9 +539,9 @@ def test_one_empty_domain_leaves_the_other_rows_as_they_were() -> None:
 
 
 def test_a_fund_shows_the_stored_data_rows_and_no_statements_fund() -> None:
-    summary = make_stored_summary(statements=())
+    summary = make_stored_summary(statements=(), instrument_type="ETF")
 
-    rows = _rows(summary, "ETF")
+    rows = _rows(summary)
 
     assert rows["fa"].summary == "no statements (fund)"
     assert rows["hds"].summary == "updated 2026-12-12"
@@ -493,8 +561,12 @@ def _every_row_stale() -> tuple[SecRow, ...]:
         news_total=12_345,
         news_newest=_NOW,
         events_updated_at=long_ago,
+        instrument_type="ETF",
+        holdings_count=12_345,
+        holdings_updated_at=long_ago,
+        mix_updated_at=long_ago,
     )
-    return build_sec_rows("STOCK", summary, _NOW)
+    return build_sec_rows(summary, _NOW)
 
 
 @pytest.mark.parametrize("room", [30, 60])
@@ -701,7 +773,7 @@ def test_the_label_carries_a_marker_only_for_the_selected_row() -> None:
 def test_every_label_is_as_wide_so_the_summaries_line_up() -> None:
     widths = {
         len(row_label(row, selected))
-        for row in build_sec_rows("STOCK", make_stored_summary(), _NOW)
+        for row in build_sec_rows(make_stored_summary(), _NOW)
         for selected in (True, False)
     }
 

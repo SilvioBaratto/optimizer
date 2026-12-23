@@ -194,7 +194,7 @@ def _calendar_screen(kind: CalendarKind) -> Any:
 def _hub_screen() -> Any:
     return (
         build_sec_header(_SYMBOL, _poisoned("Apple")),
-        build_sec_rows(_poisoned("ETF"), _poisoned(make_stored_summary()), _NOW),
+        build_sec_rows(_poisoned(make_stored_summary()), _NOW),
     )
 
 

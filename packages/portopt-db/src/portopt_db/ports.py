@@ -11,8 +11,9 @@ return the frozen dataclasses of :mod:`portopt_db.instrument_views`, which carri
 units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersReader`,
 :class:`OptionsReader`, :class:`FilingsReader`, :class:`NewsReader`,
 :class:`EventsReader` and :class:`CalendarReader`) return those of
-:mod:`portopt_db.stored_views`. The module imports only the standard library and those
-two siblings, so a consumer can type against a port without importing a repository.
+:mod:`portopt_db.stored_views`, and the ETF port (:class:`EtfReader`) those of
+:mod:`portopt_db.etf_views`. The module imports only the standard library and those
+three siblings, so a consumer can type against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from portopt_db.etf_views import EtfFacts, HoldingsView, MixView
 from portopt_db.instrument_views import (
     AnalystView,
     EstimatesView,
@@ -668,9 +670,67 @@ class CalendarReader(Protocol):
         ...
 
 
+@runtime_checkable
+class EtfReader(Protocol):
+    """Read-only access to one fund's composition and facts, for the ETF screens.
+
+    Every read is bounded by the limits of :mod:`portopt_db.etf_views` and runs inside a
+    read-only transaction under a statement time limit.
+    """
+
+    def instrument_type(self, instrument_id: uuid.UUID) -> str | None:
+        """Return what kind of instrument a listing is.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The stored type (``ETF`` for a fund), or ``None`` for an unknown instrument
+            or one without a type.
+        """
+        ...
+
+    def holdings(self, instrument_id: uuid.UUID) -> HoldingsView | None:
+        """Read the newest holdings snapshot of a fund.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The constituents, largest weight first then by symbol, cut at
+            ``HOLDINGS_LIMIT``; ``None`` when nothing is stored.
+        """
+        ...
+
+    def mix(self, instrument_id: uuid.UUID) -> MixView | None:
+        """Read what a fund is made of, each part at its own newest snapshot.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The asset, sector, valuation, bond and rating parts, a part without rows
+            being ``None``; ``None`` when all five are absent.
+        """
+        ...
+
+    def facts(self, instrument_id: uuid.UUID) -> EtfFacts | None:
+        """Read a fund's fees, size and identity.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The facts, a missing figure being ``None``; ``None`` when the fund has no
+            metadata row and no operations snapshot.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
     "CalendarReader",
+    "EtfReader",
     "EventsReader",
     "FilingsReader",
     "FundamentalsReader",

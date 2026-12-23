@@ -1,11 +1,11 @@
-"""The stored-data domains of the SEC hub: holders, insiders, options, filings, news, events.
+"""The stored-data domains of the SEC hub, one function for each.
 
 :class:`~portopt_db.repositories.instrument_views.summary_reader.SecuritySummaryReadRepository`
-reports for each of the six domains of the HDS, INS, OMON, FIL, N and EVT screens how
-much is stored and when it was last fetched. Every function here answers one domain with
-counts and maxima computed inside the database, so the hub never lists a row and never
-selects an article body. Each runs in the caller's transaction and opens none, so the
-caller makes it read-only and bounds it in time.
+reports for each of the domains of the HDS, INS, OMON, FIL, N and EVT screens, and for
+a fund those of HOLD and MIX, how much is stored and when it was last fetched. Every
+function here answers one domain with counts and maxima computed inside the database, so
+the hub never lists a row and never selects an article body. Each runs in the caller's
+transaction and opens none, so the caller makes it read-only and bounds it in time.
 """
 
 from __future__ import annotations
@@ -17,6 +17,14 @@ from typing import TypeAlias, TypedDict
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from portopt_db.models.market_data.etf_metadata import (
+    ETFAssetClass,
+    ETFBondHoldings,
+    ETFBondRating,
+    ETFEquityHoldings,
+    ETFHolding,
+    ETFSectorWeight,
+)
 from portopt_db.models.market_data.yfinance_data import Dividend as StoredDividend
 from portopt_db.models.market_data.yfinance_data import (
     EarningsDate,
@@ -33,6 +41,9 @@ from portopt_db.models.market_data.yfinance_data import (
 from portopt_db.models.market_data.yfinance_data import (
     InsiderTransaction as StoredTransaction,
 )
+from portopt_db.models.universe.universe import Instrument
+
+_ETF_TYPE = "ETF"
 
 _StampedTable: TypeAlias = (
     type[MajorHolders]
@@ -44,6 +55,18 @@ _StampedTable: TypeAlias = (
     | type[EarningsDate]
     | type[StoredDividend]
     | type[StockSplit]
+    | type[ETFAssetClass]
+    | type[ETFSectorWeight]
+    | type[ETFEquityHoldings]
+    | type[ETFBondHoldings]
+    | type[ETFBondRating]
+)
+_MIX_TABLES: tuple[_StampedTable, ...] = (
+    ETFAssetClass,
+    ETFSectorWeight,
+    ETFEquityHoldings,
+    ETFBondHoldings,
+    ETFBondRating,
 )
 
 
@@ -88,6 +111,15 @@ class EventsFields(TypedDict):
     events_updated_at: dt.datetime | None
     dividends_total: int
     next_earnings: dt.date | None
+
+
+class FundFields(TypedDict):
+    """The listing type and the HOLD and MIX fields of ``SecuritySummary``."""
+
+    instrument_type: str | None
+    holdings_count: int
+    holdings_updated_at: dt.datetime | None
+    mix_updated_at: dt.datetime | None
 
 
 def _stamp(
@@ -268,4 +300,55 @@ def events_fields(
         ),
         dividends_total=dividends_total,
         next_earnings=next_earnings,
+    )
+
+
+def _newest_holdings(
+    session: Session, instrument_id: uuid.UUID
+) -> tuple[int, dt.datetime | None]:
+    newest_date = (
+        sa.select(sa.func.max(ETFHolding.as_of))
+        .where(ETFHolding.instrument_id == instrument_id)
+        .scalar_subquery()
+    )
+    total, stamp = session.execute(
+        sa.select(sa.func.count(), sa.func.max(ETFHolding.updated_at)).where(
+            ETFHolding.instrument_id == instrument_id,
+            ETFHolding.as_of == newest_date,
+        )
+    ).one()
+    return int(total), stamp
+
+
+def fund_fields(session: Session, instrument_id: uuid.UUID) -> FundFields:
+    """Read a listing's type and, for a fund, date its holdings and its mix.
+
+    Args:
+        session: The session to read through.
+        instrument_id: The instrument's primary key.
+
+    Returns:
+        ``instruments.instrument_type``; for an ``ETF`` the number of rows of the
+        newest holdings snapshot, the newest ``updated_at`` among them and the newest
+        among the five tables of the MIX screen. Any other listing reads no fund table
+        and gets zero and ``None``.
+    """
+    instrument_type = session.execute(
+        sa.select(Instrument.instrument_type).where(Instrument.id == instrument_id)
+    ).scalar_one_or_none()
+    if instrument_type != _ETF_TYPE:
+        return FundFields(
+            instrument_type=instrument_type,
+            holdings_count=0,
+            holdings_updated_at=None,
+            mix_updated_at=None,
+        )
+    holdings_count, holdings_updated_at = _newest_holdings(session, instrument_id)
+    return FundFields(
+        instrument_type=instrument_type,
+        holdings_count=holdings_count,
+        holdings_updated_at=holdings_updated_at,
+        mix_updated_at=_latest(
+            *(_stamp(session, table, instrument_id) for table in _MIX_TABLES)
+        ),
     )

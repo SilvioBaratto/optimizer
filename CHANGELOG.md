@@ -131,6 +131,62 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
+  workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
+  one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,
+  turnover); `portopt_db.ports.EtfReader` is the port and `EtfReadRepository` reads it,
+  each table at its own newest snapshot, at most 100 holdings and 20 sectors or ratings,
+  in a `READ ONLY` transaction with a 5-second limit. Weights and the expense ratio stay
+  fractions and money stays in the fund's reporting currency.
+- **fund**: the reads the ETF screens call. `fund.observe` gains `instrument_holdings`,
+  `instrument_mix` and `instrument_facts`, each answering an `EtfRead` (the listing's
+  type and what is stored for the fund) through the new `fund.readers.etf_reader`; a
+  listing that is not an ETF has nothing read about it.
+- **fund**: `DES` shows an "ETF facts" block for a fund: family, category, legal type,
+  expense ratio (% a year), assets and net asset value in the fund's reporting currency
+  (`currency not stored` when there is none), yearly turnover and the date of the data,
+  flagged stale after 10 days. A fund with nothing stored says so, and the fund's own
+  description stands in for a missing business summary. A share is unchanged.
+- **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
+  (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
+  help overlay names them. A screen can ask for a listed instrument to be opened: the
+  workspace links it and shows `DES` beside that screen, or in its place when one panel is
+  shown.
+- **fund**: `HOLD` shows its screen. For the linked ETF it shows the newest stored
+  holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
+  10 days, and what the weights add up to; a weight above 100% is shown as stored with a
+  note. `enter` or a click opens `DES` for a holding that is in the universe, and any
+  other says so. While a share is linked, the screen stays on the last ETF and says so. A
+  `DES` panel that does not follow the linked instrument is still shown the chosen
+  holding, and stays unlinked.
+- **fund**: `MIX` shows its screen. For the linked ETF it shows the newest stored
+  asset classes, sectors (largest first, each with a bar), valuation ratios, and the
+  duration, maturity and credit ratings of its bonds, each section under its own date and
+  flagged stale after 10 days; a section that holds only zeros is left out, and a weight
+  above 100% is shown as stored with a note. It stays on the last ETF while a share is
+  linked, as `HOLD` does. `FA` on a fund now points at `HOLD` and `MIX`.
+- **fund**: when `HOLD` or `MIX` stays on a delisted ETF while a share is linked, its note
+  still says that the ETF is delisted, and since when.
+- **fund**: the `SEC` hub has a `HOLD` and a `MIX` row for an ETF (how many holdings are
+  stored and when the holdings and the mix were last fetched, flagged stale after 10
+  days); a share has neither row and reads no fund table. An ETF that stores only fund
+  data now opens the hub instead of reading as empty. `SecuritySummary` gains
+  `instrument_type`, `holdings_count`, `holdings_updated_at` and `mix_updated_at`.
+- **fund**: the read behind the `TICKETS` screen. `fund.observe.ticket_book` returns a
+  portfolio's paper tickets, last stored first (at most 100, with the count of all), in
+  the mandate's base currency: each name held after a ticket with what it traded, an
+  `exited` row for each name of the previous ticket that was sold out, and the drift and
+  narrative of the bar's journal entry when that entry records the ticket. A line stored
+  without a base-currency price has no share count. It writes nothing.
+- **fund**: `TICKETS` replaces its placeholder. For the portfolio picked in the header it
+  lists the paper tickets (bar, fill date, status, lines, notional, commission and
+  slippage cost), the newest open, and below it that ticket's lines, the sold-out names,
+  the drift and the narrative; a narrow panel leaves whole columns out. The arrows move
+  from the tickets into the open ticket's tickers, `enter` or a click opens a ticket or a
+  ticker's `DES`, and `r` or `Reload` reads again. Nothing on it changes a ticket.
+- **fund**: on `TICKETS`, choosing a ticker that no listing of the universe carries says it
+  is not in the universe instead of opening `DES`; a delisted listing still opens.
+  `TicketBook` gains `unlisted`, those tickers, read in one query.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

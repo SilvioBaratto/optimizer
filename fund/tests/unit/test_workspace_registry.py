@@ -25,7 +25,8 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 13
+_EXTRA_COUNT = 16
+_FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
     ("des", "DES", "Description"),
@@ -37,8 +38,13 @@ _INSTRUMENT_SCREENS = (
     ("fil", "FIL", "Filings"),
     ("n", "N", "News"),
     ("evt", "EVT", "Events"),
+    ("hold", "HOLD", "Holdings"),
+    ("mix", "MIX", "Exposure"),
 )
+_TICKETS = ("tickets", "TICKETS", "Tickets")
 _CALENDARS = ("cal", "CAL", "Calendars")
+# TICKETS, CAL and TABLE follow the instrument screens.
+_AFTER_INSTRUMENT_SCREENS = 3
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -49,6 +55,7 @@ _FUND_GROUP_KEYS = [
     "performance",
     "ask",
     "brief",
+    "tickets",
 ]
 
 
@@ -81,9 +88,9 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 
 
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
-    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -2]
+    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
 
-    assert len(FUNCTIONS) == 23
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 26
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
@@ -96,6 +103,9 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         "FIL",
         "N",
         "EVT",
+        "HOLD",
+        "MIX",
+        "TICKETS",
         "CAL",
         "TABLE",
     ]
@@ -112,7 +122,25 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         assert function.actions == ()
         assert function.key not in LEGACY_KEYS
         assert get_function(function.key) is function
-    assert tuple((f.key, f.title) for f in screens) == EXTRA_VIEW_SPECS[1:-2]
+    screen_specs = EXTRA_VIEW_SPECS[1:-_AFTER_INSTRUMENT_SCREENS]
+    assert tuple((f.key, f.title) for f in screens) == screen_specs
+
+
+def test_the_tickets_screen_is_a_fund_function_that_accepts_no_instrument() -> None:
+    tickets = FUNCTIONS[-_AFTER_INSTRUMENT_SCREENS]
+
+    assert tickets == FunctionSpec(
+        key="tickets",
+        code="TICKETS",
+        title="Tickets",
+        group="Fund",
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+    assert tickets.actions == ()
+    assert "tickets" not in LEGACY_KEYS
+    assert get_function("tickets") is tickets
+    assert EXTRA_VIEW_SPECS[-_AFTER_INSTRUMENT_SCREENS] == ("tickets", "Tickets")
 
 
 def test_the_calendars_follow_the_instrument_screens_and_accept_no_instrument() -> None:
@@ -133,7 +161,7 @@ def test_the_calendars_follow_the_instrument_screens_and_accept_no_instrument() 
 
 
 def test_instrument_screens_resolve_in_every_spelling() -> None:
-    for key, code, title in (*_INSTRUMENT_SCREENS, _CALENDARS):
+    for key, code, title in (*_INSTRUMENT_SCREENS, _TICKETS, _CALENDARS):
         function = get_function(key)
         for spelling in (code, code.lower(), title, title.upper(), f" {code} "):
             assert find_function(spelling) is function, spelling

@@ -564,9 +564,18 @@ class SecuritySummary:
         dividends_total: How many dividends are stored.
         next_earnings: The first earnings date after today; ``None`` when none is
             stored. A date equal to today counts as past, as on the EVT screen.
+        instrument_type: The listing's stored type (``ETF`` for a fund); ``None`` for
+            an unknown instrument or one without a type. It is not stored data.
+        holdings_count: How many constituents the newest holdings snapshot of a fund
+            holds; zero without one, and for every listing that is not a fund.
+        holdings_updated_at: The newest ``updated_at`` among that snapshot's rows;
+            ``None`` without one.
+        mix_updated_at: The newest ``updated_at`` among a fund's asset classes,
+            sector weights, valuation ratios, bond figures and bond ratings; ``None``
+            when none is stored, and for every listing that is not a fund.
 
-    The last thirteen fields default to ``None`` or zero, so a construction that names
-    only the first eight keeps working.
+    The fields after the first eight default to ``None`` or zero, so a construction
+    that names only those eight keeps working.
     """
 
     profile_updated_at: dt.datetime | None
@@ -590,6 +599,10 @@ class SecuritySummary:
     events_updated_at: dt.datetime | None = None
     dividends_total: int = 0
     next_earnings: dt.date | None = None
+    instrument_type: str | None = None
+    holdings_count: int = 0
+    holdings_updated_at: dt.datetime | None = None
+    mix_updated_at: dt.datetime | None = None
 
 
 __all__ = [

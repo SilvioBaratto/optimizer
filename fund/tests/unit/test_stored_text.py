@@ -8,6 +8,7 @@ cuts a figure.
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 
 import pytest
 
@@ -19,8 +20,11 @@ from fund.tui._views.stored_text import (
     Column,
     bounded_width,
     header_text,
+    is_over_whole,
     link_text,
+    over_footnote,
     rule,
+    share_cells,
     stamp_text,
     table_lines,
     with_cursor,
@@ -281,6 +285,36 @@ def test_a_link_is_plain_text_after_a_lead_and_wrapped_to_the_line() -> None:
     assert lines[0].startswith("link  https://example.com/")
     assert all(len(line) <= 30 for line in lines)
     assert "".join(lines).removeprefix("link  ") == url
+
+
+@pytest.mark.parametrize(
+    ("share", "over"),
+    [
+        (None, False),
+        (1.0, False),
+        (1.001, True),
+        (float("nan"), False),
+        (float("inf"), False),
+        (Decimal("1.5"), True),
+        (Decimal("NaN"), False),
+    ],
+)
+def test_only_a_finite_share_above_a_whole_is_over_it(
+    share: Decimal | float | None, over: bool
+) -> None:
+    assert is_over_whole(share) is over
+
+
+def test_shares_above_a_whole_are_marked_and_the_others_stay_aligned() -> None:
+    shares = [1.2, 0.5, None]
+
+    assert share_cells(shares) == ("120.0%*", "50.0% ", "- ")
+    assert over_footnote(shares) == "* over 100% as stored"
+
+
+def test_shares_within_a_whole_have_no_mark_and_no_footnote() -> None:
+    assert share_cells([0.5, 0.25]) == ("50.0%", "25.0%")
+    assert over_footnote([0.5, 0.25]) == ""
 
 
 @pytest.mark.parametrize("url", [None, "", "   "])

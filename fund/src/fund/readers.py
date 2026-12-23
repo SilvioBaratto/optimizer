@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from portopt_db.ports import (
         AnalystReader,
         CalendarReader,
+        EtfReader,
         EventsReader,
         FilingsReader,
         FundamentalsReader,
@@ -245,9 +246,22 @@ def calendar_reader(session: Session) -> CalendarReader:
     return CalendarReadRepository(session)
 
 
+def etf_reader(session: Session) -> EtfReader:
+    """Return the read-only fund composition and facts reader of the ETF screens.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.etf_reader import EtfReadRepository
+
+    return EtfReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
     "calendar_reader",
+    "etf_reader",
     "events_reader",
     "filings_reader",
     "fundamentals_reader",

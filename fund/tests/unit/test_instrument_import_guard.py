@@ -40,6 +40,9 @@ _PURE_MODULES = (
     "fund.tui._views.evt_model",
     "fund.tui._views.cal_model",
     "fund.tui._views.cal_reads",
+    "fund.tui._views.hold_model",
+    "fund.tui._views.mix_model",
+    "fund.tui._views.tickets_model",
 )
 _FORBIDDEN = (
     "textual",

@@ -215,8 +215,8 @@ def test_profile_view_carries_the_fields_the_screens_read() -> None:
 
 
 def test_security_summary_stored_data_fields_default_to_none_or_zero() -> None:
-    """Validates SecuritySummary: the fields the six stored-data rows of the SEC hub
-    read exist beside the eight of 3b and default to ``None`` or ``0``, so a
+    """Validates SecuritySummary: the fields the stored-data and fund rows of the SEC
+    hub read exist beside the eight of 3b and default to ``None`` or ``0``, so a
     construction that names only the 3b fields still works."""
     stored_data_defaults: dict[str, object] = {
         "holders_updated_at": None,
@@ -232,6 +232,10 @@ def test_security_summary_stored_data_fields_default_to_none_or_zero() -> None:
         "events_updated_at": None,
         "dividends_total": 0,
         "next_earnings": None,
+        "instrument_type": None,
+        "holdings_count": 0,
+        "holdings_updated_at": None,
+        "mix_updated_at": None,
     }
 
     summary = SecuritySummary(None, (), None, None, None, 0, None, None)

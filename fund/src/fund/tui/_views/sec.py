@@ -5,8 +5,9 @@ sentences for no link, an unknown symbol, a delisted listing and a failed read, 
 ``Reload`` control and the rule that a read starts only for a symbol it has not read are
 the base's. It adds one read, ``observe.security_summary``, and the drawing of the
 answer: a header (symbol and name) over one row for each key of ``ROW_KEYS`` (``GP``,
-``DES``, ``FA``, ``ANR``, ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``), each
-saying what is stored for that screen and how fresh it is.
+``DES``, ``FA``, ``ANR``, ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, and
+for a fund ``HOLD`` and ``MIX``), each saying what is stored for that screen and how
+fresh it is. The rows of a fund are hidden for any other listing.
 
 A row is a target: the up and down arrows move a ``▸`` cursor, and ``enter`` or a click
 posts :class:`SecView.Selected`. The view never reaches the workspace itself; the
@@ -21,7 +22,6 @@ and the agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays ligh
 
 from __future__ import annotations
 
-import dataclasses
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from rich.text import Text
@@ -36,7 +36,6 @@ from fund import observe
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.sec_model import (
     ROW_KEYS,
-    SecData,
     SecRow,
     build_sec_header,
     build_sec_rows,
@@ -146,7 +145,9 @@ class SecView(InstrumentView):
             for key in ROW_KEYS:
                 yield Static("", id=_row_widget_id(key), markup=False)
 
-    def read(self, session: Session, symbol: str) -> observe.InstrumentRead[SecData]:
+    def read(
+        self, session: Session, symbol: str
+    ) -> observe.InstrumentRead[SecuritySummary]:
         """Read what is stored for the linked listing, on a worker thread.
 
         Args:
@@ -154,16 +155,9 @@ class SecView(InstrumentView):
             symbol: The linked symbol, exactly as handed over.
 
         Returns:
-            The summary read with its view replaced by a :class:`SecData`, which holds
-            the instrument type too when the listing stores no statement group; the view
-            is ``None`` for a listing with nothing stored.
+            The summary read; its view is ``None`` for a listing with nothing stored.
         """
-        answer: observe.InstrumentRead[Any] = observe.security_summary(session, symbol)
-        summary = answer.view
-        if summary is None:
-            return answer
-        sec_read = SecData(summary, _type_to_tell_a_fund(session, symbol, summary))
-        return dataclasses.replace(answer, view=sec_read)
+        return observe.security_summary(session, symbol)
 
     def paint(self, result: observe.InstrumentRead[Any]) -> None:
         """Draw the header and the rows of a listing.
@@ -172,10 +166,9 @@ class SecView(InstrumentView):
             result: The read of the symbol on screen; its status is ``OK``, ``DELISTED``
                 or ``NO_DATA``.
         """
-        sec_read = result.view if isinstance(result.view, SecData) else None
-        summary = None if sec_read is None else sec_read.summary
-        instrument_type = None if sec_read is None else sec_read.instrument_type
-        self._rows = build_sec_rows(instrument_type, summary, self._now())
+        self._rows = build_sec_rows(result.view, self._now())
+        # A share has fewer rows than the fund that may have held the cursor.
+        self._selected = min(self._selected, len(self._rows) - 1)
         self._drawn_for = result.symbol
         header = self.query_one(f"#{_HEADER_ID}", Static)
         header.update(build_sec_header(result.symbol, result.name))
@@ -236,17 +229,6 @@ class SecView(InstrumentView):
         for position, row in enumerate(self._rows):
             line = self.query_one(f"#{_row_widget_id(row.key)}", Static)
             line.update(_RowLines(row, selected=position == self._selected))
-
-
-def _type_to_tell_a_fund(
-    session: Session, symbol: str, summary: SecuritySummary
-) -> str | None:
-    """Read the profile's instrument type, only where it decides what a row says.
-
-    A listing that stores statements is no fund, and one with no profile has no type, so
-    the common read costs one lookup and only a listing without statements costs two.
-    """
-    if summary.statements or summary.profile_updated_at is None:
-        return None
-    profile = observe.instrument_profile(session, symbol).view
-    return None if profile is None else profile.instrument_type
+        drawn = {row.key for row in self._rows}
+        for key in ROW_KEYS:
+            self.query_one(f"#{_row_widget_id(key)}", Static).display = key in drawn

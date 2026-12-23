@@ -44,13 +44,16 @@ from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
 from fund.tui._views.hds import HdsView
+from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.mix import ExposureView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
+from fund.tui._views.tickets import TicketsView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -61,7 +64,7 @@ _LOGGER = "fund.tui.views"
 _DELISTED_ON = dt.date(2026, 6, 30)
 _KEYS = ("sec", "des", "fa", "anr")
 # The stored-data screens that follow the workspace ticker; ``cal`` follows none.
-_STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt")
+_STORED_KEYS = ("hds", "ins", "omon", "fil", "n", "evt", "hold", "mix")
 # Each ``fund.observe`` call looks the listing up, and FA makes three for a listing that
 # stores no statement: the statement group, the groups stored and, to tell a fund from
 # a stock, the profile.
@@ -366,6 +369,9 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "N": (NewsView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
     "EVT": (EvtView, (*_SCROLL_KEYS, "r")),
     "CAL": (CalView, ("n", "p", "enter", "1", "2", "3", "4", "w", *_SCROLL_KEYS, "r")),
+    "HOLD": (HoldView, ("up", "down", "enter", "r")),
+    "MIX": (ExposureView, (*_SCROLL_KEYS, "r")),
+    "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move a row/headline"
@@ -373,8 +379,9 @@ _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "enter opens a row, article, ticker"
 # The help merges the screens into family lines (scroll, paging, one line for FA, one
 # for the screens with a mode of their own), so a function is named on every line of
-# its family and each word listed here must be on one of them. SEC, FIL, N and CAL keep
-# a row cursor on the arrows, so they never share the line that says the arrows scroll.
+# its family and each word listed here must be on one of them. SEC, FIL, N, CAL, HOLD
+# and TICKETS keep a row cursor on the arrows, so they never share the line that says
+# the arrows scroll.
 _HELP_WORDS_BY_FUNCTION = {
     "SEC": (_MOVE_WORDS, _JUMP_WORDS, _ENTER_WORDS, "r reload"),
     "DES": (_SCROLL_WORDS, "r reload"),
@@ -395,8 +402,11 @@ _HELP_WORDS_BY_FUNCTION = {
         _JUMP_WORDS,
         "r reload",
     ),
+    "HOLD": ("HOLD ↑ ↓ ↵ r",),
+    "MIX": (_SCROLL_WORDS, "r reload"),
+    "TICKETS": ("TICKETS ↑ ↓ ↵ r",),
 }
-_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL")
+_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL", "HOLD", "TICKETS")
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 

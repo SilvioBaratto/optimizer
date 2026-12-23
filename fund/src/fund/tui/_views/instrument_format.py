@@ -32,6 +32,10 @@ class UnitKind(str, Enum):
         COUNT: A number of things (shares), scaled like money but with no currency.
         RATIO: A dimensionless multiple (a P/E), two decimals.
         PERCENT: A stored fraction, where 0.15 is 15.0%.
+        PERCENT_FINE: A stored fraction small enough to need two decimals, such as a
+            fee, where 0.0022 is 0.22%.
+        PERCENT_TRIMMED: A stored fraction whose zero decimal is dropped, where 7.5 is
+            750% and 0.034 is 3.4%.
         PERCENT_POINTS: A value already in percent, where 6.74 is 6.7%.
         UNKNOWN: A line the catalogue does not list, shown as the plain number.
     """
@@ -41,6 +45,8 @@ class UnitKind(str, Enum):
     COUNT = "count"
     RATIO = "ratio"
     PERCENT = "percent"
+    PERCENT_FINE = "percent_fine"
+    PERCENT_TRIMMED = "percent_trimmed"
     PERCENT_POINTS = "percent_points"
     UNKNOWN = "unknown"
 
@@ -118,8 +124,8 @@ def format_value(
         ``-`` for ``None``, ``NaN`` and an infinity. Otherwise money and counts as
         ``114.5B USD`` and ``15.4B`` (K, M, B and T with one decimal, a figure below
         1,000 with up to two decimals and no letter), a per-share figure as
-        ``6.42 USD``, a ratio as ``0.15``, a percent as ``15.0%`` and an unknown unit as
-        the plain number.
+        ``6.42 USD``, a ratio as ``0.15``, a percent as ``15.0%`` (``0.22%`` for a fine
+        one, ``750%`` for a trimmed one) and an unknown unit as the plain number.
     """
     number = _finite(value)
     if number is None:
@@ -204,7 +210,19 @@ def _ratio(number: Decimal, _currency: str | None) -> str:
 
 
 def _percent(number: Decimal, _currency: str | None) -> str:
-    return _fixed(_CONTEXT.multiply(number, _PERCENT_FACTOR), _ONE_DECIMAL) + "%"
+    return _fraction_as_percent(number, _ONE_DECIMAL)
+
+
+def _percent_fine(number: Decimal, _currency: str | None) -> str:
+    return _fraction_as_percent(number, _TWO_DECIMALS)
+
+
+def _percent_trimmed(number: Decimal, currency: str | None) -> str:
+    return _percent(number, currency).replace(".0%", "%")
+
+
+def _fraction_as_percent(number: Decimal, places: Decimal) -> str:
+    return _fixed(_CONTEXT.multiply(number, _PERCENT_FACTOR), places) + "%"
 
 
 def _percent_points(number: Decimal, _currency: str | None) -> str:
@@ -223,6 +241,8 @@ _SPELLERS: dict[UnitKind, Callable[[Decimal, str | None], str]] = {
     UnitKind.COUNT: _count,
     UnitKind.RATIO: _ratio,
     UnitKind.PERCENT: _percent,
+    UnitKind.PERCENT_FINE: _percent_fine,
+    UnitKind.PERCENT_TRIMMED: _percent_trimmed,
     UnitKind.PERCENT_POINTS: _percent_points,
     UnitKind.UNKNOWN: _plain,
 }

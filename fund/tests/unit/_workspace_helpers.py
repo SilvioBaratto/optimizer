@@ -25,6 +25,28 @@ POPUP_ROW_COLUMN = 3
 # A scroll that Textual defers runs within a few frames; a test that waits longer than
 # this has a scroll that is never going to happen.
 SCROLL_SETTLE_SECONDS = 2.0
+# A read runs on a worker thread, which a loaded CI runner can start late.
+WAIT_SECONDS = 10.0
+_POLL_SECONDS = 0.02
+
+
+async def waited_until(pilot: Pilot, reached: Callable[[], bool], what: str) -> None:
+    """Pause until what a test is waiting for has happened, then let it repaint.
+
+    Args:
+        pilot: The pilot of the run.
+        reached: Says whether it has happened.
+        what: What is waited for, named in the failure message.
+
+    Raises:
+        pytest.fail.Exception: ``reached`` still false after :data:`WAIT_SECONDS`.
+    """
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not reached():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out after {WAIT_SECONDS} s waiting for {what}")
+        await pilot.pause(_POLL_SECONDS)
+    await pilot.pause()
 
 
 async def scrolled_until(

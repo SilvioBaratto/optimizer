@@ -556,12 +556,12 @@ VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask           ↵ ask  /clear delete history  shift+tab log, then e export
- Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
+ Daily brief   ← → day  ↵ deliberation  e export  esc menu  TICKETS ↑ ↓ ↵ r
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
- DES ANR HDS INS EVT OMON  ↑ ↓ PgUp PgDn Home End scroll   r reload
+ DES ANR HDS INS EVT OMON MIX  ↑ ↓ PgUp PgDn Home End scroll  r reload
  SEC FIL N CAL  ↑ ↓ move a row/headline  PgUp PgDn Home End jump  r reload
- ANR INS FIL N CAL  n/p page  OMON n/p expiry  FIL 1-7 form
+ ANR INS FIL N CAL  n/p page  OMON n/p expiry  FIL 1-7 form  HOLD ↑ ↓ ↵ r
  SEC N CAL enter opens a row, article, ticker   CAL 1-4 calendar  w window
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""

@@ -18,7 +18,11 @@ from fund.tui._views.instrument_text import (
     delisted_banner,
     fund_has_no_statements,
     is_fund,
+    linked_not_an_etf,
     no_data,
+    none_for,
+    none_stored_for,
+    not_an_etf,
     safe,
     unit_not_known,
     unknown_symbol,
@@ -105,12 +109,19 @@ def test_no_data_names_what_is_missing_and_for_which_symbol() -> None:
     assert sentence == "AAPL: no analyst ratings stored"
 
 
-def test_a_fund_is_told_the_etf_screens_come_later() -> None:
+def test_a_fund_is_pointed_at_the_etf_screens() -> None:
     sentence = fund_has_no_statements("SPY")
 
-    assert sentence == (
-        "SPY: funds report no statements here; the ETF screens come later"
+    assert sentence == "SPY: funds report no statements here; see HOLD and MIX"
+
+
+def test_the_sentences_of_the_etf_screens_name_the_listing() -> None:
+    assert not_an_etf("AAPL", "HOLD", "holdings") == (
+        "AAPL is not an ETF; HOLD shows holdings."
     )
+    assert none_stored_for("holdings", "SPY") == "no holdings stored for SPY"
+    assert none_for("exposure figures", "SPY") == "no exposure figures for SPY"
+    assert linked_not_an_etf("AAPL") == "linked: AAPL is not an ETF"
 
 
 @pytest.mark.parametrize("instrument_type", ["ETF", "etf", "Etf"])
@@ -135,6 +146,10 @@ def test_the_two_notes_are_short_plain_sentences() -> None:
         lambda symbol: delisted_banner(symbol, dt.date(2025, 3, 7)),
         lambda symbol: no_data("statements", symbol),
         fund_has_no_statements,
+        lambda symbol: not_an_etf(symbol, "HOLD", "holdings"),
+        lambda symbol: none_stored_for("holdings", symbol),
+        lambda symbol: none_for("exposure figures", symbol),
+        linked_not_an_etf,
     ],
 )
 def test_a_symbol_in_a_sentence_comes_through_safe(
@@ -157,6 +172,10 @@ def test_no_sentence_gives_advice() -> None:
         delisted_banner("AAPL", dt.date(2025, 3, 7)),
         no_data("statements", "AAPL"),
         fund_has_no_statements("SPY"),
+        not_an_etf("SPY", "HOLD", "holdings"),
+        none_stored_for("holdings", "SPY"),
+        none_for("exposure figures", "SPY"),
+        linked_not_an_etf("SPY"),
         currency_not_stored(),
         unit_not_known(),
     ]

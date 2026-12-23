@@ -80,6 +80,7 @@ from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
 from fund.tui._views.gp import GpView
 from fund.tui._views.hds import HdsView
+from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
@@ -88,6 +89,7 @@ from fund.tui._views.mandate import MandateView
 from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
+from fund.tui._views.mix import ExposureView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
@@ -136,6 +138,7 @@ from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
 from fund.tui._views.table import TableView
+from fund.tui._views.tickets import TicketsView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -166,6 +169,9 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("fil", "Filings"),
     ("n", "News"),
     ("evt", "Events"),
+    ("hold", "Holdings"),
+    ("mix", "Exposure"),
+    ("tickets", "Tickets"),
     ("cal", "Calendars"),
     ("table", "Tables"),
 )
@@ -194,6 +200,9 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "fil": FilView,
     "n": NewsView,
     "evt": EvtView,
+    "hold": HoldView,
+    "mix": ExposureView,
+    "tickets": TicketsView,
     "cal": CalView,
     "table": TableView,
 }
@@ -225,10 +234,12 @@ __all__ = [
     "DeliberationView",
     "DesView",
     "EvtView",
+    "ExposureView",
     "FaView",
     "FilView",
     "GpView",
     "HdsView",
+    "HoldView",
     "InsView",
     "InstrumentView",
     "MandateView",
@@ -240,5 +251,6 @@ __all__ = [
     "ShellView",
     "StackView",
     "TableView",
+    "TicketsView",
     "build_views",
 ]

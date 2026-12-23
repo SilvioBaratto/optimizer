@@ -221,6 +221,22 @@ def test_a_percent_is_a_stored_fraction_times_one_hundred(
 
 @pytest.mark.parametrize(
     ("value", "shown"),
+    [(0.0022, "0.22%"), (0.00095, "0.10%"), (Decimal("0.0003"), "0.03%"), (0, "0.00%")],
+)
+def test_a_fee_is_a_percent_with_two_decimals(value: Number, shown: str) -> None:
+    assert format_value(value, UnitKind.PERCENT_FINE, "USD") == shown
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [(7.5, "750%"), (0.07, "7%"), (0.034, "3.4%"), (1, "100%"), (0, "0%")],
+)
+def test_a_trimmed_percent_drops_only_a_zero_decimal(value: Number, shown: str) -> None:
+    assert format_value(value, UnitKind.PERCENT_TRIMMED, "USD") == shown
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
     [(6.74, "6.7%"), (Decimal("-2.3"), "-2.3%"), (0, "0.0%"), (150, "150.0%")],
 )
 def test_percent_points_are_already_a_percentage(value: Number, shown: str) -> None:

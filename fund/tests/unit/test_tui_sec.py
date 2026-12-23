@@ -1,7 +1,7 @@
 """The SEC hub: one row for each screen, with what is stored and how fresh it is.
 
 The shell runs under Textual's headless pilot with the in-memory readers of
-``FakeInstrumentWorld``, and a poll tick is driven by hand so a test decides when the
+``FakeEtfWorld``, and a poll tick is driven by hand so a test decides when the
 read starts and when its answer is painted. What each row says is decided by the pure
 model (``test_sec_model.py``); here the question is that the rows reach the screen at
 80x24 as well as at the full size, drawn as literal text, that the arrow keys move a
@@ -19,14 +19,14 @@ import time
 from collections.abc import Callable
 
 import pytest
+from _etf_fakes import FakeEtfWorld
 from _instrument_fakes import (
-    FakeInstrumentWorld,
     make_empty_summary,
     make_profile,
     make_statement_summary,
     make_stored_summary,
 )
-from _workspace_helpers import open_view, scrolled_until
+from _workspace_helpers import open_view, scrolled_until, waited_until
 from portopt_db.instrument_views import PeriodKind, StatementKind
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``sec_env``)
@@ -36,6 +36,7 @@ from textual.pilot import Pilot
 from fund.tui import views as tui_views
 from fund.tui._views.instrument_text import delisted_banner
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.sec import SecView
 from fund.tui._views.sec_model import (
     ROW_KEYS,
@@ -56,8 +57,11 @@ _DELISTED_ON = dt.date(2026, 6, 30)
 _NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=dt.timezone.utc)
 _ELEVEN_DAYS_LATER = dt.datetime(2026, 12, 23, 7, 0, tzinfo=dt.timezone.utc)
 _STORED_CODES = ["HDS", "INS", "OMON", "FIL", "N", "EVT"]
+# The rows of a share; a fund has two more.
 _ALL_CODES = ["GP", "DES", "FA", "ANR", *_STORED_CODES]
-_CODE_ALTERNATIVES = "|".join(_ALL_CODES)
+_FUND_CODES = [*_ALL_CODES, "HOLD", "MIX"]
+_FUND_KEYS = ("hold", "mix")
+_CODE_ALTERNATIVES = "|".join(_FUND_CODES)
 _ROW_START = re.compile(rf"(?:▸| ) ({_CODE_ALTERNATIVES}) {{2,}}\S")
 _CURSOR = re.compile(rf"▸ ({_CODE_ALTERNATIVES}) {{2,}}")
 _STAMP = dt.datetime(2026, 12, 12, 7, 0)
@@ -108,18 +112,25 @@ def sec_env(request):
 
 
 @pytest.fixture
-def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
+def world(monkeypatch: pytest.MonkeyPatch) -> FakeEtfWorld:
     """Two stocks, a fund, a markup name, a listing with nothing and a delisted one."""
-    world = FakeInstrumentWorld()
+    world = FakeEtfWorld()
     world.install(monkeypatch)
     for symbol in ("AAA", "BBB"):
         listing = world.add_instrument(symbol, name=f"{symbol} Inc")
         world.profiles[listing.id] = make_profile(symbol=symbol)
         world.summaries[listing.id] = make_stored_summary(statements=_every_group())
     fund = world.add_instrument("ETFX", name="Fund Inc")
+    world.kinds[fund.id] = "ETF"
     world.profiles[fund.id] = make_profile(symbol="ETFX", instrument_type="ETF")
     world.summaries[fund.id] = make_stored_summary(
-        statements=(), estimates_updated_at=None, **_NO_ANALYSTS
+        statements=(),
+        estimates_updated_at=None,
+        instrument_type="ETF",
+        holdings_count=10,
+        holdings_updated_at=_STAMP,
+        mix_updated_at=_STAMP,
+        **_NO_ANALYSTS,
     )
     markup = world.add_instrument("MARK", name="[red]Mark[/]\x1b[31m Corp")
     world.summaries[markup.id] = make_stored_summary(statements=_every_group())
@@ -200,6 +211,11 @@ def _cursor(app: ShellApp) -> list[str]:
     ]
 
 
+def _symbol_with_the_row(key: str) -> str:
+    """A listing whose hub has the row of ``key``."""
+    return "ETFX" if key in _FUND_KEYS else "AAA"
+
+
 # --- the registry ----------------------------------------------------------------
 
 
@@ -267,7 +283,7 @@ async def test_the_rows_agree_with_the_pure_model(sec_env, world) -> None:
         await _show(app, pilot, "AAA")
 
         summary = world.summaries[world.instruments["AAA"].id]
-        for row in build_sec_rows("STOCK", summary, _NOW):
+        for row in build_sec_rows(summary, _NOW):
             label = row_label(row, selected=row.key == "gp")
             assert _row_block(app, row.code)[0].strip() == f"{label}{row.text}".strip()
 
@@ -574,12 +590,13 @@ async def test_database_text_in_a_name_is_drawn_literally(sec_env, world) -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_stock_with_statements_is_read_without_reading_its_profile(
-    sec_env, world
+@pytest.mark.parametrize("symbol", ["AAA", "ETFX", "EMPTY"])
+async def test_the_hub_reads_the_summary_and_no_profile(
+    sec_env, world, symbol: str
 ) -> None:
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "AAA")
+        await _show(app, pilot, symbol)
 
         assert world.calls.count("instrument_for") == 1
         assert "summary" in world.calls
@@ -587,23 +604,20 @@ async def test_a_stock_with_statements_is_read_without_reading_its_profile(
 
 
 @pytest.mark.asyncio
-async def test_a_listing_without_statements_reads_its_profile_to_tell_a_fund(
+async def test_a_fund_without_a_profile_has_no_statements_and_its_fund_rows(
     sec_env, world
 ) -> None:
+    fund_id = world.instruments["ETFX"].id
+    del world.profiles[fund_id]
+    world.summaries[fund_id] = dataclasses.replace(
+        world.summaries[fund_id], profile_updated_at=None
+    )
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
         await _show(app, pilot, "ETFX")
 
-        assert world.calls.count("profile") == 1
-
-
-@pytest.mark.asyncio
-async def test_a_listing_with_nothing_stored_reads_no_profile(sec_env, world) -> None:
-    app = _make_shell(sec_env)
-    async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "EMPTY")
-
-        assert "profile" not in world.calls
+        assert _trimmed(app, "FA") == ["FA    no statements (fund)"]
+        assert {"HOLD", "MIX"} <= set(_row_starts(app))
 
 
 # --- the cursor -----------------------------------------------------------------
@@ -639,8 +653,90 @@ async def test_the_cursor_stops_at_the_first_and_the_last_row(sec_env, world) ->
         await pilot.press("up", "up")
         assert view.selected_key == ROW_KEYS[0]
         await pilot.press(*["down"] * (len(ROW_KEYS) + 2))
-        assert view.selected_key == ROW_KEYS[-1]
+        # The two rows of a fund are hidden for a share, so the cursor skips them.
+        assert view.selected_key == "evt"
         assert _cursor(app) == ["EVT"]
+
+
+# --- the rows of a fund ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_fund_shows_its_hold_and_mix_rows(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "ETFX")
+
+        assert list(_row_starts(app)) == _FUND_CODES
+        assert _trimmed(app, "HOLD") == [
+            "HOLD  10 holdings  updated 2026-12-12  age 4 h"
+        ]
+        assert _trimmed(app, "MIX") == ["MIX   updated 2026-12-12  age 4 h"]
+
+
+@pytest.mark.asyncio
+async def test_at_80_by_24_a_fund_shows_every_row_without_scrolling_sideways(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _show(app, pilot, "ETFX")
+
+        assert list(_row_starts(app)) == _FUND_CODES
+        assert all(len(row.rstrip()) <= _COLUMNS for row in _screen_lines(app))
+        assert view.max_scroll_x == 0
+        assert _body(view).max_scroll_x == 0
+
+
+@pytest.mark.asyncio
+async def test_a_share_shows_neither_a_hold_nor_a_mix_row(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "ETFX")
+        app.workspace.set_ticker("AAA")
+        await waited_until(
+            pilot, lambda: list(_row_starts(app)) == _ALL_CODES, "the rows of a share"
+        )
+
+        assert [view.query_one(f"#sec-row-{key}").display for key in _FUND_KEYS] == [
+            False,
+            False,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_on_a_fund_row_moves_back_onto_a_shares_rows(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "ETFX")
+        await pilot.press(*["down"] * (len(ROW_KEYS) - 1))
+        assert view.selected_key == "mix"
+
+        app.workspace.set_ticker("AAA")
+        await waited_until(
+            pilot, lambda: _cursor(app) == ["EVT"], "the cursor on the last row"
+        )
+
+        assert view.selected_key == "evt"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", _FUND_KEYS)
+async def test_a_click_on_a_fund_row_opens_it_with_the_linked_symbol(
+    sec_env, world, key: str
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "ETFX")
+
+        await pilot.click(f"#sec-row-{key}")
+        await waited_until(
+            pilot, lambda: app.workspace.visible_keys() == (key,), f"{key} shown"
+        )
+
+        assert app.workspace.view(key).symbol == "ETFX"
 
 
 @pytest.mark.asyncio
@@ -731,15 +827,16 @@ async def test_a_click_on_a_stored_data_row_opens_it_with_the_linked_symbol(
 async def test_a_chosen_row_shows_its_data_without_waiting_for_a_tick(
     sec_env, world, key
 ) -> None:
+    symbol = _symbol_with_the_row(key)
     app = _make_shell(sec_env)
     async with app.run_test(size=_FULL) as pilot:
-        await _show(app, pilot, "AAA")
+        await _show(app, pilot, symbol)
         before = world.calls.count("instrument_for")
 
         await pilot.press(*(["down"] * ROW_KEYS.index(key)), "enter")
         view = app.workspace.view(key)
         assert isinstance(view, InstrumentView)
-        await _until(pilot, lambda: view.shown_symbol == "AAA")
+        await _until(pilot, lambda: view.shown_symbol == symbol)
 
         assert app.workspace.visible_keys() == (key,)
         assert world.calls.count("instrument_for") > before
@@ -750,7 +847,7 @@ async def test_every_row_opens_its_own_function(sec_env, world) -> None:
     for position, key in enumerate(ROW_KEYS):
         app = _make_shell(sec_env)
         async with app.run_test(size=_FULL) as pilot:
-            await _show(app, pilot, "AAA")
+            await _show(app, pilot, _symbol_with_the_row(key))
             await pilot.press(*(["down"] * position), "enter")
             await pilot.pause()
 
@@ -801,6 +898,54 @@ async def test_a_function_that_is_already_open_is_only_made_active(
 
         assert app.workspace.visible_keys() == before
         assert app.workspace.active_key == "des"
+
+
+# --- a screen that asks for an instrument ---------------------------------------
+
+
+async def _ask_from_holdings(app: ShellApp, pilot: Pilot, symbol: str) -> None:
+    """Post from HOLD what a click on one of its holdings posts, and wait for DES."""
+    app.workspace.view("hold").post_message(OpenInstrument(symbol, "hold"))
+    await _until(pilot, lambda: app.workspace.active_key == "des")
+
+
+@pytest.mark.asyncio
+async def test_an_open_instrument_message_links_and_shows_des(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await open_view(app, "hold", pilot)
+        app.workspace.set_arrangement(
+            Arrangement.SIDE_BY_SIDE, width=_FULL[0], height=_FULL[1]
+        )
+        await pilot.pause()
+        source_slot = app.workspace.visible_keys().index("hold")
+
+        await _ask_from_holdings(app, pilot, "BBB")
+
+        visible = app.workspace.visible_keys()
+        assert len(visible) == 2
+        assert visible[source_slot] == "hold"
+        assert visible[1 - source_slot] == "des"
+        assert app.workspace.ticker == "BBB"
+        des = app.workspace.view("des")
+        assert app.focused is des
+        await _until(pilot, lambda: des.shown_symbol == "BBB")
+
+
+@pytest.mark.asyncio
+async def test_with_one_panel_des_replaces_the_screen_that_asked(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await open_view(app, "hold", pilot)
+
+        await _ask_from_holdings(app, pilot, "BBB")
+
+        assert app.workspace.visible_keys() == ("des",)
+        assert app.workspace.ticker == "BBB"
+        des = app.workspace.view("des")
+        await _until(pilot, lambda: des.shown_symbol == "BBB")
 
 
 # --- no row to choose -----------------------------------------------------------

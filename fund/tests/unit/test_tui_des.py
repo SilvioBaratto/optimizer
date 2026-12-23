@@ -1,7 +1,7 @@
 """The DES screen: a listing's stored profile drawn in four blocks under a header.
 
 The shell runs under Textual's headless pilot with the in-memory readers of
-``FakeInstrumentWorld``, and a poll tick is driven by hand so a test decides when the
+``FakeEtfWorld``, and a poll tick is driven by hand so a test decides when the
 read starts and when its answer is painted. What each figure is spelled as is decided
 by the pure model (``test_des_model.py``); here the question is that the right lines
 reach the screen, at 80x24 as well as at the full size, drawn as literal text, with the
@@ -13,7 +13,8 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from _instrument_fakes import FakeInstrumentWorld, make_profile
+from _etf_fakes import FakeEtfWorld, make_facts
+from _instrument_fakes import make_profile
 from _workspace_helpers import open_view, scrolled_until
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``des_env``)
@@ -55,9 +56,9 @@ def des_env(request):
 
 
 @pytest.fixture
-def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
+def world(monkeypatch: pytest.MonkeyPatch) -> FakeEtfWorld:
     """Two stocks with a profile, one listing without one and a delisted one."""
-    world = FakeInstrumentWorld()
+    world = FakeEtfWorld()
     world.install(monkeypatch)
     for symbol, sector in (("AAA", "Technology"), ("BBB", "Utilities")):
         listing = world.add_instrument(symbol, name=f"{symbol} Inc")
@@ -70,10 +71,18 @@ def world(monkeypatch: pytest.MonkeyPatch) -> FakeInstrumentWorld:
     return world
 
 
-def _profile_of(world: FakeInstrumentWorld, symbol: str, **overrides) -> None:
+def _profile_of(world: FakeEtfWorld, symbol: str, **overrides) -> None:
     """Replace the stored profile of ``symbol`` with one built from ``overrides``."""
     fields = {"name": f"{symbol} Corp", "symbol": symbol, **overrides}
     world.profiles[world.instruments[symbol].id] = make_profile(**fields)
+
+
+def _make_etf(world: FakeEtfWorld, symbol: str, **facts) -> None:
+    """Turn ``symbol`` into a fund with stored facts built from ``facts``."""
+    listing_id = world.instruments[symbol].id
+    world.kinds[listing_id] = "ETF"
+    world.facts[listing_id] = make_facts(**facts)
+    _profile_of(world, symbol, instrument_type="ETF", summary=None)
 
 
 async def _load(app: ShellApp, pilot: Pilot) -> None:
@@ -306,6 +315,62 @@ async def test_an_etf_profile_renders_with_dashes_and_without_the_statements_sen
         assert any("Tracks an index." in row for row in rows)
         assert not any(fund_has_no_statements("AAA") in row for row in rows)
         assert not any("statement" in row.lower() for row in rows)
+
+
+# --- what a fund adds ------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_etf_shows_its_facts_in_view_at_80_by_24(des_env, world) -> None:
+    _make_etf(world, "AAA", description="Tracks an index.")
+    app = _make_shell(des_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "AAA")
+
+        rows = _screen_lines(app)
+        assert max(len(row) for row in rows) <= _COLUMNS
+        assert any("ETF facts" in row for row in rows)
+        assert "0.22% a year" in _row_with(app, "Expense ratio")
+        assert "15.0B USD" in _row_with(app, "Assets")
+
+
+@pytest.mark.asyncio
+async def test_an_etf_without_a_summary_shows_the_fund_description(
+    des_env, world
+) -> None:
+    _make_etf(world, "AAA", description="Tracks an index.")
+    app = _make_shell(des_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+
+        assert any("Tracks an index." in row for row in _screen_lines(app))
+
+
+@pytest.mark.asyncio
+async def test_a_share_has_no_etf_block_and_reads_no_fund_data(des_env, world) -> None:
+    app = _make_shell(des_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _show(app, pilot, "AAA")
+
+        assert not view.query_one("#des-etf").display
+        assert not any("ETF facts" in row for row in _screen_lines(app))
+        assert "instrument_type" not in world.calls
+        assert "facts" not in world.calls
+
+
+@pytest.mark.asyncio
+async def test_a_share_shown_after_a_fund_drops_the_etf_block(des_env, world) -> None:
+    _make_etf(world, "AAA")
+    app = _make_shell(des_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _show(app, pilot, "AAA")
+        assert any("ETF facts" in row for row in _screen_lines(app))
+
+        app.workspace.set_ticker("BBB")
+        await pilot.pause()
+        await _load(app, pilot)
+
+        assert not any("ETF facts" in row for row in _screen_lines(app))
 
 
 # --- text that came from the database --------------------------------------------
