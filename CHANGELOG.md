@@ -141,7 +141,12 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the reads the ETF screens call. `fund.observe` gains `instrument_holdings`,
   `instrument_mix` and `instrument_facts`, each answering an `EtfRead` (the listing's
   type and what is stored for the fund) through the new `fund.readers.etf_reader`; a
-  listing that is not an ETF has nothing read about it. No screen calls them yet.
+  listing that is not an ETF has nothing read about it.
+- **fund**: `DES` shows an "ETF facts" block for a fund: family, category, legal type,
+  expense ratio (% a year), assets and net asset value in the fund's reporting currency
+  (`currency not stored` when there is none), yearly turnover and the date of the data,
+  flagged stale after 10 days. A fund with nothing stored says so, and the fund's own
+  description stands in for a missing business summary. A share is unchanged.
 - **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
   (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
   help overlay names them. Their screens are placeholders for now. A screen can ask for a

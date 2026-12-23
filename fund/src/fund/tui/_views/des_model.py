@@ -29,11 +29,17 @@ from fund.tui._views.instrument_format import (
     major_unit,
 )
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
-from fund.tui._views.instrument_text import currency_not_stored, safe
+from fund.tui._views.instrument_text import (
+    currency_not_stored,
+    is_fund,
+    no_data,
+    safe,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from portopt_db.etf_views import EtfFacts
     from portopt_db.instrument_views import ProfileView
 
 __all__ = [
@@ -60,6 +66,7 @@ _RULE = "─"
 _HEADER_WORDS = "DES"
 _HEADER_SEPARATOR = "  "
 _QUOTE_TITLE = "Quote and valuation"
+_FACTS_TITLE = "ETF facts"
 # Yahoo's symbols, exchange codes and currency codes are a few characters long.
 _SYMBOL_CHARS = 16
 _EXCHANGE_CHARS = 8
@@ -80,20 +87,27 @@ class DesText:
             with the stale flag and the age, on one line; the name goes on a second
             line when it does not fit the first.
         identity: The identity block: a rule, then one label/value row per field.
+        etf: The fund's fees and size, one label/value row per fact; empty for a share.
         quote: The quote and valuation block, two cells to a row.
         ownership: The ownership and risk block, two cells to a row.
-        summary: The business summary, wrapped to :data:`LINE_WIDTH`, under its rule.
+        summary: The business summary, or the fund's description when there is no
+            summary, wrapped to :data:`LINE_WIDTH`, under its rule.
     """
 
     header: str
     identity: str
+    etf: str
     quote: str
     ownership: str
     summary: str
 
 
 def build_des_text(
-    symbol: str, name: str | None, profile: ProfileView, now: dt.datetime
+    symbol: str,
+    name: str | None,
+    profile: ProfileView,
+    now: dt.datetime,
+    facts: EtfFacts | None = None,
 ) -> DesText:
     """Lay one stored profile out as the lines of the DES screen.
 
@@ -101,18 +115,22 @@ def build_des_text(
         symbol: The Yahoo symbol the screen was asked for, as given.
         name: The listing's name, the profile's full name when it has one.
         profile: The stored profile; a field that is not stored prints ``-``.
-        now: The current time the age of the profile is measured against.
+        now: The current time the age of the profile and of the facts is measured
+            against.
+        facts: The fund's stored facts; ``None`` for a share, and for a fund with none
+            stored, which the facts block then says.
 
     Returns:
-        The header and the four blocks. No line is longer than :data:`LINE_WIDTH`;
-        a database text that does not fit is cut with an ellipsis.
+        The header and the blocks. No line is longer than :data:`LINE_WIDTH`; a
+        database text that does not fit is cut with an ellipsis.
     """
     return DesText(
         header=_header(symbol, name, profile, now),
         identity=_identity(profile),
+        etf=_fund_block(symbol, profile, facts, now),
         quote=_titled(_quote_title(profile), _quote_rows(profile)),
         ownership=_titled(_OWNERSHIP_TITLE, _ownership_rows(profile)),
-        summary=_summary(profile),
+        summary=_summary(profile, facts),
     )
 
 
@@ -155,11 +173,67 @@ def _header_currency(currency: str | None) -> str:
 
 
 def _stamp(updated_at: dt.datetime | None, now: dt.datetime) -> str:
-    seen = freshness(updated_at, Domain.DAILY, now)
     day = _NO_VALUE if updated_at is None else updated_at.date().isoformat()
-    age = f"age {age_text(seen.age)}"
-    state = f"stale, {age}" if seen.stale else age
+    state = _age_state(updated_at, Domain.DAILY, now)
     return f"updated {day}{_HEADER_SEPARATOR}{state}"
+
+
+def _age_state(stamp: dt.datetime | None, domain: Domain, now: dt.datetime) -> str:
+    seen = freshness(stamp, domain, now)
+    age = f"age {age_text(seen.age)}"
+    return f"stale, {age}" if seen.stale else age
+
+
+def _fund_block(
+    symbol: str, profile: ProfileView, facts: EtfFacts | None, now: dt.datetime
+) -> str:
+    if not is_fund(profile.instrument_type):
+        return ""
+    if facts is None:
+        return _titled(_FACTS_TITLE, [no_data(_FACTS_TITLE, symbol)])
+    return _titled(_FACTS_TITLE, _fund_rows(facts, now))
+
+
+def _fund_rows(facts: EtfFacts, now: dt.datetime) -> list[str]:
+    fields = [
+        ("Family", facts.fund_family),
+        ("Category", facts.category),
+        ("Legal type", facts.legal_type),
+        ("Expense ratio", _yearly_fee(facts.expense_ratio)),
+        ("Assets", _fund_money(facts.total_assets, UnitKind.MONEY, facts.currency)),
+        (
+            "NAV",
+            _fund_money(facts.net_asset_value, UnitKind.PER_SHARE, facts.currency),
+        ),
+        ("Turnover", _spell(facts.turnover, UnitKind.PERCENT_TRIMMED)),
+        ("As of", _fund_day(facts.as_of, now)),
+    ]
+    room = LINE_WIDTH - LABEL_WIDTH
+    return [_row(label, safe(value, room)) for label, value in fields]
+
+
+def _yearly_fee(ratio: float | None) -> str:
+    spelled = _spell(ratio, UnitKind.PERCENT_FINE)
+    return spelled if spelled == _NO_VALUE else f"{spelled} a year"
+
+
+def _fund_money(value: float | None, kind: UnitKind, currency: str | None) -> str:
+    spelled = _spell(value, kind, currency)
+    # A fund's reporting currency is often not stored; a bare figure must not pass for
+    # one in the listing's currency.
+    if spelled == _NO_VALUE or currency_label(currency):
+        return spelled
+    return f"{spelled}{_HEADER_SEPARATOR}{currency_not_stored()}"
+
+
+def _fund_day(as_of: dt.date | None, now: dt.datetime) -> str:
+    if as_of is None:
+        return _NO_VALUE
+    # The table stores a date, not a time, so the facts count from the start of their
+    # day in UTC, the zone the database stamps in.
+    stamp = dt.datetime.combine(as_of, dt.time.min, tzinfo=dt.timezone.utc)
+    state = _age_state(stamp, Domain.WEEKLY, now)
+    return f"{as_of.isoformat()}{_HEADER_SEPARATOR}{state}"
 
 
 def _identity(profile: ProfileView) -> str:
@@ -233,8 +307,11 @@ def _ownership_rows(profile: ProfileView) -> list[str]:
     return _grid(holders, risks)
 
 
-def _summary(profile: ProfileView) -> str:
-    text = safe(profile.summary, SUMMARY_CHARS)
+def _summary(profile: ProfileView, facts: EtfFacts | None) -> str:
+    stored = profile.summary
+    if facts is not None and not (stored or "").strip():
+        stored = facts.description
+    text = safe(stored, SUMMARY_CHARS)
     lines: list[str] = []
     for paragraph in text.split("\n"):
         lines.extend(textwrap.wrap(paragraph, LINE_WIDTH) or [""])
