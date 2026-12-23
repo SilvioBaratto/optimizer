@@ -114,6 +114,9 @@ class Pane:
             labels of such a pane are plain index numbers with no unit.
         priority: Order in which a pane is dropped when the chart is too small;
             a higher number goes first.
+        decimals: Decimals the readout spells a value and its change with.
+        draw_flat: Whether two or more equal values are drawn as a level line rather
+            than reported as not enough data.
     """
 
     series: tuple[Series, ...]
@@ -123,6 +126,8 @@ class Pane:
     unit: str = ""
     rebase: bool = False
     priority: int = 0
+    decimals: int = 2
+    draw_flat: bool = False
 
 
 @dataclass(frozen=True)

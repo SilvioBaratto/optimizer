@@ -17,8 +17,7 @@ _TEXT_LIMIT = 500
 _MISSING = "n/a"
 # The label the price chart gives its volume series; the readout matches it in any case.
 VOLUME_LABEL = "Volume"
-_PRICE_STEP = 0.01
-_PRICE_DECIMALS = 2
+_NUMBER_AXIS_STEP = 0.01
 _PERCENT_DECIMALS = 1
 _PERCENT_SCALE = 100.0
 _UP = "▲"
@@ -83,10 +82,10 @@ def _values(series: Series) -> tuple[float | None, ...]:
     return series.y
 
 
-def _price(value: float | None, unit: str) -> str:
+def _price(value: float | None, unit: str, decimals: int) -> str:
     if value is None or not math.isfinite(value):
         return _MISSING
-    return format_tick(value, _PRICE_STEP) + unit
+    return format_tick(value, 10.0**-decimals) + unit
 
 
 def _volume(value: float | None, unit: str) -> str:
@@ -101,7 +100,7 @@ def _volume(value: float | None, unit: str) -> str:
 def _x_text(x_axis: XAxis, x: float) -> str:
     if x_axis is XAxis.DATE:
         return to_date(x).isoformat()
-    return format_tick(x, _PRICE_STEP).rstrip("0").rstrip(".")
+    return format_tick(x, _NUMBER_AXIS_STEP).rstrip("0").rstrip(".")
 
 
 def _index_of(series: Series, x: float) -> int | None:
@@ -126,7 +125,10 @@ def _points_at(spec: ChartSpec, x: float) -> list[_Point]:
 def _candle_text(point: _Point, volume: _Point | None) -> str:
     bar = point.bar
     prices = (("O", bar.open), ("H", bar.high), ("L", bar.low), ("C", bar.close))
-    text = " ".join(f"{name} {_price(value, point.unit)}" for name, value in prices)
+    decimals = point.pane.decimals
+    text = " ".join(
+        f"{name} {_price(value, point.unit, decimals)}" for name, value in prices
+    )
     if volume is not None:
         text += f" V {_volume(volume.value, volume.unit)}"
     return f"{point.label} {text}"
@@ -137,7 +139,7 @@ def _series_text(point: _Point, volume: _Point | None) -> str:
         return _candle_text(point, volume)
     if point.is_volume:
         return f"{point.label} {_volume(point.value, point.unit)}"
-    return f"{point.label} {_price(point.value, point.unit)}"
+    return f"{point.label} {_price(point.value, point.unit, point.pane.decimals)}"
 
 
 def _previous_value(series: Series, x: float) -> float | None:
@@ -154,8 +156,8 @@ def _signed(value: float, decimals: int) -> str:
     return f"{0.0:.{decimals}f}" if rounded == 0 else f"{rounded:+.{decimals}f}"
 
 
-def _glyph(change: float) -> str:
-    rounded = round(change, _PRICE_DECIMALS)
+def _glyph(change: float, decimals: int) -> str:
+    rounded = round(change, decimals)
     if rounded > 0:
         return _UP
     return _DOWN if rounded < 0 else _FLAT
@@ -167,7 +169,8 @@ def _change_text(point: _Point, x: float) -> str | None:
     if current is None or previous is None or not math.isfinite(current):
         return None
     change = current - previous
-    text = f"{_glyph(change)} {_signed(change, _PRICE_DECIMALS)}{point.unit}"
+    decimals = point.pane.decimals
+    text = f"{_glyph(change, decimals)} {_signed(change, decimals)}{point.unit}"
     if previous == 0:
         return text
     percent = change / abs(previous) * _PERCENT_SCALE
