@@ -192,6 +192,13 @@ The entries under Security affect privacy or configuration and come first.
   `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
   The four new ones are placeholders for now. The menu titles sit closer together, so
   the command bar keeps its room at 80 columns, and the help overlay names the new codes.
+- **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
+  `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
+  `fx_history`, over the new `portopt_db.ports.EconomicReader` and `FxBoardReader`; their
+  result types are in `portopt_db.macro_views`. A series or a pair comes with its latest
+  figure, the one before it and the one a year back (a pair also a month back), and a
+  history is at most the newest 5,000 observations. Every read runs in a `READ ONLY`
+  transaction with a 5-second limit, and a rate stays in base units per one quote unit.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

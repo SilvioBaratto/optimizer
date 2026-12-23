@@ -41,10 +41,12 @@ from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import (
     AnalystReader,
     CalendarReader,
+    EconomicReader,
     EtfReader,
     EventsReader,
     FilingsReader,
     FundamentalsReader,
+    FxBoardReader,
     FxRatePoint,
     FxRateReader,
     HoldersReader,
@@ -74,6 +76,10 @@ from portopt_db.repositories.instrument_views.profile_reader import (
 from portopt_db.repositories.instrument_views.summary_reader import (
     SecuritySummaryReadRepository,
 )
+from portopt_db.repositories.macro_views.economic_reader import (
+    EconomicReadRepository,
+)
+from portopt_db.repositories.macro_views.fx_board_reader import FxBoardReadRepository
 from portopt_db.repositories.market_data.fx_rates_repository import FxRatesRepository
 from portopt_db.repositories.market_data.yfinance_repository import YFinanceRepository
 from portopt_db.repositories.universe.universe_repository import UniverseRepository
@@ -100,6 +106,8 @@ _PORT_ADAPTERS: list[tuple[type, type]] = [
     (AnalystReader, AnalystReadRepository),
     (SecuritySummaryReader, SecuritySummaryReadRepository),
     (EtfReader, EtfReadRepository),
+    (EconomicReader, EconomicReadRepository),
+    (FxBoardReader, FxBoardReadRepository),
 ]
 
 # Leaf types a port may return besides frozen dataclasses.

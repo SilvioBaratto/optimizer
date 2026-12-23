@@ -11,9 +11,11 @@ return the frozen dataclasses of :mod:`portopt_db.instrument_views`, which carri
 units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersReader`,
 :class:`OptionsReader`, :class:`FilingsReader`, :class:`NewsReader`,
 :class:`EventsReader` and :class:`CalendarReader`) return those of
-:mod:`portopt_db.stored_views`, and the ETF port (:class:`EtfReader`) those of
-:mod:`portopt_db.etf_views`. The module imports only the standard library and those
-three siblings, so a consumer can type against a port without importing a repository.
+:mod:`portopt_db.stored_views`, the ETF port (:class:`EtfReader`) those of
+:mod:`portopt_db.etf_views`, and the macro ports (:class:`EconomicReader` and
+:class:`FxBoardReader`) those of :mod:`portopt_db.macro_views`. The module imports only
+the standard library and those four siblings, so a consumer can type against a port
+without importing a repository.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from portopt_db.instrument_views import (
     StatementTable,
     SurprisesView,
 )
+from portopt_db.macro_views import PairLevel, SeriesLevel, SeriesPoint
 from portopt_db.stored_views import (
     CalendarKind,
     CalendarView,
@@ -727,13 +730,78 @@ class EtfReader(Protocol):
         ...
 
 
+@runtime_checkable
+class EconomicReader(Protocol):
+    """Read-only access to the stored economic series, for the ECO screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit. A missing or non-finite value
+    is skipped, as if the observation did not exist.
+    """
+
+    def levels(self, series_ids: Sequence[str]) -> tuple[SeriesLevel, ...]:
+        """Read where each of the named series stands.
+
+        Args:
+            series_ids: FRED identifiers, matched exactly.
+
+        Returns:
+            One level per series that has a value, in the order asked.
+        """
+        ...
+
+    def history(self, series_id: str) -> tuple[SeriesPoint, ...]:
+        """Read one series' newest observations.
+
+        Args:
+            series_id: The FRED identifier, matched exactly.
+
+        Returns:
+            At most ``SERIES_LIMIT`` observations, oldest first; empty for a series
+            with nothing stored.
+        """
+        ...
+
+
+@runtime_checkable
+class FxBoardReader(Protocol):
+    """Read-only access to the stored currency rates, for the FX screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit.
+    """
+
+    def pairs(self) -> tuple[PairLevel, ...]:
+        """Read where each stored pair stands.
+
+        Returns:
+            At most ``PAIR_LIMIT`` pairs, ordered by base then quote code.
+        """
+        ...
+
+    def history(self, base: str, quote: str) -> tuple[SeriesPoint, ...]:
+        """Read one pair's newest rates.
+
+        Args:
+            base: ISO-4217 code the rate is expressed in.
+            quote: ISO-4217 code of the unit being priced.
+
+        Returns:
+            At most ``SERIES_LIMIT`` rates, oldest first; empty for a pair that is not
+            stored.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
     "CalendarReader",
+    "EconomicReader",
     "EtfReader",
     "EventsReader",
     "FilingsReader",
     "FundamentalsReader",
+    "FxBoardReader",
     "FxRatePoint",
     "FxRateReader",
     "HoldersReader",

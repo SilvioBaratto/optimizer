@@ -17,10 +17,12 @@ if TYPE_CHECKING:
     from portopt_db.ports import (
         AnalystReader,
         CalendarReader,
+        EconomicReader,
         EtfReader,
         EventsReader,
         FilingsReader,
         FundamentalsReader,
+        FxBoardReader,
         FxRateReader,
         HoldersReader,
         InsidersReader,
@@ -258,13 +260,43 @@ def etf_reader(session: Session) -> EtfReader:
     return EtfReadRepository(session)
 
 
+def economic_reader(session: Session) -> EconomicReader:
+    """Return the read-only economic series reader behind the ECO screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.economic_reader import (
+        EconomicReadRepository,
+    )
+
+    return EconomicReadRepository(session)
+
+
+def fx_board_reader(session: Session) -> FxBoardReader:
+    """Return the read-only currency pair reader behind the FX screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.fx_board_reader import (
+        FxBoardReadRepository,
+    )
+
+    return FxBoardReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
     "calendar_reader",
+    "economic_reader",
     "etf_reader",
     "events_reader",
     "filings_reader",
     "fundamentals_reader",
+    "fx_board_reader",
     "fx_rate_reader",
     "holders_reader",
     "insiders_reader",
