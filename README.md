@@ -78,9 +78,10 @@ optimizer       # in a new terminal: start the stack (asks for your passphrase),
 On a fresh machine the installer puts `~/.local/bin` on your PATH for shells started
 afterwards, so run `optimizer` in a new terminal.
 `optimizer` brings the stack up as `portopt start` does and opens the cockpit, a
-terminal app with ten views, a price chart and a table browser, inside the fund container; `optimizer <portfolio-uuid>`
-opens it on one portfolio. It needs the fund engine, which `portopt start` runs only
-when a model backend is configured: without one, `optimizer` says so and exits 1.
+terminal app with ten views, a price chart, screens of stored data and a table browser,
+inside the fund container; `optimizer <portfolio-uuid>` opens it on one portfolio. It needs
+the fund engine, which `portopt start` runs only when a model backend is configured:
+without one, `optimizer` says so and exits 1.
 
 The cockpit's Stack view starts, stops, migrates, sets up and checks the stack by closing
 the cockpit, running the matching `portopt` command in the same terminal and reopening
@@ -535,12 +536,18 @@ quarterly), ANR the analyst ratings, price targets and rating changes, HDS the h
 INS the insider transactions, OMON the options by expiry, FIL the SEC filings, N the news
 with the article text, EVT the earnings dates, dividends and splits, HOLD an ETF's
 holdings and MIX its asset, sector, valuation and bond mix. TICKETS follows the portfolio
-picked in the header: each paper ticket's lines, costs, sold-out names and drift. A holding
-or a ticker opens its DES when it is in the universe. CAL follows no instrument: it shows
-the earnings, IPO, split or economic calendar for a window of up to 30 days. The screens of
+picked in the header: each paper ticket's lines, costs, sold-out names and drift. A holding,
+a ticket's ticker or a sector's company opens its DES when it is in the universe. The five
+Macro screens follow no instrument: ECO lists the stored economic series and FX the stored
+currency pairs, each row with a chart of its history; MKTS the index, rate, commodity,
+currency and crypto quotes by market, and the sectors of a region with their industries
+and largest companies; TOP the newest macro news by theme, with the article text; CAL the
+earnings, IPO, split or economic calendar for a window of up to 30 days. The screens of
 stored market data read it in a `READ ONLY` transaction with a 5-second limit, convert no
-currency and flag data older than 4 days (profile, analysts, holders, insiders, news,
-events) or 10 days (financials, options, filings, calendars, ETF data) as stale.
+currency and flag data as stale when it is older than 4 days (profile, analysts, holders,
+insiders, company and macro news, events, daily economic series, currency rates), 10 days
+(financials, options, filings, calendars, ETF data, market summary) or 40 days (monthly
+economic series).
 Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
 in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action
