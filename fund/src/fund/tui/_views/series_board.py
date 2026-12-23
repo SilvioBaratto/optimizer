@@ -219,10 +219,12 @@ class SeriesBoard(ShellView):
         self._draw()
 
     def action_choose(self) -> None:
-        """Open the chart of the row under the cursor."""
+        """Open the chart of the row under the cursor, if the row has one."""
         if not self._rows:
             return
         row = self._rows[self._cursor]
+        if row.chart is None:
+            return
         chart = self.query_one(SeriesChartPane)
         chart.open(row, partial(self.read_history, key=row.key))
         # The list gives the chart room, so the cursor's row is brought into view again.

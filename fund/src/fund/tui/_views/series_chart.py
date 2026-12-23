@@ -102,10 +102,13 @@ class SeriesChartPane(Vertical):
         """Show the chart of a row and read its history.
 
         Args:
-            row: The row chosen, or the open one to read again.
+            row: The row chosen, or the open one to read again; one without a chart is
+                ignored.
             read: Returns the row's observations, oldest first; called on a worker
                 thread with a short session.
         """
+        if row.chart is None:
+            return
         if row.key != self.key:
             self.key, self._drawn = row.key, None
             self._refresh_failed = False
@@ -131,7 +134,7 @@ class SeriesChartPane(Vertical):
         if self.key is None:
             return
         for row in rows:
-            if row.key == self.key:
+            if row.key == self.key and row.chart is not None:
                 self._label(row.chart)
                 return
         self.close()

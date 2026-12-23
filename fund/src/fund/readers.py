@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         HoldersReader,
         InsidersReader,
         InstrumentSearchReader,
+        MarketBoardReader,
         NewsReader,
         OptionsReader,
         PriceReader,
@@ -288,6 +289,20 @@ def fx_board_reader(session: Session) -> FxBoardReader:
     return FxBoardReadRepository(session)
 
 
+def market_board_reader(session: Session) -> MarketBoardReader:
+    """Return the read-only quote and sector reader behind the MKTS screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.macro_views.market_board_reader import (
+        MarketBoardReadRepository,
+    )
+
+    return MarketBoardReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
     "calendar_reader",
@@ -301,6 +316,7 @@ __all__ = [
     "holders_reader",
     "insiders_reader",
     "instrument_search_reader",
+    "market_board_reader",
     "news_reader",
     "options_reader",
     "price_reader",

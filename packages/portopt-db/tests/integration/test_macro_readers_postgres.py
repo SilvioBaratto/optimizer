@@ -25,11 +25,20 @@ from portopt_db.instrument_views import READ_TIMEOUT_MS
 from portopt_db.macro_views import MONTH_BACK_DAYS, YEAR_BACK_DAYS
 from portopt_db.models.macro.macro_regime import FredObservation
 from portopt_db.models.market_data.fx_rates import FxRate
-from portopt_db.models.universe.universe import Exchange
+from portopt_db.models.market_data.market_structure import (
+    SectorIndustry,
+    SectorSnapshot,
+    SectorTopCompany,
+)
+from portopt_db.models.market_data.market_summary import MarketSummary
+from portopt_db.models.universe.universe import Exchange, Instrument
 from portopt_db.repositories.macro_views.economic_reader import (
     EconomicReadRepository,
 )
 from portopt_db.repositories.macro_views.fx_board_reader import FxBoardReadRepository
+from portopt_db.repositories.macro_views.market_board_reader import (
+    MarketBoardReadRepository,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -159,6 +168,108 @@ def test_the_four_reads_answer_and_leave_the_transaction_read_only(
     assert isinstance(refused.value.orig, pg_errors.ReadOnlySqlTransaction)
 
 
+_MARKET, _SECTOR, _REGION, _LISTED = "ZZMKT", "zz-sector", "ZZ", "ZZLISTED"
+
+
+@pytest.fixture
+def seeded_market(pg_session: Session) -> None:
+    """One market over two days and one sector with a company and an industry.
+
+    The newest quote's price and one company's weight are ``NaN``, which a constrained
+    ``numeric`` holds and PostgreSQL sorts above every number.
+    """
+    listing = Instrument(
+        ticker=_LISTED,
+        short_name=_LISTED,
+        yfinance_ticker=_LISTED,
+        exchange=Exchange(name="zz exchange"),
+    )
+    pg_session.add(listing)
+    pg_session.add_all(
+        [
+            MarketSummary(
+                market=_MARKET,
+                symbol="ZZ1",
+                as_of=day,
+                price=price,
+                change_percent=Decimal("1.25"),
+            )
+            for day, price in ((_LATEST, Decimal("NaN")), (_YEAR_AGO, Decimal("2")))
+        ]
+    )
+    pg_session.add(
+        SectorSnapshot(
+            sector_key=_SECTOR,
+            region=_REGION,
+            as_of=_LATEST,
+            market_weight=Decimal("0.3"),
+        )
+    )
+    pg_session.add(
+        SectorIndustry(
+            sector_key=_SECTOR,
+            region=_REGION,
+            as_of=_LATEST,
+            industry_key="zz-industry",
+        )
+    )
+    pg_session.add_all(
+        [
+            SectorTopCompany(
+                sector_key=_SECTOR,
+                region=_REGION,
+                as_of=_LATEST,
+                symbol=symbol,
+                weight=Decimal(weight),
+            )
+            for symbol, weight in (("ZZNAN", "NaN"), (_LISTED, "0.4"))
+        ]
+    )
+    pg_session.flush()
+
+
+def _read_market(session: Session) -> dict[str, Any]:
+    board = MarketBoardReadRepository(session)
+    return {
+        "quotes": board.quotes(),
+        "sectors": board.sectors(_REGION),
+        "detail": board.sector_detail(_SECTOR, _REGION),
+    }
+
+
+def test_the_market_reads_answer_and_leave_the_transaction_read_only(
+    pg_session: Session, seeded_market: None
+) -> None:
+    answers = _read_market(pg_session)
+
+    limit = pg_session.execute(text("SHOW statement_timeout")).scalar_one()
+    pg_session.add(Exchange(name="zz written after a read"))
+    with pytest.raises(DBAPIError) as refused:
+        pg_session.flush()
+
+    (quote,) = [row for row in answers["quotes"].rows if row.market == _MARKET]
+    (sector,) = answers["sectors"].rows
+    detail = answers["detail"]
+    assert (quote.as_of, quote.price, quote.change_percent) == (_LATEST, None, 1.25)
+    assert (sector.name, sector.market_weight) == (_SECTOR, 0.3)
+    assert detail.industries == ("zz-industry",)
+    assert [(row.symbol, row.weight, row.known) for row in detail.companies] == [
+        (_LISTED, 0.4, True),
+        ("ZZNAN", None, False),
+    ]
+    assert limit == _STATEMENT_LIMIT
+    assert isinstance(refused.value.orig, pg_errors.ReadOnlySqlTransaction)
+
+
+def test_no_market_read_scans_a_table(
+    pg_session: Session, pg_connection: Connection, seeded_market: None
+) -> None:
+    with _captured_statements(pg_connection) as statements:
+        _read_market(pg_session)
+
+    assert _plans_without_seqscan(pg_connection, statements) == []
+
+
 @contextmanager
 def _captured_statements(connection: Connection) -> Iterator[list[tuple[str, Any]]]:
     """Collect every statement sent over ``connection`` with its parameters."""
@@ -188,16 +299,22 @@ def test_no_read_scans_a_table(
     with _captured_statements(pg_connection) as statements:
         _read_all(pg_session)
 
+    assert _plans_without_seqscan(pg_connection, statements) == []
+
+
+def _plans_without_seqscan(
+    connection: Connection, statements: list[tuple[str, Any]]
+) -> list[str]:
+    """Explain every read with sequential scans off and return the plans that scan."""
     # The other statements are the transaction's own settings, which name no table.
     selects = [given for given in statements if "FROM" in given[0].split()]
-    pg_connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
+    assert selects
+    connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
     plans = [
         "\n".join(
             row[0]
-            for row in pg_connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+            for row in connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
         )
         for statement, parameters in selects
     ]
-
-    assert plans
-    assert [plan for plan in plans if "Seq Scan" in plan] == []
+    return [plan for plan in plans if "Seq Scan" in plan]

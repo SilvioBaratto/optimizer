@@ -1,9 +1,9 @@
-"""``fund.observe`` reads for the Macro screens: ECO and FX.
+"""``fund.observe`` reads for the Macro screens: ECO, FX and MKTS.
 
 These screens follow no instrument, so each read hands back what the port of
-``fund.readers`` returned, an empty tuple standing for nothing stored. The reads never
-write and never commit; the repository behind the port makes the session's transaction
-read-only and bounds each read in time.
+``fund.readers`` returned, an empty tuple or board standing for nothing stored. The
+reads never write and never commit; the repository behind the port makes the session's
+transaction read-only and bounds each read in time.
 
 The module is re-exported by :mod:`fund.observe`. It imports only the standard library
 at module load; ``fund.readers``, and through it every repository, is imported inside
@@ -16,7 +16,14 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from portopt_db.macro_views import PairLevel, SeriesLevel, SeriesPoint
+    from portopt_db.macro_views import (
+        PairLevel,
+        QuoteBoard,
+        SectorBoard,
+        SectorDetail,
+        SeriesLevel,
+        SeriesPoint,
+    )
 
 
 def economic_levels(session: Any, series_ids: Sequence[str]) -> tuple[SeriesLevel, ...]:
@@ -94,4 +101,67 @@ def fx_history(session: Any, base: str, quote: str) -> tuple[SeriesPoint, ...]:
     return fx_board_reader(session).history(base, quote)
 
 
-__all__ = ["economic_history", "economic_levels", "fx_history", "fx_pairs"]
+def market_quotes(session: Any) -> QuoteBoard:
+    """Read the newest quote snapshot of every market, for the MKTS screen.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+
+    Returns:
+        The quotes, at most ``QUOTE_LIMIT``; an empty board with nothing stored.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: As for :func:`economic_levels`.
+    """
+    from fund.readers import market_board_reader
+
+    return market_board_reader(session).quotes()
+
+
+def market_sectors(session: Any, region: str) -> SectorBoard:
+    """Read the sectors of one region, for the MKTS screen.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        region: ISO 3166 alpha-2 code, matched exactly.
+
+    Returns:
+        The sectors, at most ``SECTOR_LIMIT``; an empty board for a region with none.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: As for :func:`economic_levels`.
+    """
+    from fund.readers import market_board_reader
+
+    return market_board_reader(session).sectors(region)
+
+
+def market_sector_detail(session: Any, sector_key: str, region: str) -> SectorDetail:
+    """Read the industries and largest companies of one sector, for the MKTS screen.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        sector_key: Yahoo's sector slug, matched exactly.
+        region: ISO 3166 alpha-2 code, matched exactly.
+
+    Returns:
+        The lists of the sector's newest snapshot; both empty for a sector that is not
+        stored.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: As for :func:`economic_levels`.
+    """
+    from fund.readers import market_board_reader
+
+    return market_board_reader(session).sector_detail(sector_key, region)
+
+
+__all__ = [
+    "economic_history",
+    "economic_levels",
+    "fx_history",
+    "fx_pairs",
+    "market_quotes",
+    "market_sector_detail",
+    "market_sectors",
+]

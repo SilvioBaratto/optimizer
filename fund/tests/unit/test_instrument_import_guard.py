@@ -47,6 +47,7 @@ _PURE_MODULES = (
     "fund.tui._views.eco_catalogue",
     "fund.tui._views.eco_model",
     "fund.tui._views.fx_model",
+    "fund.tui._views.mkts_model",
 )
 _FORBIDDEN = (
     "textual",

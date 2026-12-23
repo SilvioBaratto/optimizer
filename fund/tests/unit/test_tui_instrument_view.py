@@ -51,6 +51,7 @@ from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mix import ExposureView
+from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
@@ -376,6 +377,7 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
     "ECO": (EcoView, ("up", "down", "enter", "escape", "r")),
     "FX": (FxView, ("up", "down", "enter", "escape", "r")),
+    "MKTS": (MktsView, ("up", "down", "enter", "escape", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
@@ -410,7 +412,7 @@ _HELP_WORDS_BY_FUNCTION = {
     "TICKETS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
     "ECO": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
     "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
-    "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
 }
 _ROW_CURSOR_FUNCTIONS = (

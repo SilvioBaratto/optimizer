@@ -1,4 +1,4 @@
-"""Tests for the ``observe`` reads of the ECO and FX screens.
+"""Tests for the ``observe`` reads of the ECO, FX and MKTS screens.
 
 Each read passes through one ``fund.readers`` port, so the tests replace the factories
 with the in-memory fakes of ``_macro_fakes``. A last group runs the real readers on the
@@ -17,14 +17,21 @@ from _macro_fakes import (
     FakeEconomicReader,
     FakeFxBoardReader,
     FakeMacroWorld,
+    FakeMarketBoardReader,
+    make_detail,
     make_level,
     make_pair,
     make_points,
+    make_quote,
+    make_quote_board,
+    make_sector,
+    make_sector_board,
 )
 from portopt_db.macro_views import SeriesPoint
 from portopt_db.models.macro.macro_regime import FredObservation
 from portopt_db.models.market_data.fx_rates import FxRate
-from portopt_db.ports import EconomicReader, FxBoardReader
+from portopt_db.models.market_data.market_summary import MarketSummary
+from portopt_db.ports import EconomicReader, FxBoardReader, MarketBoardReader
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -47,6 +54,7 @@ def test_the_fakes_satisfy_the_ports() -> None:
 
     assert isinstance(FakeEconomicReader(world), EconomicReader)
     assert isinstance(FakeFxBoardReader(world), FxBoardReader)
+    assert isinstance(FakeMarketBoardReader(world), MarketBoardReader)
 
 
 def test_economic_levels_asks_for_the_series_given(world: FakeMacroWorld) -> None:
@@ -84,6 +92,32 @@ def test_fx_history_is_the_pair_asked_in_that_direction(
 def test_nothing_stored_reads_as_empty(world: FakeMacroWorld) -> None:
     assert observe.economic_levels(_SESSION, ("DGS10",)) == ()
     assert observe.fx_pairs(_SESSION) == ()
+
+
+def test_market_quotes_are_the_stored_board(world: FakeMacroWorld) -> None:
+    world.quote_board = make_quote_board(make_quote())
+
+    assert observe.market_quotes(_SESSION) == make_quote_board(make_quote())
+
+
+def test_market_sectors_are_those_of_the_region_asked(
+    world: FakeMacroWorld,
+) -> None:
+    world.sector_boards["GB"] = make_sector_board("GB", make_sector())
+
+    assert observe.market_sectors(_SESSION, "GB") == make_sector_board(
+        "GB", make_sector()
+    )
+    assert observe.market_sectors(_SESSION, "IT").rows == ()
+
+
+def test_a_sector_detail_is_that_of_the_sector_and_region_asked(
+    world: FakeMacroWorld,
+) -> None:
+    world.sector_details[("technology", "US")] = make_detail()
+
+    assert observe.market_sector_detail(_SESSION, "technology", "US") == make_detail()
+    assert observe.market_sector_detail(_SESSION, "technology", "GB").companies == ()
 
 
 def test_a_database_error_reaches_the_caller(world: FakeMacroWorld) -> None:
@@ -124,7 +158,11 @@ def test_importing_observe_loads_no_macro_repository() -> None:
 
 @pytest.mark.parametrize(
     ("factory", "module"),
-    [("economic_reader", "economic_reader"), ("fx_board_reader", "fx_board_reader")],
+    [
+        ("economic_reader", "economic_reader"),
+        ("fx_board_reader", "fx_board_reader"),
+        ("market_board_reader", "market_board_reader"),
+    ],
 )
 def test_calling_a_factory_loads_the_repository_it_needs(
     factory: str, module: str
@@ -156,3 +194,15 @@ def test_the_real_readers_compose(db_session: Session) -> None:
     )
     assert observe.economic_history(db_session, "DGS10") == (SeriesPoint(_DAY, 4.25),)
     assert observe.fx_history(db_session, "EUR", "GBP") == (SeriesPoint(_DAY, 1.1545),)
+
+
+def test_the_real_market_reader_composes(db_session: Session) -> None:
+    db_session.add(MarketSummary(market="US", symbol="^GSPC", as_of=_DAY, price=7000))
+    db_session.flush()
+
+    (quote,) = observe.market_quotes(db_session).rows
+
+    assert isinstance(readers.market_board_reader(db_session), MarketBoardReader)
+    assert (quote.symbol, quote.price) == ("^GSPC", 7000.0)
+    assert observe.market_sectors(db_session, "US").rows == ()
+    assert observe.market_sector_detail(db_session, "energy", "US").as_of is None

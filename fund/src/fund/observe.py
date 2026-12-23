@@ -64,6 +64,9 @@ from fund.observe_macro import (
     economic_levels,
     fx_history,
     fx_pairs,
+    market_quotes,
+    market_sector_detail,
+    market_sectors,
 )
 from fund.observe_stored import (
     calendar_rows,
@@ -2170,6 +2173,9 @@ __all__ = [
     "load_run_transcript",
     "macro_attribution_summary",
     "mandate_warnings",
+    "market_quotes",
+    "market_sector_detail",
+    "market_sectors",
     "nav_series",
     "news_article",
     "options_expiry",

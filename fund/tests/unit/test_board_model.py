@@ -20,6 +20,8 @@ from fund.tui._views.board_model import (
     percent_change,
     seat_cursor,
     signed_change,
+    signed_figure,
+    significant_places,
     stale_note,
 )
 from fund.tui._views.instrument_fresh import Domain
@@ -38,6 +40,44 @@ def _text(*rows: BoardRow) -> BoardText:
 
 def test_a_chart_leaves_its_decimals_to_the_chart_engine_unless_it_asks() -> None:
     assert ChartLabels(heading="h", name="n", label="l").decimals is None
+
+
+def test_a_row_without_a_chart_is_a_row_all_the_same() -> None:
+    drawn = board_lines(_text(BoardRow("a", "a line")), 0)
+
+    assert drawn.table.split("\n") == ["  names", "▸ a line"]
+
+
+@pytest.mark.parametrize(
+    ("figure", "places"),
+    [
+        (6912.45, 4),
+        (1.1545, 4),
+        (0.0000123, 8),
+        (1e-30, 12),
+        (0.0, 4),
+        (float("nan"), 4),
+    ],
+)
+def test_a_small_figure_keeps_four_significant_digits(
+    figure: float, places: int
+) -> None:
+    assert significant_places(figure) == places
+
+
+@pytest.mark.parametrize(
+    ("figure", "grouping", "spelled"),
+    [
+        (85.3, "", "+85.30"),
+        (-1234.5, "", "-1234.50"),
+        (-1234.5, ",", "-1,234.50"),
+        (-0.001, ",", "0.00"),
+    ],
+)
+def test_a_signed_figure_has_no_sign_once_it_rounds_to_nothing(
+    figure: float, grouping: str, spelled: str
+) -> None:
+    assert signed_figure(figure, 2, grouping) == spelled
 
 
 def test_the_cursor_marks_the_line_of_its_row_only() -> None:

@@ -12,10 +12,10 @@ units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersRead
 :class:`OptionsReader`, :class:`FilingsReader`, :class:`NewsReader`,
 :class:`EventsReader` and :class:`CalendarReader`) return those of
 :mod:`portopt_db.stored_views`, the ETF port (:class:`EtfReader`) those of
-:mod:`portopt_db.etf_views`, and the macro ports (:class:`EconomicReader` and
-:class:`FxBoardReader`) those of :mod:`portopt_db.macro_views`. The module imports only
-the standard library and those four siblings, so a consumer can type against a port
-without importing a repository.
+:mod:`portopt_db.etf_views`, and the macro ports (:class:`EconomicReader`,
+:class:`FxBoardReader` and :class:`MarketBoardReader`) those of
+:mod:`portopt_db.macro_views`. The module imports only the standard library and those
+four siblings, so a consumer can type against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -38,7 +38,14 @@ from portopt_db.instrument_views import (
     StatementTable,
     SurprisesView,
 )
-from portopt_db.macro_views import PairLevel, SeriesLevel, SeriesPoint
+from portopt_db.macro_views import (
+    PairLevel,
+    QuoteBoard,
+    SectorBoard,
+    SectorDetail,
+    SeriesLevel,
+    SeriesPoint,
+)
 from portopt_db.stored_views import (
     CalendarKind,
     CalendarView,
@@ -794,6 +801,48 @@ class FxBoardReader(Protocol):
         ...
 
 
+@runtime_checkable
+class MarketBoardReader(Protocol):
+    """Read-only access to the index quotes and sector rollups, for the MKTS screen.
+
+    Every read is bounded by the limits of :mod:`portopt_db.macro_views` and runs inside
+    a read-only transaction under a statement time limit. A figure that is not finite
+    reads as ``None``, and it takes no place ahead of a finite one.
+    """
+
+    def quotes(self) -> QuoteBoard:
+        """Read the newest quote snapshot of every market.
+
+        Returns:
+            At most ``QUOTE_LIMIT`` quotes; an empty board with nothing stored.
+        """
+        ...
+
+    def sectors(self, region: str) -> SectorBoard:
+        """Read the sectors of one region, each at its newest snapshot.
+
+        Args:
+            region: ISO 3166 alpha-2 code, matched exactly.
+
+        Returns:
+            At most ``SECTOR_LIMIT`` sectors; an empty board for a region with none.
+        """
+        ...
+
+    def sector_detail(self, sector_key: str, region: str) -> SectorDetail:
+        """Read the industries and largest companies of one sector.
+
+        Args:
+            sector_key: Yahoo's sector slug, matched exactly.
+            region: ISO 3166 alpha-2 code, matched exactly.
+
+        Returns:
+            The lists of the sector's newest snapshot, at most ``INDUSTRY_LIMIT`` and
+            ``COMPANY_LIMIT`` long; both empty for a sector that is not stored.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
     "CalendarReader",
@@ -811,6 +860,7 @@ __all__ = [
     "InstrumentHit",
     "InstrumentSearchReader",
     "InstrumentSummary",
+    "MarketBoardReader",
     "NewsReader",
     "OptionsReader",
     "PriceBar",

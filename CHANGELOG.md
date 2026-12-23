@@ -190,8 +190,8 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
   that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
   `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
-  `MKTS` and `TOP` are placeholders for now. The menu titles sit closer together, so
-  the command bar keeps its room at 80 columns, and the help overlay names the new codes.
+  `TOP` is a placeholder for now. The menu titles sit closer together, so the command
+  bar keeps its room at 80 columns, and the help overlay names the new codes.
 - **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
   `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
   `fx_history`, over the new `portopt_db.ports.EconomicReader` and `FxBoardReader`; their
@@ -210,6 +210,21 @@ The entries under Security affect privacy or configuration and come first.
   zero is drawn as a line; other charts are unchanged. A history read that fails is
   logged under the series or pair it was for, also when another row was chosen or the
   chart was closed before it answered.
+- **portopt-db**, **fund**: the reads behind `MKTS` (no table and no migration).
+  `fund.observe` gains `market_quotes`, `market_sectors` and `market_sector_detail`, over
+  the new `portopt_db.ports.MarketBoardReader`; their result types are in
+  `portopt_db.macro_views`. Each market, and each sector of a region, is read at its own
+  newest snapshot, a sector's industries and companies are those of that snapshot, and a
+  figure that is not finite reads as not stored. At most 500 quotes, 50 sectors, 100
+  industries and 100 companies, each read in a `READ ONLY` transaction with a 5-second
+  limit.
+- **fund**: the `MKTS` screen. Chips switch between quotes and sectors. Quotes are grouped
+  by market with price, change, change percent and market state, and the header says that
+  the currency is not stored. Sectors have region chips (US first) and show the market
+  weight and company count only where they are stored; enter or a click on a sector shows
+  its industries and largest companies below, `escape` closes them, and choosing a
+  company of the universe opens its `DES`. A market or sector fetched more than 10 days
+  ago says it is stale, with its age.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

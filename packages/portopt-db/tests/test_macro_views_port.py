@@ -17,11 +17,22 @@ import pytest
 
 from portopt_db import macro_views
 from portopt_db.macro_views import (
+    COMPANY_LIMIT,
+    INDUSTRY_LIMIT,
+    MARKET_ORDER,
     MONTH_BACK_DAYS,
     PAIR_LIMIT,
+    QUOTE_LIMIT,
+    SECTOR_LIMIT,
     SERIES_LIMIT,
     YEAR_BACK_DAYS,
+    CompanyRow,
     PairLevel,
+    QuoteBoard,
+    QuoteRow,
+    SectorBoard,
+    SectorDetail,
+    SectorRow,
     SeriesLevel,
     SeriesPoint,
 )
@@ -49,6 +60,29 @@ _FIELD_ORDER: dict[type, tuple[str, ...]] = {
         "year_ago",
         "updated_at",
     ),
+    QuoteRow: (
+        "market",
+        "symbol",
+        "name",
+        "price",
+        "change",
+        "change_percent",
+        "state",
+        "as_of",
+        "updated_at",
+    ),
+    QuoteBoard: ("rows", "as_of", "updated_at"),
+    SectorRow: (
+        "sector_key",
+        "name",
+        "market_weight",
+        "companies_count",
+        "as_of",
+        "updated_at",
+    ),
+    SectorBoard: ("region", "rows", "as_of", "updated_at"),
+    CompanyRow: ("symbol", "name", "weight", "rating", "known"),
+    SectorDetail: ("sector_key", "region", "industries", "companies", "as_of"),
 }
 
 
@@ -57,12 +91,30 @@ def _one_of_each_value_type() -> tuple[object, ...]:
         SeriesPoint(_DAY, 4.25),
         SeriesLevel("DGS10", 4.25, _DAY, 4.2, 3.9, _STAMP),
         PairLevel("EUR", "GBP", 1.1545, _DAY, 1.15, 1.14, 1.2, _STAMP),
+        QuoteRow("US", "^GSPC", "S&P 500", 1.0, 0.1, 1.25, "CLOSED", _DAY, _STAMP),
+        QuoteBoard((), _DAY, _STAMP),
+        SectorRow("energy", "Energy", 0.04, 250, _DAY, _STAMP),
+        SectorBoard("US", (), _DAY, _STAMP),
+        CompanyRow("XOM", "Exxon", 0.2, "Buy", True),
+        SectorDetail("energy", "US", (), (), _DAY),
     )
 
 
 def test_the_limits_and_look_back_spans_have_the_agreed_values() -> None:
     assert (SERIES_LIMIT, PAIR_LIMIT) == (5_000, 100)
     assert (MONTH_BACK_DAYS, YEAR_BACK_DAYS) == (30, 365)
+    assert (QUOTE_LIMIT, SECTOR_LIMIT) == (500, 50)
+    assert (INDUSTRY_LIMIT, COMPANY_LIMIT) == (100, 100)
+    assert MARKET_ORDER == (
+        "US",
+        "GB",
+        "ASIA",
+        "EUROPE",
+        "RATES",
+        "COMMODITIES",
+        "CURRENCIES",
+        "CRYPTOCURRENCIES",
+    )
 
 
 @pytest.mark.parametrize(
@@ -129,7 +181,7 @@ def test_exports_are_listed() -> None:
         for name, member in vars(macro_views).items()
         if not name.startswith("_")
         and (
-            (name.isupper() and isinstance(member, int))
+            (name.isupper() and isinstance(member, int | tuple))
             or getattr(member, "__module__", None) == macro_views.__name__
         )
     }

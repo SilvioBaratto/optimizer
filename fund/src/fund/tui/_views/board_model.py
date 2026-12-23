@@ -29,6 +29,8 @@ __all__ = [
     "percent_change",
     "seat_cursor",
     "signed_change",
+    "signed_figure",
+    "significant_places",
     "stale_note",
 ]
 
@@ -36,6 +38,10 @@ _CURSOR_MARK = "▸ "
 _NO_MARK = " " * CURSOR_WIDTH
 _HUNDRED = 100.0
 _PERCENT_PLACES = 2
+_SMALL_PLACES = 4
+_SIGNIFICANT = 4
+# Past this a figure is noise, and its column would push the others off the line.
+_MOST_PLACES = 12
 
 
 @dataclass(frozen=True)
@@ -64,16 +70,16 @@ class BoardRow:
     """One row a board's cursor can be on.
 
     Attributes:
-        key: What the screen reads the row's history by; unique on the board.
+        key: What the screen knows the row by; unique on the board.
         line: The row's cells, laid out one row cursor narrower than the line.
-        chart: The words of the row's chart.
+        chart: The words of the row's chart, ``None`` for a row that has none.
         title: The name of the group the row opens, drawn above it; empty for none.
         note: A sentence drawn under the row, such as that it is stale; empty for none.
     """
 
     key: str
     line: str
-    chart: ChartLabels
+    chart: ChartLabels | None = None
     title: str = ""
     note: str = ""
 
@@ -173,11 +179,36 @@ def _difference(latest: float, earlier: float | None) -> float | None:
     return latest - earlier
 
 
-def _signed(value: float, places: int) -> str:
-    # A move that rounds to nothing carries no sign: "-0.00" would read as a fall.
+def signed_figure(value: float, places: int, grouping: str = "") -> str:
+    """Spell a move with its sign.
+
+    Args:
+        value: A finite move.
+        places: The decimals.
+        grouping: The thousands separator, ``,`` or ``_``; empty for none.
+
+    Returns:
+        The signed move; one that rounds to nothing has no sign, because ``-0.00``
+        would read as a fall.
+    """
     if round(value, places) == 0:
         return f"{0.0:.{places}f}"
-    return f"{value:+.{places}f}"
+    return f"{value:+{grouping}.{places}f}"
+
+
+def significant_places(value: float) -> int:
+    """Count the decimals that keep four significant digits of a small figure.
+
+    Args:
+        value: The figure.
+
+    Returns:
+        At least four and at most twelve; four for zero or a figure that is not finite.
+    """
+    if not math.isfinite(value) or value == 0:
+        return _SMALL_PLACES
+    wanted = _SIGNIFICANT - 1 - math.floor(math.log10(abs(value)))
+    return min(max(wanted, _SMALL_PLACES), _MOST_PLACES)
 
 
 def signed_change(latest: float, earlier: float | None, places: int) -> str:
@@ -193,7 +224,7 @@ def signed_change(latest: float, earlier: float | None, places: int) -> str:
         The signed move, or ``-`` when either figure is missing or not finite.
     """
     move = _difference(latest, earlier)
-    return NO_VALUE if move is None else _signed(move, places)
+    return NO_VALUE if move is None else signed_figure(move, places)
 
 
 def percent_change(latest: float, earlier: float | None) -> str:
@@ -210,7 +241,7 @@ def percent_change(latest: float, earlier: float | None) -> str:
     move = _difference(latest, earlier)
     if move is None or not earlier:
         return NO_VALUE
-    return f"{_signed(move / abs(earlier) * _HUNDRED, _PERCENT_PLACES)}%"
+    return f"{signed_figure(move / abs(earlier) * _HUNDRED, _PERCENT_PLACES)}%"
 
 
 def stale_note(stamp: dt.datetime | None, domain: Domain, now: dt.datetime) -> str:

@@ -23,6 +23,7 @@ from fund.tui._views.board_model import (
     BoardText,
     ChartLabels,
     percent_change,
+    significant_places,
     stale_note,
 )
 from fund.tui._views.instrument_fresh import Domain
@@ -45,10 +46,6 @@ _PAIR_SEPARATOR = "/"
 _TITLE = "FX  currency pairs"
 _FOOTNOTE = "1d 1m 1y: since the previous rate, a month and a year earlier"
 _CODE_CHARS = 8
-_DECIMALS = 4
-_SIGNIFICANT = 4
-# Past this a rate is noise, and the column would push the figures off the line.
-_MOST_DECIMALS = 12
 
 
 def build_fx_text(
@@ -108,16 +105,8 @@ def _code(code: str) -> str:
     return one_line(code, _CODE_CHARS)
 
 
-def _decimals(rate: float) -> int:
-    """The decimals that keep four significant digits of a rate, four at the least."""
-    if not math.isfinite(rate) or rate == 0:
-        return _DECIMALS
-    wanted = _SIGNIFICANT - 1 - math.floor(math.log10(abs(rate)))
-    return min(max(wanted, _DECIMALS), _MOST_DECIMALS)
-
-
 def _spell(rate: float) -> str:
-    return f"{rate:.{_decimals(rate)}f}" if math.isfinite(rate) else NO_VALUE
+    return f"{rate:.{significant_places(rate)}f}" if math.isfinite(rate) else NO_VALUE
 
 
 def _row(pair: PairLevel, line: str, now: dt.datetime) -> BoardRow:
@@ -154,5 +143,5 @@ def _chart(pair: PairLevel, now: dt.datetime) -> ChartLabels:
         heading=f"{name}, {base} per 1 {quote}\n{fetched}",
         name=name,
         label=name,
-        decimals=_decimals(pair.rate),
+        decimals=significant_places(pair.rate),
     )

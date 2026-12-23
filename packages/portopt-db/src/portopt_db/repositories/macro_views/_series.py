@@ -60,6 +60,23 @@ def is_finite(value: InstrumentedAttribute[Any]) -> sa.ColumnElement[bool]:
     return value.between(-_LARGEST_FINITE, _LARGEST_FINITE)
 
 
+def finite_or_null(value: InstrumentedAttribute[Any]) -> sa.Label[Any]:
+    """Select a figure that only qualifies a row, reading ``NULL`` when it is not finite.
+
+    A row kept for its name, whose figure may be missing, orders on this column, so an
+    infinity or a ``NaN`` never puts it ahead of a row with a real figure under a
+    ``LIMIT``.
+
+    Args:
+        value: A numeric column.
+
+    Returns:
+        The column under its own name, ``NULL`` for ``NULL``, ``NaN`` and both
+        infinities.
+    """
+    return sa.case((is_finite(value), value)).label(value.key)
+
+
 def points_of(rows: Sequence[DatedRow]) -> tuple[SeriesPoint, ...]:
     """Turn stored rows into observations.
 

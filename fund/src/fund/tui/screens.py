@@ -562,7 +562,7 @@ VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
  DES ANR HDS INS EVT OMON MIX  ↑ ↓ PgUp PgDn Home End scroll  r reload
  SEC FIL N CAL TOP HOLD TICKETS ECO FX MKTS  ↑ ↓ move  ↵ opens  r reload
  SEC FIL N CAL TOP  PgUp PgDn Home End jump   CAL 1-4 calendar  w window
- ANR INS FIL N CAL TOP  n/p page  OMON n/p expiry  FIL 1-7 form  ECO FX esc
+ ANR INS FIL N CAL TOP n/p page OMON n/p expiry FIL 1-7 form MKTS ECO FX esc
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
 
