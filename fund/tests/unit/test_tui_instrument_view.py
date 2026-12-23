@@ -53,6 +53,7 @@ from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
+from fund.tui._views.tickets import TicketsView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -370,6 +371,7 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "CAL": (CalView, ("n", "p", "enter", "1", "2", "3", "4", "w", *_SCROLL_KEYS, "r")),
     "HOLD": (HoldView, ("up", "down", "enter", "r")),
     "MIX": (ExposureView, (*_SCROLL_KEYS, "r")),
+    "TICKETS": (TicketsView, ("up", "down", "enter", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move a row/headline"

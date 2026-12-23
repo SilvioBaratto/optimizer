@@ -176,6 +176,12 @@ The entries under Security affect privacy or configuration and come first.
   `exited` row for each name of the previous ticket that was sold out, and the drift and
   narrative of the bar's journal entry when that entry records the ticket. A line stored
   without a base-currency price has no share count. It writes nothing.
+- **fund**: `TICKETS` replaces its placeholder. For the portfolio picked in the header it
+  lists the paper tickets (bar, fill date, status, lines, notional, commission and
+  slippage cost), the newest open, and below it that ticket's lines, the sold-out names,
+  the drift and the narrative; a narrow panel leaves whole columns out. The arrows move
+  from the tickets into the open ticket's tickers, `enter` or a click opens a ticket or a
+  ticker's `DES`, and `r` or `Reload` reads again. Nothing on it changes a ticket.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
