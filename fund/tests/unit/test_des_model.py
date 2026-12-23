@@ -452,6 +452,23 @@ def test_hostile_and_oversized_facts_are_cleaned_and_fit_the_line() -> None:
     assert max(len(line) for line in _every_line(text)) <= LINE_WIDTH
 
 
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("fund_family", "Family"),
+        ("category", "Category"),
+        ("legal_type", "Legal type"),
+    ],
+)
+def test_a_line_break_in_a_stored_fund_text_does_not_break_its_row(
+    field: str, label: str
+) -> None:
+    text = _etf(make_facts(**{field: "a\nb\tc\r\n  d"}))
+
+    assert _single(text.etf)[label] == "a b c d"
+    assert len(text.etf.splitlines()) == len(_etf(make_facts()).etf.splitlines())
+
+
 # --- text that came from the database --------------------------------------------
 
 

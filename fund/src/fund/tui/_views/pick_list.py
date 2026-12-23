@@ -85,14 +85,14 @@ class PickList(Vertical):
 
         Args:
             table: The lines of the table, the heading first and then one line for each
-                row, as the model made them. A single line is a sentence that stands
-                in for the table and has no heading.
+                row, as the model made them. A blank heading takes no room. A single
+                line is a sentence that stands in for the table and has no heading.
             cursor: The zero-based row the cursor is on, which is scrolled into view.
         """
         heading, rows = table.split("\n", 1) if "\n" in table else ("", table)
         line = self.query_one(f"#{_HEADING_ID}", Static)
         line.update(heading)
-        line.display = bool(heading)
+        line.display = bool(heading.strip())
         self.query_one(f"#{_ROWS_ID}", Static).update(rows)
         self.call_after_refresh(self.reveal, cursor)
 

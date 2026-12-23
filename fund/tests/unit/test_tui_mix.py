@@ -149,6 +149,7 @@ async def test_a_kept_delisted_etf_still_says_it_is_delisted(mix_env, world) -> 
     app = _make_shell(mix_env)
     async with app.run_test(size=_COMPACT) as pilot:
         view = await _show(app, pilot, "OLD")
+        assert _has(app, "OLD: delisted on 2026-06-30")
 
         app.workspace.set_ticker("BBB")
         await _drawn(pilot, view, "BBB")
@@ -158,13 +159,32 @@ async def test_a_kept_delisted_etf_still_says_it_is_delisted(mix_env, world) -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("symbol", ["ZERO", "EMPTY"])
-async def test_a_fund_with_nothing_to_show_says_so(mix_env, world, symbol) -> None:
+async def test_a_delisted_share_is_not_said_to_show_stored_data(mix_env, world) -> None:
+    world.add_instrument("GONE", name="Gone Inc", delisted_at=dt.date(2026, 6, 30))
+    app = _make_shell(mix_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "GONE")
+
+        assert _has(app, "GONE is not an ETF; MIX shows exposure data.")
+        assert not _has(app, "delisted")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("symbol", "sentence"),
+    [
+        ("ZERO", "no exposure figures for ZERO"),
+        ("EMPTY", "no exposure data stored for EMPTY"),
+    ],
+)
+async def test_a_fund_with_nothing_to_show_says_so(
+    mix_env, world, symbol: str, sentence: str
+) -> None:
     app = _make_shell(mix_env)
     async with app.run_test(size=_COMPACT) as pilot:
         await _show(app, pilot, symbol)
 
-        assert _has(app, f"no exposure data stored for {symbol}")
+        assert _has(app, sentence)
         assert not _has(app, f"MIX {symbol}")
 
 

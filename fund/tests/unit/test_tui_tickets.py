@@ -49,8 +49,13 @@ _DETAIL_ROWS = "#tickets-detail #pick-rows"
 _DETAIL_SCROLL = "#tickets-detail VerticalScroll"
 # A column of the rows widget that every row covers, so a click lands on a row's text.
 _CLICK_COLUMN = 3
-# The lines of the newest ticket, then the sentence about its sold-out name.
-_EXIT_NOTE_ROW = 2
+# The scrolled rows of the newest ticket: the column names, its two lines, then the
+# sentence about its sold-out name.
+_HEADING_ROW = 0
+_AAA_ROW = 1
+_BBB_ROW = 2
+_EXIT_NOTE_ROW = 3
+_TALL_LINES = 24
 _WAIT_SECONDS = 10.0
 _NEWEST = "ticket 1 of 2  bar 2026-12-08"
 _OLDER = "ticket 2 of 2  bar 2026-12-01"
@@ -158,6 +163,22 @@ def _long_book(session: Any, portfolio_id: uuid.UUID) -> observe.TicketBook:
         narrative="\n".join(f"paragraph {number}" for number in range(60)),
     )
     return observe.TicketBook("EUR", (ticket,), 1)
+
+
+def _tall_book(session: Any, portfolio_id: uuid.UUID) -> observe.TicketBook:
+    """One ticket whose lines and drift are each taller than an 80 by 24 panel."""
+    ticket = _long_book(session, portfolio_id).tickets[0]
+    tickers = [f"T{number:02}" for number in range(_TALL_LINES)]
+    rows = tuple(replace(ticket.rows[0], ticker=ticker) for ticker in tickers)
+    drift = tuple(observe.DriftRow(ticker, 0.04, 0.05, 0.01) for ticker in tickers)
+    tall = replace(ticket, rows=rows, drift=drift, narrative=None)
+    return observe.TicketBook("EUR", (tall,), 1)
+
+
+def _row_under_title(app: ShellApp) -> str:
+    lines = _screen_lines(app)
+    title = next(at for at, line in enumerate(lines) if "ticket 1 of" in line)
+    return lines[title + 1]
 
 
 # --- the registry ----------------------------------------------------------------
@@ -309,19 +330,22 @@ async def test_a_ticker_click_opens_des(tickets_env) -> None:
         await _open(app, pilot)
         await _shows(pilot, app, _NEWEST)
 
-        await _click(pilot, _DETAIL_ROWS, 0)
+        await _click(pilot, _DETAIL_ROWS, _AAA_ROW)
 
         await _des_shows(pilot, app, "AAA")
 
 
 @pytest.mark.asyncio
-async def test_a_click_on_a_sentence_opens_nothing(tickets_env) -> None:
+@pytest.mark.parametrize("row", [_HEADING_ROW, _EXIT_NOTE_ROW])
+async def test_a_click_on_a_row_without_a_ticker_opens_nothing(
+    tickets_env, row: int
+) -> None:
     app = _shell(tickets_env)
     async with app.run_test(size=_COMPACT) as pilot:
         await _open(app, pilot)
         await _shows(pilot, app, _NEWEST)
 
-        await _click(pilot, _DETAIL_ROWS, _EXIT_NOTE_ROW)
+        await _click(pilot, _DETAIL_ROWS, row)
 
         assert app.workspace.ticker is None
         assert app.workspace.visible_keys() == ("tickets",)
@@ -367,13 +391,55 @@ async def test_down_past_the_last_ticker_scrolls_to_the_narrative(
 
 
 @pytest.mark.asyncio
+async def test_the_lines_heading_scrolls_away_with_its_lines(
+    tickets_env, monkeypatch
+) -> None:
+    monkeypatch.setattr(observe, "ticket_book", _tall_book)
+    app = _shell(tickets_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _open(app, pilot)
+        await _shows(pilot, app, "ticket 1 of 1")
+        assert "weight" in _row_under_title(app)
+        scroll = app.query_one(_DETAIL_SCROLL, VerticalScroll)
+
+        scroll.scroll_end(animate=False)
+        await scrolled_until(
+            pilot, scroll, lambda: 0 < scroll.scroll_y == scroll.max_scroll_y
+        )
+
+        # Only drift figures are left, which the lines' heading must not sit over.
+        assert _has(app, "+1.0%")
+        assert not _has(app, "weight")
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_brings_the_lines_heading_back_with_the_first_line(
+    tickets_env, monkeypatch
+) -> None:
+    monkeypatch.setattr(observe, "ticket_book", _tall_book)
+    app = _shell(tickets_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _open(app, pilot)
+        await _shows(pilot, app, "ticket 1 of 1")
+        scroll = app.query_one(_DETAIL_SCROLL, VerticalScroll)
+        await pilot.press(*["down"] * _TALL_LINES)
+        await scrolled_until(pilot, scroll, lambda: _has(app, "▸ T23"))
+        assert not _has(app, "weight")
+
+        await pilot.press(*["up"] * (_TALL_LINES - 1))
+        await scrolled_until(pilot, scroll, lambda: _has(app, "▸ T00"))
+
+        assert "weight" in _row_under_title(app)
+
+
+@pytest.mark.asyncio
 async def test_a_ticker_outside_the_universe_says_so(tickets_env) -> None:
     app = _shell(tickets_env)
     async with app.run_test(size=_COMPACT) as pilot:
         await _open(app, pilot)
         await _shows(pilot, app, _NEWEST)
 
-        await _click(pilot, _DETAIL_ROWS, 1)
+        await _click(pilot, _DETAIL_ROWS, _BBB_ROW)
 
         await _shows(pilot, app, _BBB_UNKNOWN)
         assert app.workspace.ticker is None

@@ -90,8 +90,13 @@ def _detail(ticket: observe.Ticket, width: int = MAX_LINE_WIDTH) -> TicketDetail
 
 
 def _row_of(detail: TicketDetailText, ticker: str) -> str:
-    """The first line under the heading that leads to ``ticker``."""
+    """The first scrolled line that leads to ``ticker``."""
     return detail.rows[1 + detail.tickers.index(ticker)]
+
+
+def _headings(detail: TicketDetailText) -> list[str]:
+    """The column names of the lines table, which opens the scrolled lines."""
+    return detail.rows[1].split()
 
 
 def _body(detail: TicketDetailText) -> str:
@@ -170,7 +175,7 @@ def test_the_title_places_the_ticket_and_gives_its_slippage_rate() -> None:
 def test_a_line_shows_the_position_and_the_trade() -> None:
     detail = _detail(_ticket(_line()))
 
-    assert detail.rows[0].split() == _ALL_HEADINGS
+    assert _headings(detail) == _ALL_HEADINGS
     assert _row_of(detail, "VWCE.DE").split() == [
         "VWCE.DE",
         "60.0%",
@@ -186,6 +191,16 @@ def test_a_line_shows_the_position_and_the_trade() -> None:
         "20.00",
     ]
     assert len(detail.tickers) == len(detail.rows) - 1
+
+
+def test_the_lines_heading_scrolls_with_the_lines_it_names() -> None:
+    detail = _detail(_ticket(_line("AAA")))
+
+    # A heading that stayed pinned would sit over the drift figures once their own
+    # heading had scrolled out.
+    assert detail.rows[0] == ""
+    assert _headings(detail) == _ALL_HEADINGS
+    assert detail.tickers[:2] == (None, "AAA")
 
 
 def test_pence_listing_prices_say_pence() -> None:
@@ -335,7 +350,7 @@ def test_an_open_ticket_no_longer_listed_gives_way_to_the_newest() -> None:
 
 
 def test_a_narrow_line_keeps_the_columns_that_fit() -> None:
-    heading = _detail(_ticket(), LINE_WIDTH).rows[0].split()
+    heading = _headings(_detail(_ticket(), LINE_WIDTH))
 
     assert heading == ["ticker", "weight", "value", "trade", "shares", "close"]
 
@@ -349,14 +364,14 @@ def test_large_figures_drop_the_share_count_before_the_close() -> None:
         currency="GBp",
     )
 
-    heading = _detail(_ticket(line), LINE_WIDTH).rows[0].split()
+    heading = _headings(_detail(_ticket(line), LINE_WIDTH))
 
     assert heading == ["ticker", "weight", "value", "trade", "close"]
 
 
 def test_columns_drop_in_one_order_at_every_width() -> None:
     for width in range(LINE_WIDTH, MAX_LINE_WIDTH + 1):
-        heading = _detail(_ticket(), width).rows[0].split()
+        heading = _headings(_detail(_ticket(), width))
 
         dropped = tuple(name for name in _DROP_ORDER if name not in heading)
 

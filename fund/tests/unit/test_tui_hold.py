@@ -169,6 +169,19 @@ async def test_a_share_first_says_it_is_not_an_etf(hold_env, world) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_delisted_share_is_not_said_to_show_stored_data(
+    hold_env, world
+) -> None:
+    world.add_instrument("GONE", name="Gone Inc", delisted_at=dt.date(2026, 6, 30))
+    app = _make_shell(hold_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        await _show(app, pilot, "GONE")
+
+        assert _has(app, f"GONE {_NOT_AN_ETF}")
+        assert not _has(app, "delisted")
+
+
+@pytest.mark.asyncio
 async def test_a_fund_without_holdings_says_so(hold_env, world) -> None:
     app = _make_shell(hold_env)
     async with app.run_test(size=_COMPACT) as pilot:

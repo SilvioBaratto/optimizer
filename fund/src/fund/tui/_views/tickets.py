@@ -345,6 +345,8 @@ class TicketsView(ShellView):
             self._opened if marked < 0 else marked,
         )
         self.query_one(f"#{_TITLE_ID}", Static).update(detail.title)
+        # Row 0 holds the column names, so from the first line under them it is row 0
+        # that is brought into view, or they would stay one row above the panel.
         self.query_one(f"#{_DETAIL_ID}", TicketPicks).show(
-            "\n".join(with_cursor(detail.rows, line)), max(line, 0)
+            "\n".join(with_cursor(detail.rows, line)), line if line > 1 else 0
         )

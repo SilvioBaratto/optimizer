@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from fund.tui._views.anr_actions import one_line
 from fund.tui._views.instrument_format import (
     UnitKind,
     currency_label,
@@ -195,10 +196,15 @@ def _fund_block(
 
 
 def _fund_rows(facts: EtfFacts, now: dt.datetime) -> list[str]:
-    fields = [
+    room = LINE_WIDTH - LABEL_WIDTH
+    # Folded before the cut: a stored line break or tab would break the row.
+    stored = [
         ("Family", facts.fund_family),
         ("Category", facts.category),
         ("Legal type", facts.legal_type),
+    ]
+    # Not folded: the double space before a note is part of the layout.
+    spelled = [
         ("Expense ratio", _yearly_fee(facts.expense_ratio)),
         ("Assets", _fund_money(facts.total_assets, UnitKind.MONEY, facts.currency)),
         (
@@ -208,8 +214,10 @@ def _fund_rows(facts: EtfFacts, now: dt.datetime) -> list[str]:
         ("Turnover", _spell(facts.turnover, UnitKind.PERCENT_TRIMMED)),
         ("As of", _fund_day(facts.as_of, now)),
     ]
-    room = LINE_WIDTH - LABEL_WIDTH
-    return [_row(label, safe(value, room)) for label, value in fields]
+    return [
+        *(_row(label, one_line(value, room)) for label, value in stored),
+        *(_row(label, safe(value, room)) for label, value in spelled),
+    ]
 
 
 def _yearly_fee(ratio: float | None) -> str:

@@ -10,7 +10,7 @@ again for it, so ``Reload`` still refreshes what is on screen. With no fund draw
 the screen says the listing is not an ETF, and a fund with nothing stored says so.
 
 A screen supplies ``what``, the hooks ``compose_fund``, ``fetch`` and ``draw``, and
-``is_blank`` when stored content can still hold nothing to draw.
+``is_blank`` with ``blank_what`` when stored content can still hold nothing to draw.
 
 At module scope this imports Textual, the stdlib, the pure modules and the
 agent-stack-free ``fund.observe``, so ``import fund.tui.app`` stays light.
@@ -30,6 +30,7 @@ from fund.tui._views.instrument_text import (
     delisted_banner,
     is_fund,
     linked_not_an_etf,
+    none_for,
     none_stored_for,
     not_an_etf,
 )
@@ -69,16 +70,29 @@ def _kept_note(view: observe.EtfRead[Any], result: observe.InstrumentRead[Any]) 
     return f"{note}\n{delisted_banner(view.kept_etf, result.delisted_at)}"
 
 
+def _without_delisting(
+    answer: observe.InstrumentRead[Any],
+) -> observe.InstrumentRead[Any]:
+    """Answer for a listing of which nothing stored is shown, delisted or not."""
+    if answer.status is not observe.InstrumentStatus.DELISTED:
+        return answer
+    # The base's delisted banner says that what was last stored is being shown.
+    return dataclasses.replace(answer, status=observe.InstrumentStatus.NO_DATA)
+
+
 class EtfScreen(InstrumentView):
     """A screen of one fund's stored data that stays on it while a share is linked.
 
     Attributes:
         what: A plain noun phrase for what the screen shows, used in its sentences.
+        blank_what: The noun phrase for a fund whose stored content holds nothing to
+            draw, which ``is_blank`` decides.
         fund_symbol: The fund the screen last drew, which a subclass names in its
             header; empty before one was drawn.
     """
 
     what: ClassVar[str] = "fund data"
+    blank_what: ClassVar[str] = "fund figures"
 
     DEFAULT_CSS = f"""
     EtfScreen #{_NOTE_ID} {{ height: auto; color: $warning; }}
@@ -164,17 +178,16 @@ class EtfScreen(InstrumentView):
             The read of the listing. For a listing that is not an ETF, once a fund was
             drawn, that fund's read under the linked symbol, with ``kept_etf`` naming
             it. Its status is ``OK``, while its name and delisting date stay the kept
-            fund's.
+            fund's. With no fund to keep, a delisted listing that is not an ETF reads
+            as ``NO_DATA``.
         """
         answer = self.fetch(session, symbol)
         # An unknown symbol has no view, and the base says that itself.
-        if not self.fund_symbol or answer.view is None:
+        if answer.view is None or is_fund(answer.view.instrument_type):
             return answer
-        if is_fund(answer.view.instrument_type):
-            return answer
-        kept = self.fetch(session, self.fund_symbol)
-        if kept.view is None or not is_fund(kept.view.instrument_type):
-            return answer
+        kept = self.fetch(session, self.fund_symbol) if self.fund_symbol else None
+        if kept is None or kept.view is None or not is_fund(kept.view.instrument_type):
+            return _without_delisting(answer)
         # The base drops an answer for any symbol but the linked one.
         return dataclasses.replace(
             kept,
@@ -210,6 +223,8 @@ class EtfScreen(InstrumentView):
     def _sentence(self, view: observe.EtfRead[Any], symbol: str) -> str:
         if not is_fund(view.instrument_type):
             return not_an_etf(symbol, self.view_key.upper(), self.what)
-        if view.content is None or self.is_blank(view.content):
+        if view.content is None:
             return none_stored_for(self.what, symbol)
+        if self.is_blank(view.content):
+            return none_for(self.blank_what, symbol)
         return ""

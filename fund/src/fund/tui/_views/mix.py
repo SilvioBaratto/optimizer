@@ -44,6 +44,7 @@ class ExposureView(EtfScreen):
 
     BODY_SCROLL_ID = _SCROLL_ID
     what: ClassVar[str] = "exposure data"
+    blank_what: ClassVar[str] = "exposure figures"
 
     DEFAULT_CSS = f"""
     ExposureView #{_HEADER_ID} {{ height: auto; text-style: bold; }}

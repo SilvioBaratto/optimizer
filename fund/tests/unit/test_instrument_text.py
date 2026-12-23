@@ -20,6 +20,7 @@ from fund.tui._views.instrument_text import (
     is_fund,
     linked_not_an_etf,
     no_data,
+    none_for,
     none_stored_for,
     not_an_etf,
     safe,
@@ -119,6 +120,7 @@ def test_the_sentences_of_the_etf_screens_name_the_listing() -> None:
         "AAPL is not an ETF; HOLD shows holdings."
     )
     assert none_stored_for("holdings", "SPY") == "no holdings stored for SPY"
+    assert none_for("exposure figures", "SPY") == "no exposure figures for SPY"
     assert linked_not_an_etf("AAPL") == "linked: AAPL is not an ETF"
 
 
@@ -146,6 +148,7 @@ def test_the_two_notes_are_short_plain_sentences() -> None:
         fund_has_no_statements,
         lambda symbol: not_an_etf(symbol, "HOLD", "holdings"),
         lambda symbol: none_stored_for("holdings", symbol),
+        lambda symbol: none_for("exposure figures", symbol),
         linked_not_an_etf,
     ],
 )
@@ -171,6 +174,7 @@ def test_no_sentence_gives_advice() -> None:
         fund_has_no_statements("SPY"),
         not_an_etf("SPY", "HOLD", "holdings"),
         none_stored_for("holdings", "SPY"),
+        none_for("exposure figures", "SPY"),
         linked_not_an_etf("SPY"),
         currency_not_stored(),
         unit_not_known(),

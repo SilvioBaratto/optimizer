@@ -23,6 +23,7 @@ __all__ = [
     "is_fund",
     "linked_not_an_etf",
     "no_data",
+    "none_for",
     "none_stored_for",
     "not_an_etf",
     "safe",
@@ -144,6 +145,16 @@ def none_stored_for(what: str, symbol: str) -> str:
         symbol: The fund's Yahoo symbol.
     """
     return f"no {what} stored for {safe(symbol, _SYMBOL_CHARS)}"
+
+
+def none_for(what: str, symbol: str) -> str:
+    """Say that a fund has none of one kind to show, though something is stored.
+
+    Args:
+        what: A plain noun phrase chosen by the screen, such as ``exposure figures``.
+        symbol: The fund's Yahoo symbol.
+    """
+    return f"no {what} for {safe(symbol, _SYMBOL_CHARS)}"
 
 
 def linked_not_an_etf(symbol: str) -> str:

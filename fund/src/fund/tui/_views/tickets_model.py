@@ -3,9 +3,9 @@
 :func:`build_ticket_list` spells the header, which says what currency the money is in,
 and one line for each listed ticket. :func:`build_ticket_detail` spells one ticket: its
 lines, the note about sold-out names, the drift and narrative of the journal and, for
-every line under the table's heading, the ticker it leads to. Money is in the base
-currency, grouped with two decimals; a close and an effective price are in the listing's
-own unit (``GBp`` is pence). A figure that is not stored prints ``-``.
+every scrolled line, the ticker it leads to. Money is in the base currency, grouped with
+two decimals; a close and an effective price are in the listing's own unit (``GBp`` is
+pence). A figure that is not stored prints ``-``.
 
 A table that is too wide leaves whole columns out, in a fixed order, instead of cutting
 a figure. Text that came from the database passes through ``instrument_text.safe`` or
@@ -92,10 +92,11 @@ class TicketDetailText:
 
     Attributes:
         title: The ticket's place in the list, its bar, fill bar and slippage rate.
-        rows: The heading of the lines table, then every line under it: the ticket's
-            lines, the notes, the drift table and the narrative.
-        tickers: For each line under the heading, the ticker it leads to, as stored, or
-            ``None`` for a line that leads nowhere.
+        rows: The pinned heading, which is empty, then every scrolled line: the column
+            names of the lines table, the ticket's lines, the notes, the drift table and
+            the narrative.
+        tickers: For each scrolled line, the ticker it leads to, as stored, or ``None``
+            for a line that leads nowhere.
     """
 
     title: str
@@ -142,13 +143,16 @@ def build_ticket_detail(book: TicketBook, at: int, width: int) -> TicketDetailTe
     table_width = bounded_width(width) - CURSOR_WIDTH
     heading, *lines = _fitted(_line_columns(ticket.rows), _LINE_DROP_ORDER, table_width)
     body = [
+        (heading, None),
         *zip(lines, (row.ticker for row in ticket.rows), strict=True),
         *_line_notes(ticket.rows, table_width),
         *_journal_block(ticket, table_width),
         *_narrative_block(ticket.narrative, table_width),
     ]
     texts, tickers = zip(*body, strict=True)
-    return TicketDetailText(_title(book, at), (heading, *texts), tickers)
+    # Nothing is pinned: the column names would stay over the drift figures once the
+    # drift table's own names had scrolled out.
+    return TicketDetailText(_title(book, at), ("", *texts), tickers)
 
 
 def followed_selection(
