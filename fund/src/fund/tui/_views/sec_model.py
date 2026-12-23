@@ -1,11 +1,11 @@
 """The text of the SEC hub: what is stored for one listing, one row for each screen.
 
 :func:`build_sec_rows` turns a ``SecuritySummary`` (fetch stamps, counts and the newest
-period dates, never a figure) into a row for each screen that exists, with the stale
-flag and the age of what the row opens, and :func:`build_sec_header` spells the line
-above them. Every rule about what a row says, when it counts as stale, what a listing
-with nothing stored prints and where a long row breaks is decided here, so the view only
-has to draw the strings.
+period dates, never a figure) into a row for each screen that opens the listing, with
+the stale flag and the age of what the row opens, and :func:`build_sec_header` spells
+the line above them. Every rule about what a row says, which rows a listing has, when a
+row counts as stale, what a listing with nothing stored prints and where a long row
+breaks is decided here, so the view only has to draw the strings.
 
 Text that came from the database (the name) passes through ``instrument_text.safe``
 after its line breaks are folded to spaces; Rich markup is left in as literal characters
@@ -50,7 +50,20 @@ __all__ = [
 # instrument screens' lines do.
 LINE_WIDTH = 76
 MARKER = "▸"
-ROW_KEYS = ("gp", "des", "fa", "anr", "hds", "ins", "omon", "fil", "n", "evt")
+ROW_KEYS = (
+    "gp",
+    "des",
+    "fa",
+    "anr",
+    "hds",
+    "ins",
+    "omon",
+    "fil",
+    "n",
+    "evt",
+    "hold",
+    "mix",
+)
 SEPARATOR = "  "
 
 _TITLE = "SEC"
@@ -67,6 +80,8 @@ _CODES = {
     "fil": "FIL",
     "n": "N",
     "evt": "EVT",
+    "hold": "HOLD",
+    "mix": "MIX",
 }
 # Every label is as wide as the longest code, so the texts line up.
 _CODE_WIDTH = max(len(code) for code in _CODES.values())
@@ -74,7 +89,7 @@ _CHART_TEXT = "price chart"
 _FUND_NO_STATEMENTS = "no statements (fund)"
 _NONE_STORED = "none stored"
 # The profile, the analyst data, the holders, insiders, news and events are rewritten
-# every day, the statements and the options snapshot every week.
+# every day; the statements, the options snapshot and the fund data every week.
 _DAILY = Domain.DAILY
 _WEEKLY = Domain.WEEKLY
 _LATEST = dt.timedelta.max
@@ -174,14 +189,25 @@ def build_sec_rows(
         instrument_type: The profile's ``STOCK`` or ``ETF`` when it was read, else
             ``None``; it only tells a fund from a stock that stores no statement.
         summary: The stamps and counts stored for the listing, or ``None`` for a listing
-            with nothing stored.
+            with nothing stored. Its ``instrument_type`` decides whether the listing
+            has the two rows of a fund.
         now: The current time the ages are measured against.
 
     Returns:
-        The rows in the order of :data:`ROW_KEYS`, one for each key whatever is stored:
-        a screen with nothing stored for it says so in its own row. ``CAL`` has no row,
-        because it follows no listing.
+        The rows in the order of :data:`ROW_KEYS`, one for each key whatever is stored,
+        except that ``HOLD`` and ``MIX`` are there for a fund only: a screen with
+        nothing stored for it says so in its own row. ``CAL`` has no row, because it
+        follows no listing.
     """
+    rows = _rows_of_every_listing(instrument_type, summary, now)
+    if summary is None or not is_fund(summary.instrument_type):
+        return rows
+    return (*rows, _fund_holdings_row(summary, now), _mix_row(summary, now))
+
+
+def _rows_of_every_listing(
+    instrument_type: str | None, summary: SecuritySummary | None, now: dt.datetime
+) -> tuple[SecRow, ...]:
     return (
         _plain_row("gp", _CHART_TEXT),
         _profile_row(summary, now),
@@ -360,6 +386,25 @@ def _events_row(summary: SecuritySummary | None, now: dt.datetime) -> SecRow:
     )
     seen = freshness(summary.events_updated_at, _DAILY, now)
     return _aged_row("evt", segments, seen)
+
+
+def _fund_holdings_row(summary: SecuritySummary, now: dt.datetime) -> SecRow:
+    stamp = summary.holdings_updated_at
+    if stamp is None:
+        return _plain_row("hold", _NONE_STORED)
+    segments = (
+        _counted(summary.holdings_count, "holding", "holdings"),
+        f"updated {_stamp_day(stamp)}",
+    )
+    return _aged_row("hold", segments, freshness(stamp, _WEEKLY, now))
+
+
+def _mix_row(summary: SecuritySummary, now: dt.datetime) -> SecRow:
+    stamp = summary.mix_updated_at
+    if stamp is None:
+        return _plain_row("mix", _NONE_STORED)
+    segments = (f"updated {_stamp_day(stamp)}",)
+    return _aged_row("mix", segments, freshness(stamp, _WEEKLY, now))
 
 
 def _has_analyst_data(summary: SecuritySummary) -> bool:

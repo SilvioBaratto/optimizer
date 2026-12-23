@@ -38,6 +38,7 @@ from portopt_db.repositories.instrument_views._statement_groups import (
 from portopt_db.repositories.instrument_views._stored_domains import (
     events_fields,
     filings_fields,
+    fund_fields,
     holders_fields,
     insiders_fields,
     news_fields,
@@ -136,11 +137,12 @@ class SecuritySummaryReadRepository:
             The fetch stamps of each domain, the stored statement groups, the analyst
             counts and, for the holders, insiders, options, filings, news and events
             screens, the counts, newest dates and stamps of what each stores (no row
-            list and no article body is read); an instrument with nothing stored gets
-            zero counts and ``None`` stamps and dates, never an exception.
-            ``analyst_count`` is ``None`` when there is no ``0m`` rating snapshot or
-            all five of its counts are empty. ``next_earnings`` is the first earnings
-            date after today.
+            list and no article body is read), then the listing's type and, for a
+            fund, the count and stamps behind the HOLD and MIX screens; an instrument
+            with nothing stored gets zero counts and ``None`` stamps and dates, never
+            an exception. ``analyst_count`` is ``None`` when there is no ``0m`` rating
+            snapshot or all five of its counts are empty. ``next_earnings`` is the
+            first earnings date after today.
 
         Raises:
             sqlalchemy.exc.DBAPIError: If the database fails the read, including the
@@ -168,4 +170,5 @@ class SecuritySummaryReadRepository:
                 **filings_fields(session, instrument_id),
                 **news_fields(session, instrument_id),
                 **events_fields(session, instrument_id, self._today()),
+                **fund_fields(session, instrument_id),
             )

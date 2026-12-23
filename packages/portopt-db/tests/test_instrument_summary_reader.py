@@ -29,6 +29,15 @@ from portopt_db.instrument_views import (
     StatementKind,
     StatementSummary,
 )
+from portopt_db.models.market_data.etf_metadata import (
+    ETFAssetClass,
+    ETFBondHoldings,
+    ETFBondRating,
+    ETFEquityHoldings,
+    ETFFundOperations,
+    ETFHolding,
+    ETFSectorWeight,
+)
 from portopt_db.models.market_data.yfinance_data import (
     AnalystAction,
     AnalystPriceTarget,
@@ -830,6 +839,136 @@ def test_every_domain_is_filled_beside_the_existing_fields(
         dividends_total=1,
         next_earnings=_day(10),
     )
+
+
+# --- what a fund stores --------------------------------------------------------------
+
+
+_MixRow: TypeAlias = (
+    ETFAssetClass
+    | ETFSectorWeight
+    | ETFEquityHoldings
+    | ETFBondHoldings
+    | ETFBondRating
+)
+_MIX_TABLES = ("assets", "sectors", "valuation", "bonds", "ratings")
+
+
+def _listing_of_type(
+    session: Session, instrument_type: str, ticker: str = "VWRL"
+) -> Instrument:
+    instrument = _instrument(session, ticker)
+    instrument.instrument_type = instrument_type
+    session.flush()
+    return instrument
+
+
+def _constituent(
+    instrument: Instrument, symbol: str, as_of: dt.date, updated_at: dt.datetime
+) -> ETFHolding:
+    return ETFHolding(
+        instrument_id=instrument.id,
+        as_of=as_of,
+        holding_symbol=symbol,
+        updated_at=updated_at,
+    )
+
+
+def _mix_rows(instrument: Instrument) -> dict[str, _MixRow]:
+    """One row for each table the MIX screen reads, all fetched on the same day."""
+    key: dict[str, Any] = {
+        "instrument_id": instrument.id,
+        "as_of": _day(-2),
+        "updated_at": _stamp(1),
+    }
+    return {
+        "assets": ETFAssetClass(**key),
+        "sectors": ETFSectorWeight(**key, sector="energy"),
+        "valuation": ETFEquityHoldings(**key),
+        "bonds": ETFBondHoldings(**key),
+        "ratings": ETFBondRating(**key, rating="aaa"),
+    }
+
+
+@pytest.mark.parametrize("instrument_type", ["STOCK", "ETF"])
+def test_the_instrument_type_is_reported_as_stored(
+    db_session: Session, instrument_type: str
+) -> None:
+    instrument = _listing_of_type(db_session, instrument_type)
+
+    assert _summarise(db_session, instrument).instrument_type == instrument_type
+
+
+def test_a_fund_counts_and_dates_the_holdings_of_its_newest_snapshot(
+    db_session: Session,
+) -> None:
+    fund = _listing_of_type(db_session, "ETF")
+    _seed(
+        db_session,
+        _constituent(fund, "AAA", _day(-9), _stamp(9)),
+        _constituent(fund, "BBB", _day(-9), _stamp(9)),
+        _constituent(fund, "CCC", _day(-9), _stamp(9)),
+        _constituent(fund, "AAA", _day(-2), _stamp(4)),
+        _constituent(fund, "BBB", _day(-2), _stamp(5)),
+    )
+
+    summary = _summarise(db_session, fund)
+
+    assert (summary.holdings_count, summary.holdings_updated_at) == (2, _stamp(5))
+    assert summary.mix_updated_at is None
+
+
+@pytest.mark.parametrize("table", _MIX_TABLES)
+def test_each_mix_table_can_carry_the_mix_stamp(
+    db_session: Session, table: str
+) -> None:
+    fund = _listing_of_type(db_session, "ETF")
+    rows = _mix_rows(fund)
+    rows[table].updated_at = _NEWEST_STAMP
+    _seed(db_session, *rows.values())
+
+    summary = _summarise(db_session, fund)
+
+    assert summary.mix_updated_at == _NEWEST_STAMP
+    assert (summary.holdings_count, summary.holdings_updated_at) == (0, None)
+
+
+def test_the_fund_operations_are_no_part_of_the_mix(db_session: Session) -> None:
+    fund = _listing_of_type(db_session, "ETF")
+    operations = ETFFundOperations(
+        instrument_id=fund.id, as_of=_day(-2), updated_at=_stamp(9)
+    )
+    _seed(db_session, operations)
+
+    assert _summarise(db_session, fund).mix_updated_at is None
+
+
+def test_a_share_reads_no_fund_table(db_session: Session) -> None:
+    share = _listing_of_type(db_session, "STOCK")
+    _seed(
+        db_session,
+        _constituent(share, "AAA", _day(-2), _stamp(4)),
+        *_mix_rows(share).values(),
+    )
+
+    with _recorded_statements(db_session) as statements:
+        summary = _summarise(db_session, share)
+
+    assert (summary.holdings_count, summary.holdings_updated_at) == (0, None)
+    assert summary.mix_updated_at is None
+    assert not any("etf_" in statement for statement in statements)
+
+
+def test_another_funds_rows_are_not_counted(db_session: Session) -> None:
+    mine = _listing_of_type(db_session, "ETF")
+    other = _listing_of_type(db_session, "ETF", "CSPX")
+    _seed(
+        db_session,
+        _constituent(other, "AAA", _day(-2), _stamp(4)),
+        *_mix_rows(other).values(),
+    )
+
+    assert _summarise(db_session, mine) == _empty_summary(instrument_type="ETF")
 
 
 def test_every_read_begins_with_the_read_only_helper(

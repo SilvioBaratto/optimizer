@@ -165,6 +165,11 @@ The entries under Security affect privacy or configuration and come first.
   flagged stale after 10 days; a section that holds only zeros is left out, and a weight
   above 100% is shown as stored with a note. It stays on the last ETF while a share is
   linked, as `HOLD` does. `FA` on a fund now points at `HOLD` and `MIX`.
+- **fund**: the `SEC` hub has a `HOLD` and a `MIX` row for an ETF (how many holdings are
+  stored and when the holdings and the mix were last fetched, flagged stale after 10
+  days); a share has neither row and reads no fund table. An ETF that stores only fund
+  data now opens the hub instead of reading as empty. `SecuritySummary` gains
+  `instrument_type`, `holdings_count`, `holdings_updated_at` and `mix_updated_at`.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

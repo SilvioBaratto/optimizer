@@ -36,6 +36,9 @@ from portopt_db.models.market_data.etf_metadata import (
 )
 from portopt_db.models.universe.universe import Exchange, Instrument
 from portopt_db.repositories.instrument_views.etf_reader import EtfReadRepository
+from portopt_db.repositories.instrument_views.summary_reader import (
+    SecuritySummaryReadRepository,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -159,6 +162,24 @@ def _captured_statements(connection: Connection) -> Iterator[list[tuple[str, Any
         event.remove(connection, "before_cursor_execute", record)
 
 
+def _plans(connection: Connection, statements: list[tuple[str, Any]]) -> list[str]:
+    """Explain each statement that reads a table, with sequential scans switched off."""
+    # The other statements are the transaction's own settings, which name no table.
+    selects = [
+        (statement, parameters)
+        for statement, parameters in statements
+        if "FROM" in statement.split()
+    ]
+    connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
+    return [
+        "\n".join(
+            row[0]
+            for row in connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+        )
+        for statement, parameters in selects
+    ]
+
+
 def test_no_read_scans_a_table(
     pg_session: Session, pg_connection: Connection, fund: Instrument
 ) -> None:
@@ -166,21 +187,26 @@ def test_no_read_scans_a_table(
     index can serve, which a few seeded rows would otherwise hide from the planner."""
     with _captured_statements(pg_connection) as statements:
         _read_all(pg_session, fund.id)
-    # The other statements are the transaction's own settings, which name no table.
-    selects = [
-        (statement, parameters)
-        for statement, parameters in statements
-        if "FROM" in statement.split()
-    ]
-    pg_connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
 
-    plans = [
-        "\n".join(
-            row[0]
-            for row in pg_connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
-        )
-        for statement, parameters in selects
-    ]
+    plans = _plans(pg_connection, statements)
 
+    assert plans
+    assert [plan for plan in plans if "Seq Scan" in plan] == []
+
+
+def test_the_hub_summary_dates_a_funds_holdings_and_mix_by_index(
+    pg_session: Session, pg_connection: Connection, fund: Instrument
+) -> None:
+    with _captured_statements(pg_connection) as statements:
+        summary = SecuritySummaryReadRepository(pg_session).summary(fund.id)
+
+    plans = _plans(
+        pg_connection,
+        [(statement, given) for statement, given in statements if "etf_" in statement],
+    )
+
+    assert (summary.instrument_type, summary.holdings_count) == ("ETF", 2)
+    assert summary.holdings_updated_at is not None
+    assert summary.mix_updated_at is not None
     assert plans
     assert [plan for plan in plans if "Seq Scan" in plan] == []

@@ -89,10 +89,8 @@ def _has_no_items(view: Sized) -> bool:
     return not view
 
 
-def _summary_is_empty(summary: SecuritySummary) -> bool:
-    # Every domain counts, so a listing that stores only filings or news still opens the
-    # hub instead of reading as unknown; an analyst count of zero is a stored snapshot.
-    stamps = (
+def _summary_stamps(summary: SecuritySummary) -> tuple[dt.date | None, ...]:
+    return (
         summary.profile_updated_at,
         summary.estimates_updated_at,
         summary.recommendations_updated_at,
@@ -105,8 +103,13 @@ def _summary_is_empty(summary: SecuritySummary) -> bool:
         summary.news_newest,
         summary.events_updated_at,
         summary.next_earnings,
+        summary.holdings_updated_at,
+        summary.mix_updated_at,
     )
-    counts = (
+
+
+def _summary_counts(summary: SecuritySummary) -> tuple[int, ...]:
+    return (
         len(summary.statements),
         summary.actions_total,
         summary.insider_transactions,
@@ -114,11 +117,18 @@ def _summary_is_empty(summary: SecuritySummary) -> bool:
         summary.filings_total,
         summary.news_total,
         summary.dividends_total,
+        summary.holdings_count,
     )
+
+
+def _summary_is_empty(summary: SecuritySummary) -> bool:
+    # Every domain counts, so a listing that stores only filings or news still opens the
+    # hub instead of reading as unknown; an analyst count of zero is a stored snapshot.
+    # The listing's type is left out: nearly every listing has one.
     return (
         summary.analyst_count is None
-        and all(stamp is None for stamp in stamps)
-        and not any(counts)
+        and all(stamp is None for stamp in _summary_stamps(summary))
+        and not any(_summary_counts(summary))
     )
 
 
@@ -199,8 +209,8 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
     The view is the fetch stamps and counts of every domain, never a figure. It is
     ``None``, and the status ``NO_DATA``, when no domain has a row: no profile stamp,
     no statement group, no estimate stamp, no analyst rating or count, no price-target
-    stamp, no rating change, and no holders, insiders, options, filings, news or event
-    stamp or count.
+    stamp, no rating change, and no holders, insiders, options, filings, news, event,
+    holdings or mix stamp or count. The listing's type alone is not stored data.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.

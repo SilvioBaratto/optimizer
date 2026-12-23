@@ -36,6 +36,12 @@ _COLUMNS = 80
 # Four hours after the stamps of ``make_summary``.
 _NOW = dt.datetime(2026, 12, 12, 11, 0, tzinfo=_UTC)
 _STAMP = dt.datetime(2026, 12, 12, 7, 0)
+_FUND_STAMPS = ("holdings_updated_at", "mix_updated_at")
+_FUND_STORES = {
+    "instrument_type": "ETF",
+    "holdings_count": 10,
+    **dict.fromkeys(_FUND_STAMPS, _STAMP),
+}
 
 
 def _days_before_now(days: int) -> dt.datetime:
@@ -74,7 +80,7 @@ def _rows(summary=None, instrument_type="STOCK", now=_NOW) -> dict[str, SecRow]:
 
 
 def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None:
-    rows = build_sec_rows("STOCK", make_summary(), _NOW)
+    rows = build_sec_rows("ETF", make_summary(**_FUND_STORES), _NOW)
 
     assert ROW_KEYS == (
         "gp",
@@ -87,6 +93,8 @@ def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None
         "fil",
         "n",
         "evt",
+        "hold",
+        "mix",
     )
     assert tuple(row.key for row in rows) == ROW_KEYS
     assert tuple(row.code for row in rows) == (
@@ -100,7 +108,62 @@ def test_there_is_one_row_for_each_screen_in_the_order_of_the_registry() -> None
         "FIL",
         "N",
         "EVT",
+        "HOLD",
+        "MIX",
     )
+
+
+# --- the rows of a fund ------------------------------------------------------------
+
+
+def test_a_fund_has_hold_and_mix_rows() -> None:
+    rows = _rows(make_summary(**_FUND_STORES), "ETF")
+
+    assert rows["hold"].text == "10 holdings  updated 2026-12-12  age 4 h"
+    assert rows["mix"].text == "updated 2026-12-12  age 4 h"
+
+
+@pytest.mark.parametrize("instrument_type", ["STOCK", None])
+def test_a_share_has_neither(instrument_type: str | None) -> None:
+    summary = make_stored_summary(instrument_type=instrument_type)
+
+    rows = build_sec_rows(instrument_type, summary, _NOW)
+
+    assert tuple(row.key for row in rows) == ROW_KEYS[:-2]
+
+
+def test_the_stored_type_says_it_is_a_fund_when_no_profile_type_was_read() -> None:
+    summary = make_summary(**_FUND_STORES)
+
+    rows = build_sec_rows(None, summary, _NOW)
+
+    assert tuple(row.key for row in rows) == ROW_KEYS
+
+
+def test_a_fund_with_nothing_stored_for_a_screen_says_so() -> None:
+    rows = _rows(make_summary(instrument_type="ETF"), "ETF")
+
+    for key in ("hold", "mix"):
+        row = rows[key]
+        assert (row.text, row.stale, row.age_text) == ("none stored", False, ""), key
+
+
+def test_the_fund_rows_follow_the_weekly_rhythm() -> None:
+    nine_days = dict.fromkeys(_FUND_STAMPS, _days_before_now(9))
+    eleven_days = dict.fromkeys(_FUND_STAMPS, _days_before_now(11))
+
+    fresh = _rows(make_summary(**{**_FUND_STORES, **nine_days}), "ETF")
+    old = _rows(make_summary(**{**_FUND_STORES, **eleven_days}), "ETF")
+
+    for key in ("hold", "mix"):
+        assert fresh[key].stale is False, key
+        assert old[key].text.endswith("  stale, age 11.0 d"), key
+
+
+def test_one_holding_is_singular() -> None:
+    summary = make_summary(**{**_FUND_STORES, "holdings_count": 1})
+
+    assert _rows(summary, "ETF")["hold"].summary == "1 holding  updated 2026-12-12"
 
 
 def test_every_row_key_is_a_function_of_the_registry() -> None:
@@ -493,6 +556,10 @@ def _every_row_stale() -> tuple[SecRow, ...]:
         news_total=12_345,
         news_newest=_NOW,
         events_updated_at=long_ago,
+        instrument_type="ETF",
+        holdings_count=12_345,
+        holdings_updated_at=long_ago,
+        mix_updated_at=long_ago,
     )
     return build_sec_rows("STOCK", summary, _NOW)
 

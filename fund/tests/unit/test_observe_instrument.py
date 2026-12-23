@@ -49,6 +49,7 @@ from portopt_db.instrument_views import (
     StatementKind,
 )
 from portopt_db.models import Exchange, Instrument, TickerProfile
+from portopt_db.models.market_data.etf_metadata import ETFHolding
 from portopt_db.ports import (
     AnalystReader,
     FundamentalsReader,
@@ -418,6 +419,9 @@ _STORED_DAY = dt.date(2026, 12, 12)
         {"events_updated_at": _STORED_STAMP},
         {"dividends_total": 3},
         {"next_earnings": _STORED_DAY},
+        {"holdings_count": 10},
+        {"holdings_updated_at": _STORED_STAMP},
+        {"mix_updated_at": _STORED_STAMP},
     ],
     ids=lambda stored: next(iter(stored)),
 )
@@ -441,6 +445,32 @@ def test_a_summary_of_nothing_stored_is_no_data(world: FakeInstrumentWorld) -> N
 
     assert result.status is observe.InstrumentStatus.NO_DATA
     assert result.view is None
+
+
+def test_the_type_of_a_listing_is_not_stored_data(
+    world: FakeInstrumentWorld,
+) -> None:
+    instrument = world.add_instrument("AAPL")
+    world.summaries[instrument.id] = dataclasses.replace(
+        make_empty_summary(), instrument_type="STOCK"
+    )
+
+    result = observe.security_summary(_SESSION, "AAPL")
+
+    assert result.status is observe.InstrumentStatus.NO_DATA
+
+
+def test_an_etf_with_only_holdings_is_not_no_data(db_session: Session) -> None:
+    fund = _listing(db_session, "CSPX.L", name="iShares Core S&P 500")
+    fund.instrument_type = "ETF"
+    db_session.add(ETFHolding(instrument_id=fund.id, as_of=_DAY, holding_symbol="AAPL"))
+    db_session.flush()
+
+    result = observe.security_summary(db_session, "CSPX.L")
+
+    assert result.status is observe.InstrumentStatus.OK
+    assert result.view is not None
+    assert (result.view.instrument_type, result.view.holdings_count) == ("ETF", 1)
 
 
 @pytest.mark.parametrize(

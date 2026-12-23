@@ -5,8 +5,9 @@ sentences for no link, an unknown symbol, a delisted listing and a failed read, 
 ``Reload`` control and the rule that a read starts only for a symbol it has not read are
 the base's. It adds one read, ``observe.security_summary``, and the drawing of the
 answer: a header (symbol and name) over one row for each key of ``ROW_KEYS`` (``GP``,
-``DES``, ``FA``, ``ANR``, ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``), each
-saying what is stored for that screen and how fresh it is.
+``DES``, ``FA``, ``ANR``, ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, and
+for a fund ``HOLD`` and ``MIX``), each saying what is stored for that screen and how
+fresh it is. The rows of a fund are hidden for any other listing.
 
 A row is a target: the up and down arrows move a ``▸`` cursor, and ``enter`` or a click
 posts :class:`SecView.Selected`. The view never reaches the workspace itself; the
@@ -176,6 +177,8 @@ class SecView(InstrumentView):
         summary = None if sec_read is None else sec_read.summary
         instrument_type = None if sec_read is None else sec_read.instrument_type
         self._rows = build_sec_rows(instrument_type, summary, self._now())
+        # A share has fewer rows than the fund that may have held the cursor.
+        self._selected = min(self._selected, len(self._rows) - 1)
         self._drawn_for = result.symbol
         header = self.query_one(f"#{_HEADER_ID}", Static)
         header.update(build_sec_header(result.symbol, result.name))
@@ -236,6 +239,9 @@ class SecView(InstrumentView):
         for position, row in enumerate(self._rows):
             line = self.query_one(f"#{_row_widget_id(row.key)}", Static)
             line.update(_RowLines(row, selected=position == self._selected))
+        drawn = {row.key for row in self._rows}
+        for key in ROW_KEYS:
+            self.query_one(f"#{_row_widget_id(key)}", Static).display = key in drawn
 
 
 def _type_to_tell_a_fund(
