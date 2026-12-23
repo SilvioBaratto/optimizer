@@ -110,6 +110,23 @@ def test_a_missing_currency_has_an_empty_label() -> None:
 
 
 @pytest.mark.parametrize(
+    ("code", "label"),
+    [
+        ("US\x1b[2J\x07D", "US[2JD"),
+        ("GB\x07p", "pence"),
+        ("US\r\nD\t", "US D"),
+        ("\x1b\x07", ""),
+    ],
+)
+def test_a_stored_currency_loses_its_control_characters(code: str, label: str) -> None:
+    assert currency_label(code) == label
+
+
+def test_a_minor_unit_with_a_control_character_keeps_its_major_unit() -> None:
+    assert major_unit("GB\x1b\x07p") == "GBP"
+
+
+@pytest.mark.parametrize(
     ("code", "major"),
     [
         ("GBp", "GBP"),

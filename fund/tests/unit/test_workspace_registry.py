@@ -25,13 +25,20 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 6
+_EXTRA_COUNT = 13
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
     ("des", "DES", "Description"),
     ("fa", "FA", "Financials"),
     ("anr", "ANR", "Analysts"),
+    ("hds", "HDS", "Holders"),
+    ("ins", "INS", "Insiders"),
+    ("omon", "OMON", "Options"),
+    ("fil", "FIL", "Filings"),
+    ("n", "N", "News"),
+    ("evt", "EVT", "Events"),
 )
+_CALENDARS = ("cal", "CAL", "Calendars")
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -74,14 +81,22 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 
 
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
-    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -1]
+    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -2]
 
+    assert len(FUNCTIONS) == 23
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
         "DES",
         "FA",
         "ANR",
+        "HDS",
+        "INS",
+        "OMON",
+        "FIL",
+        "N",
+        "EVT",
+        "CAL",
         "TABLE",
     ]
     assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
@@ -97,11 +112,28 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         assert function.actions == ()
         assert function.key not in LEGACY_KEYS
         assert get_function(function.key) is function
-    assert tuple((f.key, f.title) for f in screens) == EXTRA_VIEW_SPECS[1:-1]
+    assert tuple((f.key, f.title) for f in screens) == EXTRA_VIEW_SPECS[1:-2]
+
+
+def test_the_calendars_follow_the_instrument_screens_and_accept_no_instrument() -> None:
+    calendars = FUNCTIONS[-2]
+
+    assert calendars == FunctionSpec(
+        key="cal",
+        code="CAL",
+        title="Calendars",
+        group="Markets",
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+    assert calendars.actions == ()
+    assert "cal" not in LEGACY_KEYS
+    assert get_function("cal") is calendars
+    assert EXTRA_VIEW_SPECS[-2] == ("cal", "Calendars")
 
 
 def test_instrument_screens_resolve_in_every_spelling() -> None:
-    for key, code, title in _INSTRUMENT_SCREENS:
+    for key, code, title in (*_INSTRUMENT_SCREENS, _CALENDARS):
         function = get_function(key)
         for spelling in (code, code.lower(), title, title.upper(), f" {code} "):
             assert find_function(spelling) is function, spelling
@@ -118,7 +150,7 @@ def test_registry_lists_table_last() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "anr"
+    assert FUNCTIONS[-2].key == "cal"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 
@@ -171,7 +203,11 @@ def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None
 
     assert tuple(grouped) == ("Markets", "Research", "Fund", "Admin")
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
-    assert [f.key for f in grouped["Markets"]] == ["gp", "sec", "des", "fa", "anr"]
+    assert [f.key for f in grouped["Markets"]] == [
+        "gp",
+        *(key for key, _code, _title in _INSTRUMENT_SCREENS),
+        "cal",
+    ]
     assert [f.key for f in grouped["Research"]] == ["table"]
     assert [f.key for f in grouped["Admin"]] == ["data", "stack"]
     assert sum(len(members) for members in grouped.values()) == len(FUNCTIONS)

@@ -4,8 +4,11 @@ A statement table stamps one currency on every row, although a share count, a ra
 tax rate is not money, so the unit of a line decides the spelling and only money and
 per-share figures name a currency. Nothing is converted between currencies: the label is
 the one the stored table carries, with a minor unit such as ``GBp`` spelled in words.
+A currency code is stored text, so it loses its control characters here, where every
+label is made.
 
-This module imports only the standard library.
+This module imports only the standard library and ``fund.text_safety`` (itself standard
+library only).
 """
 
 from __future__ import annotations
@@ -14,6 +17,8 @@ import math
 from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Context, Decimal
 from enum import Enum
+
+from fund.text_safety import strip_control
 
 __all__ = ["UnitKind", "currency_label", "format_value", "major_unit"]
 
@@ -68,12 +73,15 @@ def currency_label(code: str | None) -> str:
         code: The currency as the table stores it (``USD``, ``GBp``), or ``None``.
 
     Returns:
-        ``pence`` for ``GBp`` and ``GBX``, ``cents`` for ``ZAc``, any other code exactly
-        as given (never upper-cased), and an empty string for ``None``.
+        ``pence`` for ``GBp`` and ``GBX``, ``cents`` for ``ZAc``, any other code as
+        given (never upper-cased), and an empty string for ``None``. Control characters
+        are removed first and line breaks and tabs become one space, so a code made of
+        nothing else is an empty string too.
     """
     if code is None:
         return ""
-    return _MINOR_UNIT_WORDS.get(code, code)
+    plain = _plain_code(code)
+    return _MINOR_UNIT_WORDS.get(plain, plain)
 
 
 def major_unit(code: str | None) -> str | None:
@@ -84,11 +92,13 @@ def major_unit(code: str | None) -> str | None:
 
     Returns:
         ``GBP`` for ``GBp`` and ``GBX``, ``ZAR`` for ``ZAc``, ``ILS`` for ``ILA``, the
-        code itself for any other, and ``None`` for ``None``.
+        code itself for any other, and ``None`` for ``None``. The code is cleaned as
+        :func:`currency_label` cleans it.
     """
     if code is None:
         return None
-    return _MAJOR_UNITS.get(code, code)
+    plain = _plain_code(code)
+    return _MAJOR_UNITS.get(plain, plain)
 
 
 def format_value(
@@ -115,6 +125,12 @@ def format_value(
     if number is None:
         return _NO_VALUE
     return _SPELLERS[kind](number, currency)
+
+
+def _plain_code(code: str) -> str:
+    # Cleaned before any lookup: a minor unit that missed it would label a figure held
+    # in the major unit as pence.
+    return " ".join(strip_control(code).split())
 
 
 def _finite(value: Decimal | float | int | None) -> Decimal | None:

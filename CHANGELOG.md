@@ -122,9 +122,138 @@ The entries under Security affect privacy or configuration and come first.
   step limit. The tool takes no argument, so the model can name neither another run nor a
   weight, and it records nothing and picks nothing. What a paper ticket places is unchanged:
   only the candidate the user names at the gate reaches it, with the weights of the stored set.
+- The folded menu of a short terminal now scrolls inside the screen instead of running past
+  its bottom edge.
+- The `SEC` summary read now counts the stored holders, insiders, options, filings, news
+  and events as well as the profile, statements, estimates and analyst data, so a listing
+  that stores only some of them (only filings, say) is no longer reported as having
+  nothing stored.
 
 ### Added
 
+- Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
+  group, which now has twenty-three functions (read-only, stored data, no table and no
+  migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
+  (news) and `EVT` (events) follow the linked ticker, `CAL` (calendars) follows none, and
+  the `SEC` hub has a row for each of the six; the entries below describe each screen.
+  They read through `fund.observe` and `fund.readers` from seven new readers in
+  `portopt_db` (the stdlib-only `portopt_db.stored_views` holds their result types and
+  limits, `portopt_db.ports` their Protocols), every read bounded and run in a `READ ONLY`
+  transaction with a 5-second limit. A figure keeps the unit of the table it came from and
+  nothing is converted (a holder's value in the listing's quote unit, an insider's in US
+  dollars); data older than 4 days (holders, insiders, news, events) or 10 days (options,
+  filings, calendars) is flagged stale, always with its age. The instrument view gains a
+  detail read for a choice made inside a screen (the content stays on screen while it
+  runs, and a failure is one line without its cause), `fund.tui._views.list_paging` holds
+  the 25-row paging the list screens share, and the help overlay names the screens in
+  family lines to stay within its 21 lines. Stored text, the quote currency included, is
+  drawn without its control characters.
+- `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
+  the linked ticker it shows the stored ownership summary (insiders, institutions, the
+  institutions' share of the float, in percent, and the institution count) and the
+  institutional and fund holders (holder, date reported, shares, value, percent held; at
+  most 100 of each, largest first), under a header with the age of the data and a stale
+  flag after four days. A holder's value is labelled with the listing's quote currency
+  (pence for a `GBp` listing) and nothing is converted; a percentage above 100 that the
+  source stores is shown as stored, marked `*`, with the footnote `* over 100% as stored`
+  under the table. Holder names are text, not links, and a missing figure prints `-`.
+  The screen is read-only and adds no table or migration. Its header, rule and table
+  layout live in the shared `fund.tui._views.stored_text`, which the other stored-data
+  screens use.
+- `INS` (insiders) replaces its placeholder. For the linked ticker it shows the six-month
+  summary (bought, sold, net and total insider shares), the roster (name, position, last
+  transaction and its date, shares held directly) and the insider transactions (date,
+  insider, position, type, shares, value, ownership), 25 to a page with `n`, `p` or the
+  `Previous` and `Next` buttons through the newest 200, with the status `showing 1-25
+  (first 200 of 895)` when the table holds more. A transaction's value is in US dollars
+  whatever currency the listing is quoted in, so it is labelled `USD`; shares are counts
+  and a missing figure prints `-`. The position and ownership columns are dropped on a
+  narrow panel instead of wrapping. Insider names are text, not links. The screen is
+  read-only. A count above 999 now carries a thousands separator in the paging status of
+  the stored-data list screens.
+- `FIL` (SEC filings) replaces its placeholder. For the linked ticker it shows the newest
+  stored filings (date, form, title), 25 to a page with `n`, `p` or the `Previous` and
+  `Next` buttons through the newest 200, under a header with the age of the data and a
+  stale flag after ten days. Seven chips, `All` and the six most frequent forms, carry
+  the filing counts of the whole table and limit the table to one form (keys `1` to `7`
+  or a click); the filter applies to the 200 filings that were loaded, and the status
+  line says so when the table holds more. The up and down arrows or a click select a
+  row, whose link is shown under the table as plain wrapped text that is never opened.
+  A form type from the data is drawn on its chip as literal text, so a form such as
+  `[/b]` shows as it is stored instead of raising an error or styling the chip.
+  The screen is read-only and adds no table or migration. `fund.tui._views.pick_list`
+  and the cursor and wrapping helpers of `stored_text` are shared by the screens after
+  it.
+- `N` (news) replaces its placeholder. For the linked ticker it lists the newest 100 stored
+  headlines (time in UTC, publisher, title, and whether a body is stored), 25 to a page,
+  under a header whose stale flag is judged on when the news was last fetched, not on the
+  newest article's date, so a quiet stock fetched today is current. `enter` or a click
+  chooses a headline and reads its article only then; the list stays on screen while it
+  loads and an answer for a headline left behind is dropped. The article pane shows the
+  title, source, time, body (plain wrapped text, cut at 20,000 characters) and link (never
+  opened), and chips for up to 24 other instruments that carried the same article; a
+  click on a chip links the workspace to that instrument. The screen is read-only and adds
+  no table or migration.
+- `OMON` (options) replaces its placeholder. For the linked ticker it shows the newest
+  stored options snapshot under a header with the snapshot date, its age and a stale flag
+  after ten days; the unit of the prices (pence for a `GBp` listing, `no currency` when
+  none is stored) is named over the strike column of the ladder. Up to eight
+  chips name the nearest expiries (keys `1` to `8` or a click) and `+N more` counts the
+  rest; `n`, `p` or the `Previous` and `Next` buttons move through all of them. For the
+  expiry on screen it shows the contract count, the volume and open interest of the
+  calls and the puts and their put to call ratios, and a strike ladder with the calls on
+  the left and the puts on the right (bid, ask, volume, open interest, implied
+  volatility, last price and an in-the-money mark; a narrow panel drops columns from the
+  right). The snapshot brings only the nearest expiry; every other expiry is read when
+  it is chosen, at most 1,000 contracts, while the ladder stays on screen, an answer for
+  an expiry left behind is dropped and a failure is one line without its cause. A
+  missing figure prints `-`, a total over no stored figure and a ratio over a call total
+  of zero are not given, and implied volatility, which is stored as a fraction, prints
+  as a percent (13.875 is `1387.5%`). The screen is read-only and adds no table or
+  migration.
+- `EVT` (events) replaces its placeholder. For the linked ticker it shows the stored
+  earnings dates, dividends and splits under a header with the update date, its age and
+  a stale flag after four days. Earnings dates (the newest 12 reported and the next 8)
+  list the estimate, actual and surprise, the surprise in percent points, with the
+  nearest date after today marked `next` and `EPS currency not stored` in the title; a
+  date of today counts as reported, as the reader counts it. Dividends (the newest 40)
+  list the amount per share in the unit the listing is quoted in (pence for a `GBp`
+  listing) with every stored decimal, the sum of those dated within the last 12 months
+  (`at least` when the cut list or a missing amount can hide some) and, when the list is
+  cut, a count such as `showing 40 of 93 (newest 40)`. Splits list the stored factor,
+  called a forward split `N:1` above one and a reverse split below it. A missing figure
+  prints `-`, and a block with no row says so in one sentence. The screen is read-only
+  and adds no table or migration.
+- `CAL` (calendars) replaces its placeholder and is the one stored-data screen that follows
+  no ticker. It shows one market-wide calendar at a time, earnings, IPOs, splits or
+  economic events (chips or keys `1` to `4`), for the next 7 days, the next 30 days or
+  the past 7 days (`w` cycles; never over 30 days, the reader's limit), 25 rows to a page
+  with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
+  the window and the age of the newest stored row with a stale flag after ten days, or
+  `no rows`; a window with no row says `no <calendar> between <date> and <date>`, and a
+  window with more than 2,000 rows says `first 2,000 of N; narrow window` before the
+  page's rows, on one line (the advice is dropped from a later page of a narrow panel,
+  where it would wrap). A click or `enter` on a row with a ticker links the workspace to it only when
+  the ticker is a stored listing (one lookup on a worker per click, never one per row);
+  otherwise the screen says `<ticker> is not in the universe`. An economic row has no
+  ticker and does nothing. A failed read is one line without its cause and keeps the
+  rows on screen. The screen is read-only and adds no table or migration.
+- The `SEC` hub gains a row for each stored-data screen, `HDS`, `INS`, `OMON`, `FIL`, `N`
+  and `EVT`, after `GP`, `DES`, `FA` and `ANR` (ten rows). Each row is built from the one
+  summary read, with no new query, and says what is stored: `HDS` the update date, `INS`
+  the transaction count and update date, `OMON` the expiry count and snapshot date, `FIL`
+  the filing count and newest filing date, `N` the article count, the fetch date and the
+  newest article's date (UTC), `EVT` the dividend count and the next earnings date. A row
+  shows its age and, after four days for holders, insiders, news and events or ten for the
+  options snapshot, a `stale` flag; the `N` flag is judged on the fetch, as on the `N`
+  screen, so a quiet stock fetched today is current. `FIL` shows no age, because the
+  summary dates the newest filing, not the last fetch, and the `FIL` screen carries its
+  own flag. A missing date prints `-`, a count above 999 has a thousands separator and a
+  row with nothing stored reads `none stored`, the `DES`, `FA` and `ANR` rows too (an ETF's
+  `FA` row stays `no statements (fund)`). `enter` or a click opens the screen with
+  the linked ticker. The rows sit in the screen's scrolling body, so a terminal too short
+  for them scrolls under the cursor (`home`, `end` and the page keys scroll it too), and
+  the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
   estimates and analyst data of the workspace's linked ticker, and the cockpit now has

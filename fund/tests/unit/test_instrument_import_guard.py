@@ -29,6 +29,17 @@ _PURE_MODULES = (
     "fund.tui._views.fa_table_text",
     "fund.tui._views.fa_forward_model",
     "fund.tui._views.fa_chart_model",
+    "fund.tui._views.list_paging",
+    "fund.tui._views.instrument_detail",
+    "fund.tui._views.stored_text",
+    "fund.tui._views.hds_model",
+    "fund.tui._views.ins_model",
+    "fund.tui._views.fil_model",
+    "fund.tui._views.news_model",
+    "fund.tui._views.omon_model",
+    "fund.tui._views.evt_model",
+    "fund.tui._views.cal_model",
+    "fund.tui._views.cal_reads",
 )
 _FORBIDDEN = (
     "textual",

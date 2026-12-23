@@ -92,9 +92,23 @@ def test_the_guard_covers_every_module_of_the_browser() -> None:
     assert len(names) >= 10
 
 
-def test_the_registry_lists_sixteen_functions_and_help_names_table() -> None:
-    extra_keys = ["gp", "sec", "des", "fa", "anr", "table"]
-    assert len(FUNCTIONS) == 16
+def test_the_registry_lists_twenty_three_functions_and_help_names_table() -> None:
+    extra_keys = [
+        "gp",
+        "sec",
+        "des",
+        "fa",
+        "anr",
+        "hds",
+        "ins",
+        "omon",
+        "fil",
+        "n",
+        "evt",
+        "cal",
+        "table",
+    ]
+    assert len(FUNCTIONS) == 23
     assert len(VIEW_SPECS) == 10
     assert [key for key, _title in EXTRA_VIEW_SPECS] == extra_keys
     assert [spec.key for spec in FUNCTIONS[len(VIEW_SPECS) :]] == extra_keys

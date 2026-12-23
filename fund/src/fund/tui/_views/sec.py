@@ -4,12 +4,15 @@
 sentences for no link, an unknown symbol, a delisted listing and a failed read, the
 ``Reload`` control and the rule that a read starts only for a symbol it has not read are
 the base's. It adds one read, ``observe.security_summary``, and the drawing of the
-answer: a header (symbol and name) over four rows, ``GP``, ``DES``, ``FA`` and ``ANR``,
-each saying what is stored for that screen and how fresh it is.
+answer: a header (symbol and name) over one row for each key of ``ROW_KEYS`` (``GP``,
+``DES``, ``FA``, ``ANR``, ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``), each
+saying what is stored for that screen and how fresh it is.
 
 A row is a target: the up and down arrows move a ``▸`` cursor, and ``enter`` or a click
 posts :class:`SecView.Selected`. The view never reaches the workspace itself; the
-workspace handles the message and opens the function.
+workspace handles the message and opens the function. The rows sit in the base's
+scrolling body, so on a short terminal the cursor keeps its row in view and the page
+keys, ``home`` and ``end`` scroll the rest into sight.
 
 The text of every row is made by :mod:`fund.tui._views.sec_model`; this module only puts
 it into widgets. At module scope it imports Textual, Rich, the stdlib, the pure modules
@@ -25,7 +28,7 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Vertical
+from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widgets import Static
 
@@ -87,7 +90,7 @@ class SecView(InstrumentView):
     """What is stored for the linked listing, one row for each screen that opens it.
 
     The summary is read once for each symbol and again on ``Reload``. A listing with
-    nothing stored still shows the four rows, each saying so. Opening a function is the
+    nothing stored still shows every row, each saying so. Opening a function is the
     workspace's job: a chosen row posts :class:`Selected` and nothing more.
 
     Attributes:
@@ -95,11 +98,13 @@ class SecView(InstrumentView):
             the first answer is drawn.
     """
 
+    BODY_SCROLL_ID = _ROWS_ID
+
     class Selected(Message):
         """The user chose a row of the hub, by ``enter`` or by a click.
 
         Attributes:
-            key: The function the row opens (``gp``, ``des``, ``fa`` or ``anr``).
+            key: The function the row opens, one of ``ROW_KEYS``.
             hub: The key of the hub that posted it, so the workspace can place the
                 function beside it.
         """
@@ -117,7 +122,7 @@ class SecView(InstrumentView):
 
     DEFAULT_CSS = f"""
     SecView #{_HEADER_ID} {{ height: auto; text-style: bold; }}
-    SecView #{_ROWS_ID} {{ height: auto; }}
+    SecView #{_ROWS_ID} {{ height: 1fr; }}
     SecView #{_ROWS_ID} Static {{ height: auto; }}
     """
 
@@ -135,9 +140,9 @@ class SecView(InstrumentView):
         return self._rows[self._selected].key if self._rows else None
 
     def compose_content(self) -> ComposeResult:
-        """Yield the header and one line for each row."""
+        """Yield the header and, in a scrolling body, one line for each row."""
         yield Static("", id=_HEADER_ID, markup=False)
-        with Vertical(id=_ROWS_ID):
+        with VerticalScroll(id=_ROWS_ID, can_focus=False):
             for key in ROW_KEYS:
                 yield Static("", id=_row_widget_id(key), markup=False)
 
@@ -161,7 +166,7 @@ class SecView(InstrumentView):
         return dataclasses.replace(answer, view=sec_read)
 
     def paint(self, result: observe.InstrumentRead[Any]) -> None:
-        """Draw the header and the four rows of a listing.
+        """Draw the header and the rows of a listing.
 
         Args:
             result: The read of the symbol on screen; its status is ``OK``, ``DELISTED``
@@ -209,6 +214,15 @@ class SecView(InstrumentView):
             return
         self._selected = max(0, min(len(rows) - 1, self._selected + step))
         self._draw_rows()
+        self._keep_cursor_in_view()
+
+    def _keep_cursor_in_view(self) -> None:
+        key = self.selected_key
+        if key is None:
+            return
+        line = self.query_one(f"#{_row_widget_id(key)}", Static)
+        # A redrawn row can change height, so the scroll waits for the layout.
+        self.call_after_refresh(line.scroll_visible, animate=False)
 
     def _choose(self, position: int) -> None:
         rows = self._choosable_rows()

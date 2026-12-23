@@ -35,6 +35,7 @@ from fund.tui._views.audit import _audit_cell as _audit_cell
 from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
+from fund.tui._views.cal import CalView
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
@@ -74,8 +75,12 @@ from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
+from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
+from fund.tui._views.fil import FilView
 from fund.tui._views.gp import GpView
+from fund.tui._views.hds import HdsView
+from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
@@ -83,6 +88,8 @@ from fund.tui._views.mandate import MandateView
 from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
+from fund.tui._views.news import NewsView
+from fund.tui._views.omon import OmonView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
 from fund.tui._views.performance import _PERF_FLAT as _PERF_FLAT
 from fund.tui._views.performance import _PERF_HORIZONS as _PERF_HORIZONS
@@ -153,6 +160,13 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("des", "Description"),
     ("fa", "Financials"),
     ("anr", "Analysts"),
+    ("hds", "Holders"),
+    ("ins", "Insiders"),
+    ("omon", "Options"),
+    ("fil", "Filings"),
+    ("n", "News"),
+    ("evt", "Events"),
+    ("cal", "Calendars"),
     ("table", "Tables"),
 )
 
@@ -174,6 +188,13 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "des": DesView,
     "fa": FaView,
     "anr": AnrView,
+    "hds": HdsView,
+    "ins": InsView,
+    "omon": OmonView,
+    "fil": FilView,
+    "n": NewsView,
+    "evt": EvtView,
+    "cal": CalView,
     "table": TableView,
 }
 
@@ -197,15 +218,22 @@ __all__ = [
     "AnrView",
     "AskView",
     "AuditView",
+    "CalView",
     "DailyBriefView",
     "DataView",
     "DecisionsView",
     "DeliberationView",
     "DesView",
+    "EvtView",
     "FaView",
+    "FilView",
     "GpView",
+    "HdsView",
+    "InsView",
     "InstrumentView",
     "MandateView",
+    "NewsView",
+    "OmonView",
     "PerformanceView",
     "PostureView",
     "SecView",

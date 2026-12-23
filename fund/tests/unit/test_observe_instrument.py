@@ -398,6 +398,41 @@ def test_a_summary_with_any_one_domain_stored_is_ok(
     )
 
 
+_STORED_STAMP = dt.datetime(2026, 12, 12, 7, 0)
+_STORED_DAY = dt.date(2026, 12, 12)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"holders_updated_at": _STORED_STAMP},
+        {"insiders_updated_at": _STORED_STAMP},
+        {"insider_transactions": 4},
+        {"options_as_of": _STORED_DAY},
+        {"options_expiries": 2},
+        {"filings_total": 7},
+        {"filings_newest": _STORED_DAY},
+        {"news_total": 5},
+        {"news_fetched_at": _STORED_STAMP},
+        {"news_newest": _STORED_STAMP},
+        {"events_updated_at": _STORED_STAMP},
+        {"dividends_total": 3},
+        {"next_earnings": _STORED_DAY},
+    ],
+    ids=lambda stored: next(iter(stored)),
+)
+def test_a_listing_with_only_one_stored_data_domain_still_shows_the_hub(
+    world: FakeInstrumentWorld, stored: dict[str, Any]
+) -> None:
+    instrument = world.add_instrument("AAPL")
+    world.summaries[instrument.id] = dataclasses.replace(make_empty_summary(), **stored)
+
+    summary_read = observe.security_summary(_SESSION, "AAPL")
+
+    assert summary_read.status is observe.InstrumentStatus.OK
+    assert summary_read.view is not None
+
+
 def test_a_summary_of_nothing_stored_is_no_data(world: FakeInstrumentWorld) -> None:
     instrument = world.add_instrument("AAPL")
     world.summaries[instrument.id] = make_empty_summary()

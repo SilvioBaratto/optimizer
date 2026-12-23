@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any, NoReturn, cast
+from typing import Any, NoReturn, TypeAlias, cast
 
 import pytest
 from _fixtures import add_and_flush, seed_universe
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -29,13 +33,27 @@ from portopt_db.models.market_data.yfinance_data import (
     AnalystAction,
     AnalystPriceTarget,
     AnalystRecommendation,
+    EarningsDate,
     EarningsEstimate,
     EpsRevisions,
     EpsTrend,
     FinancialStatement,
     GrowthEstimate,
+    InsiderPurchaseSummary,
+    InsiderRosterHolder,
+    InstitutionalHolder,
+    MajorHolders,
+    MutualFundHolder,
+    OptionContract,
     RevenueEstimate,
+    SecFiling,
+    StockSplit,
+    TickerNews,
     TickerProfile,
+)
+from portopt_db.models.market_data.yfinance_data import Dividend as StoredDividend
+from portopt_db.models.market_data.yfinance_data import (
+    InsiderTransaction as StoredTransaction,
 )
 from portopt_db.models.universe.universe import Instrument
 from portopt_db.ports import SecuritySummaryReader
@@ -427,6 +445,391 @@ def test_statement_groups_of_an_instrument_with_none_is_an_empty_list(
     instrument = _instrument(db_session)
 
     assert statement_groups(db_session, instrument.id) == []
+
+
+_TODAY = dt.date(2026, 12, 15)
+_NEWEST_STAMP = _stamp(18)
+_InsiderRow: TypeAlias = (
+    InsiderPurchaseSummary | InsiderRosterHolder | StoredTransaction
+)
+_EventRow: TypeAlias = EarningsDate | StoredDividend | StockSplit
+
+
+def _day(offset: int) -> dt.date:
+    return _TODAY + dt.timedelta(days=offset)
+
+
+def _summarise(session: Session, instrument: Instrument) -> SecuritySummary:
+    return SecuritySummaryReadRepository(session, today=lambda: _TODAY).summary(
+        instrument.id
+    )
+
+
+def _seed(session: Session, *rows: object) -> None:
+    session.add_all(rows)
+    session.flush()
+
+
+def _major(instrument: Instrument, updated_at: dt.datetime) -> MajorHolders:
+    return MajorHolders(instrument_id=instrument.id, updated_at=updated_at)
+
+
+def _institution(
+    instrument: Instrument, updated_at: dt.datetime, name: str = "Big Bank"
+) -> InstitutionalHolder:
+    return InstitutionalHolder(
+        instrument_id=instrument.id, holder_name=name, updated_at=updated_at
+    )
+
+
+def _fund(
+    instrument: Instrument, updated_at: dt.datetime, name: str = "Index Fund"
+) -> MutualFundHolder:
+    return MutualFundHolder(
+        instrument_id=instrument.id, holder_name=name, updated_at=updated_at
+    )
+
+
+def _purchases(
+    instrument: Instrument, updated_at: dt.datetime
+) -> InsiderPurchaseSummary:
+    return InsiderPurchaseSummary(instrument_id=instrument.id, updated_at=updated_at)
+
+
+def _roster_member(
+    instrument: Instrument, updated_at: dt.datetime, name: str = "Jane Doe"
+) -> InsiderRosterHolder:
+    return InsiderRosterHolder(
+        instrument_id=instrument.id, insider_name=name, updated_at=updated_at
+    )
+
+
+def _transaction(
+    instrument: Instrument, day: dt.date, updated_at: dt.datetime
+) -> StoredTransaction:
+    return StoredTransaction(
+        instrument_id=instrument.id,
+        insider_name="Jane Doe",
+        start_date=day,
+        transaction_type="Sale",
+        updated_at=updated_at,
+    )
+
+
+def _contract(
+    instrument: Instrument, as_of: dt.date, expiry: dt.date, option_type: str = "call"
+) -> OptionContract:
+    return OptionContract(
+        instrument_id=instrument.id,
+        as_of=as_of,
+        expiry=expiry,
+        option_type=option_type,
+        strike=Decimal(100),
+        contract_symbol=f"{expiry:%y%m%d}-{option_type}-{as_of:%y%m%d}",
+    )
+
+
+def _filing(instrument: Instrument, day: dt.date, title: str = "Report") -> SecFiling:
+    return SecFiling(
+        instrument_id=instrument.id, filing_date=day, form_type="8-K", title=title
+    )
+
+
+def _article(
+    instrument: Instrument,
+    news_uuid: str,
+    publish_time: dt.datetime | None,
+    updated_at: dt.datetime,
+    **fields: object,
+) -> TickerNews:
+    return TickerNews(
+        instrument_id=instrument.id,
+        news_uuid=news_uuid,
+        publish_time=publish_time,
+        updated_at=updated_at,
+        **fields,
+    )
+
+
+def _earnings(
+    instrument: Instrument, day: dt.date, updated_at: dt.datetime
+) -> EarningsDate:
+    return EarningsDate(
+        instrument_id=instrument.id, earnings_date=day, updated_at=updated_at
+    )
+
+
+def _dividend(
+    instrument: Instrument, day: dt.date, updated_at: dt.datetime
+) -> StoredDividend:
+    return StoredDividend(
+        instrument_id=instrument.id,
+        date=day,
+        amount=Decimal("0.25"),
+        updated_at=updated_at,
+    )
+
+
+def _split(instrument: Instrument, day: dt.date, updated_at: dt.datetime) -> StockSplit:
+    return StockSplit(
+        instrument_id=instrument.id, date=day, ratio=Decimal(4), updated_at=updated_at
+    )
+
+
+@contextmanager
+def _recorded_statements(session: Session) -> Iterator[list[str]]:
+    statements: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *_rest: object) -> None:
+        statements.append(statement)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize("table", ["major", "institution", "fund"])
+def test_each_holder_table_can_carry_the_holders_stamp(
+    db_session: Session, table: str
+) -> None:
+    instrument = _instrument(db_session)
+    rows: dict[str, MajorHolders | InstitutionalHolder | MutualFundHolder] = {
+        "major": _major(instrument, _stamp(1)),
+        "institution": _institution(instrument, _stamp(2)),
+        "fund": _fund(instrument, _stamp(3)),
+    }
+    rows[table].updated_at = _NEWEST_STAMP
+    _seed(db_session, *rows.values())
+
+    assert _summarise(db_session, instrument).holders_updated_at == _NEWEST_STAMP
+
+
+@pytest.mark.parametrize("table", ["purchases", "roster", "transactions"])
+def test_each_insider_table_can_carry_the_insiders_stamp(
+    db_session: Session, table: str
+) -> None:
+    instrument = _instrument(db_session)
+    rows: dict[str, _InsiderRow] = {
+        "purchases": _purchases(instrument, _stamp(1)),
+        "roster": _roster_member(instrument, _stamp(2)),
+        "transactions": _transaction(instrument, _day(-3), _stamp(3)),
+    }
+    rows[table].updated_at = _NEWEST_STAMP
+    _seed(db_session, *rows.values())
+
+    assert _summarise(db_session, instrument).insiders_updated_at == _NEWEST_STAMP
+
+
+def test_insider_transactions_are_counted_without_listing_them(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    _seed(
+        db_session,
+        *[_transaction(instrument, _day(-offset), _stamp(1)) for offset in range(1, 6)],
+    )
+
+    assert _summarise(db_session, instrument).insider_transactions == 5
+
+
+def test_options_report_the_newest_snapshot_and_its_distinct_expiries(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    newest, older = _day(-1), _day(-8)
+    _seed(
+        db_session,
+        _contract(instrument, newest, _day(5), "call"),
+        _contract(instrument, newest, _day(5), "put"),
+        _contract(instrument, newest, _day(35)),
+        *[_contract(instrument, older, _day(offset)) for offset in (3, 33, 63, 93)],
+    )
+
+    summary = _summarise(db_session, instrument)
+
+    assert summary.options_as_of == newest
+    assert summary.options_expiries == 2
+
+
+def test_an_instrument_without_options_has_no_snapshot_and_no_expiries(
+    db_session: Session,
+) -> None:
+    summary = _summarise(db_session, _instrument(db_session))
+
+    assert (summary.options_as_of, summary.options_expiries) == (None, 0)
+
+
+def test_filings_are_counted_with_the_newest_filing_date(db_session: Session) -> None:
+    instrument = _instrument(db_session)
+    _seed(
+        db_session,
+        _filing(instrument, _day(-40), "Old"),
+        _filing(instrument, _day(-2), "New"),
+        _filing(instrument, _day(-2), "Same day"),
+    )
+
+    summary = _summarise(db_session, instrument)
+
+    assert (summary.filings_total, summary.filings_newest) == (3, _day(-2))
+
+
+def test_news_reports_the_count_the_fetch_stamp_and_the_newest_article(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    published = dt.datetime(2026, 12, 14, 9, 30)
+    _seed(
+        db_session,
+        _article(instrument, "a", published, _stamp(2)),
+        _article(instrument, "b", published - dt.timedelta(days=3), _stamp(9)),
+        _article(instrument, "c", None, _stamp(4)),
+    )
+
+    summary = _summarise(db_session, instrument)
+
+    assert summary.news_total == 3
+    assert summary.news_fetched_at == _stamp(9)
+    assert summary.news_newest == published
+
+
+def test_news_never_reads_an_article_body(db_session: Session) -> None:
+    instrument = _instrument(db_session)
+    _seed(
+        db_session,
+        _article(instrument, "a", None, _stamp(2), full_content="body " * 1_000),
+    )
+
+    with _recorded_statements(db_session) as statements:
+        _summarise(db_session, instrument)
+
+    assert not any("full_content" in statement for statement in statements)
+
+
+def test_events_report_the_stamp_the_dividend_count_and_the_next_earnings(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    _seed(
+        db_session,
+        _earnings(instrument, _day(-90), _stamp(1)),
+        _earnings(instrument, _day(40), _stamp(2)),
+        _earnings(instrument, _day(10), _stamp(3)),
+        _dividend(instrument, _day(-30), _stamp(4)),
+        _dividend(instrument, _day(-120), _stamp(5)),
+        _split(instrument, _day(-400), _stamp(6)),
+    )
+
+    summary = _summarise(db_session, instrument)
+
+    assert summary.next_earnings == _day(10)
+    assert summary.dividends_total == 2
+    assert summary.events_updated_at == _stamp(6)
+
+
+@pytest.mark.parametrize("table", ["earnings", "dividends", "splits"])
+def test_each_events_table_can_carry_the_events_stamp(
+    db_session: Session, table: str
+) -> None:
+    instrument = _instrument(db_session)
+    rows: dict[str, _EventRow] = {
+        "earnings": _earnings(instrument, _day(-5), _stamp(1)),
+        "dividends": _dividend(instrument, _day(-30), _stamp(1)),
+        "splits": _split(instrument, _day(-400), _stamp(1)),
+    }
+    rows[table].updated_at = _NEWEST_STAMP
+    _seed(db_session, *rows.values())
+
+    assert _summarise(db_session, instrument).events_updated_at == _NEWEST_STAMP
+
+
+def test_earnings_dated_today_or_earlier_are_not_the_next_earnings(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    _seed(
+        db_session,
+        _earnings(instrument, _TODAY, _stamp(1)),
+        _earnings(instrument, _day(-30), _stamp(1)),
+    )
+
+    assert _summarise(db_session, instrument).next_earnings is None
+
+
+def test_the_clock_is_read_on_every_summary(db_session: Session) -> None:
+    instrument = _instrument(db_session)
+    _seed(db_session, _earnings(instrument, _day(1), _stamp(1)))
+    clock = [_TODAY]
+    repository = SecuritySummaryReadRepository(db_session, today=lambda: clock[0])
+
+    before = repository.summary(instrument.id)
+    clock[0] = _day(1)
+    after = repository.summary(instrument.id)
+
+    assert (before.next_earnings, after.next_earnings) == (_day(1), None)
+
+
+def test_other_instruments_rows_are_ignored_by_every_new_field(
+    db_session: Session,
+) -> None:
+    mine = _instrument(db_session)
+    other = _instrument(db_session, "MSFT")
+    _seed(
+        db_session,
+        _major(other, _stamp(1)),
+        _institution(other, _stamp(1)),
+        _purchases(other, _stamp(1)),
+        _transaction(other, _day(-3), _stamp(1)),
+        _contract(other, _day(-1), _day(5)),
+        _filing(other, _day(-2)),
+        _article(other, "a", dt.datetime(2026, 12, 14), _stamp(1)),
+        _earnings(other, _day(10), _stamp(1)),
+        _dividend(other, _day(-30), _stamp(1)),
+    )
+
+    assert _summarise(db_session, mine) == _empty_summary()
+
+
+def test_every_domain_is_filled_beside_the_existing_fields(
+    db_session: Session,
+) -> None:
+    instrument = _instrument(db_session)
+    published = dt.datetime(2026, 12, 14, 9, 30)
+    add_and_flush(
+        db_session, TickerProfile(instrument_id=instrument.id, updated_at=_stamp(11))
+    )
+    _seed(
+        db_session,
+        _major(instrument, _stamp(2)),
+        _fund(instrument, _stamp(3)),
+        _roster_member(instrument, _stamp(4)),
+        _transaction(instrument, _day(-3), _stamp(5)),
+        _transaction(instrument, _day(-4), _stamp(5)),
+        _contract(instrument, _day(-1), _day(5)),
+        _filing(instrument, _day(-2)),
+        _article(instrument, "a", published, _stamp(6)),
+        _earnings(instrument, _day(10), _stamp(7)),
+        _dividend(instrument, _day(-30), _stamp(8)),
+    )
+
+    assert _summarise(db_session, instrument) == _empty_summary(
+        profile_updated_at=_stamp(11),
+        holders_updated_at=_stamp(3),
+        insiders_updated_at=_stamp(5),
+        insider_transactions=2,
+        options_as_of=_day(-1),
+        options_expiries=1,
+        filings_total=1,
+        filings_newest=_day(-2),
+        news_total=1,
+        news_fetched_at=_stamp(6),
+        news_newest=published,
+        events_updated_at=_stamp(8),
+        dividends_total=1,
+        next_earnings=_day(10),
+    )
 
 
 def test_every_read_begins_with_the_read_only_helper(

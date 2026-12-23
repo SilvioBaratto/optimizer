@@ -540,7 +540,9 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 # handlers and BINDINGS). It is packed to fit a
 # 24-row, 80-column terminal with the Close button visible, so a line is at most 76
 # columns wide (the dialog's content width) and the body at most 21 lines (24 rows less
-# the border and the header row): a new line needs another one freed.
+# the border and the header row): a new line needs another one freed. The stored-data
+# screens share family lines (scroll, paging, a mode of their own) that name each one by
+# its code, rather than a line each.
 _HELP_TEXT = """\
 GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  o override risk limit  n new portfolio  p inputs  u run now  b barge in
@@ -550,18 +552,18 @@ GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
 MOUSE  click a title to pick a panel or function; each key is also a button
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
-VIEW-SCOPED Posture d daily brief  Constraints x remove instruction
- Deliberation  f follow live  x expand read-out
+VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask           ↵ ask  /clear delete history  shift+tab log, then e export
  Daily brief   ← / → day  ↵ deliberation  e export  esc menu bar
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
- SEC           ↑ ↓ move, enter opens a row   r reload
- DES           ↑ ↓ PgUp PgDn Home End scroll   r reload
+ DES ANR HDS INS EVT OMON  ↑ ↓ PgUp PgDn Home End scroll   r reload
+ SEC FIL N CAL  ↑ ↓ move a row/headline  PgUp PgDn Home End jump  r reload
+ ANR INS FIL N CAL  n/p page  OMON n/p expiry  FIL 1-7 form
+ SEC N CAL enter opens a row, article, ticker   CAL 1-4 calendar  w window
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload
- ANR           n/p page rating changes  ↑ ↓ PgUp PgDn scroll  r reload
  TABLE         n/p page f filter c cols h hidden g chart e CSV esc back"""
 
 

@@ -1,8 +1,9 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of sixteen functions: ten views (Posture · Deliberation ·
+A mission-control shell of twenty-three functions: ten views (Posture · Deliberation ·
 Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
-``GP`` price chart, the four instrument screens ``SEC``, ``DES``, ``FA`` and ``ANR`` and
+``GP`` price chart, the ten instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, the ``CAL`` market calendars and
 the ``TABLE`` browser of the database's tables, hosted one to four panels at a time in a
 :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
 portfolio. A menu bar and a command bar open the functions, and each panel carries a
@@ -30,10 +31,10 @@ from the model-free read model (``fund.observe``); the App owns all side effects
   ``fund.observe`` on a worker, builds a ``ChartSpec`` and hands it to a ``ChartView``,
   which holds no session and runs no action. Mouse input is coalesced onto a redraw
   timer, so a flood of moves costs one repaint per tick.
-* **Instrument screens only read.** ``SEC``, ``DES``, ``FA`` and ``ANR`` follow the
-  workspace's linked ticker and read one listing's stored data through ``fund.observe``
-  on a worker, in a ``READ ONLY`` transaction with a 5 s limit; they take no action and
-  convert no currency.
+* **Instrument screens only read.** The ten instrument screens follow the workspace's
+  linked ticker and read one listing's stored data through ``fund.observe`` on a worker,
+  in a ``READ ONLY`` transaction with a 5 s limit; ``CAL`` follows no ticker and reads
+  one market-wide calendar the same way. None takes an action or converts a currency.
 * **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual, Rich, the
   chart engine and the agent-stack-free read model — no ``deepagents`` /
   ``langgraph`` / model at module scope. The chat model is built lazily via the

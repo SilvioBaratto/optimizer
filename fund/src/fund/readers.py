@@ -16,9 +16,16 @@ from portopt_db.repositories.universe.universe_repository import UniverseReposit
 if TYPE_CHECKING:
     from portopt_db.ports import (
         AnalystReader,
+        CalendarReader,
+        EventsReader,
+        FilingsReader,
         FundamentalsReader,
         FxRateReader,
+        HoldersReader,
+        InsidersReader,
         InstrumentSearchReader,
+        NewsReader,
+        OptionsReader,
         PriceReader,
         ProfileReader,
         SecuritySummaryReader,
@@ -91,7 +98,7 @@ def profile_reader(session: Session) -> ProfileReader:
             the session's current transaction read-only until it ends, so pass a
             short-lived session opened for reading, never one a writer shares.
     """
-    # Imported here so the four instrument-screen repositories load only when a screen
+    # Imported here so the instrument-screen repositories load only when a screen
     # reads, not with ``import fund.readers``.
     from portopt_db.repositories.instrument_views.profile_reader import (
         ProfileReadRepository,
@@ -142,11 +149,114 @@ def security_summary_reader(session: Session) -> SecuritySummaryReader:
     return SecuritySummaryReadRepository(session)
 
 
+def holders_reader(session: Session) -> HoldersReader:
+    """Return the read-only holders reader behind the HDS screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.holders_reader import (
+        HoldersReadRepository,
+    )
+
+    return HoldersReadRepository(session)
+
+
+def insiders_reader(session: Session) -> InsidersReader:
+    """Return the read-only insider summary, roster and transactions reader.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.insiders_reader import (
+        InsidersReadRepository,
+    )
+
+    return InsidersReadRepository(session)
+
+
+def options_reader(session: Session) -> OptionsReader:
+    """Return the read-only options snapshot reader behind the OMON screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.options_reader import (
+        OptionsReadRepository,
+    )
+
+    return OptionsReadRepository(session)
+
+
+def filings_reader(session: Session) -> FilingsReader:
+    """Return the read-only SEC filings reader behind the FIL screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.filings_reader import (
+        FilingsReadRepository,
+    )
+
+    return FilingsReadRepository(session)
+
+
+def news_reader(session: Session) -> NewsReader:
+    """Return the read-only news feed and article reader behind the N screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.news_reader import NewsReadRepository
+
+    return NewsReadRepository(session)
+
+
+def events_reader(session: Session) -> EventsReader:
+    """Return the read-only earnings, dividends and splits reader of the EVT screen.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.events_reader import (
+        EventsReadRepository,
+    )
+
+    return EventsReadRepository(session)
+
+
+def calendar_reader(session: Session) -> CalendarReader:
+    """Return the read-only reader of the four market-wide calendars, for CAL.
+
+    Args:
+        session: The open ``portopt_db`` session the reader queries; read-only for the
+            rest of its transaction, as for :func:`profile_reader`.
+    """
+    from portopt_db.repositories.instrument_views.calendar_reader import (
+        CalendarReadRepository,
+    )
+
+    return CalendarReadRepository(session)
+
+
 __all__ = [
     "analyst_reader",
+    "calendar_reader",
+    "events_reader",
+    "filings_reader",
     "fundamentals_reader",
     "fx_rate_reader",
+    "holders_reader",
+    "insiders_reader",
     "instrument_search_reader",
+    "news_reader",
+    "options_reader",
     "price_reader",
     "profile_reader",
     "security_summary_reader",

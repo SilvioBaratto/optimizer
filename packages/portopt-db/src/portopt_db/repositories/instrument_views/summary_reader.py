@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -33,6 +34,14 @@ from portopt_db.models.market_data.yfinance_data import (
 from portopt_db.repositories.instrument_views._analyst_actions import action_totals
 from portopt_db.repositories.instrument_views._statement_groups import (
     statement_groups,
+)
+from portopt_db.repositories.instrument_views._stored_domains import (
+    events_fields,
+    filings_fields,
+    holders_fields,
+    insiders_fields,
+    news_fields,
+    options_fields,
 )
 from portopt_db.repositories.read_only import reading
 
@@ -98,18 +107,24 @@ def _analyst_count(session: Session, instrument_id: uuid.UUID) -> int | None:
 class SecuritySummaryReadRepository:
     """Summarises what is stored for one instrument without ever writing.
 
-    The repository holds no state beyond its session, so one instance serves a session
-    for as long as the caller keeps it.
+    The repository holds no state beyond its session and its clock, so one instance
+    serves a session for as long as the caller keeps it.
     """
 
-    def __init__(self, session: Session) -> None:
-        """Bind the reader to a session.
+    def __init__(
+        self, session: Session, *, today: Callable[[], dt.date] = dt.date.today
+    ) -> None:
+        """Bind the reader to a session and a clock.
 
         Args:
             session: The session to read through. Each read makes its current
                 transaction read-only; the caller owns its end.
+            today: Returns the date after which an earnings date counts as upcoming.
+                A callable rather than a date, so an instance kept across midnight
+                does not go stale; tests pass a fixed date through it.
         """
         self._session = session
+        self._today = today
 
     def summary(self, instrument_id: uuid.UUID) -> SecuritySummary:
         """Summarise the data stored for an instrument.
@@ -118,10 +133,14 @@ class SecuritySummaryReadRepository:
             instrument_id: The instrument's primary key.
 
         Returns:
-            The fetch stamps of each domain, the stored statement groups and the
-            analyst counts; an instrument with nothing stored gets zero counts and
-            ``None`` stamps and dates, never an exception. ``analyst_count`` is ``None``
-            when there is no ``0m`` rating snapshot or all five of its counts are empty.
+            The fetch stamps of each domain, the stored statement groups, the analyst
+            counts and, for the holders, insiders, options, filings, news and events
+            screens, the counts, newest dates and stamps of what each stores (no row
+            list and no article body is read); an instrument with nothing stored gets
+            zero counts and ``None`` stamps and dates, never an exception.
+            ``analyst_count`` is ``None`` when there is no ``0m`` rating snapshot or
+            all five of its counts are empty. ``next_earnings`` is the first earnings
+            date after today.
 
         Raises:
             sqlalchemy.exc.DBAPIError: If the database fails the read, including the
@@ -143,4 +162,10 @@ class SecuritySummaryReadRepository:
                 target_updated_at=_newest_stamp(
                     session, AnalystPriceTarget, instrument_id
                 ),
+                **holders_fields(session, instrument_id),
+                **insiders_fields(session, instrument_id),
+                **options_fields(session, instrument_id),
+                **filings_fields(session, instrument_id),
+                **news_fields(session, instrument_id),
+                **events_fields(session, instrument_id, self._today()),
             )

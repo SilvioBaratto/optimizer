@@ -8,8 +8,11 @@ implements :class:`PriceReader`, ``FxRatesRepository`` :class:`FxRateReader` and
 signatures. The four instrument-screen ports (:class:`ProfileReader`,
 :class:`FundamentalsReader`, :class:`AnalystReader` and :class:`SecuritySummaryReader`)
 return the frozen dataclasses of :mod:`portopt_db.instrument_views`, which carries the
-units. The module imports only the standard library and that sibling, so a consumer can
-type against a port without importing a repository.
+units. The seven stored-data ports (:class:`HoldersReader`, :class:`InsidersReader`,
+:class:`OptionsReader`, :class:`FilingsReader`, :class:`NewsReader`,
+:class:`EventsReader` and :class:`CalendarReader`) return those of
+:mod:`portopt_db.stored_views`. The module imports only the standard library and those
+two siblings, so a consumer can type against a port without importing a repository.
 """
 
 from __future__ import annotations
@@ -30,6 +33,18 @@ from portopt_db.instrument_views import (
     StatementSummary,
     StatementTable,
     SurprisesView,
+)
+from portopt_db.stored_views import (
+    CalendarKind,
+    CalendarView,
+    EventsView,
+    FilingsView,
+    HoldersView,
+    InsidersView,
+    NewsArticle,
+    NewsFeed,
+    OptionsExpiryView,
+    OptionsView,
 )
 
 
@@ -449,15 +464,226 @@ class SecuritySummaryReader(Protocol):
         ...
 
 
+@runtime_checkable
+class HoldersReader(Protocol):
+    """Read-only access to one instrument's holders, for the HDS screen.
+
+    The read is bounded by :data:`portopt_db.stored_views.HOLDER_LIMIT` and runs inside
+    a read-only transaction under a statement time limit.
+    """
+
+    def holders(self, instrument_id: uuid.UUID) -> HoldersView:
+        """Read the stored holders of an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The ownership breakdown or ``None``, and the institutional and fund holders
+            each largest ``shares`` first and cut at ``HOLDER_LIMIT``; ``None``, empty
+            tuples and no stamp when the instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class InsidersReader(Protocol):
+    """Read-only access to one instrument's insiders, for the INS screen.
+
+    The read is bounded by the roster and transaction limits of
+    :mod:`portopt_db.stored_views` and runs inside a read-only transaction under a
+    statement time limit.
+    """
+
+    def insiders(self, instrument_id: uuid.UUID) -> InsidersView:
+        """Read the insider summary, roster and transactions of an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The six-month summary or ``None``, the roster newest transaction first cut
+            at ``ROSTER_LIMIT``, the newest ``INSIDER_TRANSACTION_LIMIT`` transactions
+            and the uncapped count of stored ones; ``None``, empty tuples, a zero count
+            and no stamp when the instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class OptionsReader(Protocol):
+    """Read-only access to one instrument's options snapshot, for the OMON screen.
+
+    A snapshot can hold about 3,000 contracts, so the reads are split: one for the
+    expiry list with the nearest expiry, one for the contracts of a chosen expiry. Both
+    run inside a read-only transaction under a statement time limit.
+    """
+
+    def options(self, instrument_id: uuid.UUID) -> OptionsView:
+        """Read the newest options snapshot of an instrument, without the whole chain.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The snapshot date, every expiry of it with its contract count and the
+            contracts of the nearest expiry on or after the snapshot date (the smallest
+            expiry when none is later); ``OptionsView(None, (), None)`` when the
+            instrument has no options.
+        """
+        ...
+
+    def expiry(
+        self, instrument_id: uuid.UUID, as_of: dt.date, expiry: dt.date
+    ) -> OptionsExpiryView:
+        """Read the contracts of one expiry of one snapshot.
+
+        Args:
+            instrument_id: The instrument's primary key.
+            as_of: The snapshot date, ``OptionsView.as_of``.
+            expiry: The expiry date, one of ``OptionsView.expiries``.
+
+        Returns:
+            The contracts ordered by strike, then type, cut at
+            ``OPTIONS_EXPIRY_LIMIT``; an empty tuple when no row matches.
+        """
+        ...
+
+
+@runtime_checkable
+class FilingsReader(Protocol):
+    """Read-only access to one instrument's SEC filings, for the FIL screen.
+
+    The read is bounded by :data:`portopt_db.stored_views.FILINGS_LIMIT` and runs inside
+    a read-only transaction under a statement time limit.
+    """
+
+    def filings(self, instrument_id: uuid.UUID) -> FilingsView:
+        """Read the stored SEC filings of an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The newest ``FILINGS_LIMIT`` filings by date, the uncapped total and the
+            count per form type, the most frequent first; empty tuples, a zero total
+            and no stamp when the instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class NewsReader(Protocol):
+    """Read-only access to one instrument's news, for the N screen.
+
+    The feed read leaves the article bodies out; the body of one article, and the other
+    instruments that carry it, are read when it is selected. Both run inside a
+    read-only transaction under a statement time limit.
+    """
+
+    def news(self, instrument_id: uuid.UUID) -> NewsFeed:
+        """Read the newest articles of an instrument, without their bodies.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The newest ``NEWS_LIMIT`` articles by publish time, the uncapped total, the
+            fetch stamp and the newest publish time; an empty tuple, a zero total and
+            no stamps when the instrument has none.
+        """
+        ...
+
+    def article(self, instrument_id: uuid.UUID, news_uuid: str) -> NewsArticle | None:
+        """Read the body of one article and the other instruments that carry it.
+
+        Args:
+            instrument_id: The instrument's primary key.
+            news_uuid: Yahoo's article id, ``NewsItem.news_uuid``.
+
+        Returns:
+            The body, ``None`` inside the result when none is stored, and the other
+            instruments carrying the same article within ``SIBLING_WINDOW_HOURS`` hours
+            of its publish time, at most ``SIBLING_LIMIT``, with the uncapped count; no
+            sibling when the article has no publish time. ``None`` when the instrument
+            has no article with that id.
+        """
+        ...
+
+
+@runtime_checkable
+class EventsReader(Protocol):
+    """Read-only access to one instrument's dated events, for the EVT screen.
+
+    The read is bounded by the earnings, dividend and split limits of
+    :mod:`portopt_db.stored_views` and runs inside a read-only transaction under a
+    statement time limit.
+    """
+
+    def events(self, instrument_id: uuid.UUID) -> EventsView:
+        """Read the earnings dates, dividends and splits of an instrument.
+
+        Args:
+            instrument_id: The instrument's primary key.
+
+        Returns:
+            The newest ``EVENT_EARNINGS_PAST`` earnings dates on or before today and
+            the next ``EVENT_EARNINGS_UPCOMING`` after it, ascending; the newest
+            ``DIVIDEND_LIMIT`` dividends with the uncapped count; the newest
+            ``SPLIT_LIMIT`` splits; empty tuples, a zero count and no stamp when the
+            instrument has none.
+        """
+        ...
+
+
+@runtime_checkable
+class CalendarReader(Protocol):
+    """Read-only access to the four market-wide calendars, for the CAL screen.
+
+    The calendars name no instrument. The read is bounded by
+    :data:`portopt_db.stored_views.CALENDAR_ROW_LIMIT` and by a window of at most
+    :data:`portopt_db.stored_views.CALENDAR_MAX_DAYS` days, and runs inside a read-only
+    transaction under a statement time limit.
+    """
+
+    def calendar(
+        self, kind: CalendarKind, start: dt.date, end: dt.date
+    ) -> CalendarView:
+        """Read the rows of one calendar inside a date window.
+
+        Args:
+            kind: Which of the four calendars to read.
+            start: The first day of the window.
+            end: The last day of the window, inclusive.
+
+        Returns:
+            The rows ordered by date and cut at ``CALENDAR_ROW_LIMIT``, the exact count
+            of the window and the newest stamp among its rows; an empty tuple, a zero
+            count and no stamp for an empty window.
+
+        Raises:
+            ValueError: ``end`` is before ``start`` or the window is wider than
+                ``CALENDAR_MAX_DAYS`` days.
+        """
+        ...
+
+
 __all__ = [
     "AnalystReader",
+    "CalendarReader",
+    "EventsReader",
+    "FilingsReader",
     "FundamentalsReader",
     "FxRatePoint",
     "FxRateReader",
+    "HoldersReader",
+    "InsidersReader",
     "InstrumentClass",
     "InstrumentHit",
     "InstrumentSearchReader",
     "InstrumentSummary",
+    "NewsReader",
+    "OptionsReader",
     "PriceBar",
     "PriceReader",
     "ProfileReader",

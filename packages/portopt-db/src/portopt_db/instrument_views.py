@@ -544,6 +544,29 @@ class SecuritySummary:
         actions_total: How many analyst rating changes are stored.
         last_action: The date of the newest rating change; ``None`` when there are none.
         target_updated_at: When the price targets were last fetched.
+        holders_updated_at: The newest ``updated_at`` among the ownership breakdown and
+            the institutional and fund holders; ``None`` when none is stored.
+        insiders_updated_at: The newest ``updated_at`` among the insider summary, the
+            roster and the transactions; ``None`` when none is stored.
+        insider_transactions: How many insider transactions are stored.
+        options_as_of: The date of the newest options snapshot; ``None`` without one.
+        options_expiries: How many distinct expiries the newest snapshot holds; zero
+            without a snapshot.
+        filings_total: How many SEC filings are stored.
+        filings_newest: The date of the newest filing; ``None`` when there are none.
+        news_total: How many news articles are stored.
+        news_fetched_at: The newest ``updated_at`` among the articles, which says when
+            the news job last saw the feed; ``None`` without an article.
+        news_newest: The newest publish time among the articles; ``None`` when there are
+            none or none is dated.
+        events_updated_at: The newest ``updated_at`` among the earnings dates, the
+            dividends and the splits; ``None`` when none is stored.
+        dividends_total: How many dividends are stored.
+        next_earnings: The first earnings date after today; ``None`` when none is
+            stored. A date equal to today counts as past, as on the EVT screen.
+
+    The last thirteen fields default to ``None`` or zero, so a construction that names
+    only the first eight keeps working.
     """
 
     profile_updated_at: dt.datetime | None
@@ -554,6 +577,19 @@ class SecuritySummary:
     actions_total: int
     last_action: dt.date | None
     target_updated_at: dt.datetime | None
+    holders_updated_at: dt.datetime | None = None
+    insiders_updated_at: dt.datetime | None = None
+    insider_transactions: int = 0
+    options_as_of: dt.date | None = None
+    options_expiries: int = 0
+    filings_total: int = 0
+    filings_newest: dt.date | None = None
+    news_total: int = 0
+    news_fetched_at: dt.datetime | None = None
+    news_newest: dt.datetime | None = None
+    events_updated_at: dt.datetime | None = None
+    dividends_total: int = 0
+    next_earnings: dt.date | None = None
 
 
 __all__ = [

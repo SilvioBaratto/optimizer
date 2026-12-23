@@ -37,6 +37,7 @@ from fund.tui.workspace.registry import LEGACY_KEYS, chips_for
 from fund.tui.workspace.ticker import TickerAware
 
 if TYPE_CHECKING:
+    from fund.tui._views.news_article_pane import SiblingChips
     from fund.tui._views.sec import SecView
     from fund.tui._views.table_widgets import GridTable
 
@@ -371,7 +372,12 @@ class Workspace(Container):
     def on_grid_table_instrument_chosen(
         self, message: GridTable.InstrumentChosen
     ) -> None:
-        """Load the instrument of a clicked table cell into the whole workspace."""
+        """Load the instrument of a clicked table cell or calendar row everywhere."""
+        message.stop()
+        self.set_ticker(message.symbol)
+
+    def on_sibling_chips_chosen(self, message: SiblingChips.Chosen) -> None:
+        """Load the instrument of a clicked "also in" chip into the whole workspace."""
         message.stop()
         self.set_ticker(message.symbol)
 

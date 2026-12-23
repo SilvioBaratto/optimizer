@@ -127,8 +127,9 @@ converted between currencies (a `GBp` quote reads `pence`). A header gives how l
 data was stored and flags it `stale` after 4 days (profile, analysts) or 10 days
 (statements, valuation, estimates, surprises). An unknown symbol, a listing with nothing
 stored and a delisted listing each get a sentence, and a failed read says so and waits for
-`r`, which reads again on all four. **SEC** is the hub: a row each for GP, DES, FA and ANR
-with the age of its data; `↑`/`↓` move and `enter` or a click opens that function on the
+`r`, which reads again on all four. **SEC** is the hub: a row each for GP, DES, FA, ANR,
+HDS, INS, OMON, FIL, N and EVT with what is stored and the age of its data (`none stored`
+for an empty domain); `↑`/`↓` move and `enter` or a click opens that function on the
 same symbol. **DES** is the profile (identity, quote and valuation, ownership and risk, the
 business summary), scrolled with the arrow, page, `Home` and `End` keys. **FA** is the
 financials: `1` to `6` choose the income statement, balance sheet, cash flow, valuation
@@ -139,7 +140,26 @@ percent); one the catalogue does not know prints raw with `unit not known`. **AN
 analysts: the rating distribution of each stored snapshot, the price target against the
 current price and the rating changes, 25 a page (`n` and `p`) from the newest 200.
 
-**TABLE** (database browser) is a sixteenth function, in the menu's Research group, one panel
+**HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions and **CAL**
+the twenty-second, in the menu's Markets group, one panel each. They read on the same
+terms as SEC to ANR (a sentence for an unknown symbol, a listing with nothing stored and a
+delisted listing; `r` reads again; a missing figure prints `-`) and flag data `stale` after
+4 days (holders, insiders, news judged on the last fetch, events) or 10 days (options,
+filings, calendars). **HDS** is the holders: the ownership summary and the institutional
+and fund holders, 100 of each, largest first. **INS** is the insiders: the six-month
+summary, the roster and the newest 200 transactions, 25 a page (`n` and `p`); a
+transaction's value is in US dollars whatever the listing's currency, a holder's value in
+the listing's quote unit. **OMON** is the options: the newest stored snapshot as a strike
+ladder, calls left and puts right, one expiry at a time (`1` to `8`, `n` and `p`). **FIL**
+is the filings: the newest 200, 25 a page, and `1` to `7` limit the table to one form.
+**N** is the news: the newest 100 headlines, and `enter` or a click reads one article as
+plain text with chips for up to 24 other instruments that carried it. **EVT** is the
+earnings dates, dividends and splits. **CAL** follows no ticker: one calendar at a time
+(earnings, IPOs, splits or economic events, `1` to `4`) for the next 7 days, the next 30
+or the past 7 (`w`), 25 rows a page; a click or `enter` on a row with a ticker links the
+workspace to it when the ticker is a stored listing.
+
+**TABLE** (database browser) is a twenty-third function, in the menu's Research group, one panel
 at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,

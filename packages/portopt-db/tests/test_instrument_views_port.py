@@ -214,6 +214,44 @@ def test_profile_view_carries_the_fields_the_screens_read() -> None:
     }
 
 
+def test_security_summary_stored_data_fields_default_to_none_or_zero() -> None:
+    """Validates SecuritySummary: the fields the six stored-data rows of the SEC hub
+    read exist beside the eight of 3b and default to ``None`` or ``0``, so a
+    construction that names only the 3b fields still works."""
+    stored_data_defaults: dict[str, object] = {
+        "holders_updated_at": None,
+        "insiders_updated_at": None,
+        "insider_transactions": 0,
+        "options_as_of": None,
+        "options_expiries": 0,
+        "filings_total": 0,
+        "filings_newest": None,
+        "news_total": 0,
+        "news_fetched_at": None,
+        "news_newest": None,
+        "events_updated_at": None,
+        "dividends_total": 0,
+        "next_earnings": None,
+    }
+
+    summary = SecuritySummary(None, (), None, None, None, 0, None, None)
+
+    assert {name: getattr(summary, name) for name in stored_data_defaults} == (
+        stored_data_defaults
+    )
+    assert {field.name for field in dataclasses.fields(SecuritySummary)} == {
+        "profile_updated_at",
+        "statements",
+        "estimates_updated_at",
+        "analyst_count",
+        "recommendations_updated_at",
+        "actions_total",
+        "last_action",
+        "target_updated_at",
+        *stored_data_defaults,
+    }
+
+
 def test_the_port_module_imports_only_the_standard_library() -> None:
     """Validates portopt_db.instrument_views: importing it loads no module outside the
     standard library and ``portopt_db`` itself, so the cockpit can type against the

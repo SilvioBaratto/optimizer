@@ -90,14 +90,35 @@ def _has_no_items(view: Sized) -> bool:
 
 
 def _summary_is_empty(summary: SecuritySummary) -> bool:
+    # Every domain counts, so a listing that stores only filings or news still opens the
+    # hub instead of reading as unknown; an analyst count of zero is a stored snapshot.
+    stamps = (
+        summary.profile_updated_at,
+        summary.estimates_updated_at,
+        summary.recommendations_updated_at,
+        summary.target_updated_at,
+        summary.holders_updated_at,
+        summary.insiders_updated_at,
+        summary.options_as_of,
+        summary.filings_newest,
+        summary.news_fetched_at,
+        summary.news_newest,
+        summary.events_updated_at,
+        summary.next_earnings,
+    )
+    counts = (
+        len(summary.statements),
+        summary.actions_total,
+        summary.insider_transactions,
+        summary.options_expiries,
+        summary.filings_total,
+        summary.news_total,
+        summary.dividends_total,
+    )
     return (
-        summary.profile_updated_at is None
-        and not summary.statements
-        and summary.estimates_updated_at is None
-        and summary.analyst_count is None
-        and summary.recommendations_updated_at is None
-        and summary.actions_total == 0
-        and summary.target_updated_at is None
+        summary.analyst_count is None
+        and all(stamp is None for stamp in stamps)
+        and not any(counts)
     )
 
 
@@ -121,12 +142,32 @@ def _status(delisted_at: dt.date | None, view: object | None) -> InstrumentStatu
     return InstrumentStatus.NO_DATA if view is None else InstrumentStatus.OK
 
 
-def _read(
+def read_instrument(
     session: Any,
     symbol: str,
     read: Callable[[uuid.UUID], T | None],
     is_empty: Callable[[T], bool] = _never_empty,
 ) -> InstrumentRead[T]:
+    """Resolve ``symbol`` to a listing and read one view of it, with a status.
+
+    The shared core of every instrument read: :mod:`fund.observe_instrument` and
+    :mod:`fund.observe_stored` each wrap it around one reader method.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol, spelled exactly as stored; a different case finds no
+            listing.
+        read: Reads the view for the listing's id; ``None`` means no row exists.
+        is_empty: Whether a view the reader returned holds nothing worth showing, which
+            makes it ``None`` in the answer.
+
+    Returns:
+        The read; see :class:`InstrumentRead` for what each status means.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed the symbol lookup or ``read``;
+            it propagates unchanged.
+    """
     # Imported here so ``import fund.observe`` does not load the database layer.
     from fund.readers import price_reader, profile_reader
 
@@ -158,7 +199,8 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
     The view is the fetch stamps and counts of every domain, never a figure. It is
     ``None``, and the status ``NO_DATA``, when no domain has a row: no profile stamp,
     no statement group, no estimate stamp, no analyst rating or count, no price-target
-    stamp and no rating change.
+    stamp, no rating change, and no holders, insiders, options, filings, news or event
+    stamp or count.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.
@@ -175,7 +217,7 @@ def security_summary(session: Any, symbol: str) -> InstrumentRead[SecuritySummar
     """
     from fund.readers import security_summary_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: security_summary_reader(session).summary(instrument_id),
@@ -205,7 +247,7 @@ def instrument_profile(session: Any, symbol: str) -> InstrumentRead[ProfileView]
     """
     from fund.readers import profile_reader
 
-    profile_answer = _read(
+    profile_answer = read_instrument(
         session,
         symbol,
         lambda instrument_id: profile_reader(session).profile(instrument_id),
@@ -238,7 +280,7 @@ def statement_overview(
     """
     from fund.readers import fundamentals_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: tuple(
@@ -274,7 +316,7 @@ def instrument_statement(
     """
     from fund.readers import fundamentals_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: fundamentals_reader(session).statement_table(
@@ -304,7 +346,7 @@ def instrument_estimates(session: Any, symbol: str) -> InstrumentRead[EstimatesV
     """
     from fund.readers import fundamentals_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: fundamentals_reader(session).estimates(instrument_id),
@@ -333,7 +375,7 @@ def instrument_surprises(session: Any, symbol: str) -> InstrumentRead[SurprisesV
     """
     from fund.readers import fundamentals_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: fundamentals_reader(session).surprises(instrument_id),
@@ -364,7 +406,7 @@ def instrument_analysts(session: Any, symbol: str) -> InstrumentRead[AnalystView
     """
     from fund.readers import analyst_reader
 
-    return _read(
+    return read_instrument(
         session,
         symbol,
         lambda instrument_id: analyst_reader(session).analysts(instrument_id),
@@ -380,6 +422,7 @@ __all__ = [
     "instrument_profile",
     "instrument_statement",
     "instrument_surprises",
+    "read_instrument",
     "security_summary",
     "statement_overview",
 ]
