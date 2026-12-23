@@ -17,6 +17,10 @@ __all__ = ["OpenInstrument"]
 class OpenInstrument(Message):
     """The user chose an instrument listed on a screen.
 
+    The posting screen checks the universe, from what its own read says of the symbol,
+    and tells the user when no listing carries it. The workspace links the symbol
+    without checking it.
+
     Attributes:
         symbol: The Yahoo symbol of the chosen instrument.
         source: The function key of the screen that posted it, so the workspace can
@@ -27,8 +31,8 @@ class OpenInstrument(Message):
         """Ask for the instrument ``symbol`` to be opened.
 
         Args:
-            symbol: The Yahoo symbol to link. The screen posts only a symbol that a
-                listing in the universe carries.
+            symbol: The Yahoo symbol to link, one that the posting screen found on a
+                listing of the universe.
             source: The function key of the posting screen.
         """
         super().__init__()

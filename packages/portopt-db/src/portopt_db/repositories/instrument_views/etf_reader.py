@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Any, TypeVar
+from typing import TypeVar
 
 import sqlalchemy as sa
 from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -51,17 +51,6 @@ _DatedT = TypeVar(
 _WeightedT = TypeVar("_WeightedT", ETFHolding, ETFSectorWeight, ETFBondRating)
 
 _EMPTY_MIX = MixView(None, None, None, None, None)
-_METADATA_FIELD_NAMES = (
-    "fund_family",
-    "category",
-    "legal_type",
-    "expense_ratio",
-    "total_assets",
-    "net_asset_value",
-    "currency",
-    "description",
-    "as_of",
-)
 
 
 def _newest_row(
@@ -181,20 +170,19 @@ def _bond_profile(session: Session, instrument_id: uuid.UUID) -> BondProfile | N
     return BondProfile(to_float(row.duration), to_float(row.maturity), row.as_of)
 
 
-def _metadata_fields(metadata: ETFMetadata | None) -> dict[str, Any]:
-    if metadata is None:
-        return dict.fromkeys(_METADATA_FIELD_NAMES)
-    return {
-        "fund_family": metadata.fund_family,
-        "category": metadata.category,
-        "legal_type": metadata.legal_type,
-        "expense_ratio": to_float(metadata.expense_ratio),
-        "total_assets": to_float(metadata.aum),
-        "net_asset_value": to_float(metadata.nav),
-        "currency": metadata.base_currency,
-        "description": metadata.description,
-        "as_of": metadata.as_of,
-    }
+def _facts(metadata: ETFMetadata, turnover: float | None) -> EtfFacts:
+    return EtfFacts(
+        fund_family=metadata.fund_family,
+        category=metadata.category,
+        legal_type=metadata.legal_type,
+        expense_ratio=to_float(metadata.expense_ratio),
+        total_assets=to_float(metadata.aum),
+        net_asset_value=to_float(metadata.nav),
+        turnover=to_float(turnover),
+        currency=metadata.base_currency,
+        description=metadata.description,
+        as_of=metadata.as_of,
+    )
 
 
 class EtfReadRepository:
@@ -319,4 +307,5 @@ class EtfReadRepository:
             turnover = (
                 None if operations is None else operations.annual_holdings_turnover
             )
-            return EtfFacts(**_metadata_fields(metadata), turnover=to_float(turnover))
+            # A fund with operations only reads an unsaved empty row, all ``None``.
+            return _facts(metadata or ETFMetadata(), turnover)

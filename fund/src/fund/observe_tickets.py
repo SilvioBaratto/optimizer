@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from fund.pricing import BPS_PER_UNIT, DUST_WEIGHT
+from fund.pricing import BPS_PER_UNIT, DUST_WEIGHT, held_weights
 
 if TYPE_CHECKING:
     from portopt_db.models import PaperOrder, PortfolioJournal
@@ -261,9 +261,10 @@ def _charged_for(order: PaperOrder, sold_out: float) -> bool:
     rate = (_slippage_bps(order.lines) or 0.0) / BPS_PER_UNIT
     if not rate:
         return True
-    of_lines = sum(line.get("slippage_cost", 0.0) for line in order.lines)
-    charged = (order.total_slippage_cost - of_lines) / rate / order.notional
-    return math.isclose(charged, sold_out, abs_tol=DUST_WEIGHT)
+    lines_slippage_total = sum(line.get("slippage_cost", 0.0) for line in order.lines)
+    exits_slippage = order.total_slippage_cost - lines_slippage_total
+    implied_sold_out_weight = exits_slippage / rate / order.notional
+    return math.isclose(implied_sold_out_weight, sold_out, abs_tol=DUST_WEIGHT)
 
 
 def _ticket(
@@ -328,8 +329,8 @@ def _exited_rows(order: PaperOrder, previous: PaperOrder | None) -> list[TicketL
     held = {line["ticker"] for line in order.lines}
     return [
         _exited_row(ticker, -weight * order.notional)
-        for ticker, weight in sorted(previous.weights.items())
-        if abs(weight) > DUST_WEIGHT and ticker not in held
+        for ticker, weight in sorted(held_weights(previous.weights).items())
+        if ticker not in held
     ]
 
 
