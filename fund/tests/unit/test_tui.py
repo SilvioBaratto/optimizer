@@ -43,7 +43,12 @@ from _fund_fakes import (
     seed_panel,
     threaded_sqlite_engine,
 )
-from _workspace_helpers import open_view, pick_from_menu
+from _workspace_helpers import (
+    open_view,
+    pick_from_menu,
+    queued_scrolls_ran,
+    scrolled_until,
+)
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 from portopt_db.models import Exchange, HumanAuditLog, PaperOrder
@@ -426,6 +431,20 @@ async def test_poll_tick_after_teardown_is_a_noop(shell_env) -> None:
     async with app.run_test(size=_SIZE) as pilot:
         await pilot.pause()
     app._poll()
+
+
+@pytest.mark.asyncio
+async def test_a_poll_read_that_lands_after_teardown_paints_nothing(shell_env) -> None:
+    """A read on a worker can come back after the DOM is gone, with nothing to paint.
+
+    Validates fund.tui.app.ShellApp._finish_poll_read.
+    """
+    app = _make_shell(shell_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+    painted: list[object] = []
+    app._finish_poll_read("posture", painted.append, "the read")
+    assert painted == []
 
 
 @pytest.mark.asyncio
@@ -3720,11 +3739,14 @@ async def _focus_and_settle(pilot, widget) -> None:
 
     Textual scrolls a newly focused widget in only after the next refresh and animates
     the move, so ``pilot.pause()`` alone can return before the scroll starts or while
-    it is mid-flight. Waiting for the animator, then for the queue to drain again,
-    makes the offset a test reads the settled one, on a slow runner as well.
+    it is mid-flight. Waiting until the widget is wholly in view, then for the
+    animator, makes the offset a test reads the settled one, on a slow runner as well.
+    The widget must sit in a screen's ``.q-form`` and be small enough to fit in view.
     """
+    screen = widget.screen
+    form = screen.query_one(".q-form")
     widget.focus()
-    await pilot.pause()
+    await scrolled_until(pilot, form, lambda: screen.can_view_entire(widget))
     await pilot.wait_for_scheduled_animations()
     await pilot.pause()
 
@@ -4405,13 +4427,13 @@ async def test_audit_table_keeps_cursor_and_scroll_across_repaints(shell_env) ->
         view = await _open_audit(app, pilot)
         table = view.query_one("#audit-table", DataTable)
         table.focus()
+        await queued_scrolls_ran(pilot, table)
         table.move_cursor(row=50)
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y > 0)
         scrolled_to = table.scroll_y
-        assert scrolled_to > 0
 
         app._poll()
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y == scrolled_to)
 
         assert table.cursor_row == 50
         assert table.scroll_y == scrolled_to
@@ -4621,24 +4643,23 @@ async def test_audit_repaint_keeps_cursor_and_scroll(shell_env) -> None:
         view = await _open_audit(app, pilot)
         table = view.query_one("#audit-table", DataTable)
         assert table.row_count == 80
+        await queued_scrolls_ran(pilot, table)
         table.move_cursor(row=70)
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y > 0)
         scrolled = table.scroll_y
-        assert scrolled > 0
 
         view.refresh_view()  # what every poll tick does
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y == scrolled)
 
         assert table.cursor_row == 70
         assert table.scroll_y == scrolled
 
         # A viewport scrolled away from the cursor (mouse wheel) is held too.
         table.scroll_to(y=5, animate=False)
-        await pilot.pause()
-        assert table.scroll_y == 5
+        await scrolled_until(pilot, table, lambda: table.scroll_y == 5)
 
         view.refresh_view()
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y == 5)
 
         assert table.cursor_row == 70
         assert table.scroll_y == 5
@@ -4667,9 +4688,9 @@ async def test_audit_filter_change_starts_the_new_timeline_at_the_top(
         view = await _open_audit(app, pilot)
         table = view.query_one("#audit-table", DataTable)
         assert table.row_count == 85
+        await queued_scrolls_ran(pilot, table)
         table.move_cursor(row=70)
-        await pilot.pause()
-        assert table.scroll_y > 0
+        await scrolled_until(pilot, table, lambda: table.scroll_y > 0)
 
         for toggle, rows in (
             (view.toggle_overrides, 5),
@@ -5795,8 +5816,9 @@ async def test_deliberation_detail_scrolls_when_the_report_overflows(shell_env) 
         )
         assert scroller is not None, "no ancestor of the detail pane can scroll"
         scroller.scroll_end(animate=False)
-        await pilot.pause()
-        assert scroller.scroll_y == scroller.max_scroll_y > 0
+        await scrolled_until(
+            pilot, scroller, lambda: scroller.scroll_y == scroller.max_scroll_y
+        )
         assert detail.region.width <= scroller.region.width  # wraps, no sideways spill
 
 
@@ -8264,11 +8286,10 @@ async def test_daily_brief_long_recap_scrolls_and_keeps_the_hint_on_screen(
         pane = view.query_one("#brief-detail", Static).parent
         assert pane is not None and pane.max_scroll_y > 0
         await pilot.press("end")
-        await pilot.pause()
-        assert pane.scroll_y == pane.max_scroll_y  # the tail sections are reachable
+        # The tail sections are reachable.
+        await scrolled_until(pilot, pane, lambda: pane.scroll_y == pane.max_scroll_y)
         await pilot.press("home")
-        await pilot.pause()
-        assert pane.scroll_y == 0
+        await scrolled_until(pilot, pane, lambda: pane.scroll_y == 0)
 
 
 def _brief_with_attribution_flag(*, insufficient_history: bool):
@@ -9305,11 +9326,12 @@ async def test_performance_poll_repaint_keeps_holdings_cursor_and_scroll(
         table = view.query_one("#perf-holdings", DataTable)
         assert table.row_count == 60
         table.focus()
+        await queued_scrolls_ran(pilot, table)
         # Overshoot and come back so the cursor sits mid-viewport. A cursor parked on
         # the viewport edge lands on the same offset after clear() + move_cursor()
         # alone, which would let a lost scroll restore go unnoticed.
         table.move_cursor(row=55)
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y > 0)
         table.move_cursor(row=50)
         await pilot.pause()
         scroll_before = table.scroll_y
@@ -9317,8 +9339,7 @@ async def test_performance_poll_repaint_keeps_holdings_cursor_and_scroll(
         assert scroll_before + table.size.height > 51  # ...and off the bottom edge
 
         app._refresh()  # what every poll tick does
-        await pilot.pause()
-        await pilot.pause()
+        await scrolled_until(pilot, table, lambda: table.scroll_y == scroll_before)
 
         assert table.row_count == 60
         assert table.cursor_row == 50
@@ -11719,10 +11740,11 @@ async def test_deliberation_long_transcript_keeps_cursor_and_scroll_on_growth(
         steps = view.query_one("#delib-steps", DataTable)
         assert steps.row_count == 40
         steps.focus()
+        await queued_scrolls_ran(pilot, steps)
         steps.move_cursor(row=30)
-        await pilot.pause()
+        # The transcript is taller than the pane.
+        await scrolled_until(pilot, steps, lambda: steps.scroll_y > 0)
         scrolled_to = steps.scroll_y
-        assert scrolled_to > 0  # the transcript is taller than the pane
 
         with shell_env.get_session() as session:  # the run grows by one step
             AgentRunRepository(session).append_decision(
@@ -11730,10 +11752,9 @@ async def test_deliberation_long_transcript_keeps_cursor_and_scroll_on_growth(
             )
             session.commit()
         app._refresh()
-        await pilot.pause()
-        await pilot.pause()
-
         assert steps.row_count == 41
+        await scrolled_until(pilot, steps, lambda: steps.scroll_y == scrolled_to)
+
         assert steps.cursor_row == 30
         assert steps.scroll_y == scrolled_to
 

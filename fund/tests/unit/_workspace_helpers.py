@@ -14,7 +14,7 @@ from fund.tui.workspace import MenuBar, get_function
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from textual.containers import VerticalScroll
+    from textual.widget import Widget
 
     from fund.tui.app import ShellApp
     from fund.tui.views import ShellView
@@ -28,14 +28,17 @@ SCROLL_SETTLE_SECONDS = 2.0
 
 
 async def scrolled_until(
-    pilot: Pilot, scroll: VerticalScroll, reached: Callable[[], bool]
+    pilot: Pilot, scroll: Widget, reached: Callable[[], bool]
 ) -> None:
     """Pause until a scroll that Textual defers has happened, then let it repaint.
 
-    ``scroll_end``, ``scroll_home``, ``scroll_to`` and the scroll keys post their move
-    to run after the next screen refresh, so one ``pilot.pause()`` can return before the
-    move and a test that reads ``scroll_y`` then sees the place it had before. The wait
-    is a bounded loop of pauses, never a sleep.
+    ``scroll_end``, ``scroll_home``, ``scroll_to``, the scroll keys, a table's cursor
+    move, the focus of a widget out of view and a repaint that puts a table's viewport
+    back all post their move to run after the next screen refresh, so one
+    ``pilot.pause()`` can return before the move and a test that reads ``scroll_y`` then
+    sees the place it had before. The wait is a loop of pauses, never a sleep. Its bound
+    is for a scroll that never starts: one that is already animating is waited out,
+    because a starved animation can take longer than any fixed bound.
 
     Args:
         pilot: The pilot of the run.
@@ -54,7 +57,33 @@ async def scrolled_until(
                 f"scroll_y={scroll.scroll_y}, max_scroll_y={scroll.max_scroll_y}"
             )
         await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
     await pilot.pause()
+
+
+async def queued_scrolls_ran(pilot: Pilot, widget: Widget) -> None:
+    """Wait until the scrolls ``widget`` has already queued have run.
+
+    Painting a table queues a scroll that puts its viewport back, while a cursor move
+    scrolls at once. A test that moves the cursor before the queued scroll has run can
+    have it land on top of the move.
+
+    Args:
+        pilot: The pilot of the run.
+        widget: The widget that was just painted.
+
+    Raises:
+        pytest.fail.Exception: the queued callbacks did not run within
+            :data:`SCROLL_SETTLE_SECONDS`.
+    """
+    ran: list[bool] = []
+
+    def after_queued_scrolls() -> None:
+        ran.append(True)
+
+    # Deferred callbacks run in the order they were queued.
+    widget.call_after_refresh(after_queued_scrolls)
+    await scrolled_until(pilot, widget, lambda: bool(ran))
 
 
 async def open_view(app: ShellApp, key: str, pilot: Pilot | None = None) -> ShellView:

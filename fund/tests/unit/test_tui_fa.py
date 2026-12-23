@@ -265,6 +265,11 @@ def _screen_row(app: ShellApp, text: str) -> str:
     return next(row for row in _screen_lines(app) if text in row)
 
 
+async def _until_drawn(pilot: Pilot, app: ShellApp, text: str) -> None:
+    """Wait for ``text`` on screen: the data behind it changes before it is drawn."""
+    await _until(pilot, lambda: any(text in row for row in _screen_lines(app)))
+
+
 def _database_error() -> OperationalError:
     return OperationalError("SELECT 1", {}, Exception("boom"))
 
@@ -409,13 +414,13 @@ async def test_the_period_chips_switch_between_annual_and_quarterly(
 
         await _choose(app, pilot, "m")
 
-        assert "FA AAA  Income  quarterly" in _screen_row(app, "FA AAA")
+        await _until_drawn(pilot, app, "FA AAA  Income  quarterly")
         assert len(_cells(view)[0]) - 1 > 8
         assert _QUARTER_PERIODS[0].isoformat() in "\n".join(_screen_lines(app))
 
         await _choose(app, pilot, "y")
 
-        assert "FA AAA  Income  annual" in _screen_row(app, "FA AAA")
+        await _until_drawn(pilot, app, "FA AAA  Income  annual")
 
 
 @pytest.mark.asyncio
@@ -756,7 +761,7 @@ async def test_two_quick_choices_end_on_the_last_one(fa_env, world) -> None:
 
         assert view.state.mode is FaMode.CASH_FLOW
         assert "Total Assets" not in _labels(view)
-        assert "FA AAA  Cash flow" in _screen_row(app, "FA AAA")
+        await _until_drawn(pilot, app, "FA AAA  Cash flow")
         assert world.calls.count("statement_table") <= 3
 
 
