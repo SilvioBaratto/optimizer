@@ -36,6 +36,7 @@ from textual.pilot import Pilot
 from fund.tui import views as tui_views
 from fund.tui._views.instrument_text import delisted_banner
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.sec import SecView
 from fund.tui._views.sec_model import (
     ROW_KEYS,
@@ -801,6 +802,54 @@ async def test_a_function_that_is_already_open_is_only_made_active(
 
         assert app.workspace.visible_keys() == before
         assert app.workspace.active_key == "des"
+
+
+# --- a screen that asks for an instrument ---------------------------------------
+
+
+async def _ask_from_holdings(app: ShellApp, pilot: Pilot, symbol: str) -> None:
+    """Post from HOLD what a click on one of its holdings posts, and wait for DES."""
+    app.workspace.view("hold").post_message(OpenInstrument(symbol, "hold"))
+    await _until(pilot, lambda: app.workspace.active_key == "des")
+
+
+@pytest.mark.asyncio
+async def test_an_open_instrument_message_links_and_shows_des(sec_env, world) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await open_view(app, "hold", pilot)
+        app.workspace.set_arrangement(
+            Arrangement.SIDE_BY_SIDE, width=_FULL[0], height=_FULL[1]
+        )
+        await pilot.pause()
+        source_slot = app.workspace.visible_keys().index("hold")
+
+        await _ask_from_holdings(app, pilot, "BBB")
+
+        visible = app.workspace.visible_keys()
+        assert len(visible) == 2
+        assert visible[source_slot] == "hold"
+        assert visible[1 - source_slot] == "des"
+        assert app.workspace.ticker == "BBB"
+        des = app.workspace.view("des")
+        assert app.focused is des
+        await _until(pilot, lambda: des.shown_symbol == "BBB")
+
+
+@pytest.mark.asyncio
+async def test_with_one_panel_des_replaces_the_screen_that_asked(
+    sec_env, world
+) -> None:
+    app = _make_shell(sec_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await open_view(app, "hold", pilot)
+
+        await _ask_from_holdings(app, pilot, "BBB")
+
+        assert app.workspace.visible_keys() == ("des",)
+        assert app.workspace.ticker == "BBB"
+        des = app.workspace.view("des")
+        await _until(pilot, lambda: des.shown_symbol == "BBB")
 
 
 # --- no row to choose -----------------------------------------------------------

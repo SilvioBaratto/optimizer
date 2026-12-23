@@ -166,6 +166,9 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("fil", "Filings"),
     ("n", "News"),
     ("evt", "Events"),
+    ("hold", "Holdings"),
+    ("mix", "Exposure"),
+    ("tickets", "Tickets"),
     ("cal", "Calendars"),
     ("table", "Tables"),
 )

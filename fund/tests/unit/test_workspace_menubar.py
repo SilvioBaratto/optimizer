@@ -182,8 +182,22 @@ async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) ->
             "FIL  Filings",
             "N  News",
             "EVT  Events",
+            "HOLD  Holdings",
+            "MIX  Exposure",
             "CAL  Calendars",
         ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_tickets_closes_the_fund_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Fund")
+        assert _rows(app)[-1] == "TICKETS  Tickets"
         await pilot.press("escape")
         await pilot.pause()
 
@@ -221,6 +235,10 @@ async def test_the_markets_menu_fits_an_80_by_24_terminal_without_scrolling(
         ("fil nvda", "fil", "nvda"),
         ("EVT msft", "evt", "msft"),
         ("CAL", "cal", ""),
+        ("HOLD vwce.de", "hold", "vwce.de"),
+        ("vwce.de mix", "mix", "vwce.de"),
+        ("Exposure VWCE.DE", "mix", "VWCE.DE"),
+        ("TICKETS", "tickets", ""),
     ],
 )
 def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
@@ -246,6 +264,9 @@ def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
         ("news", ["n"]),
         ("event", ["evt"]),
         ("calend", ["cal"]),
+        ("holdin", ["hold"]),
+        ("expos", ["mix"]),
+        ("ticke", ["tickets"]),
     ],
 )
 def test_the_command_bar_suggests_an_instrument_screen_from_a_few_letters(

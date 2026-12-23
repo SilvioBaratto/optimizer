@@ -373,8 +373,9 @@ _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "enter opens a row, article, ticker"
 # The help merges the screens into family lines (scroll, paging, one line for FA, one
 # for the screens with a mode of their own), so a function is named on every line of
-# its family and each word listed here must be on one of them. SEC, FIL, N and CAL keep
-# a row cursor on the arrows, so they never share the line that says the arrows scroll.
+# its family and each word listed here must be on one of them. SEC, FIL, N, CAL, HOLD
+# and TICKETS keep a row cursor on the arrows, so they never share the line that says
+# the arrows scroll.
 _HELP_WORDS_BY_FUNCTION = {
     "SEC": (_MOVE_WORDS, _JUMP_WORDS, _ENTER_WORDS, "r reload"),
     "DES": (_SCROLL_WORDS, "r reload"),
@@ -395,8 +396,11 @@ _HELP_WORDS_BY_FUNCTION = {
         _JUMP_WORDS,
         "r reload",
     ),
+    "HOLD": ("HOLD ↑ ↓ ↵ r",),
+    "MIX": (_SCROLL_WORDS, "r reload"),
+    "TICKETS": ("TICKETS ↑ ↓ ↵ r",),
 }
-_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL")
+_ROW_CURSOR_FUNCTIONS = ("SEC", "FIL", "N", "CAL", "HOLD", "TICKETS")
 _HELP_BODY_LINES = 21
 _HELP_TOKEN_BREAKS = re.compile(r"[\s/,:;()]+")
 

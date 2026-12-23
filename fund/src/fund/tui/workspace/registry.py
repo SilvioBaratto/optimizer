@@ -3,9 +3,10 @@
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
 :data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
-price chart ``GP``, the ten instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
-``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, the market-wide calendars
-``CAL`` and the database table list ``TABLE`` follow them; their keys and titles are in
+price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
+tickets ``TICKETS``, the market-wide calendars ``CAL`` and the database table list
+``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -186,6 +187,18 @@ _TABLES = FunctionSpec(
 )
 
 
+# A Fund screen, though not one of the legacy views: it shows the header portfolio's
+# tickets, so it takes no instrument.
+_TICKETS = FunctionSpec(
+    key="tickets",
+    code="TICKETS",
+    title="Tickets",
+    group=GROUP_FUND,
+    accepts=Accepts.NONE,
+    singleton=True,
+)
+
+
 def _instrument_screen(key: str, title: str) -> FunctionSpec:
     """Build a read-only screen of one listing's stored data.
 
@@ -202,11 +215,11 @@ def _instrument_screen(key: str, title: str) -> FunctionSpec:
     )
 
 
-# Between GP and the calendars, in the order a user reads about a listing: where it
-# stands, what it is, what it earns, what the analysts say, who holds it, who trades it,
-# its options, its filings, its news and its dated events. The keys and titles are
-# written again in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to
-# this registry.
+# After GP, in the order a user reads about a listing: where it stands, what it is, what
+# it earns, what the analysts say, who holds it, who trades it, its options, its
+# filings, its news, its dated events and, for a fund, what it holds and is made of. The
+# keys and titles are written again in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a
+# test keeps equal to this registry.
 _INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
     _instrument_screen("sec", "Security"),
     _instrument_screen("des", "Description"),
@@ -218,6 +231,8 @@ _INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
     _instrument_screen("fil", "Filings"),
     _instrument_screen("n", "News"),
     _instrument_screen("evt", "Events"),
+    _instrument_screen("hold", "Holdings"),
+    _instrument_screen("mix", "Exposure"),
 )
 
 # Market-wide, so it follows no instrument.
@@ -234,6 +249,7 @@ FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
     *_INSTRUMENT_SCREENS,
+    _TICKETS,
     _CALENDARS,
     _TABLES,
 )

@@ -23,6 +23,7 @@ from textual.app import ComposeResult
 from textual.containers import Container
 from textual.message import Message
 
+from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.shell import ShellView
 from fund.tui.workspace.layout import (
     SLOT_COUNT,
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
     from fund.tui._views.news_article_pane import SiblingChips
     from fund.tui._views.sec import SecView
     from fund.tui._views.table_widgets import GridTable
+
+_DESCRIPTION_KEY = "des"
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
     Arrangement.ONE: "-one",
@@ -384,18 +387,21 @@ class Workspace(Container):
     def on_sec_view_selected(self, message: SecView.Selected) -> None:
         """Open the function a row of the SEC hub names, and move focus into it.
 
-        With several panels visible the function opens in the slot that follows the
-        hub's, wrapping from the last slot to the first. With one panel it takes the
-        hub's own slot, so the hub is replaced and keeps its state. A function that is
-        already visible is only made active. The workspace ticker needs no handing over:
-        every linked panel, shown or hidden, already holds it. The opened function is
-        repainted before focus moves, which starts its read, as the menu bar's route
-        does through the app's refresh.
+        The function opens as :meth:`_open_beside` places it. The workspace ticker
+        needs no handing over: every linked panel, shown or hidden, already holds it.
         """
         message.stop()
-        panel = self.show(message.key, slot=self._slot_after(message.hub))
-        panel.view.refresh_view()
-        panel.view.focus_primary()
+        self._open_beside(message.key, message.hub)
+
+    def on_open_instrument(self, message: OpenInstrument) -> None:
+        """Link the instrument a screen lists and show its description.
+
+        The description opens as :meth:`_open_beside` places it, so the screen that
+        asked stays visible whenever a second panel is on screen.
+        """
+        message.stop()
+        self.set_ticker(message.symbol)
+        self._open_beside(_DESCRIPTION_KEY, message.source)
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
         """Announce a link flip; the panel has already stored the new value.
@@ -434,6 +440,19 @@ class Workspace(Container):
         if not 0 <= slot < len(visible):
             raise ValueError(f"slot {slot} is not one of the {len(visible)} visible")
         return slot
+
+    def _open_beside(self, key: str, source: str) -> None:
+        """Show ``key`` next to the screen ``source`` and move focus into it.
+
+        With several panels visible it opens in the slot that follows ``source``'s,
+        wrapping from the last slot to the first. With one panel it takes that screen's
+        own slot, so the screen is replaced and keeps its state. A function that is
+        already visible is only made active. It is repainted before focus moves, which
+        starts its read, as the menu bar's route does through the app's refresh.
+        """
+        panel = self.show(key, slot=self._slot_after(source))
+        panel.view.refresh_view()
+        panel.view.focus_primary()
 
     def _slot_after(self, key: str) -> int | None:
         """The visible slot after ``key``'s, wrapping; ``None`` when it is hidden."""

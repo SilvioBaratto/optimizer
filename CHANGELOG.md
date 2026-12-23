@@ -142,6 +142,11 @@ The entries under Security affect privacy or configuration and come first.
   `instrument_mix` and `instrument_facts`, each answering an `EtfRead` (the listing's
   type and what is stored for the fund) through the new `fund.readers.etf_reader`; a
   listing that is not an ETF has nothing read about it. No screen calls them yet.
+- **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
+  (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
+  help overlay names them. Their screens are placeholders for now. A screen can ask for a
+  listed instrument to be opened: the workspace links it and shows `DES` beside that
+  screen, or in its place when one panel is shown.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
