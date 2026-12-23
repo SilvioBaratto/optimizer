@@ -142,12 +142,12 @@ percent); one the catalogue does not know prints raw with `unit not known`. **AN
 analysts: the rating distribution of each stored snapshot, the price target against the
 current price and the rating changes, 25 a page (`n` and `p`) from the newest 200.
 
-**HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions and **CAL**
-the twenty-fifth, in the menu's Markets group, one panel each. They read on the same
+**HDS, INS, OMON, FIL, N and EVT** are the sixteenth to twenty-first functions, in the
+menu's Markets group, one panel each. They read on the same
 terms as SEC to ANR (a sentence for an unknown symbol, a listing with nothing stored and a
 delisted listing; `r` reads again; a missing figure prints `-`) and flag data `stale` after
 4 days (holders, insiders, news judged on the last fetch, events) or 10 days (options,
-filings, calendars). **HDS** is the holders: the ownership summary and the institutional
+filings). **HDS** is the holders: the ownership summary and the institutional
 and fund holders, 100 of each, largest first. **INS** is the insiders: the six-month
 summary, the roster and the newest 200 transactions, 25 a page (`n` and `p`); a
 transaction's value is in US dollars whatever the listing's currency, a holder's value in
@@ -156,10 +156,7 @@ ladder, calls left and puts right, one expiry at a time (`1` to `8`, `n` and `p`
 is the filings: the newest 200, 25 a page, and `1` to `7` limit the table to one form.
 **N** is the news: the newest 100 headlines, and `enter` or a click reads one article as
 plain text with chips for up to 24 other instruments that carried it. **EVT** is the
-earnings dates, dividends and splits. **CAL** follows no ticker: one calendar at a time
-(earnings, IPOs, splits or economic events, `1` to `4`) for the next 7 days, the next 30
-or the past 7 (`w`), 25 rows a page; a click or `enter` on a row with a ticker links the
-workspace to it when the ticker is a stored listing.
+earnings dates, dividends and splits.
 
 **HOLD and MIX** are the twenty-second and twenty-third functions, in the menu's Markets
 group, one panel each. They follow the linked ticker and read stored ETF data only, flagged
@@ -175,7 +172,16 @@ for the open one its lines, the sold-out names, the drift and the narrative. `â†
 `enter` or a click opens a ticket or a ticker's `DES` (a ticker no listing carries says it
 is not in the universe) and `r` reads again. It only reads.
 
-**TABLE** (database browser) is a twenty-sixth function, in the menu's Research group, one
+**ECO, FX, MKTS, TOP and CAL** are the twenty-fifth to twenty-ninth functions, in the
+menu's Macro group, between Markets and Research. They are market-wide: none follows a
+ticker, and each shows one panel at a time. Their titles are Economy, Currencies, Market
+summary, Macro news and Calendars. **CAL** shows one calendar at a time (earnings, IPOs,
+splits or economic events, `1` to `4`) for the next 7 days, the next 30 or the past 7
+(`w`), 25 rows a page, read on the same terms as the screens of the Markets group and
+flagged `stale` after 10 days; a click or `enter` on a row with a ticker links the
+workspace to it when the ticker is a stored listing.
+
+**TABLE** (database browser) is a thirtieth function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
@@ -208,4 +214,8 @@ always **dot + label**, never colour alone.
 
 Every data surface reads through the agent-stack-free `fund.observe` seam; the model and
 the `optimizer`/`skfolio` performance tracker are lazy-imported inside workers / method
-bodies, so `import fund.tui.*` stays agent-stack-light (guarded in `test_tui.py`).
+bodies, so `import fund.tui.*` stays agent-stack-light (guarded in `test_tui.py`). The
+reads of the stored economic series and currency rates for `ECO` and `FX` are in
+`fund/observe_macro.py`; behind them are the result types of `portopt_db/macro_views.py`
+and the read-only repositories of `portopt_db/repositories/macro_views/`, which write
+nothing and leave a non-finite value out.

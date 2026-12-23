@@ -520,10 +520,11 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with twenty-six functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with thirty functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
 brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
-data, TICKETS (a portfolio's paper tickets), CAL (the stored market calendars) and TABLE,
+data, TICKETS (a portfolio's paper tickets), the five market-wide screens of the Macro
+menu (ECO, FX, MKTS, TOP and CAL) and TABLE,
 a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
 chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
 on an indexed column, and the cockpit adds no index). The twelve screens follow the linked
