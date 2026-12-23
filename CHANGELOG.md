@@ -149,17 +149,17 @@ The entries under Security affect privacy or configuration and come first.
   description stands in for a missing business summary. A share is unchanged.
 - **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
   (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
-  help overlay names them. Their screens are placeholders for now. A screen can ask for a
-  listed instrument to be opened: the workspace links it and shows `DES` beside that
-  screen, or in its place when one panel is shown.
-- **fund**: `HOLD` replaces its placeholder. For the linked ETF it shows the newest stored
+  help overlay names them. A screen can ask for a listed instrument to be opened: the
+  workspace links it and shows `DES` beside that screen, or in its place when one panel is
+  shown.
+- **fund**: `HOLD` shows its screen. For the linked ETF it shows the newest stored
   holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
   10 days, and what the weights add up to; a weight above 100% is shown as stored with a
   note. `enter` or a click opens `DES` for a holding that is in the universe, and any
   other says so. While a share is linked, the screen stays on the last ETF and says so. A
   `DES` panel that does not follow the linked instrument is still shown the chosen
   holding, and stays unlinked.
-- **fund**: `MIX` replaces its placeholder. For the linked ETF it shows the newest stored
+- **fund**: `MIX` shows its screen. For the linked ETF it shows the newest stored
   asset classes, sectors (largest first, each with a bar), valuation ratios, and the
   duration, maturity and credit ratings of its bonds, each section under its own date and
   flagged stale after 10 days; a section that holds only zeros is left out, and a weight
