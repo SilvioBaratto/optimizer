@@ -57,6 +57,7 @@ __all__ = [
     "build_detail_text",
     "build_quote_text",
     "build_sector_text",
+    "build_sector_title",
 ]
 
 # The regions the sector sweep stores, the one Yahoo scopes everything for first.
@@ -167,6 +168,20 @@ def build_sector_text(
     return BoardText(header, lines[0], rows, _sector_footnote(board.rows))
 
 
+def build_sector_title(name: str, region: str) -> str:
+    """Spell a sector's title, the same before its lists are read as after.
+
+    Args:
+        name: The sector's stored name.
+        region: ISO 3166 alpha-2 code.
+
+    Returns:
+        ``name, region`` on one line without terminal control characters; Rich markup
+        stays as literal characters.
+    """
+    return f"{one_line(name, _NAME_CHARS)}, {one_line(region, _SYMBOL_CHARS)}"
+
+
 def build_detail_text(
     detail: SectorDetail, name: str, width: int = LINE_WIDTH
 ) -> DetailText:
@@ -181,7 +196,7 @@ def build_detail_text(
         The text; the companies' lines are in the order of ``detail.companies``.
     """
     line_width = bounded_width(width)
-    title = f"{one_line(name, _NAME_CHARS)}, {one_line(detail.region, _SYMBOL_CHARS)}"
+    title = build_sector_title(name, detail.region)
     if detail.as_of is not None:
         title = f"{title}  as of {detail.as_of.isoformat()}"
     weights = [company.weight for company in detail.companies]

@@ -28,7 +28,7 @@ from _workspace_helpers import open_view, waited_until
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``mkts_env``)
 from textual.pilot import Pilot
-from textual.widgets import Button
+from textual.widgets import Button, Static
 
 from fund import observe
 from fund.tui import views as tui_views
@@ -44,6 +44,9 @@ _ROWS = "#view-mkts #mkts-list #pick-rows"
 _COMPANY_ROWS = "#view-mkts #mkts-companies #pick-rows"
 _CLICK_COLUMN = 3
 _WAIT_SECONDS = 10.0
+# An escape sequence, a C1 control, a line feed and Rich markup, as Yahoo text could be.
+_HOSTILE_NAME = "Evil\x1b[31m\x9b[2J\nCo [red]x[/]"
+_CLEANED_TITLE = "Evil[31m[2J Co [red]x[/], US"
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +115,11 @@ async def _detail(app: ShellApp, pilot: Pilot) -> MktsView:
 
 def _pane(view: MktsView) -> SectorDetailPane:
     return view.query_one(SectorDetailPane)
+
+
+def _detail_title(view: MktsView) -> str:
+    """What the title widget was handed, which the painted screen may not show."""
+    return str(view.query_one("#mkts-detail-title", Static).render())
 
 
 def test_the_mkts_key_builds_a_mkts_view() -> None:
@@ -323,6 +331,38 @@ async def test_a_failed_detail_says_so_and_reload_reads_it_again(
         await pilot.press("r")
 
         await _shows(pilot, app, "Industries (2)")
+
+
+@pytest.mark.asyncio
+async def test_a_hostile_sector_name_is_cleaned_before_and_after_a_failed_read(
+    mkts_env, world, monkeypatch
+) -> None:
+    release = threading.Event()
+    read_detail = observe.market_sector_detail
+
+    def _held_back(session: Any, sector_key: str, region: str) -> Any:
+        release.wait(_WAIT_SECONDS)
+        return read_detail(session, sector_key, region)
+
+    monkeypatch.setattr(observe, "market_sector_detail", _held_back)
+    hostile = make_sector(name=_HOSTILE_NAME)
+    world.sector_boards["US"] = make_sector_board("US", hostile)
+    world.errors["market_sector_detail"] = RuntimeError("db.internal refused")
+    app = _make_shell(mkts_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _open(app, pilot)
+        await pilot.click("#view-mkts #mkts-sectors")
+        await _shows(pilot, app, "Evil")
+
+        await pilot.press("enter")
+        await _shows(pilot, app, "reading the sector…")
+        pending = _detail_title(view)
+        release.set()
+        await _shows(pilot, app, "could not read the sector;")
+
+        assert (pending, _detail_title(view)) == (_CLEANED_TITLE, _CLEANED_TITLE)
+        rows = _screen_lines(app)
+        assert not any(mark in row for row in rows for mark in "\x1b\x9b")
 
 
 @pytest.mark.asyncio

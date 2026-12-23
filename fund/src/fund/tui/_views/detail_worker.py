@@ -33,7 +33,9 @@ def start_detail_read(
 
     Args:
         owner: The mounted widget whose worker this is.
-        group: The worker group; a new read cancels the delivery of an earlier one.
+        group: The worker group. A new read cancels the earlier worker, but a thread
+            cannot be stopped and still calls ``apply``, so ``apply`` must drop a late
+            answer, as ``DetailChannel.accept`` does.
         read: The read, which returns an answer and never raises.
         apply: Called on the event loop with the answer.
     """

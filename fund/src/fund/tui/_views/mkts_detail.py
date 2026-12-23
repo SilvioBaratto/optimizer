@@ -28,7 +28,7 @@ from fund.tui._views.instrument_detail import (
     DetailStatus,
     make_detail_read,
 )
-from fund.tui._views.mkts_model import build_detail_text
+from fund.tui._views.mkts_model import build_detail_text, build_sector_title
 from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.pick_list import PickList
 from fund.tui._views.shell import _short_session
@@ -180,7 +180,7 @@ class SectorDetailPane(Vertical):
         self.query_one(f"#{_INDUSTRY_SCROLL_ID}").display = detail is not None
         self.query_one(f"#{_COMPANIES_ID}").display = detail is not None
         if detail is None:
-            self._set_line(_TITLE_ID, f"{chosen.name}, {chosen.region}")
+            self._set_line(_TITLE_ID, build_sector_title(chosen.name, chosen.region))
             self._set_line(_MESSAGE_ID, _UNREAD if failed else _READING)
             self._set_line(_FOOTNOTE_ID, "")
             return
