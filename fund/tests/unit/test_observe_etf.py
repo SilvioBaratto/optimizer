@@ -119,7 +119,7 @@ def test_holdings_of_an_etf_carry_its_type_and_rows(world: FakeEtfWorld) -> None
     assert answer.status is observe.InstrumentStatus.OK
     assert answer.name == "Vanguard All-World"
     assert answer.view == observe.EtfRead("ETF", make_holdings())
-    assert answer.view is not None and answer.view.linked_other is None
+    assert answer.view is not None and answer.view.kept_etf is None
 
 
 @every_read

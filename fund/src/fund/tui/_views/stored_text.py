@@ -2,8 +2,8 @@
 
 ``HDS``, ``INS`` and the screens after them each pin a header over blocks, name every
 block with a rule and align a table of stored rows. This module holds those pieces so
-every rule about stamps, long names and column widths is decided once and tested
-without a terminal; a screen only chooses its columns.
+every rule about stamps, long names, shares above 100 percent and column widths is
+decided once and tested without a terminal; a screen only chooses its columns.
 
 A table shrinks its text columns to fit the line and never cuts a figure: a number
 cut to fit would print a different number. Text that came from the database is folded
@@ -19,12 +19,15 @@ modules, never Textual.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import textwrap
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from fund.tui._views.anr_actions import one_line
 from fund.tui._views.anr_model import LINE_WIDTH, MAX_LINE_WIDTH, layout_width
+from fund.tui._views.instrument_format import UnitKind, format_value
 from fund.tui._views.instrument_fresh import Domain, age_text, freshness
 from fund.tui._views.instrument_text import safe
 from fund.tui._views.table_text import one_line as uncut_line
@@ -38,12 +41,16 @@ __all__ = [
     "LINE_WIDTH",
     "MAX_LINE_WIDTH",
     "NO_VALUE",
+    "OVER_WHOLE_NOTE",
     "Column",
     "bounded_width",
     "header_text",
+    "is_over_whole",
     "layout_width",
     "link_text",
+    "over_footnote",
     "rule",
+    "share_cells",
     "stamp_text",
     "table_lines",
     "with_cursor",
@@ -51,6 +58,8 @@ __all__ = [
 ]
 
 NO_VALUE = "-"
+# A share above 100 percent is a source artefact: shown as stored, never corrected.
+OVER_WHOLE_NOTE = "over 100% as stored"
 COLUMN_GAP = 2
 # The room a screen with a row cursor keeps in front of its table for the mark, so the
 # table is laid out one cursor narrower than the line.
@@ -58,6 +67,8 @@ CURSOR_WIDTH = 2
 
 _CURSOR_MARK = "▸ "
 _NO_MARK = " " * CURSOR_WIDTH
+_OVER_MARK = "*"
+_WHOLE = 1
 _LINK_LEAD = "link  "
 # Far above any real address; the bound keeps a hostile stored link from filling a pane,
 # not from being read.
@@ -183,6 +194,59 @@ def header_text(
     if len(inline) == 1:
         return inline[0]
     return "\n".join((*_pack((lead, *tail), width), shown_name))
+
+
+def is_over_whole(fraction: Decimal | float | None) -> bool:
+    """Say whether a stored share is above 100 percent.
+
+    Args:
+        fraction: The share as stored (``1.2`` is 120 %), or ``None``.
+
+    Returns:
+        ``True`` only for a finite value above one.
+    """
+    if fraction is None:
+        return False
+    if isinstance(fraction, Decimal):
+        return fraction.is_finite() and fraction > _WHOLE
+    return math.isfinite(fraction) and fraction > _WHOLE
+
+
+def share_cells(fractions: Sequence[Decimal | float | None]) -> tuple[str, ...]:
+    """Spell a column of stored shares as percent, marking those above 100 percent.
+
+    Args:
+        fractions: The shares, one for each row of the column.
+
+    Returns:
+        One cell for each share, ``-`` for one that is not stored. A share above 100
+        percent carries ``*``, which :func:`over_footnote` explains.
+    """
+    marked = any(is_over_whole(fraction) for fraction in fractions)
+    cells = []
+    for fraction in fractions:
+        cell = format_value(fraction, UnitKind.PERCENT)
+        if is_over_whole(fraction):
+            cell += _OVER_MARK
+        elif marked:
+            # A blank where the marker would be keeps the percent signs in one column.
+            cell += " "
+        cells.append(cell)
+    return tuple(cells)
+
+
+def over_footnote(fractions: Sequence[Decimal | float | None]) -> str:
+    """Explain the mark :func:`share_cells` puts on a share above 100 percent.
+
+    Args:
+        fractions: The shares of the column.
+
+    Returns:
+        The footnote, or an empty string when no share carries the mark.
+    """
+    if not any(is_over_whole(fraction) for fraction in fractions):
+        return ""
+    return f"{_OVER_MARK} {OVER_WHOLE_NOTE}"
 
 
 def with_cursor(lines: Sequence[str], row: int) -> tuple[str, ...]:

@@ -28,7 +28,7 @@ from fund.tui._views.instrument_format import (
     format_value,
     major_unit,
 )
-from fund.tui._views.instrument_fresh import Domain, age_text, freshness
+from fund.tui._views.instrument_fresh import Domain, age_text, day_start, freshness
 from fund.tui._views.instrument_text import (
     currency_not_stored,
     is_fund,
@@ -229,10 +229,7 @@ def _fund_money(value: float | None, kind: UnitKind, currency: str | None) -> st
 def _fund_day(as_of: dt.date | None, now: dt.datetime) -> str:
     if as_of is None:
         return _NO_VALUE
-    # The table stores a date, not a time, so the facts count from the start of their
-    # day in UTC, the zone the database stamps in.
-    stamp = dt.datetime.combine(as_of, dt.time.min, tzinfo=dt.timezone.utc)
-    state = _age_state(stamp, Domain.WEEKLY, now)
+    state = _age_state(day_start(as_of), Domain.WEEKLY, now)
     return f"{as_of.isoformat()}{_HEADER_SEPARATOR}{state}"
 
 

@@ -397,10 +397,15 @@ class Workspace(Container):
         """Link the instrument a screen lists and show its description.
 
         The description opens as :meth:`_open_beside` places it, so the screen that
-        asked stays visible whenever a second panel is on screen.
+        asked stays visible whenever a second panel is on screen. A description panel
+        that does not follow the ticker is handed the instrument all the same, because
+        the user asked to see this one, and it stays unlinked.
         """
         message.stop()
         self.set_ticker(message.symbol)
+        description = self._panel(_DESCRIPTION_KEY)
+        if not description.linked and isinstance(description.view, TickerAware):
+            description.view.set_ticker(self._ticker)
         self._open_beside(_DESCRIPTION_KEY, message.source)
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:

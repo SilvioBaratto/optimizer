@@ -15,7 +15,14 @@ import datetime as dt
 from dataclasses import dataclass
 from enum import Enum
 
-__all__ = ["STALE_AFTER_DAYS", "Domain", "Freshness", "age_text", "freshness"]
+__all__ = [
+    "STALE_AFTER_DAYS",
+    "Domain",
+    "Freshness",
+    "age_text",
+    "day_start",
+    "freshness",
+]
 
 _NO_AGE = "unknown"
 _ZERO_AGE = dt.timedelta(0)
@@ -68,6 +75,18 @@ def freshness(stamp: dt.datetime | None, domain: Domain, now: dt.datetime) -> Fr
         return Freshness(age=None, stale=True)
     age = max(_as_utc(now) - _as_utc(stamp), _ZERO_AGE)
     return Freshness(age=age, stale=age > dt.timedelta(days=STALE_AFTER_DAYS[domain]))
+
+
+def day_start(day: dt.date) -> dt.datetime:
+    """Give a figure that is stored with a date only the time it counts from.
+
+    Args:
+        day: The stored date.
+
+    Returns:
+        The start of that day in UTC, the zone the database stamps in.
+    """
+    return dt.datetime.combine(day, dt.time.min, tzinfo=dt.timezone.utc)
 
 
 def age_text(age: dt.timedelta | None) -> str:

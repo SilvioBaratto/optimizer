@@ -36,10 +36,14 @@ from fund.tui._views.instrument_text import currency_not_stored, safe
 from fund.tui._views.stored_text import (
     LINE_WIDTH,
     NO_VALUE,
+    OVER_WHOLE_NOTE,
     Column,
     bounded_width,
     header_text,
+    is_over_whole,
+    over_footnote,
     rule,
+    share_cells,
     table_lines,
 )
 
@@ -57,9 +61,6 @@ _CODE = "HDS"
 # the stored holders are called stale.
 _STAMP_DOMAIN = Domain.DAILY
 _SYMBOL_CHARS = 16
-_WHOLE = Decimal(1)
-_OVER_ONE_HUNDRED = "over 100% as stored"
-_OVER_MARK = "*"
 _NOTE_GAP = "  "
 _SUMMARY_TITLE = "Ownership"
 
@@ -150,14 +151,10 @@ def _row(label: str, value: str) -> str:
     return f"{label:<{LABEL_WIDTH}}{value}"
 
 
-def _over_a_whole(fraction: Decimal | None) -> bool:
-    return fraction is not None and fraction.is_finite() and fraction > _WHOLE
-
-
 def _percent(fraction: Decimal | None) -> str:
     text = format_value(fraction, UnitKind.PERCENT)
-    if _over_a_whole(fraction):
-        return f"{text}{_NOTE_GAP}{_OVER_ONE_HUNDRED}"
+    if is_over_whole(fraction):
+        return f"{text}{_NOTE_GAP}{OVER_WHOLE_NOTE}"
     return text
 
 
@@ -176,8 +173,9 @@ def _holders_block(
         return f"{rule(block.title, width)}\nno {block.noun} stored for {symbol}"
     title = rule(f"{block.title} ({_scope(len(rows), currency)})", width)
     lines = [title, *table_lines(_columns(rows, currency), width)]
-    if any(_over_a_whole(row.pct_held) for row in rows):
-        lines.append(f"{_OVER_MARK} {_OVER_ONE_HUNDRED}")
+    footnote = over_footnote([row.pct_held for row in rows])
+    if footnote:
+        lines.append(footnote)
     return "\n".join(lines)
 
 
@@ -204,22 +202,8 @@ def _columns(rows: Sequence[HolderRow], currency: str | None) -> tuple[Column, .
             tuple(format_value(row.value, UnitKind.MONEY, currency) for row in rows),
             right=True,
         ),
-        Column("% held", _held_cells(rows), right=True),
+        Column("% held", share_cells([row.pct_held for row in rows]), right=True),
     )
-
-
-def _held_cells(rows: Sequence[HolderRow]) -> tuple[str, ...]:
-    marked = any(_over_a_whole(row.pct_held) for row in rows)
-    cells = []
-    for row in rows:
-        cell = format_value(row.pct_held, UnitKind.PERCENT)
-        if _over_a_whole(row.pct_held):
-            cell += _OVER_MARK
-        elif marked:
-            # A blank where the marker would be keeps the percent signs in one column.
-            cell += " "
-        cells.append(cell)
-    return tuple(cells)
 
 
 def _day(day: dt.date | None) -> str:

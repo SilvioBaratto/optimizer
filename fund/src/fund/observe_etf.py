@@ -41,13 +41,14 @@ class EtfRead(Generic[T]):
         instrument_type: The listing's stored type, ``ETF`` for a fund.
         content: What is stored for the fund; ``None`` when the listing is not an ETF,
             in which case nothing was read, or the fund has nothing stored.
-        linked_other: Set by a screen that keeps showing this fund while another symbol,
-            which is not an ETF, is linked: that symbol. The reads leave it ``None``.
+        kept_etf: Set by a screen that keeps showing a fund while another listing,
+            which is not an ETF, is linked: that fund's symbol. The reads leave it
+            ``None``.
     """
 
     instrument_type: str | None
     content: T | None
-    linked_other: str | None = None
+    kept_etf: str | None = None
 
 
 def _read_etf(

@@ -80,6 +80,7 @@ from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
 from fund.tui._views.gp import GpView
 from fund.tui._views.hds import HdsView
+from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
@@ -197,6 +198,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "fil": FilView,
     "n": NewsView,
     "evt": EvtView,
+    "hold": HoldView,
     "cal": CalView,
     "table": TableView,
 }
@@ -232,6 +234,7 @@ __all__ = [
     "FilView",
     "GpView",
     "HdsView",
+    "HoldView",
     "InsView",
     "InstrumentView",
     "MandateView",

@@ -152,6 +152,13 @@ The entries under Security affect privacy or configuration and come first.
   help overlay names them. Their screens are placeholders for now. A screen can ask for a
   listed instrument to be opened: the workspace links it and shows `DES` beside that
   screen, or in its place when one panel is shown.
+- **fund**: `HOLD` replaces its placeholder. For the linked ETF it shows the newest stored
+  holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
+  10 days, and what the weights add up to; a weight above 100% is shown as stored with a
+  note. `enter` or a click opens `DES` for a holding that is in the universe, and any
+  other says so. While a share is linked, the screen stays on the last ETF and says so. A
+  `DES` panel that does not follow the linked instrument is still shown the chosen
+  holding, and stays unlinked.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

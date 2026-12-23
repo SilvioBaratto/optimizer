@@ -21,7 +21,10 @@ __all__ = [
     "delisted_banner",
     "fund_has_no_statements",
     "is_fund",
+    "linked_not_an_etf",
     "no_data",
+    "none_stored_for",
+    "not_an_etf",
     "safe",
     "unit_not_known",
     "unknown_symbol",
@@ -120,6 +123,36 @@ def fund_has_no_statements(symbol: str) -> str:
         symbol: The fund's Yahoo symbol.
     """
     return f"{safe(symbol, _SYMBOL_CHARS)}: {_FUND_NO_STATEMENTS}"
+
+
+def not_an_etf(symbol: str, code: str, what: str) -> str:
+    """Say that a screen of funds has nothing to show for a listing that is no fund.
+
+    Args:
+        symbol: The listing's Yahoo symbol.
+        code: The screen's code, such as ``HOLD``.
+        what: A plain noun phrase for what the screen shows, such as ``holdings``.
+    """
+    return f"{safe(symbol, _SYMBOL_CHARS)} is not an ETF; {code} shows {what}."
+
+
+def none_stored_for(what: str, symbol: str) -> str:
+    """Say that a fund has nothing of one kind stored.
+
+    Args:
+        what: A plain noun phrase chosen by the screen, such as ``holdings``.
+        symbol: The fund's Yahoo symbol.
+    """
+    return f"no {what} stored for {safe(symbol, _SYMBOL_CHARS)}"
+
+
+def linked_not_an_etf(symbol: str) -> str:
+    """Note that the linked listing is not the fund on screen, because it is no fund.
+
+    Args:
+        symbol: The linked listing's Yahoo symbol.
+    """
+    return f"linked: {safe(symbol, _SYMBOL_CHARS)} is not an ETF"
 
 
 def currency_not_stored() -> str:
