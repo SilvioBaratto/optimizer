@@ -131,6 +131,13 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
+  workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
+  one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,
+  turnover); `portopt_db.ports.EtfReader` is the port and `EtfReadRepository` reads it,
+  each table at its own newest snapshot, at most 100 holdings and 20 sectors or ratings,
+  in a `READ ONLY` transaction with a 5-second limit. Weights and the expense ratio stay
+  fractions and money stays in the fund's reporting currency.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`

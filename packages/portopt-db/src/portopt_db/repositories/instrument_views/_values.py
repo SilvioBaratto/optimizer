@@ -22,3 +22,20 @@ def to_decimal(value: float | int | None) -> Decimal | None:
     if value is None or (isinstance(value, float) and not math.isfinite(value)):
         return None
     return Decimal(str(value))
+
+
+def to_float(value: Decimal | float | int | None) -> float | None:
+    """Convert a stored number to a ``float`` for a screen's result type.
+
+    Args:
+        value: The number as the column returned it, or ``None`` for a missing one.
+
+    Returns:
+        The number as a ``float``, or ``None`` when it is missing or not finite
+        (PostgreSQL's ``numeric`` can hold ``NaN``), so no screen has to render
+        ``nan`` or ``inf``.
+    """
+    if value is None:
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
