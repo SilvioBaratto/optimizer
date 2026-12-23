@@ -12,8 +12,8 @@ journal repositories, and the price and table readers of ``fund.readers`` — ar
 import stays clean, and the call path still routes through the repositories. The reads
 of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`,
 those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
-:mod:`fund.observe_stored` and those of the ETF screens in :mod:`fund.observe_etf`; all
-three are re-exported here.
+:mod:`fund.observe_stored`, those of the ETF screens in :mod:`fund.observe_etf` and that
+of the TICKETS screen in :mod:`fund.observe_tickets`; all four are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -69,6 +69,15 @@ from fund.observe_stored import (
     instrument_options,
     news_article,
     options_expiry,
+)
+from fund.observe_tickets import (
+    TICKET_LIMIT,
+    DriftRow,
+    JournalMatch,
+    Ticket,
+    TicketBook,
+    TicketLineRow,
+    ticket_book,
 )
 
 if TYPE_CHECKING:
@@ -2096,13 +2105,16 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 
 __all__ = [
     "TABLE_STALE_DAYS",
+    "TICKET_LIMIT",
     "AuditEntry",
     "DailyBrief",
     "DataJobRow",
+    "DriftRow",
     "EtfRead",
     "EventDigest",
     "InstrumentRead",
     "InstrumentStatus",
+    "JournalMatch",
     "NavSeries",
     "PortfolioState",
     "PriceSeries",
@@ -2110,6 +2122,9 @@ __all__ = [
     "ReprofileStatus",
     "RunSummary",
     "TableAsOf",
+    "Ticket",
+    "TicketBook",
+    "TicketLineRow",
     "TranscriptEntry",
     "audit_timeline",
     "benchmark_symbol",
@@ -2164,4 +2179,5 @@ __all__ = [
     "table_list",
     "table_page",
     "table_row_count",
+    "ticket_book",
 ]

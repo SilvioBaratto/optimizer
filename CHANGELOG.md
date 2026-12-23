@@ -170,6 +170,12 @@ The entries under Security affect privacy or configuration and come first.
   days); a share has neither row and reads no fund table. An ETF that stores only fund
   data now opens the hub instead of reading as empty. `SecuritySummary` gains
   `instrument_type`, `holdings_count`, `holdings_updated_at` and `mix_updated_at`.
+- **fund**: the read behind the `TICKETS` screen. `fund.observe.ticket_book` returns a
+  portfolio's paper tickets, last stored first (at most 100, with the count of all), in
+  the mandate's base currency: each name held after a ticket with what it traded, an
+  `exited` row for each name of the previous ticket that was sold out, and the drift and
+  narrative of the bar's journal entry when that entry records the ticket. A line stored
+  without a base-currency price has no share count. It writes nothing.
 - Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
   group, which now has twenty-three functions (read-only, stored data, no table and no
   migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
