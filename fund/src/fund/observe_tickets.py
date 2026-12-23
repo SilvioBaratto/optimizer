@@ -148,9 +148,9 @@ def ticket_book(session: Any, portfolio_id: uuid.UUID) -> TicketBook:
     """Read the paper tickets of one portfolio, for the TICKETS screen.
 
     Each listed ticket is compared with the previous one, which is the newest by
-    decision bar and then by creation time among those stored before it for the same
-    bar or an earlier one. A name the previous ticket held above the dust weight and
-    this one has no line for gets an ``exited`` row.
+    decision bar, then fill bar, then creation time among those stored before it for
+    the same bar or an earlier one. A name the previous ticket held above the dust
+    weight and this one has no line for gets an ``exited`` row.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.
@@ -203,7 +203,13 @@ def _previous_ticket(
         for each in orders
         if each.asof <= order.asof and each.created_at < order.created_at
     )
-    return max(earlier, key=lambda each: (each.asof, each.created_at), default=None)
+    # The order `OrderRepository.latest_on_or_before` gives pricing, so an exit
+    # shown here is one the ticket was charged for.
+    return max(
+        earlier,
+        key=lambda each: (each.asof, each.fill_date, each.created_at),
+        default=None,
+    )
 
 
 def _ticket(

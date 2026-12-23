@@ -61,13 +61,14 @@ def _store(
     portfolio_id: uuid.UUID = _PID,
     commission: float = 0.0,
     slippage_cost: float = 0.0,
+    fill_date: date = _FILL_DAY,
 ) -> PaperOrder:
     order = PaperOrder(
         portfolio_id=portfolio_id,
         asof=asof,
         weights_hash=weights_hash(weights),
         weights=weights,
-        fill_date=_FILL_DAY,
+        fill_date=fill_date,
         lines=lines,
         notional=_NOTIONAL,
         total_commission=commission,
@@ -87,6 +88,7 @@ def _place(
     prior: dict[str, float] | None = None,
     asof: date = _BAR,
     portfolio_id: uuid.UUID = _PID,
+    fill_date: date = _FILL_DAY,
 ) -> PaperOrder:
     """Store the ticket that pricing gives for a move from ``prior`` to ``weights``."""
     held = held_weights(weights)
@@ -102,6 +104,7 @@ def _place(
         portfolio_id=portfolio_id,
         commission=priced.total_commission,
         slippage_cost=priced.total_slippage_cost,
+        fill_date=fill_date,
     )
 
 
@@ -264,6 +267,19 @@ def test_the_previous_ticket_is_of_the_newest_bar_not_the_newest_stored(
     assert _exited(third_bar) == ["BBB"]
     # A ticket of a later bar is no predecessor, although it was stored before.
     assert _exited(rerun) == ["AAA"]
+
+
+def test_on_one_bar_the_previous_ticket_is_the_one_filled_last(
+    db_session: Session,
+) -> None:
+    _place(db_session, {"AAA": 1.0}, created_at=_at(2), fill_date=date(2026, 12, 3))
+    _place(db_session, {"BBB": 1.0}, created_at=_at(3), fill_date=_FILL_DAY)
+    _place(db_session, {"CCC": 1.0}, asof=_NEXT_BAR, created_at=_at(4))
+
+    newest, *_ = observe.ticket_book(db_session, _PID).tickets
+
+    # The order pricing uses, so an exit shown here is an exit that was charged.
+    assert _exited(newest) == ["AAA"]
 
 
 def test_a_ticket_stored_afterwards_is_no_predecessor(db_session: Session) -> None:
