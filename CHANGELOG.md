@@ -148,10 +148,9 @@ The entries under Security affect privacy or configuration and come first.
   flagged stale after 10 days. A fund with nothing stored says so, and the fund's own
   description stands in for a missing business summary. A share is unchanged.
 - **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
-  (exposure) in the Markets group and `TICKETS` in the Fund group, twenty-six in all; the
-  help overlay names them. A screen can ask for a listed instrument to be opened: the
-  workspace links it and shows `DES` beside that screen, or in its place when one panel is
-  shown.
+  (exposure) in the Markets group and `TICKETS` in the Fund group; the help overlay names
+  them. A screen can ask for a listed instrument to be opened: the workspace links it and
+  shows `DES` beside that screen, or in its place when one panel is shown.
 - **fund**: `HOLD` shows its screen. For the linked ETF it shows the newest stored
   holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
   10 days, and what the weights add up to; a weight above 100% is shown as stored with a
@@ -234,12 +233,13 @@ The entries under Security affect privacy or configuration and come first.
 - **fund**: the `TOP` screen. The newest macro news, 25 a page with `n`/`p`, each with its
   time, publisher, themes and title, under a chip for each of the nine themes and `All`;
   enter or a click shows the article below, cut at 20,000 characters, with the link as
-  text. News fetched more than 4 days ago says it is stale, with its age.
-- Part 3c of the terminal workspace: seven stored-data functions in the cockpit's Markets
-  group, which now has twenty-three functions (read-only, stored data, no table and no
-  migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL` (filings), `N`
-  (news) and `EVT` (events) follow the linked ticker, `CAL` (calendars) follows none, and
-  the `SEC` hub has a row for each of the six; the entries below describe each screen.
+  text; `PageUp`, `PageDown`, `Home` and `End` scroll the article. News fetched more than
+  4 days ago says it is stale, with its age.
+- Part 3c of the terminal workspace: seven stored-data functions (read-only, stored data,
+  no table and no migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL`
+  (filings), `N` (news) and `EVT` (events) follow the linked ticker and are in the Markets
+  group, and the `SEC` hub has a row for each of the six; `CAL` (calendars) follows no
+  ticker and is in the Macro menu. The entries below describe each screen.
   They read through `fund.observe` and `fund.readers` from seven new readers in
   `portopt_db` (the stdlib-only `portopt_db.stored_views` holds their result types and
   limits, `portopt_db.ports` their Protocols), every read bounded and run in a `READ ONLY`
@@ -328,9 +328,9 @@ The entries under Security affect privacy or configuration and come first.
   called a forward split `N:1` above one and a reverse split below it. A missing figure
   prints `-`, and a block with no row says so in one sentence. The screen is read-only
   and adds no table or migration.
-- `CAL` (calendars) replaces its placeholder and is the one stored-data screen that follows
-  no ticker. It shows one market-wide calendar at a time, earnings, IPOs, splits or
-  economic events (chips or keys `1` to `4`), for the next 7 days, the next 30 days or
+- `CAL` (calendars) replaces its placeholder and follows no ticker. It shows one
+  market-wide calendar at a time, earnings, IPOs, splits or economic events (chips or keys
+  `1` to `4`), for the next 7 days, the next 30 days or
   the past 7 days (`w` cycles; never over 30 days, the reader's limit), 25 rows to a page
   with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
   the window and the age of the newest stored row with a stale flag after ten days, or
@@ -360,8 +360,8 @@ The entries under Security affect privacy or configuration and come first.
   the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.
 - Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
   (read-only, stored data, no migration). They read the stored profile, statements,
-  estimates and analyst data of the workspace's linked ticker, and the cockpit now has
-  sixteen functions; the entries below describe each part.
+  estimates and analyst data of the workspace's linked ticker; the entries below describe
+  each part.
 - **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
   `ANR` and `SEC`, all four registered in the cockpit). It adds no table and no migration.
   - `portopt_db.instrument_views` holds the result types (profile, statement tables and
@@ -457,9 +457,9 @@ The entries under Security affect privacy or configuration and come first.
   and only activating it when it is already open.
 - **fund**: DES, ANR, FA and SEC now read their listing as soon as the symbol is linked, the
   function is opened or `Reload` is pressed, instead of at the next two second tick.
-- **fund**: the cockpit now has sixteen functions: the ten views, the `GP` price chart,
-  the four instrument functions above and `TABLE`, a browser of the database's own
-  tables (the entries below describe each part).
+- **fund**: `TABLE`, a browser of the database's own tables, joins the ten views, the
+  `GP` price chart and the four instrument functions above (the entries below describe
+  each part).
   It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
   key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
   a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
@@ -658,7 +658,8 @@ The entries under Security affect privacy or configuration and come first.
   keys. A clickable menu bar sits under the header, on one row with the command bar
   (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
   `Menu` button below 80 columns). The menu bar has a button for each group that has
-  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  functions (Markets, Macro, Research, Fund and Admin) and a `Layout` button, each with a
+  `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
   four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the

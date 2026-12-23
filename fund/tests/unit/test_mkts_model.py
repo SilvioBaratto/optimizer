@@ -14,7 +14,6 @@ from _macro_fakes import (
 )
 
 from fund.tui._views.mkts_model import (
-    REGIONS,
     build_detail_text,
     build_quote_text,
     build_sector_text,
@@ -212,7 +211,3 @@ def test_a_sector_with_nothing_stored_says_so() -> None:
     assert text.industries == "no industries stored"
     assert text.table == "no companies stored"
     assert text.footnote == ""
-
-
-def test_the_regions_are_those_ingestion_sweeps() -> None:
-    assert REGIONS == ("US", "GB", "DE", "FR", "IT", "ES", "SE", "CA")
