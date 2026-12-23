@@ -16,18 +16,21 @@ bodies, so ``import fund.observe`` stays free of the database layer.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from fund.pricing import DUST_WEIGHT
+from fund.pricing import BPS_PER_UNIT, DUST_WEIGHT
 
 if TYPE_CHECKING:
     from portopt_db.models import PaperOrder, PortfolioJournal
 
 TICKET_LIMIT = 100
+# Float noise of recomputing a previous weight from a stored trade.
+_WEIGHT_TOLERANCE = 1e-9
 
 
 class JournalMatch(str, Enum):
@@ -147,10 +150,9 @@ class TicketBook:
 def ticket_book(session: Any, portfolio_id: uuid.UUID) -> TicketBook:
     """Read the paper tickets of one portfolio, for the TICKETS screen.
 
-    Each listed ticket is compared with the previous one, which is the newest by
-    decision bar, then fill bar, then creation time among those stored before it for
-    the same bar or an earlier one. A name the previous ticket held above the dust
-    weight and this one has no line for gets an ``exited`` row.
+    Each listed ticket is compared with the one it was rebalanced from, found by the
+    trades it was charged. A name that ticket held above the dust weight and this one
+    has no line for gets an ``exited`` row.
 
     Args:
         session: An injected sync ``portopt_db`` session; not owned here.
@@ -198,18 +200,53 @@ def _journal_by_bar(
 def _previous_ticket(
     order: PaperOrder, orders: Sequence[PaperOrder]
 ) -> PaperOrder | None:
-    earlier = (
-        each
-        for each in orders
-        if each.asof <= order.asof and each.created_at < order.created_at
-    )
-    # The order `OrderRepository.latest_on_or_before` gives pricing, so an exit
-    # shown here is one the ticket was charged for.
-    return max(
-        earlier,
+    """Return the ticket ``order`` was rebalanced from; ``None`` for an empty book.
+
+    Approving an older ticket's weights again re-stamps its ``created_at``, so the
+    stored times cannot say which ticket came first. Only a ticket whose weights give
+    the trades ``order`` was charged qualifies; among those, one stored earlier wins,
+    in the order pricing picks. Two that differ only in which names they held, not in
+    how much of the book, cannot be told apart.
+    """
+    ranked = sorted(
+        (each for each in orders if each.id != order.id and each.asof <= order.asof),
         key=lambda each: (each.asof, each.fill_date, each.created_at),
-        default=None,
+        reverse=True,
     )
+    candidates = (
+        *(each for each in ranked if each.created_at < order.created_at),
+        None,
+        *(each for each in ranked if each.created_at >= order.created_at),
+    )
+    return next((each for each in candidates if _was_priced_from(order, each)), None)
+
+
+def _was_priced_from(order: PaperOrder, previous: PaperOrder | None) -> bool:
+    weights = {} if previous is None else previous.weights
+    held = {line["ticker"] for line in order.lines}
+    sold_out = sum(abs(w) for ticker, w in weights.items() if ticker not in held)
+    return all(
+        _starts_at(line, weights.get(line["ticker"], 0.0), order.notional)
+        for line in order.lines
+    ) and _charged_for(order, sold_out)
+
+
+def _starts_at(line: Mapping[str, Any], weight: float, notional: float) -> bool:
+    # A line stored before turnover pricing does not say what it moved from.
+    if "traded_notional" not in line:
+        return True
+    moved_from = line["weight"] - line["traded_notional"] / notional
+    return math.isclose(moved_from, weight, abs_tol=_WEIGHT_TOLERANCE)
+
+
+def _charged_for(order: PaperOrder, sold_out: float) -> bool:
+    """Whether the totals of ``order`` carry the slippage of selling ``sold_out``."""
+    rate = (_slippage_bps(order.lines) or 0.0) / BPS_PER_UNIT
+    if not rate:
+        return True
+    of_lines = sum(line.get("slippage_cost", 0.0) for line in order.lines)
+    charged = (order.total_slippage_cost - of_lines) / rate / order.notional
+    return math.isclose(charged, sold_out, abs_tol=DUST_WEIGHT)
 
 
 def _ticket(

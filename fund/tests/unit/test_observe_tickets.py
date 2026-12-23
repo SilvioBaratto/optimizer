@@ -12,19 +12,21 @@ import subprocess
 import sys
 import textwrap
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from portopt_db.models import PaperOrder
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from fund import observe
 from fund.agents.graph_journal import _write_portfolio_journal
 from fund.audit.mandate_repository import MandateRepository
 from fund.audit.orders_repository import weights_hash
+from fund.execution import OrderRequest, PaperVenue
 from fund.pricing import (
     BPS_PER_UNIT,
     CostModel,
@@ -193,11 +195,13 @@ def test_only_the_newest_tickets_are_listed_and_all_are_counted(
     db_session: Session,
 ) -> None:
     start = date(2026, 1, 1)
+    prior: dict[str, float] = {}
     for number in range(observe.TICKET_LIMIT + 1):
         day = start + timedelta(days=number)
         stored_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=number)
         weights = {"OLD": 1.0} if number == 0 else {"AAA": 1.0}
-        _place(db_session, weights, asof=day, created_at=stored_at)
+        _place(db_session, weights, prior=prior, asof=day, created_at=stored_at)
+        prior = weights
 
     book = observe.ticket_book(db_session, _PID)
 
@@ -248,8 +252,9 @@ def test_the_first_ticket_has_no_exits(db_session: Session) -> None:
 
 
 def test_a_dust_weight_in_the_previous_ticket_is_no_exit(db_session: Session) -> None:
-    _place(db_session, {"AAA": 1.0, "BBB": 1e-9}, created_at=_at(1))
-    _place(db_session, {"AAA": 1.0}, asof=_NEXT_BAR, created_at=_at(8))
+    first = {"AAA": 1.0, "BBB": 1e-9}
+    _place(db_session, first, created_at=_at(1))
+    _place(db_session, {"AAA": 1.0}, prior=first, asof=_NEXT_BAR, created_at=_at(8))
 
     assert _exited(observe.ticket_book(db_session, _PID).tickets[0]) == []
 
@@ -257,10 +262,11 @@ def test_a_dust_weight_in_the_previous_ticket_is_no_exit(db_session: Session) ->
 def test_the_previous_ticket_is_of_the_newest_bar_not_the_newest_stored(
     db_session: Session,
 ) -> None:
-    _place(db_session, {"AAA": 1.0}, asof=_BAR, created_at=_at(2))
-    _place(db_session, {"BBB": 1.0}, asof=_NEXT_BAR, created_at=_at(3))
-    _place(db_session, {"CCC": 1.0}, asof=_BAR, created_at=_at(4))
-    _place(db_session, {"DDD": 1.0}, asof=_THIRD_BAR, created_at=_at(5))
+    first, second = {"AAA": 1.0}, {"BBB": 1.0}
+    _place(db_session, first, asof=_BAR, created_at=_at(2))
+    _place(db_session, second, prior=first, asof=_NEXT_BAR, created_at=_at(3))
+    _place(db_session, {"CCC": 1.0}, prior=first, asof=_BAR, created_at=_at(4))
+    _place(db_session, {"DDD": 1.0}, prior=second, asof=_THIRD_BAR, created_at=_at(5))
 
     third_bar, rerun, *_ = observe.ticket_book(db_session, _PID).tickets
 
@@ -272,23 +278,50 @@ def test_the_previous_ticket_is_of_the_newest_bar_not_the_newest_stored(
 def test_on_one_bar_the_previous_ticket_is_the_one_filled_last(
     db_session: Session,
 ) -> None:
-    _place(db_session, {"AAA": 1.0}, created_at=_at(2), fill_date=date(2026, 12, 3))
-    _place(db_session, {"BBB": 1.0}, created_at=_at(3), fill_date=_FILL_DAY)
-    _place(db_session, {"CCC": 1.0}, asof=_NEXT_BAR, created_at=_at(4))
+    first = {"AAA": 1.0}
+    _place(db_session, first, created_at=_at(2), fill_date=date(2026, 12, 3))
+    _place(db_session, {"BBB": 1.0}, prior=first, created_at=_at(3))
+    _place(db_session, {"CCC": 1.0}, prior=first, asof=_NEXT_BAR, created_at=_at(4))
 
     newest, *_ = observe.ticket_book(db_session, _PID).tickets
 
-    # The order pricing uses, so an exit shown here is an exit that was charged.
+    # Both predecessors give the same trades, so the order pricing uses decides.
     assert _exited(newest) == ["AAA"]
 
 
 def test_a_ticket_stored_afterwards_is_no_predecessor(db_session: Session) -> None:
-    _place(db_session, {"AAA": 1.0}, created_at=_at(1, 9))
-    _place(db_session, {"BBB": 1.0}, created_at=_at(1, 10))
+    first = {"AAA": 1.0}
+    _place(db_session, first, created_at=_at(1, 9))
+    _place(db_session, {"BBB": 1.0}, prior=first, created_at=_at(1, 10))
 
     later, earlier = observe.ticket_book(db_session, _PID).tickets
 
     assert (_exited(later), _exited(earlier)) == (["AAA"], [])
+
+
+def test_a_ticket_approved_again_keeps_the_exits_each_was_charged_for(
+    db_session: Session,
+) -> None:
+    venue = PaperVenue(lambda *_: {"AAA": _QUOTE, "BBB": _QUOTE})
+    first = OrderRequest(_PID, _BAR, {"AAA": 1.0}, "GBP", _COSTS, _NOTIONAL)
+    second = replace(first, weights={"BBB": 1.0})
+    for day, request in enumerate((first, second), start=1):
+        venue.place(db_session, request)
+        stored = select(PaperOrder).where(
+            PaperOrder.weights_hash == weights_hash(request.weights)
+        )
+        db_session.execute(stored).scalar_one().created_at = datetime(
+            2020, 1, day, tzinfo=UTC
+        )
+        db_session.flush()
+    # Approving the first weights again hands back that ticket, stamped newest.
+    venue.place(db_session, first)
+    db_session.expire_all()
+
+    replayed, other = observe.ticket_book(db_session, _PID).tickets
+
+    assert replayed.rows[0].ticker == "AAA"
+    assert (_exited(replayed), _exited(other)) == ([], ["AAA"])
 
 
 # --- the journal ---------------------------------------------------------------------
