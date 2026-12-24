@@ -15,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.pilot import Pilot
 from textual.widgets import Button, Input
 
+from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui.workspace import (
     LEGACY_KEYS,
@@ -748,3 +749,186 @@ async def test_set_ticker_posts_changed_only_for_a_new_symbol() -> None:
         workspace.set_ticker(None)
         await pilot.pause()
         assert app.changes == baseline + 2
+
+
+# --- the SEC hub opens a function ----------------------------------------------
+
+_HUB_KEYS = ("sec", "des", "fa", "anr", "gp")
+
+
+class _HubStub(_TickerStub):
+    """A hub that posts the message ``SecView`` posts when a row is chosen."""
+
+    def choose(self, key: str, hub: str | None = None) -> None:
+        self.post_message(SecView.Selected(key, hub or self.view_key))
+
+
+class _HubHost(_Host):
+    def __init__(self) -> None:
+        super().__init__(keys=_HUB_KEYS, initial="sec")
+
+    def compose(self) -> ComposeResult:
+        views = [
+            (_HubStub if key == "sec" else _TickerStub)(
+                key, key.title(), id=f"view-{key}"
+            )
+            for key in self._keys
+        ]
+        yield Workspace(views, initial="sec", id="content")
+
+
+def _hub(workspace: Workspace) -> _HubStub:
+    view = workspace.view("sec")
+    assert isinstance(view, _HubStub)
+    return view
+
+
+def _arrange(
+    workspace: Workspace, arrangement: Arrangement, slots: tuple[str, ...]
+) -> None:
+    workspace.apply(
+        LayoutSpec(
+            name="hub",
+            arrangement=arrangement,
+            slots=slots,
+            linked=(True,) * len(slots),
+            ticker=None,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_with_one_panel_the_chosen_function_replaces_the_hub() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+
+        _hub(workspace).choose("fa")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("fa",)
+        assert workspace.active_key == "fa"
+        assert _is_hidden(workspace, "sec")
+        assert workspace.view("sec") is _hub(workspace)
+
+
+@pytest.mark.asyncio
+async def test_with_two_panels_the_function_takes_the_slot_after_the_hub() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.SIDE_BY_SIDE, ("sec", "des"))
+        await pilot.pause()
+
+        _hub(workspace).choose("anr")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("sec", "anr")
+        assert workspace.active_key == "anr"
+        assert _is_hidden(workspace, "des")
+
+
+@pytest.mark.asyncio
+async def test_a_hub_in_the_last_slot_opens_into_the_first() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.SIDE_BY_SIDE, ("des", "sec"))
+        await pilot.pause()
+
+        _hub(workspace).choose("anr")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("anr", "sec")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("slots", "shown"),
+    [
+        (("sec", "des", "fa", "anr"), ("sec", "gp", "fa", "anr")),
+        (("des", "sec", "fa", "anr"), ("des", "sec", "gp", "anr")),
+        (("des", "fa", "sec", "anr"), ("des", "fa", "sec", "gp")),
+        (("des", "fa", "anr", "sec"), ("gp", "fa", "anr", "sec")),
+    ],
+)
+async def test_with_four_panels_the_function_takes_the_slot_after_the_hub_wrapping(
+    slots: tuple[str, ...], shown: tuple[str, ...]
+) -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.FOUR, slots)
+        await pilot.pause()
+
+        _hub(workspace).choose("gp")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == shown
+        assert workspace.active_key == "gp"
+
+
+@pytest.mark.asyncio
+async def test_a_function_that_is_already_open_is_activated_and_nothing_moves() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.FOUR, ("sec", "des", "fa", "anr"))
+        await pilot.pause()
+        changes = app.changes
+
+        _hub(workspace).choose("anr")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("sec", "des", "fa", "anr")
+        assert workspace.active_key == "anr"
+        assert app.changes == changes
+
+
+@pytest.mark.asyncio
+async def test_a_function_remembered_in_a_hidden_slot_is_not_opened_twice() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.FOUR, ("sec", "des", "fa", "anr"))
+        workspace.hide("fa")
+        await pilot.pause()
+        assert workspace.visible_keys() == ("sec", "des")
+
+        _hub(workspace).choose("fa")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("sec", "fa")
+        assert _is_hidden(workspace, "des")
+        assert len({panel.key for panel in workspace.panels()}) == len(_HUB_KEYS)
+
+
+@pytest.mark.asyncio
+async def test_the_chosen_function_already_follows_the_workspace_ticker() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        await pilot.pause()
+        workspace.set_ticker("aapl")
+
+        _hub(workspace).choose("fa")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("fa",)
+        assert _ticker_view(workspace, "fa").tickers == ["AAPL"]
+
+
+@pytest.mark.asyncio
+async def test_a_hub_that_is_gone_opens_the_function_in_the_active_slot() -> None:
+    app = _HubHost()
+    async with app.run_test(size=_SIZE) as pilot:
+        workspace = app.workspace
+        _arrange(workspace, Arrangement.SIDE_BY_SIDE, ("sec", "des"))
+        await pilot.pause()
+        workspace.activate("des")
+
+        _hub(workspace).choose("anr", hub="gone")
+        await pilot.pause()
+
+        assert workspace.visible_keys() == ("sec", "anr")

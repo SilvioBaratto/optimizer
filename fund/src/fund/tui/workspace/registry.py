@@ -3,7 +3,10 @@
 A workspace panel hosts one *function*: a named screen the user opens by its code. The
 ten existing cockpit views are the first ten functions, derived from
 :data:`fund.tui.views.VIEW_SPECS` so the views and the registry cannot drift apart. The
-price chart ``GP`` follows them; its key and title are in
+price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
+tickets ``TICKETS``, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
+``CAL`` and the database table list ``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -19,6 +22,7 @@ from enum import Enum
 from fund.tui.views import VIEW_SPECS
 
 GROUP_MARKETS = "Markets"
+GROUP_MACRO = "Macro"
 GROUP_PORTFOLIO = "Portfolio"
 GROUP_RESEARCH = "Research"
 GROUP_ANALYTICS = "Analytics"
@@ -27,6 +31,7 @@ GROUP_ADMIN = "Admin"
 
 GROUPS: tuple[str, ...] = (
     GROUP_MARKETS,
+    GROUP_MACRO,
     GROUP_PORTFOLIO,
     GROUP_RESEARCH,
     GROUP_ANALYTICS,
@@ -174,9 +179,94 @@ _PRICE_CHART = FunctionSpec(
     singleton=True,
 )
 
+_TABLES = FunctionSpec(
+    key="table",
+    code="TABLE",
+    title="Tables",
+    group=GROUP_RESEARCH,
+    accepts=Accepts.NONE,
+    singleton=True,
+)
+
+
+# A Fund screen, though not one of the legacy views: it shows the header portfolio's
+# tickets, so it takes no instrument.
+_TICKETS = FunctionSpec(
+    key="tickets",
+    code="TICKETS",
+    title="Tickets",
+    group=GROUP_FUND,
+    accepts=Accepts.NONE,
+    singleton=True,
+)
+
+
+def _instrument_screen(key: str, title: str) -> FunctionSpec:
+    """Build a read-only screen of one listing's stored data.
+
+    They follow the workspace ticker like GP, but they act on nothing, so they have no
+    action chip: ``Reload`` sits inside the screen itself.
+    """
+    return FunctionSpec(
+        key=key,
+        code=key.upper(),
+        title=title,
+        group=GROUP_MARKETS,
+        accepts=Accepts.INSTRUMENT,
+        singleton=True,
+    )
+
+
+# After GP, in the order a user reads about a listing: where it stands, what it is, what
+# it earns, what the analysts say, who holds it, who trades it, its options, its
+# filings, its news, its dated events and, for a fund, what it holds and is made of. The
+# keys and titles are written again in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a
+# test keeps equal to this registry.
+_INSTRUMENT_SCREENS: tuple[FunctionSpec, ...] = (
+    _instrument_screen("sec", "Security"),
+    _instrument_screen("des", "Description"),
+    _instrument_screen("fa", "Financials"),
+    _instrument_screen("anr", "Analysts"),
+    _instrument_screen("hds", "Holders"),
+    _instrument_screen("ins", "Insiders"),
+    _instrument_screen("omon", "Options"),
+    _instrument_screen("fil", "Filings"),
+    _instrument_screen("n", "News"),
+    _instrument_screen("evt", "Events"),
+    _instrument_screen("hold", "Holdings"),
+    _instrument_screen("mix", "Exposure"),
+)
+
+
+def _macro_screen(key: str, title: str) -> FunctionSpec:
+    """Build a read-only screen of market-wide data, which follows no instrument."""
+    return FunctionSpec(
+        key=key,
+        code=key.upper(),
+        title=title,
+        group=GROUP_MACRO,
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+
+
+# The order of the Macro menu; the keys and titles are written again in
+# :data:`fund.tui.views.EXTRA_VIEW_SPECS`.
+_MACRO_SCREENS: tuple[FunctionSpec, ...] = (
+    _macro_screen("eco", "Economy"),
+    _macro_screen("fx", "Currencies"),
+    _macro_screen("mkts", "Market summary"),
+    _macro_screen("top", "Macro news"),
+    _macro_screen("cal", "Calendars"),
+)
+
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
+    *_INSTRUMENT_SCREENS,
+    _TICKETS,
+    *_MACRO_SCREENS,
+    _TABLES,
 )
 
 LEGACY_KEYS: tuple[str, ...] = tuple(key for key, _title in VIEW_SPECS)

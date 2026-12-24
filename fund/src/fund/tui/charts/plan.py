@@ -99,8 +99,10 @@ def _padded(kind: YScale, extent: Extent) -> tuple[float, float]:
     return (low if extent.anchor is not None else low - pad), high + pad
 
 
-def _scale_of(kind: YScale, extent: Extent) -> LinearScale | LogScale | None:
-    if extent.count > 1 and _is_flat(kind, extent.low, extent.high):
+def _scale_of(
+    kind: YScale, extent: Extent, draw_flat: bool
+) -> LinearScale | LogScale | None:
+    if not draw_flat and extent.count > 1 and _is_flat(kind, extent.low, extent.high):
         return None
     try:
         return make_scale(kind, *_padded(kind, extent))
@@ -122,7 +124,8 @@ def plan_pane(pane: Pane, window: Window) -> PanePlan:
 
     Returns:
         The plan. A single point gets a scale padded around it, so it draws as one dot;
-        a pane with two or more equal points has no scale, as it has no range to show.
+        a pane with two or more equal points has no scale, as it has no range to show,
+        unless it asks to ``draw_flat``, which scales it like a single point.
         A pane of a heatmap has no scale either, and says so by its ``cells``.
     """
     shown = rebase_pane(pane, window)
@@ -138,5 +141,9 @@ def plan_pane(pane: Pane, window: Window) -> PanePlan:
     cells = sum(item.cell_count() for item in items if isinstance(item, Scaleless))
     if merged is None:
         return PanePlan(items, None, 0, notes=notes, cells=cells)
-    scale = _scale_of(pane.scale, merged)
-    return PanePlan(items, scale, merged.count, merged.low, merged.high, notes, cells)
+    scale = _scale_of(pane.scale, merged, pane.draw_flat)
+    low, high = merged.low, merged.high
+    # A level line has no extremes to name: the ends of its padded scale label the rows.
+    if pane.draw_flat and scale is not None and low == high:
+        low, high = scale.lo, scale.hi
+    return PanePlan(items, scale, merged.count, low, high, notes, cells)

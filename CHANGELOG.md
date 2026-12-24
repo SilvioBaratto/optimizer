@@ -91,10 +91,29 @@ The entries under Security affect privacy or configuration and come first.
   `ormsgpack` 1.13.1 no longer spends memory and time on truncated MessagePack arrays (the
   LangGraph checkpoints), `botocore` 1.44 refuses bearer-token authentication on a plain-HTTP
   endpoint, `markdown-it-py` 4.3.0 and `mdit-py-plugins` 0.7.0 carry security releases (unused
-  here), and `wcmatch` 12.0.4 keeps the fix for the ReDoS in 11.x.
+  here), and `wcmatch` 13.0.2 keeps the fix for the ReDoS in 11.x.
+- **deps**: `wcmatch` 12.0.4 → 13.0.2 (with `bracex` 3.2.4 → 3.4) fixes CVE-2026-141598: a
+  pattern with several `**` could take very long to reject a long path. `deepagents` matches
+  the agents' filesystem rules with it. Over 314,874 pattern and path cases under the flags
+  it uses, nothing stopped matching, and only `*` and `***` newly match the empty path, which
+  no file has.
+- **CI**: the `lint` job's `pip-audit --strict` ignores PYSEC-2026-4403 to PYSEC-2026-4406,
+  four advisories published on 2026-12-12 against `orjson` 3.13.0. No fixed release exists
+  (3.13.0 is the newest and the advisories list no fixed version), and `langgraph`,
+  `langgraph-checkpoint-postgres` and `langsmith`, all in the fund container, require
+  `orjson`, so the audit could not pass otherwise; it reports nothing else. The exposure is
+  that container's serialisation: `dumps()` can write past its buffer for crafted lists,
+  tuples and nested arrays (4404, 4406), `loads()` can reuse a cached key for two keys with
+  the same hash (4403) and can read a released `memoryview` (4405, which needs code that
+  passes one). `tests/test_pip_audit_advisory_ignores.py` pins the four ids and fails as
+  soon as `uv.lock` pins another `orjson`, so the ignores are re-audited with the next
+  release instead of staying for good.
 
 ### Fixed
 
+- **fund**: closing the cockpit while a background repaint was still reading no longer
+  ends it with an error. The read's result is now dropped, as a late timer tick already
+  was.
 - **fund**: the executor now reads the run's candidate weights itself with a read-only
   `get_candidates` tool, instead of receiving them retyped in the orchestrator's brief. A
   garbled copy made the executor report transcription defects and the orchestrator send the
@@ -103,9 +122,455 @@ The entries under Security affect privacy or configuration and come first.
   step limit. The tool takes no argument, so the model can name neither another run nor a
   weight, and it records nothing and picks nothing. What a paper ticket places is unchanged:
   only the candidate the user names at the gate reaches it, with the weights of the stored set.
+- The folded menu of a short terminal now scrolls inside the screen instead of running past
+  its bottom edge.
+- The `SEC` summary read now counts the stored holders, insiders, options, filings, news
+  and events as well as the profile, statements, estimates and analyst data, so a listing
+  that stores only some of them (only filings, say) is no longer reported as having
+  nothing stored.
 
 ### Added
 
+- **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
+  workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
+  one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,
+  turnover); `portopt_db.ports.EtfReader` is the port and `EtfReadRepository` reads it,
+  each table at its own newest snapshot, at most 100 holdings and 20 sectors or ratings,
+  in a `READ ONLY` transaction with a 5-second limit. Weights and the expense ratio stay
+  fractions and money stays in the fund's reporting currency.
+- **fund**: the reads the ETF screens call. `fund.observe` gains `instrument_holdings`,
+  `instrument_mix` and `instrument_facts`, each answering an `EtfRead` (the listing's
+  type and what is stored for the fund) through the new `fund.readers.etf_reader`; a
+  listing that is not an ETF has nothing read about it.
+- **fund**: `DES` shows an "ETF facts" block for a fund: family, category, legal type,
+  expense ratio (% a year), assets and net asset value in the fund's reporting currency
+  (`currency not stored` when there is none), yearly turnover and the date of the data,
+  flagged stale after 10 days. A fund with nothing stored says so, and the fund's own
+  description stands in for a missing business summary. A share is unchanged.
+- **fund**: the cockpit registers three more functions, `HOLD` (holdings) and `MIX`
+  (exposure) in the Markets group and `TICKETS` in the Fund group; the help overlay names
+  them. A screen can ask for a listed instrument to be opened: the workspace links it and
+  shows `DES` beside that screen, or in its place when one panel is shown.
+- **fund**: `HOLD` shows its screen. For the linked ETF it shows the newest stored
+  holdings (rank, symbol, name and weight) under the snapshot's date, flagged stale after
+  10 days, and what the weights add up to; a weight above 100% is shown as stored with a
+  note. `enter` or a click opens `DES` for a holding that is in the universe, and any
+  other says so. While a share is linked, the screen stays on the last ETF and says so. A
+  `DES` panel that does not follow the linked instrument is still shown the chosen
+  holding, and stays unlinked.
+- **fund**: `MIX` shows its screen. For the linked ETF it shows the newest stored
+  asset classes, sectors (largest first, each with a bar), valuation ratios, and the
+  duration, maturity and credit ratings of its bonds, each section under its own date and
+  flagged stale after 10 days; a section that holds only zeros is left out, and a weight
+  above 100% is shown as stored with a note. It stays on the last ETF while a share is
+  linked, as `HOLD` does. `FA` on a fund now points at `HOLD` and `MIX`.
+- **fund**: when `HOLD` or `MIX` stays on a delisted ETF while a share is linked, its note
+  still says that the ETF is delisted, and since when.
+- **fund**: the `SEC` hub has a `HOLD` and a `MIX` row for an ETF (how many holdings are
+  stored and when the holdings and the mix were last fetched, flagged stale after 10
+  days); a share has neither row and reads no fund table. An ETF that stores only fund
+  data now opens the hub instead of reading as empty. `SecuritySummary` gains
+  `instrument_type`, `holdings_count`, `holdings_updated_at` and `mix_updated_at`.
+- **fund**: the read behind the `TICKETS` screen. `fund.observe.ticket_book` returns a
+  portfolio's paper tickets, last stored first (at most 100, with the count of all), in
+  the mandate's base currency: each name held after a ticket with what it traded, an
+  `exited` row for each name of the previous ticket that was sold out, and the drift and
+  narrative of the bar's journal entry when that entry records the ticket. A line stored
+  without a base-currency price has no share count. It writes nothing.
+- **fund**: `TICKETS` replaces its placeholder. For the portfolio picked in the header it
+  lists the paper tickets (bar, fill date, status, lines, notional, commission and
+  slippage cost), the newest open, and below it that ticket's lines, the sold-out names,
+  the drift and the narrative; a narrow panel leaves whole columns out. The arrows move
+  from the tickets into the open ticket's tickers, `enter` or a click opens a ticket or a
+  ticker's `DES`, and `r` or `Reload` reads again. Nothing on it changes a ticket.
+- **fund**: on `TICKETS`, choosing a ticker that no listing of the universe carries says it
+  is not in the universe instead of opening `DES`; a delisted listing still opens.
+  `TicketBook` gains `unlisted`, those tickers, read in one query.
+- **fund**: the cockpit has a Macro menu, between Markets and Research, with the screens
+  that follow no instrument: `ECO` (economy), `FX` (currencies), `MKTS` (market summary),
+  `TOP` (macro news) and `CAL`, which moved there from Markets; thirty functions in all.
+  The menu titles sit closer together, so the command bar keeps its room at 80 columns,
+  and the help overlay names the new codes.
+- **portopt-db**, **fund**: the reads behind `ECO` and `FX` (no table and no migration).
+  `fund.observe` gains `economic_levels`, `economic_history`, `fx_pairs` and
+  `fx_history`, over the new `portopt_db.ports.EconomicReader` and `FxBoardReader`; their
+  result types are in `portopt_db.macro_views`. A series or a pair comes with its latest
+  figure, the one before it and the one a year back (a pair also a month back), and a
+  history is at most the newest 5,000 observations. Every read runs in a `READ ONLY`
+  transaction with a 5-second limit, and a rate stays in base units per one quote unit.
+- **fund**: the `ECO` and `FX` screens. `ECO` lists the 18 stored economic
+  series in groups, each with its latest value, unit, observation date and the change
+  since the previous observation and since a year earlier; `FX` lists every stored pair
+  as `1 GBP = 1.1545 EUR` with its change over a day, a month and a year. Enter or a
+  click opens the history as a chart under the list, on five years, and `escape` closes
+  it. A series or pair fetched more than 4 days ago (40 for a monthly series) says it is
+  stale, with its age. The chart engine gains two opt-ins, `decimals` and `draw_flat`,
+  so a rate such as 0.000581 keeps its digits in the readout and a flag that stayed at
+  zero is drawn as a line; other charts are unchanged. A history read that fails is
+  logged under the series or pair it was for, also when another row was chosen or the
+  chart was closed before it answered.
+- **portopt-db**, **fund**: the reads behind `MKTS` (no table and no migration).
+  `fund.observe` gains `market_quotes`, `market_sectors` and `market_sector_detail`, over
+  the new `portopt_db.ports.MarketBoardReader`; their result types are in
+  `portopt_db.macro_views`. Each market, and each sector of a region, is read at its own
+  newest snapshot, a sector's industries and companies are those of that snapshot, and a
+  figure that is not finite reads as not stored. At most 500 quotes, 50 sectors, 100
+  industries and 100 companies, each read in a `READ ONLY` transaction with a 5-second
+  limit.
+- **fund**: the `MKTS` screen. Chips switch between quotes and sectors. Quotes are grouped
+  by market with price, change, change percent and market state, and the header says that
+  the currency is not stored. Sectors have region chips (US first) and show the market
+  weight and company count only where they are stored; enter or a click on a sector shows
+  its industries and largest companies below, `escape` closes them, and choosing a
+  company of the universe opens its `DES`. A market or sector fetched more than 10 days
+  ago says it is stale, with its age.
+- **portopt-db**, **fund**: the reads behind `TOP` (no table and no migration).
+  `fund.observe` gains `macro_headlines` and `macro_article_body`, over the new
+  `portopt_db.ports.MacroNewsReader`; their result types are in `portopt_db.macro_views`.
+  The newest 200 macro news items, of one theme or of all, with at most 20 themes each;
+  an article's text is its full content, else its summary. Each read runs in a
+  `READ ONLY` transaction with a 5-second limit.
+- **fund**: the `TOP` screen. The newest macro news, 25 a page with `n`/`p`, each with its
+  time, publisher, themes and title, under a chip for each of the nine themes and `All`;
+  enter or a click shows the article below, cut at 20,000 characters, with the link as
+  text; `PageUp`, `PageDown`, `Home` and `End` scroll the article. News fetched more than
+  4 days ago says it is stale, with its age.
+- Part 3c of the terminal workspace: seven stored-data functions (read-only, stored data,
+  no table and no migration). `HDS` (holders), `INS` (insiders), `OMON` (options), `FIL`
+  (filings), `N` (news) and `EVT` (events) follow the linked ticker and are in the Markets
+  group, and the `SEC` hub has a row for each of the six; `CAL` (calendars) follows no
+  ticker and is in the Macro menu. The entries below describe each screen.
+  They read through `fund.observe` and `fund.readers` from seven new readers in
+  `portopt_db` (the stdlib-only `portopt_db.stored_views` holds their result types and
+  limits, `portopt_db.ports` their Protocols), every read bounded and run in a `READ ONLY`
+  transaction with a 5-second limit. A figure keeps the unit of the table it came from and
+  nothing is converted (a holder's value in the listing's quote unit, an insider's in US
+  dollars); data older than 4 days (holders, insiders, news, events) or 10 days (options,
+  filings, calendars) is flagged stale, always with its age. The instrument view gains a
+  detail read for a choice made inside a screen (the content stays on screen while it
+  runs, and a failure is one line without its cause), `fund.tui._views.list_paging` holds
+  the 25-row paging the list screens share, and the help overlay names the screens in
+  family lines to stay within its 21 lines. Stored text, the quote currency included, is
+  drawn without its control characters.
+- `HDS` (holders), the first stored-data screen of part 3c, replaces its placeholder. For
+  the linked ticker it shows the stored ownership summary (insiders, institutions, the
+  institutions' share of the float, in percent, and the institution count) and the
+  institutional and fund holders (holder, date reported, shares, value, percent held; at
+  most 100 of each, largest first), under a header with the age of the data and a stale
+  flag after four days. A holder's value is labelled with the listing's quote currency
+  (pence for a `GBp` listing) and nothing is converted; a percentage above 100 that the
+  source stores is shown as stored, marked `*`, with the footnote `* over 100% as stored`
+  under the table. Holder names are text, not links, and a missing figure prints `-`.
+  The screen is read-only and adds no table or migration. Its header, rule and table
+  layout live in the shared `fund.tui._views.stored_text`, which the other stored-data
+  screens use.
+- `INS` (insiders) replaces its placeholder. For the linked ticker it shows the six-month
+  summary (bought, sold, net and total insider shares), the roster (name, position, last
+  transaction and its date, shares held directly) and the insider transactions (date,
+  insider, position, type, shares, value, ownership), 25 to a page with `n`, `p` or the
+  `Previous` and `Next` buttons through the newest 200, with the status `showing 1-25
+  (first 200 of 895)` when the table holds more. A transaction's value is in US dollars
+  whatever currency the listing is quoted in, so it is labelled `USD`; shares are counts
+  and a missing figure prints `-`. The position and ownership columns are dropped on a
+  narrow panel instead of wrapping. Insider names are text, not links. The screen is
+  read-only. A count above 999 now carries a thousands separator in the paging status of
+  the stored-data list screens.
+- `FIL` (SEC filings) replaces its placeholder. For the linked ticker it shows the newest
+  stored filings (date, form, title), 25 to a page with `n`, `p` or the `Previous` and
+  `Next` buttons through the newest 200, under a header with the age of the data and a
+  stale flag after ten days. Seven chips, `All` and the six most frequent forms, carry
+  the filing counts of the whole table and limit the table to one form (keys `1` to `7`
+  or a click); the filter applies to the 200 filings that were loaded, and the status
+  line says so when the table holds more. The up and down arrows or a click select a
+  row, whose link is shown under the table as plain wrapped text that is never opened.
+  A form type from the data is drawn on its chip as literal text, so a form such as
+  `[/b]` shows as it is stored instead of raising an error or styling the chip.
+  The screen is read-only and adds no table or migration. `fund.tui._views.pick_list`
+  and the cursor and wrapping helpers of `stored_text` are shared by the screens after
+  it.
+- `N` (news) replaces its placeholder. For the linked ticker it lists the newest 100 stored
+  headlines (time in UTC, publisher, title, and whether a body is stored), 25 to a page,
+  under a header whose stale flag is judged on when the news was last fetched, not on the
+  newest article's date, so a quiet stock fetched today is current. `enter` or a click
+  chooses a headline and reads its article only then; the list stays on screen while it
+  loads and an answer for a headline left behind is dropped. The article pane shows the
+  title, source, time, body (plain wrapped text, cut at 20,000 characters) and link (never
+  opened), and chips for up to 24 other instruments that carried the same article; a
+  click on a chip links the workspace to that instrument. The screen is read-only and adds
+  no table or migration.
+- `OMON` (options) replaces its placeholder. For the linked ticker it shows the newest
+  stored options snapshot under a header with the snapshot date, its age and a stale flag
+  after ten days; the unit of the prices (pence for a `GBp` listing, `no currency` when
+  none is stored) is named over the strike column of the ladder. Up to eight
+  chips name the nearest expiries (keys `1` to `8` or a click) and `+N more` counts the
+  rest; `n`, `p` or the `Previous` and `Next` buttons move through all of them. For the
+  expiry on screen it shows the contract count, the volume and open interest of the
+  calls and the puts and their put to call ratios, and a strike ladder with the calls on
+  the left and the puts on the right (bid, ask, volume, open interest, implied
+  volatility, last price and an in-the-money mark; a narrow panel drops columns from the
+  right). The snapshot brings only the nearest expiry; every other expiry is read when
+  it is chosen, at most 1,000 contracts, while the ladder stays on screen, an answer for
+  an expiry left behind is dropped and a failure is one line without its cause. A
+  missing figure prints `-`, a total over no stored figure and a ratio over a call total
+  of zero are not given, and implied volatility, which is stored as a fraction, prints
+  as a percent (13.875 is `1387.5%`). The screen is read-only and adds no table or
+  migration.
+- `EVT` (events) replaces its placeholder. For the linked ticker it shows the stored
+  earnings dates, dividends and splits under a header with the update date, its age and
+  a stale flag after four days. Earnings dates (the newest 12 reported and the next 8)
+  list the estimate, actual and surprise, the surprise in percent points, with the
+  nearest date after today marked `next` and `EPS currency not stored` in the title; a
+  date of today counts as reported, as the reader counts it. Dividends (the newest 40)
+  list the amount per share in the unit the listing is quoted in (pence for a `GBp`
+  listing) with every stored decimal, the sum of those dated within the last 12 months
+  (`at least` when the cut list or a missing amount can hide some) and, when the list is
+  cut, a count such as `showing 40 of 93 (newest 40)`. Splits list the stored factor,
+  called a forward split `N:1` above one and a reverse split below it. A missing figure
+  prints `-`, and a block with no row says so in one sentence. The screen is read-only
+  and adds no table or migration.
+- `CAL` (calendars) replaces its placeholder and follows no ticker. It shows one
+  market-wide calendar at a time, earnings, IPOs, splits or economic events (chips or keys
+  `1` to `4`), for the next 7 days, the next 30 days or
+  the past 7 days (`w` cycles; never over 30 days, the reader's limit), 25 rows to a page
+  with `n`, `p` or the `Previous` and `Next` buttons. The header carries the calendar,
+  the window and the age of the newest stored row with a stale flag after ten days, or
+  `no rows`; a window with no row says `no <calendar> between <date> and <date>`, and a
+  window with more than 2,000 rows says `first 2,000 of N; narrow window` before the
+  page's rows, on one line (the advice is dropped from a later page of a narrow panel,
+  where it would wrap). A click or `enter` on a row with a ticker links the workspace to it only when
+  the ticker is a stored listing (one lookup on a worker per click, never one per row);
+  otherwise the screen says `<ticker> is not in the universe`. An economic row has no
+  ticker and does nothing. A failed read is one line without its cause and keeps the
+  rows on screen. The screen is read-only and adds no table or migration.
+- The `SEC` hub gains a row for each stored-data screen, `HDS`, `INS`, `OMON`, `FIL`, `N`
+  and `EVT`, after `GP`, `DES`, `FA` and `ANR` (ten rows). Each row is built from the one
+  summary read, with no new query, and says what is stored: `HDS` the update date, `INS`
+  the transaction count and update date, `OMON` the expiry count and snapshot date, `FIL`
+  the filing count and newest filing date, `N` the article count, the fetch date and the
+  newest article's date (UTC), `EVT` the dividend count and the next earnings date. A row
+  shows its age and, after four days for holders, insiders, news and events or ten for the
+  options snapshot, a `stale` flag; the `N` flag is judged on the fetch, as on the `N`
+  screen, so a quiet stock fetched today is current. `FIL` shows no age, because the
+  summary dates the newest filing, not the last fetch, and the `FIL` screen carries its
+  own flag. A missing date prints `-`, a count above 999 has a thousands separator and a
+  row with nothing stored reads `none stored`, the `DES`, `FA` and `ANR` rows too (an ETF's
+  `FA` row stays `no statements (fund)`). `enter` or a click opens the screen with
+  the linked ticker. The rows sit in the screen's scrolling body, so a terminal too short
+  for them scrolls under the cursor (`home`, `end` and the page keys scroll it too), and
+  the code column is as wide as `OMON`. `EvtView` is now listed in `fund.tui.views.__all__`.
+- Part 3b of the terminal workspace: the instrument screens `SEC`, `DES`, `FA` and `ANR`
+  (read-only, stored data, no migration). They read the stored profile, statements,
+  estimates and analyst data of the workspace's linked ticker; the entries below describe
+  each part.
+- **portopt-db**: four read-only readers for the cockpit's instrument screens (`DES`, `FA`,
+  `ANR` and `SEC`, all four registered in the cockpit). It adds no table and no migration.
+  - `portopt_db.instrument_views` holds the result types (profile, statement tables and
+    summaries, estimates, earnings surprises, analyst ratings, price target and actions,
+    and a one-line summary of what is stored) and the limits that bound each read; it
+    imports only the standard library. `portopt_db.ports` gains the four Protocols
+    `ProfileReader`, `FundamentalsReader`, `AnalystReader` and `SecuritySummaryReader`.
+  - The readers (`ProfileReadRepository`, `FundamentalsReadRepository`,
+    `AnalystReadRepository`, `SecuritySummaryReadRepository`) make the session's
+    transaction `READ ONLY` with a 5-second limit through the shared
+    `portopt_db.repositories.read_only` helper, which the table browser now uses too.
+    Money stays in the currency the data carries (no conversion); the valuation table
+    returns the newest weekly panel and up to eight calendar quarter-end panels.
+- **fund**: `fund.observe` gains seven reads for the instrument screens
+  (`security_summary`, `instrument_profile`, `statement_overview`, `instrument_statement`,
+  `instrument_estimates`, `instrument_surprises`, `instrument_analysts`). Each resolves a
+  Yahoo symbol and answers with a status (`OK`, `NO_INSTRUMENT`, `DELISTED` or `NO_DATA`)
+  next to the data, so a screen can say why it has nothing to draw. `fund.readers` gains
+  the four matching factories.
+- **fund**: four small modules under `fund.tui._views` that the instrument screens share
+  (none imports Textual or the database layer).
+  - `instrument_format` spells a figure with its unit: money in K, M, B or T with the
+    currency it is stored in (no conversion), per-share values, counts, ratios and
+    percentages. A price quoted in minor units such as `GBp` is spelled `pence`, and a
+    missing or non-finite value is `-`.
+  - `statement_catalogue` is the curated list of statement lines in reading order for the
+    income statement, balance sheet, cash flow and valuation multiples (47, 70, 52 and 9
+    lines, taken from what Yahoo actually stores). A line outside it is shown after the
+    catalogued ones with its unit marked as not known, never guessed.
+  - `instrument_fresh` marks a read as stale after 4 days for daily data and 10 days for
+    weekly data, and always shows the age.
+  - `instrument_text` holds the plain sentences of the screens (no instrument linked,
+    unknown symbol, delisted, nothing stored) and `safe`, which strips terminal escapes
+    from stored text and cuts it to length.
+- **fund**: four instrument functions join the Markets group of the cockpit, between `GP`
+  and `TABLE`: `SEC` (a security hub), `DES` (description), `FA` (financials) and `ANR`
+  (analysts). Each follows the workspace's linked ticker through one shared base view:
+  it reads only while it is visible, drops an answer that arrives for an older symbol,
+  says in plain words when no instrument is linked, the symbol is unknown or the listing
+  is delisted, and on a failed read says so in one plain sentence (`could not read AAA;
+  press Reload (r)`) with no cause in it, because a driver message can carry a host and a
+  port; the error class and SQLSTATE go to the log, never a bound value. A hidden `r` and
+  a `Reload` button read again. `DES` and
+  `FA` are now command words in the command bar. The screens themselves come with the
+  entries that follow.
+- **fund**: `DES` shows a listing's stored profile: a header (symbol, name, exchange,
+  currency, when it was stored and its age, flagged `stale` after 4 days) and four blocks
+  (identity, quote and valuation, ownership and risk, and the business summary). Market
+  capitalisation and enterprise value are labelled with the major currency unit while a
+  price quoted in minor units reads `pence`; an ISIN that is not stored says `not stored`
+  and any other missing field prints `-`. Text that came from the database is drawn
+  literally, never as markup. At 80 by 24 the body scrolls under a pinned header; a
+  listing with no stored currency says `currency not stored` in the header and the quote
+  block, and a company name that does not fit the first header line takes a second one.
+- **fund**: `ANR` shows the analyst view of a listing: the rating distribution for each
+  stored snapshot (strong buy to strong sell, a bar per bucket and the change against
+  the oldest snapshot; a count that is not stored prints `-`, never `0`), the price
+  target (low, mean, median and high on a range bar with the current price marked, the
+  upside to the mean, in the listing's quote currency or `currency not stored`) and the
+  rating actions (date, firm, grades and what happened: upgrade, downgrade, initiated,
+  maintained, reiterated), 25 to a page with `n` and `p` through the newest 200 and the
+  stored total shown beside them. A snapshot older than 4 days is flagged `stale`.
+- **fund**: `FA` shows a listing's stored financials in a grid of line items by period:
+  income statement, balance sheet, cash flow (annual or quarterly, `y` and `m`) and the
+  valuation panels (`Current <date>` first, then the quarter-ends). Modes are chosen by
+  chip or by the keys `1` to `6` (the six modes: income statement, balance sheet, cash
+  flow, valuation, estimates and surprises); a mode the listing stores nothing for is greyed with its
+  reason, and a fund says it has no statements. Each row gets its unit from a catalogue of
+  Yahoo's line items (money scaled `K`/`M`/`B`/`T` with the table's currency, per-share
+  values with two decimals, counts and ratios with no currency), a line the catalogue
+  does not know comes last as `unit not known` with its raw value, and a missing value
+  prints `-`. The grid shows the periods that fit the panel (4 at 80 columns) and never
+  scrolls sideways; the header carries the newest period, `showing 4 of 8 periods` when
+  older ones are stored, how long ago it was fetched and a `stale` flag after 10 days. A choice is read at once, not on the next 2 s tick,
+  and `q` and `a` stay the cockpit's quit and approve keys.
+- **fund**: `FA` also shows the forward-looking modes. Estimates draws the earnings and
+  revenue consensus for the current and next quarter and year (average, low, high,
+  analysts, year-ago and growth), the growth estimates, the EPS trend over 7 to 90 days
+  and the revisions, with the 7 and 30 day windows kept apart because they overlap.
+  Surprises draws the last 12 quarters (estimate, actual, difference and the surprise in
+  percent points, as stored) and the earnings dates, marking the upcoming ones; both say
+  `currency not stored` where the table carries none. `g` on a row of a statement or the
+  valuation panels charts that line item over every loaded period (oldest to newest) when
+  the panel has at least 24 rows, `escape` closes the chart, and a row with fewer than two
+  values says so instead.
+- **fund**: `SEC` is the hub for one listing: a row each for `GP` (the price chart), `DES`
+  (when the profile was stored), `FA` (the statement groups stored, with the newest annual
+  and quarterly period and the valuation date, or `no statements (fund)` for an ETF) and
+  `ANR` (analyst count, last rating change and when the targets were stored), each with its
+  age and a `stale` flag. `up` and `down` move the `▸` marker, and `enter` or a click opens
+  that function with the linked symbol already set: beside the hub when two or more panels
+  are showing (the slot after the hub's, wrapping), in its place when there is one panel,
+  and only activating it when it is already open.
+- **fund**: DES, ANR, FA and SEC now read their listing as soon as the symbol is linked, the
+  function is opened or `Reload` is pressed, instead of at the next two second tick.
+- **fund**: `TABLE`, a browser of the database's own tables, joins the ten views, the
+  `GP` price chart and the four instrument functions above (the entries below describe
+  each part).
+  It lists all 71 tables (65 in `public`, 6 in `langgraph`) by domain, pages each one by
+  key and sorts, filters, charts and exports it to CSV. It only reads: every query runs in
+  a `READ ONLY` transaction with a 5-second limit. On a table of over a million rows a
+  filter or a sort is offered only on a column that leads an index, behind a plan check
+  that refuses a full scan, and the browser adds no index. Columns hidden by default
+  (payloads and free text) are never exported. The help overlay (`?`) lists the `TABLE`
+  keys.
+- **portopt-db**: a read-only reader of the database's own tables, for the cockpit's
+  `TABLE` function (see the **fund** entries). It adds no table and no migration.
+  - `portopt_db.table_browser` is the public read port and imports only the standard
+    library. It holds the value types a view needs (`TableRef`, `TableInfo`,
+    `TableDetail`, `ColumnInfo`, `PageRequest`, `TablePage`, `ColumnFilter`, `Refusal`
+    and the enums behind them), the limits (`PAGE_SIZE` 50, `CHART_ROW_LIMIT` 5,000,
+    `EXPORT_ROW_CAP` 100,000, `STATEMENT_TIMEOUT_MS` 5,000, and the size of a large table:
+    `LARGE_TABLE_ROWS` 1,000,000 estimated rows, or 50 MB on disk for a table the planner
+    never analysed), `operators_for` (the filter operators a column kind may be given,
+    fewer on a large table) and the `TableBrowserReader` protocol, so a view or a test can
+    name the types and fake the reader without importing SQLAlchemy.
+  - `portopt_db.table_notes` is the curated map `"<schema>.<name>"` to a group, a one-line
+    description, the date column, the instrument column, whether the table gains a row on
+    every trading day, and the columns hidden by default. It covers all 71 tables, in 15
+    groups, and `tests/test_table_notes.py` fails when a model gains a table without a
+    note. Every `bytea`, `json` and `jsonb` column is hidden by default, plus the
+    free-text columns the notes name.
+  - `TableBrowserRepository` (`portopt_db.repositories.catalog`) implements the port over
+    one session for the `public` and `langgraph` schemas, and never writes. Every method
+    first makes the transaction `READ ONLY` and sets a 5-second `statement_timeout` local
+    to the transaction; a read the server cancels comes back as a page with
+    `Refusal.TIMED_OUT`, not as an exception. Pages are read by key, never by offset, and
+    a cursor holds the sort value and the primary key, so a composite key or tied values
+    skip and repeat no row. On a large table only a column that leads a valid, non-partial
+    btree index can be filtered or sorted, and a plain `EXPLAIN` must show no sequential
+    scan and a total cost under 100,000 before the page runs, else the page is refused
+    with `Refusal.WOULD_SCAN`. A nullable column cannot be sorted (`Refusal.NOT_SORTABLE`).
+    Table and column names reach SQL only after they match the catalog description, every
+    value is a bound parameter, and a value of the wrong type is refused as
+    `Refusal.BAD_VALUE`. `read_page`, `latest_value` and `exact_row_count` take a
+    description the caller already holds, so they check only that its schema is browsable
+    and raise `UnknownTableError` for another, such as `pg_catalog`, before any statement
+    runs. The two refusals the user sees without an exception, a read the statement limit
+    cancelled and a plan the gate cannot read, are also logged as warnings with the table
+    and the cause (the SQLSTATE, the malformed-plan reason), never a bound value or a
+    filter text.
+- **fund**: the cockpit has a `TABLE` function (title `Tables`, a new group `Research`
+  in the menu bar, one panel at a time) that lists every table of the database under a
+  heading for its domain group, in the order of the table notes. Each row gives the
+  table's qualified name, its row count, its size on disk with binary units (`64 kB`,
+  `812 MB`, `10 GB`) and a one-line description. The count is the planner's estimate and
+  always starts with `~` (`~33.0M`, `~756k`, `~412`); a table never analysed shows its
+  exact count while it is small and `unknown` otherwise, never `-1`. A search box above
+  the list filters by name or description as you type and reads nothing. One click, or
+  Enter, on a table opens it in a grid; a table that is not browsable or not described yet
+  says why on the line under the box instead. The list is read when the function is first
+  shown and again on `Reload` or `r`; a failed read leaves the list on screen with a
+  message that names only the class of the error, and an answer that arrives after a
+  newer read was started is dropped.
+- **fund**: opening a table in the `TABLE` function shows its rows in a grid in the same
+  panel, fifty to a page, read by key and never by offset. A line above the grid gives the
+  table, its size, `page N` (the total is not known) and its order; the date of the newest
+  row goes on a second line when the first has no room for it. `Previous` and `Next`
+  walk the pages and are greyed out on the first and the last one, and `← Tables` returns
+  to the list with its search and cursor as they were. A table with an indexed, non-empty
+  date column opens newest first; any other opens in key order, and a table whose
+  reader refuses the date order is shown in key order with the reason on the status line.
+  Clicking a column header sorts ascending, then descending, then back to the opening
+  order, from page 1. A column that can hold empty values (any nullable column, whatever
+  its data, because paging by key over empty values is ambiguous), has no order (JSON,
+  binary), or has no index on a table of over a million rows says why it cannot be
+  sorted. Columns
+  hidden by default (payloads and free text) read `(hidden)` and are not fetched until
+  `Show hidden` is on. A cell is cut at 40 characters, shows `NULL` for an empty value,
+  and draws markup or terminal escapes literally. A page the reader refuses keeps the last
+  page on screen with the reason; a failed read keeps it too and names only the class of
+  the error, and `Reload` reads the page again. Closing the grid drops an answer still on
+  its way.
+- **fund**: the `TABLE` grid filters, chooses its columns and follows instruments. `Filter`
+  opens a dialog with a column, an operator (`equals`, `is less than`, `is at most`,
+  `is greater than`, `is at least`, `starts with`, `contains`, `is empty`, as the column's
+  type allows) and a value, and the filters in force show under the toolbar as chips, three
+  to a line, each of which removes its filter when clicked. On a table of over a million
+  rows only a column that leads an index is offered, and the dialog says why for any other
+  column; a column hidden by default or of a type that cannot be filtered (JSON, binary)
+  is not offered either, and a value is cut at 200 characters. A filter the reader
+  refuses (a value the column cannot hold, a plan that would scan the table, a read the
+  limit cancelled) is dropped, the last page stays on screen and the reason is on the
+  status line. Adding or removing a filter reads page 1 again; filters stay while paging
+  and clear when another table opens. `Columns` opens a checklist of the columns that are not hidden by default
+  (at least one stays checked). On a table with an instrument column, a cell shows the
+  instrument's ticker instead of its id, underlined when it can be followed, and a click
+  on it loads that instrument's Yahoo symbol into the whole workspace; `This instrument`
+  filters the table to the instrument the workspace is linked to. Keys: `n` and `p` page,
+  `h` shows or hides the hidden columns, `f` filters, `c` chooses the columns and `Escape`
+  returns to the list. A table, column or reason that comes from the catalog is drawn
+  without terminal escapes, and a table that fails to read is logged once for each cause.
+- **fund**: the `TABLE` grid charts a column, exports the view and says how current a table
+  is. `Chart` (key `g`) draws one numeric column against the table's date column, newest
+  5,000 rows, in place of the grid with a picker for the column and `Back to grid` (also
+  `Escape`); it is offered once the filters pin the series to one row per date (an
+  instrument for a price table, the type, period and line item for statements, the
+  contract for an options chain) and the date column cannot be empty. Until then the
+  button is dimmed, and a click or its tooltip says what to filter first. `Export CSV`
+  (key `e`) writes the visible columns of the view, with its filters and order, from the
+  first row to `FUND_EXPORT_DIR` as `table-<schema>.<table>-<date>-<time>.csv`, 5,000 rows
+  a read, on a worker and not on the screen's thread; at 100,000 rows it stops and says
+  `wrote 100,000 rows (cut at 100,000)`. A cell that a spreadsheet would read as a formula
+  is written as text, the instrument column holds the real id, the file appears under its
+  name only once it is whole, and a failed export leaves no file and reports the kind of
+  error, never the path or the values. The header gains `latest <date>`, and a table that
+  gains a row every trading day and trails the newest price bar by more than five days is
+  marked `stale (<n> days behind the newest price bar)`. An empty table reads `This table
+  has no rows.` and a filter that matches nothing reads `No rows match the filters.`
 - **fund**: a terminal chart engine in `fund.tui.charts` for the cockpit, and a `ChartView`
   widget that draws it. A chart is a `ChartSpec` of panes holding series (line, step,
   area, bars, candles, scatter, heatmap), with a linear or log scale, a rebase to 100, a
@@ -193,7 +658,8 @@ The entries under Security affect privacy or configuration and come first.
   keys. A clickable menu bar sits under the header, on one row with the command bar
   (below). The Daily brief's `Esc` returns focus to the menu bar's first button (the
   `Menu` button below 80 columns). The menu bar has a button for each group that has
-  functions (today Markets, Fund and Admin) and a `Layout` button, each with a `▾`. A click, or
+  functions (Markets, Macro, Research, Fund and Admin) and a `Layout` button, each with a
+  `▾`. A click, or
   `Enter` on a button reached with `Tab`, opens one list under the button: the group's
   functions as `CODE  Title`, which open in the active panel and take focus, or the
   four arrangements, `Save layout...` and `Open layout...`. `Esc`, a second click on the
@@ -1192,7 +1658,18 @@ Behaviour changes to know about:
 - **ci**: the `fund-test` job timeout goes from 45 to 75 minutes. The suite grew to
   about 4,800 tests and the job took 40 to 61 minutes on the runners, so three of four
   jobs of one pull-request run were cancelled at the 45-minute limit although the tests
-  were passing. Splitting or parallelising the suite is the lasting fix and is not done.
+  were passing.
+- **ci**: the `fund-test` job timeout goes from 75 to 120 minutes. The suite now has
+  about 6,040 tests and the job took 54 to 76 minutes on the runners: the 3.12 job of one
+  push run was cancelled twice at the 75-minute limit with about 5,950 tests done and none
+  failed, which left the pull request blocked on the required check.
+- **ci**: the `fund-test` job runs its tests in parallel with `pytest-xdist` (`-n auto`,
+  one worker per vCPU of the runner). Run one at a time, a suite of about 8,200 tests ran
+  past the 120-minute limit although every test passed; on four workers the same suite
+  took 40 and 54 minutes. Tests that passed only while the runner kept up
+  (a scroll read before Textual had applied it, a stopwatch around a whole key press,
+  typing assumed faster than the command bar's search delay) now wait for what they
+  check.
 
 Wording only, no behaviour change:
 
@@ -1256,7 +1733,7 @@ declaration of its own, and `uv lock --upgrade` now has nothing left to move:
 - Provider SDKs: anthropic 1.6.0 -> 2.14.0 (adds `opentelemetry-api` 1.45.2), groq 0.37.1 -> 1.7.0,
   openai 3.19.2 -> 3.60.0, boto3 and botocore 1.43.101 -> 1.44.12, s3transfer 0.19.2 -> 0.19.3,
   google-auth 2.58.0 -> 2.63.1.
-- Other majors: websockets 16.1.1 -> 17.4, multidict 6.9.1 -> 7.2.1, wcmatch 11.2 -> 12.0.4;
+- Other majors: websockets 16.1.1 -> 17.4, multidict 6.9.1 -> 7.2.1, wcmatch 11.2 -> 13.0.2;
   uuid-utils 0.17.1 -> 0.19.0, jsonpatch 1.33 -> 1.48, jsonpointer 3.1.1 -> 3.12.
 - HTTP and runtime: httpx2 and httpcore2 2.13.0 -> 2.16.2, anyio 4.14.2 -> 4.16.0, idna 3.19 -> 3.20,
   charset-normalizer 3.5.1 -> 3.5.3, truststore 0.10.4 -> 0.10.5, orjson 3.12.0 -> 3.13.0, ormsgpack

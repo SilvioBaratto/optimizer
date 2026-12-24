@@ -24,18 +24,18 @@ must patch the ``fund.tui._views`` module that defines it.
 
 from __future__ import annotations
 
+from fund.tui._views.anr import AnrView
 from fund.tui._views.ask import _ASK_RENDER_LIMIT as _ASK_RENDER_LIMIT
 from fund.tui._views.ask import CLEAR_COMMAND as CLEAR_COMMAND
 from fund.tui._views.ask import AskView
 from fund.tui._views.audit import _AUDIT_CSV_HEADER as _AUDIT_CSV_HEADER
 from fund.tui._views.audit import _AUDIT_VIEW_LIMIT as _AUDIT_VIEW_LIMIT
-from fund.tui._views.audit import _CSV_FORMULA_TRIGGERS as _CSV_FORMULA_TRIGGERS
 from fund.tui._views.audit import AuditView
 from fund.tui._views.audit import _audit_cell as _audit_cell
 from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
-from fund.tui._views.audit import _csv_safe as _csv_safe
+from fund.tui._views.cal import CalView
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
@@ -74,13 +74,27 @@ from fund.tui._views.deliberation import DeliberationView
 from fund.tui._views.deliberation import _detail_payload as _detail_payload
 from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
+from fund.tui._views.des import DesView
+from fund.tui._views.eco import EcoView
+from fund.tui._views.evt import EvtView
+from fund.tui._views.fa import FaView
+from fund.tui._views.fil import FilView
+from fund.tui._views.fx import FxView
 from fund.tui._views.gp import GpView
+from fund.tui._views.hds import HdsView
+from fund.tui._views.hold import HoldView
+from fund.tui._views.ins import InsView
+from fund.tui._views.instrument_view import InstrumentView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
 from fund.tui._views.mandate import _exact_percent as _exact_percent
 from fund.tui._views.mandate import _format_caps as _format_caps
 from fund.tui._views.mandate import _tick as _tick
+from fund.tui._views.mix import ExposureView
+from fund.tui._views.mkts import MktsView
+from fund.tui._views.news import NewsView
+from fund.tui._views.omon import OmonView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
 from fund.tui._views.performance import _PERF_FLAT as _PERF_FLAT
 from fund.tui._views.performance import _PERF_HORIZONS as _PERF_HORIZONS
@@ -115,6 +129,7 @@ from fund.tui._views.posture import _roster_row as _roster_row
 from fund.tui._views.posture import _roster_row_or_error as _roster_row_or_error
 from fund.tui._views.posture import _RosterRow as _RosterRow
 from fund.tui._views.posture import _run_glyph as _run_glyph
+from fund.tui._views.sec import SecView
 from fund.tui._views.shell import _ERROR_TEXT_MAX as _ERROR_TEXT_MAX
 from fund.tui._views.shell import _PAINTED_SCOPE as _PAINTED_SCOPE
 from fund.tui._views.shell import ShellView
@@ -125,6 +140,9 @@ from fund.tui._views.shell import _short as _short
 from fund.tui._views.shell import _short_session as _short_session
 from fund.tui._views.shell import logger as logger
 from fund.tui._views.stack import StackView
+from fund.tui._views.table import TableView
+from fund.tui._views.tickets import TicketsView
+from fund.tui._views.top import TopView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -143,7 +161,28 @@ VIEW_SPECS: tuple[tuple[str, str], ...] = (
 
 # The functions after the ten above. They are not views the host can reopen the cockpit
 # on, so the handoff, ``--view`` and the legacy keys stay at the ten in ``VIEW_SPECS``.
-EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (("gp", "Price chart"),)
+EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
+    ("gp", "Price chart"),
+    ("sec", "Security"),
+    ("des", "Description"),
+    ("fa", "Financials"),
+    ("anr", "Analysts"),
+    ("hds", "Holders"),
+    ("ins", "Insiders"),
+    ("omon", "Options"),
+    ("fil", "Filings"),
+    ("n", "News"),
+    ("evt", "Events"),
+    ("hold", "Holdings"),
+    ("mix", "Exposure"),
+    ("tickets", "Tickets"),
+    ("eco", "Economy"),
+    ("fx", "Currencies"),
+    ("mkts", "Market summary"),
+    ("top", "Macro news"),
+    ("cal", "Calendars"),
+    ("table", "Tables"),
+)
 
 
 # Per-key view class; keys absent here fall back to the placeholder ``ShellView``.
@@ -159,6 +198,25 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "data": DataView,
     "stack": StackView,
     "gp": GpView,
+    "sec": SecView,
+    "des": DesView,
+    "fa": FaView,
+    "anr": AnrView,
+    "hds": HdsView,
+    "ins": InsView,
+    "omon": OmonView,
+    "fil": FilView,
+    "n": NewsView,
+    "evt": EvtView,
+    "hold": HoldView,
+    "mix": ExposureView,
+    "tickets": TicketsView,
+    "eco": EcoView,
+    "fx": FxView,
+    "mkts": MktsView,
+    "top": TopView,
+    "cal": CalView,
+    "table": TableView,
 }
 
 
@@ -178,17 +236,37 @@ def build_views() -> list[ShellView]:
 __all__ = [
     "EXTRA_VIEW_SPECS",
     "VIEW_SPECS",
+    "AnrView",
     "AskView",
     "AuditView",
+    "CalView",
     "DailyBriefView",
     "DataView",
     "DecisionsView",
     "DeliberationView",
+    "DesView",
+    "EcoView",
+    "EvtView",
+    "ExposureView",
+    "FaView",
+    "FilView",
+    "FxView",
     "GpView",
+    "HdsView",
+    "HoldView",
+    "InsView",
+    "InstrumentView",
     "MandateView",
+    "MktsView",
+    "NewsView",
+    "OmonView",
     "PerformanceView",
     "PostureView",
+    "SecView",
     "ShellView",
     "StackView",
+    "TableView",
+    "TicketsView",
+    "TopView",
     "build_views",
 ]

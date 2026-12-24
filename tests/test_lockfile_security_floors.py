@@ -31,10 +31,10 @@ _ADVISORY_FLOORS = {
     # HTML (`:has()` with a sibling combinator, deep descendant combinators). The
     # scrapers parse third-party pages, so 4.0.0 is the first release that fixes both.
     "soupsieve": "4.0.0",
-    # CVE-2026-132276: with default flags a pattern holding several `*` wildcards takes
-    # O(n^k) time to reject a crafted file name. deepagents matches paths with it, so
-    # 11.2 is the first release that fixes it, and the 12.x line keeps the fix.
-    "wcmatch": "11.2",
+    # CVE-2026-132276 (several `*`, fixed in 11.2) and CVE-2026-141598 (several `**`
+    # under GLOBSTAR): super-linear time to reject a crafted path. deepagents matches
+    # paths with it, so 13.0, which fixes both, is the floor.
+    "wcmatch": "13.0",
 }
 
 
@@ -72,8 +72,8 @@ def test_virtualenv_floor_rejects_the_last_vulnerable_release() -> None:
 
 
 def test_wcmatch_floor_rejects_the_release_that_failed_pip_audit() -> None:
-    """wcmatch 11.0.1 carries CVE-2026-132276, and 11.2 is the first clean release."""
-    stale = '[[package]]\nname = "wcmatch"\nversion = "11.0.1"\n'
-    fixed = '[[package]]\nname = "wcmatch"\nversion = "11.2"\n'
-    assert _stale_copies(stale, "wcmatch") == ["11.0.1"]
+    """wcmatch 12.0.4 carries CVE-2026-141598, and 13.0 is the first clean release."""
+    stale = '[[package]]\nname = "wcmatch"\nversion = "12.0.4"\n'
+    fixed = '[[package]]\nname = "wcmatch"\nversion = "13.0"\n'
+    assert _stale_copies(stale, "wcmatch") == ["12.0.4"]
     assert _stale_copies(fixed, "wcmatch") == []

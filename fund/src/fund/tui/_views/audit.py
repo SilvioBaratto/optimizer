@@ -12,6 +12,7 @@ from textual.widgets import DataTable, Label, Static
 
 from fund import observe
 from fund.tui._views.shell import ShellView, _keep_cursor, _short
+from fund.tui.exports import csv_safe
 
 # Rows the Audit table shows; the export is not bound by it.
 _AUDIT_VIEW_LIMIT = 200
@@ -271,35 +272,22 @@ def _audit_detail(entry: Any) -> str:
     return "\n".join(lines)
 
 
-# Spreadsheet formula-injection guard: Excel/Calc evaluate a cell whose first character
-# is one of these. Audit cells carry agent-generated text (a decision string, a source),
-# so a leading trigger is neutralised with a prefixed apostrophe before export.
-_CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _csv_safe(text: str) -> str:
-    """Neutralise a leading spreadsheet formula trigger in a CSV cell."""
-    if text and text[0] in _CSV_FORMULA_TRIGGERS:
-        return "'" + text
-    return text
-
-
 def _audit_csv_row(entry: Any) -> list[str]:
     return [
         entry.when.isoformat(),
-        _csv_safe(entry.kind),
-        _csv_safe(entry.actor),
-        _csv_safe(entry.action),
+        csv_safe(entry.kind),
+        csv_safe(entry.actor),
+        csv_safe(entry.action),
         str(entry.portfolio_id or ""),
         str(entry.run_id or ""),
         _audit_cell(entry.prev_value),
         _audit_cell(entry.new_value),
-        _csv_safe(entry.source or ""),
-        _csv_safe(entry.idempotency_key or ""),
+        csv_safe(entry.source or ""),
+        csv_safe(entry.idempotency_key or ""),
         str(entry.override_flag),
         str(entry.suitability_flag),
-        _csv_safe(entry.target or ""),
-        _csv_safe(entry.rationale or ""),
+        csv_safe(entry.target or ""),
+        csv_safe(entry.rationale or ""),
     ]
 
 
@@ -308,5 +296,5 @@ def _audit_cell(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, str | int | float | bool):
-        return _csv_safe(str(value))
-    return _csv_safe(json.dumps(value, sort_keys=True))
+        return csv_safe(str(value))
+    return csv_safe(json.dumps(value, sort_keys=True))

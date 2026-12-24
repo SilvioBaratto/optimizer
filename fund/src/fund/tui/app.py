@@ -1,12 +1,14 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of ten views (Posture · Deliberation · Decisions · Constraints ·
-Audit · Performance · Ask · Daily brief · Data · Stack) and the ``GP`` price chart,
-hosted one to four panels at a time in a :class:`~fund.tui.workspace.Workspace`, that
-can land fund-wide or focused on one portfolio. A menu bar and a command bar open the
-functions, and each panel carries a row of action chips that run the same actions as
-the keys. Every data surface is read from the model-free read model
-(``fund.observe``); the App owns all side effects:
+A mission-control shell of twenty-three functions: ten views (Posture · Deliberation ·
+Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
+``GP`` price chart, the ten instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, the ``CAL`` market calendars and
+the ``TABLE`` browser of the database's tables, hosted one to four panels at a time in a
+:class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
+portfolio. A menu bar and a command bar open the functions, and each panel carries a
+row of action chips that run the same actions as the keys. Every data surface is read
+from the model-free read model (``fund.observe``); the App owns all side effects:
 
 * **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
   timer (``poll_interval``, ~2s) and repaints every visible view the way
@@ -29,6 +31,10 @@ the keys. Every data surface is read from the model-free read model
   ``fund.observe`` on a worker, builds a ``ChartSpec`` and hands it to a ``ChartView``,
   which holds no session and runs no action. Mouse input is coalesced onto a redraw
   timer, so a flood of moves costs one repaint per tick.
+* **Instrument screens only read.** The ten instrument screens follow the workspace's
+  linked ticker and read one listing's stored data through ``fund.observe`` on a worker,
+  in a ``READ ONLY`` transaction with a 5 s limit; ``CAL`` follows no ticker and reads
+  one market-wide calendar the same way. None takes an action or converts a currency.
 * **Agent-stack-light import.** ``import fund.tui.app`` pulls only Textual, Rich, the
   chart engine and the agent-stack-free read model — no ``deepagents`` /
   ``langgraph`` / model at module scope. The chat model is built lazily via the
@@ -617,7 +623,9 @@ class ShellApp(
     ) -> None:
         """Free the view's poll slot and paint ``result`` (``None`` means it failed)."""
         self._poll_inflight.discard(key)
-        if result is not None:
+        # A read can come back while the cockpit is closing: as for a timer tick (see
+        # ``_poll``), the widgets it would paint are being removed.
+        if result is not None and self.is_running:
             apply(result)
 
     def _refresh(self) -> None:

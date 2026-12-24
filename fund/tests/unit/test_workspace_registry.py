@@ -25,6 +25,32 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
+_EXTRA_COUNT = 20
+_FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
+_INSTRUMENT_SCREENS = (
+    ("sec", "SEC", "Security"),
+    ("des", "DES", "Description"),
+    ("fa", "FA", "Financials"),
+    ("anr", "ANR", "Analysts"),
+    ("hds", "HDS", "Holders"),
+    ("ins", "INS", "Insiders"),
+    ("omon", "OMON", "Options"),
+    ("fil", "FIL", "Filings"),
+    ("n", "N", "News"),
+    ("evt", "EVT", "Events"),
+    ("hold", "HOLD", "Holdings"),
+    ("mix", "MIX", "Exposure"),
+)
+_TICKETS = ("tickets", "TICKETS", "Tickets")
+_MACRO_SCREENS = (
+    ("eco", "ECO", "Economy"),
+    ("fx", "FX", "Currencies"),
+    ("mkts", "MKTS", "Market summary"),
+    ("top", "TOP", "Macro news"),
+    ("cal", "CAL", "Calendars"),
+)
+# TICKETS, the Macro screens and TABLE follow the instrument screens.
+_AFTER_INSTRUMENT_SCREENS = 1 + len(_MACRO_SCREENS) + 1
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -35,6 +61,7 @@ _FUND_GROUP_KEYS = [
     "performance",
     "ask",
     "brief",
+    "tickets",
 ]
 
 
@@ -47,8 +74,8 @@ def test_registry_keys_match_view_specs_in_order() -> None:
 
 
 def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
-    assert len(FUNCTIONS) == _LEGACY_COUNT + 1
-    gp = FUNCTIONS[-1]
+    assert len(FUNCTIONS) == _LEGACY_COUNT + _EXTRA_COUNT
+    gp = FUNCTIONS[_LEGACY_COUNT]
 
     assert gp == FunctionSpec(
         key="gp",
@@ -64,6 +91,120 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
     assert tuple((f.key, f.title) for f in FUNCTIONS[_LEGACY_COUNT:]) == (
         EXTRA_VIEW_SPECS
     )
+
+
+def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
+    screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
+
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 30
+    assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
+        "GP",
+        "SEC",
+        "DES",
+        "FA",
+        "ANR",
+        "HDS",
+        "INS",
+        "OMON",
+        "FIL",
+        "N",
+        "EVT",
+        "HOLD",
+        "MIX",
+        "TICKETS",
+        "ECO",
+        "FX",
+        "MKTS",
+        "TOP",
+        "CAL",
+        "TABLE",
+    ]
+    assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
+    for function in screens:
+        assert function == FunctionSpec(
+            key=function.key,
+            code=function.code,
+            title=function.title,
+            group="Markets",
+            accepts=Accepts.INSTRUMENT,
+            singleton=True,
+        )
+        assert function.actions == ()
+        assert function.key not in LEGACY_KEYS
+        assert get_function(function.key) is function
+    screen_specs = EXTRA_VIEW_SPECS[1:-_AFTER_INSTRUMENT_SCREENS]
+    assert tuple((f.key, f.title) for f in screens) == screen_specs
+
+
+def test_the_tickets_screen_is_a_fund_function_that_accepts_no_instrument() -> None:
+    tickets = FUNCTIONS[-_AFTER_INSTRUMENT_SCREENS]
+
+    assert tickets == FunctionSpec(
+        key="tickets",
+        code="TICKETS",
+        title="Tickets",
+        group="Fund",
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+    assert tickets.actions == ()
+    assert "tickets" not in LEGACY_KEYS
+    assert get_function("tickets") is tickets
+    assert EXTRA_VIEW_SPECS[-_AFTER_INSTRUMENT_SCREENS] == ("tickets", "Tickets")
+
+
+def test_the_macro_screens_sit_before_table_and_accept_no_instrument() -> None:
+    first = -(len(_MACRO_SCREENS) + 1)
+    macro = FUNCTIONS[first:-1]
+
+    assert [(f.key, f.code, f.title) for f in macro] == list(_MACRO_SCREENS)
+    for function in macro:
+        assert function == FunctionSpec(
+            key=function.key,
+            code=function.code,
+            title=function.title,
+            group="Macro",
+            accepts=Accepts.NONE,
+            singleton=True,
+        )
+        assert function.actions == ()
+        assert function.key not in LEGACY_KEYS
+        assert get_function(function.key) is function
+    assert tuple((f.key, f.title) for f in macro) == EXTRA_VIEW_SPECS[first:-1]
+
+
+def test_the_macro_group_sits_between_markets_and_the_rest() -> None:
+    assert GROUPS[:2] == ("Markets", "Macro")
+
+
+def test_instrument_screens_resolve_in_every_spelling() -> None:
+    for key, code, title in (*_INSTRUMENT_SCREENS, _TICKETS, *_MACRO_SCREENS):
+        function = get_function(key)
+        for spelling in (code, code.lower(), title, title.upper(), f" {code} "):
+            assert find_function(spelling) is function, spelling
+
+
+def test_registry_lists_table_last() -> None:
+    table = FUNCTIONS[-1]
+
+    assert table == FunctionSpec(
+        key="table",
+        code="TABLE",
+        title="Tables",
+        group="Research",
+        accepts=Accepts.NONE,
+        singleton=True,
+    )
+    assert FUNCTIONS[-2].key == "cal"
+    assert "table" not in LEGACY_KEYS
+    assert get_function("table") is table
+
+
+def test_find_function_resolves_table_in_every_spelling() -> None:
+    table = get_function("table")
+
+    for spelling in ("TABLE", "table", "Tables", "tables", " Table "):
+        assert find_function(spelling) is table, spelling
 
 
 def test_codes_are_unique_uppercase_and_resolvable() -> None:
@@ -105,9 +246,14 @@ def test_get_function_rejects_an_unknown_key() -> None:
 def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None:
     grouped = functions_by_group()
 
-    assert tuple(grouped) == ("Markets", "Fund", "Admin")
+    assert tuple(grouped) == ("Markets", "Macro", "Research", "Fund", "Admin")
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
-    assert [f.key for f in grouped["Markets"]] == ["gp"]
+    assert [f.key for f in grouped["Markets"]] == [
+        "gp",
+        *(key for key, _code, _title in _INSTRUMENT_SCREENS),
+    ]
+    assert [f.key for f in grouped["Macro"]] == ["eco", "fx", "mkts", "top", "cal"]
+    assert [f.key for f in grouped["Research"]] == ["table"]
     assert [f.key for f in grouped["Admin"]] == ["data", "stack"]
     assert sum(len(members) for members in grouped.values()) == len(FUNCTIONS)
 

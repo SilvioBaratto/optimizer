@@ -135,7 +135,14 @@ async def _focus_bar(pilot: Pilot) -> None:
 
 
 async def _type(pilot: Pilot, text: str) -> None:
-    await pilot.press(*text)
+    """Put ``text`` into the focused bar as one edit, then let the bar react.
+
+    Typed key by key, a starved runner can leave more than the search debounce between
+    two keys, and the bar then searches for part of the text as well.
+    """
+    bar = _input(pilot.app)
+    assert bar.has_focus
+    bar.insert_text_at_cursor(text)
     await pilot.pause()
 
 
@@ -225,7 +232,8 @@ async def test_search_runs_off_the_event_loop_and_is_debounced(
 ) -> None:
     assert commandbar_module.SEARCH_DEBOUNCE_SECONDS == 0.15
     # A wider window keeps the "not yet" check below from racing a slow machine.
-    monkeypatch.setattr(commandbar_module, "SEARCH_DEBOUNCE_SECONDS", 0.6)
+    # Far longer than the gap between two typed keys, even on a starved runner.
+    monkeypatch.setattr(commandbar_module, "SEARCH_DEBOUNCE_SECONDS", 2.0)
     search = _FakeSearch({"nvda": [_NVDA]})
     app = _make_shell(bar_env, instrument_search=search)
     async with app.run_test(size=_SIZE) as pilot:
@@ -233,7 +241,8 @@ async def test_search_runs_off_the_event_loop_and_is_debounced(
         loop_thread = threading.get_ident()
 
         await _focus_bar(pilot)
-        await _type(pilot, "nvda")
+        await pilot.press(*"nvda")
+        await pilot.pause()
         assert search.calls == []
 
         await _until(pilot, lambda: bool(search.calls))

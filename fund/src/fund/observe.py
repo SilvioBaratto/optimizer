@@ -7,9 +7,14 @@ It constructs **no** LLM and imports **no** agent stack at module load —
 (asserted by a subprocess guard). The repositories this module imports — those of
 ``fund.audit`` (whose package ``__init__`` resolves the LangGraph persistence names
 lazily, through a PEP 562 ``__getattr__``), the ``portopt_db`` market and portfolio
-journal repositories, and the price reader of ``fund.readers`` — are imported
+journal repositories, and the price and table readers of ``fund.readers`` — are imported
 **inside** the functions, mirroring ``fund.agents.graph``'s lazy builders: the bare
-import stays clean, and the call path still routes through the repositories.
+import stays clean, and the call path still routes through the repositories. The reads
+of the instrument screens (SEC, DES, FA, ANR) live in :mod:`fund.observe_instrument`,
+those of the stored-data screens (HDS, INS, OMON, FIL, N, EVT, CAL) in
+:mod:`fund.observe_stored`, those of the ETF screens in :mod:`fund.observe_etf`, those
+of the Macro screens in :mod:`fund.observe_macro` and that of the TICKETS screen in
+:mod:`fund.observe_tickets`; all five are re-exported here.
 
 Each function that reads through a repository takes an injected sync ``Session``
 (the caller — CLI/TUI — owns the transaction; these read paths never ``commit``).
@@ -37,10 +42,69 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from fund.observe_etf import (
+    EtfRead,
+    instrument_facts,
+    instrument_holdings,
+    instrument_mix,
+)
+from fund.observe_instrument import (
+    InstrumentRead,
+    InstrumentStatus,
+    instrument_analysts,
+    instrument_estimates,
+    instrument_profile,
+    instrument_statement,
+    instrument_surprises,
+    security_summary,
+    statement_overview,
+)
+from fund.observe_macro import (
+    economic_history,
+    economic_levels,
+    fx_history,
+    fx_pairs,
+    macro_article_body,
+    macro_headlines,
+    market_quotes,
+    market_sector_detail,
+    market_sectors,
+)
+from fund.observe_stored import (
+    calendar_rows,
+    calendar_ticker_known,
+    instrument_events,
+    instrument_filings,
+    instrument_holders,
+    instrument_insiders,
+    instrument_news,
+    instrument_options,
+    news_article,
+    options_expiry,
+)
+from fund.observe_tickets import (
+    TICKET_LIMIT,
+    DriftRow,
+    JournalMatch,
+    Ticket,
+    TicketBook,
+    TicketLineRow,
+    ticket_book,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from portopt_db.ports import PriceBar
+    from portopt_db.table_browser import (
+        InstrumentLabel,
+        PageRequest,
+        TableBrowserReader,
+        TableDetail,
+        TableInfo,
+        TablePage,
+        TableRef,
+    )
 
     # Annotation-only import: ``fund.schemas.mandate`` is agent-stack-free, but with
     # ``from __future__ import annotations`` the return type is a string, so guarding
@@ -67,6 +131,16 @@ _LIVE_GATE_STATUSES = ("paused", "responded")
 # The allocator step that records a run's candidate set (its ``llm_response`` holds
 # the whole set, which a transcript entry carries for the Deliberation read-out).
 _CANDIDATES_STEP = "compute_candidates"
+
+# Calendar days a daily table may trail the newest price bar before it counts as stale.
+# The daily pipelines publish on different calendars (publication lag, market
+# holidays), so a gap of a few days is normal and only a longer one means a missed run.
+TABLE_STALE_DAYS = 5
+
+# The table whose newest bar dates the latest trading session.
+_SESSION_TABLE_SCHEMA = "public"
+_SESSION_TABLE_NAME = "price_history"
+_SESSION_DATE_COLUMN = "date"
 
 
 @dataclass(frozen=True)
@@ -345,6 +419,28 @@ class NavSeries:
     benchmark: tuple[float | None, ...]
     base_currency: str
     asof: dt.date | None
+
+
+@dataclass(frozen=True)
+class TableAsOf:
+    """How current a table is, as the Table function's header shows it.
+
+    Attributes:
+        latest: The newest value of the table's date column (the calendar date of a
+            timestamp, as the database returned it), or ``None`` when the table has no
+            date column, is empty, or the reader cannot read the column without a scan.
+        session_date: The date of the newest ``public.price_history`` bar, the latest
+            trading session the database knows; ``None`` when the table has no date
+            column, no bar exists or the table is not listed.
+        stale: ``True`` only for a daily table (one that gains a row on every trading
+            day) whose ``latest`` trails ``session_date`` by more than
+            :data:`TABLE_STALE_DAYS` days; a period-dated or event-dated table is never
+            flagged.
+    """
+
+    latest: dt.date | None
+    session_date: dt.date | None
+    stale: bool
 
 
 def drift_l1(current: dict[str, float], target: dict[str, float]) -> float:
@@ -1248,6 +1344,203 @@ def _data_job_row(job: Any, progress: Any | None, request: Any | None) -> DataJo
     )
 
 
+def table_list(session: Any) -> list[TableInfo]:
+    """List the tables the Table function can show.
+
+    Reads through the ``fund.readers`` table reader, imported lazily so ``import
+    fund.observe`` stays free of the database layer. The reader marks the session's
+    transaction read-only until it ends, so the caller passes a short-lived session
+    that no writer shares; nothing here commits.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+
+    Returns:
+        One entry per table, grouped by domain group and then ordered by name.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed (a lost connection, say); the
+            caller turns it into a message.
+    """
+    from fund.readers import table_browser_reader
+
+    return table_browser_reader(session).list_tables()
+
+
+def table_detail(session: Any, ref: TableRef) -> TableDetail:
+    """Read one table's columns and keys.
+
+    Args:
+        session: A short-lived sync session, as for :func:`table_list`.
+        ref: The table to describe, as listed.
+
+    Returns:
+        The table's detail.
+
+    Raises:
+        UnknownTableError: ``ref`` is not in the listing.
+        sqlalchemy.exc.DBAPIError: The database failed.
+    """
+    from fund.readers import table_browser_reader
+
+    return table_browser_reader(session).describe_table(ref)
+
+
+def table_page(session: Any, detail: TableDetail, request: PageRequest) -> TablePage:
+    """Read one page of a table.
+
+    A request the reader will not run, or one that hits its time limit, comes back as a
+    page carrying a ``Refusal`` and no rows; it is not raised.
+
+    Args:
+        session: A short-lived sync session, as for :func:`table_list`.
+        detail: The detail of the table the user is looking at.
+        request: The page to read.
+
+    Returns:
+        The page, or a refused page.
+
+    Raises:
+        UnknownColumnError: The request names a column the table does not have.
+        sqlalchemy.exc.DBAPIError: The database failed other than by hitting the
+            time limit.
+    """
+    from fund.readers import table_browser_reader
+
+    return table_browser_reader(session).read_page(detail, request)
+
+
+def table_row_count(session: Any, info: TableInfo) -> int | None:
+    """Count a table's rows exactly when that is cheap and the estimate is missing.
+
+    The planner's estimate is what the table list shows. A table that was never
+    analysed has none, and a small one can be counted exactly. A table with an estimate,
+    or a large one without, is never counted: the answer is ``None`` and the reader is
+    not asked.
+
+    Args:
+        session: A short-lived sync session, as for :func:`table_list`.
+        info: The table's list entry.
+
+    Returns:
+        The exact row count, or ``None`` when the table has an estimate or is large.
+
+    Raises:
+        sqlalchemy.exc.DBAPIError: The database failed.
+    """
+    from fund.readers import table_browser_reader
+
+    if info.estimated_rows is not None or info.is_large:
+        return None
+    return table_browser_reader(session).exact_row_count(info)
+
+
+def table_instrument_labels(
+    session: Any, ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, InstrumentLabel]:
+    """Look up the tickers behind the instrument ids of one page.
+
+    Args:
+        session: A short-lived sync session, as for :func:`table_list`.
+        ids: The instrument ids found in one page's cells, at most one page's worth.
+
+    Returns:
+        A label per id that exists; an id with no instrument is absent.
+
+    Raises:
+        ValueError: There are more distinct ids than one page holds.
+        sqlalchemy.exc.DBAPIError: The database failed.
+    """
+    from fund.readers import table_browser_reader
+
+    return table_browser_reader(session).instrument_labels(ids)
+
+
+def table_instrument_id(session: Any, symbol: str) -> uuid.UUID | None:
+    """Find the instrument that carries a Yahoo symbol, to filter a table by it.
+
+    Goes through the ``fund.readers`` price port, which picks the active listing over a
+    delisted one. The match is exact, so the caller passes the symbol as Yahoo spells
+    it. Reads only; never commits.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; not owned here.
+        symbol: The Yahoo symbol, such as the workspace's linked ticker.
+
+    Returns:
+        The instrument's id, or ``None`` when no instrument carries the symbol.
+    """
+    from fund.readers import price_reader
+
+    instrument = price_reader(session).instrument_for(symbol)
+    return None if instrument is None else instrument.id
+
+
+def table_as_of(session: Any, detail: TableDetail) -> TableAsOf:
+    """Date a table's newest row against the latest trading session.
+
+    A table without a date column answers with an empty :class:`TableAsOf` and no
+    database read. Otherwise the newest value of the date column is compared with the
+    newest ``public.price_history`` bar; a ``price_history`` that is empty or not
+    listed leaves ``session_date`` and ``stale`` unset rather than failing the header.
+
+    Args:
+        session: A short-lived sync session, as for :func:`table_list`.
+        detail: The table's detail; its ``date_column`` and ``daily`` decide the answer.
+
+    Returns:
+        The table's latest date, the session date and whether the table is stale.
+
+    Raises:
+        UnknownColumnError: The detail's date column is not one of its columns.
+        sqlalchemy.exc.DBAPIError: The database failed.
+    """
+    from fund.readers import table_browser_reader
+
+    if detail.date_column is None:
+        return TableAsOf(latest=None, session_date=None, stale=False)
+    reader = table_browser_reader(session)
+    latest = _as_date(reader.latest_value(detail, detail.date_column))
+    session_date = _newest_price_date(reader)
+    return TableAsOf(
+        latest=latest,
+        session_date=session_date,
+        stale=_is_stale(detail, latest, session_date),
+    )
+
+
+def _newest_price_date(reader: TableBrowserReader) -> dt.date | None:
+    from portopt_db.table_browser import TableRef, UnknownTableError
+
+    ref = TableRef(_SESSION_TABLE_SCHEMA, _SESSION_TABLE_NAME)
+    try:
+        prices = reader.describe_table(ref)
+    except UnknownTableError as error:
+        # No session date means no table is ever flagged stale, so the gap is reported
+        # rather than left to look like a healthy answer.
+        logger.warning(
+            "table staleness unchecked, the session table %s is not listed: %s",
+            ref.qualified,
+            error,
+        )
+        return None
+    return _as_date(reader.latest_value(prices, _SESSION_DATE_COLUMN))
+
+
+def _as_date(value: dt.date | dt.datetime | None) -> dt.date | None:
+    # A datetime is a date subclass but does not subtract from or compare with a plain
+    # date, so a timestamp column is reduced to its calendar day first.
+    return value.date() if isinstance(value, dt.datetime) else value
+
+
+def _is_stale(
+    detail: TableDetail, latest: dt.date | None, session_date: dt.date | None
+) -> bool:
+    if not detail.daily or latest is None or session_date is None:
+        return False
+    return (session_date - latest).days > TABLE_STALE_DAYS
+
+
 def _latest_nav_date(session: Any, portfolio_id: uuid.UUID) -> dt.date | None:
     """Return the newest NAV-marked day for ``portfolio_id``, else None."""
     from fund.audit.nav_history_repository import NavHistoryRepository
@@ -1823,35 +2116,73 @@ def _parse_json_object(raw: str | None) -> dict[str, Any] | None:
 
 
 __all__ = [
+    "TABLE_STALE_DAYS",
+    "TICKET_LIMIT",
     "AuditEntry",
     "DailyBrief",
     "DataJobRow",
+    "DriftRow",
+    "EtfRead",
     "EventDigest",
+    "InstrumentRead",
+    "InstrumentStatus",
+    "JournalMatch",
     "NavSeries",
     "PortfolioState",
     "PriceSeries",
     "PriceStatus",
     "ReprofileStatus",
     "RunSummary",
+    "TableAsOf",
+    "Ticket",
+    "TicketBook",
+    "TicketLineRow",
     "TranscriptEntry",
     "audit_timeline",
     "benchmark_symbol",
+    "calendar_rows",
+    "calendar_ticker_known",
     "candidate_set",
     "daily_brief",
     "data_jobs_summary",
     "default_decision_bar",
     "drift_l1",
+    "economic_history",
+    "economic_levels",
+    "fx_history",
+    "fx_pairs",
     "get_mandate",
     "holdings_summary",
+    "instrument_analysts",
+    "instrument_estimates",
+    "instrument_events",
+    "instrument_facts",
+    "instrument_filings",
+    "instrument_holders",
+    "instrument_holdings",
+    "instrument_insiders",
+    "instrument_mix",
+    "instrument_news",
+    "instrument_options",
+    "instrument_profile",
+    "instrument_statement",
+    "instrument_surprises",
     "interrupt_for",
     "is_profiler_run",
     "list_portfolio_runs",
     "list_portfolios",
     "live_gate_id",
     "load_run_transcript",
+    "macro_article_body",
     "macro_attribution_summary",
+    "macro_headlines",
     "mandate_warnings",
+    "market_quotes",
+    "market_sector_detail",
+    "market_sectors",
     "nav_series",
+    "news_article",
+    "options_expiry",
     "pending_hitl",
     "performance_summary",
     "portfolio_state",
@@ -1859,5 +2190,15 @@ __all__ = [
     "recent_events",
     "reprofile_status",
     "run_metrics",
+    "security_summary",
     "selected_candidate_id",
+    "statement_overview",
+    "table_as_of",
+    "table_detail",
+    "table_instrument_id",
+    "table_instrument_labels",
+    "table_list",
+    "table_page",
+    "table_row_count",
+    "ticket_book",
 ]

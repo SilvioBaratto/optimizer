@@ -16,6 +16,28 @@ from typing import IO
 
 EXPORT_DIR_ENV = "FUND_EXPORT_DIR"
 
+# Excel and Calc evaluate a cell whose first character is one of these.
+_CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(text: str) -> str:
+    """Neutralise a leading spreadsheet formula trigger in a CSV text cell.
+
+    Cells carry text that agents, feeds and users wrote, so one that a spreadsheet
+    would evaluate (``=``, ``+``, ``-``, ``@``, a tab or a carriage return first) gets
+    a leading apostrophe. Apply it to text only: a number must be written as it is,
+    or a negative one would turn into text.
+
+    Args:
+        text: The cell's text.
+
+    Returns:
+        ``text``, with an apostrophe in front when it starts with a trigger.
+    """
+    if text and text[0] in _CSV_FORMULA_TRIGGERS:
+        return "'" + text
+    return text
+
 
 def export_directory() -> Path:
     """The directory exports are written to.

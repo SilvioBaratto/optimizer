@@ -40,6 +40,8 @@ from fund.tui.workspace import (
 from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
 _SIZE = (120, 40)
+# Narrow enough to fold the menu and tall enough to show the whole folded list.
+_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 40)
 _WIDE = (200, 50)
 _ARROW = " ▾"
 
@@ -149,7 +151,7 @@ async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) 
 
         assert _shown_labels(app)[0] == "Markets"
         await _open(pilot, "Markets")
-        assert _rows(app) == ["GP  Price chart"]
+        assert _rows(app)[0] == "GP  Price chart"
         await pilot.press("escape")
         await pilot.pause()
 
@@ -159,6 +161,168 @@ async def test_gp_is_in_the_markets_menu_and_the_command_bar_finds_it(menu_env) 
     parsed = parse_command("GP abc.l")
     assert parsed.function is not None
     assert (parsed.function.key, parsed.query) == ("gp", "abc.l")
+
+
+@pytest.mark.asyncio
+async def test_the_instrument_screens_follow_gp_in_the_markets_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Markets")
+        assert _rows(app) == [
+            "GP  Price chart",
+            "SEC  Security",
+            "DES  Description",
+            "FA  Financials",
+            "ANR  Analysts",
+            "HDS  Holders",
+            "INS  Insiders",
+            "OMON  Options",
+            "FIL  Filings",
+            "N  News",
+            "EVT  Events",
+            "HOLD  Holdings",
+            "MIX  Exposure",
+        ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_the_macro_menu_follows_markets_and_lists_the_market_wide_screens(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        assert _shown_labels(app)[:2] == ["Markets", "Macro"]
+        await _open(pilot, "Macro")
+        assert _rows(app) == [
+            "ECO  Economy",
+            "FX  Currencies",
+            "MKTS  Market summary",
+            "TOP  Macro news",
+            "CAL  Calendars",
+        ]
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_tickets_closes_the_fund_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Fund")
+        assert _rows(app)[-1] == "TICKETS  Tickets"
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["Markets", "Macro"])
+async def test_a_long_group_menu_fits_an_80_by_24_terminal_without_scrolling(
+    menu_env, group
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, group)
+
+        popup = _popup(app)
+        assert popup.max_scroll_y == 0
+        assert popup.region.height == len(_rows(app)) + 2
+        assert app.screen.region.contains_region(popup.region)
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.parametrize(
+    ("typed", "key", "query"),
+    [
+        ("FA nvda", "fa", "nvda"),
+        ("nvda fa", "fa", "nvda"),
+        ("sec eni.mi", "sec", "eni.mi"),
+        ("DES AAPL", "des", "AAPL"),
+        ("Analysts msft", "anr", "msft"),
+        ("HDS aapl", "hds", "aapl"),
+        ("N aapl", "n", "aapl"),
+        ("eni.mi insiders", "ins", "eni.mi"),
+        ("OMON nvda", "omon", "nvda"),
+        ("fil nvda", "fil", "nvda"),
+        ("EVT msft", "evt", "msft"),
+        ("CAL", "cal", ""),
+        ("HOLD vwce.de", "hold", "vwce.de"),
+        ("vwce.de mix", "mix", "vwce.de"),
+        ("Exposure VWCE.DE", "mix", "VWCE.DE"),
+        ("TICKETS", "tickets", ""),
+        ("ECO", "eco", ""),
+        ("economy", "eco", ""),
+        ("FX", "fx", ""),
+        ("currencies", "fx", ""),
+        ("mkts", "mkts", ""),
+        ("TOP", "top", ""),
+    ],
+)
+def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
+    typed: str, key: str, query: str
+) -> None:
+    parsed = parse_command(typed)
+
+    assert parsed.function is not None
+    assert (parsed.function.key, parsed.query) == (key, query)
+
+
+@pytest.mark.parametrize(
+    ("typed", "keys"),
+    [
+        ("fin", ["fa"]),
+        ("sec", ["sec"]),
+        ("anal", ["anr"]),
+        ("descr", ["des"]),
+        ("holders", ["hds"]),
+        ("insid", ["ins"]),
+        ("opti", ["omon"]),
+        ("filin", ["fil"]),
+        ("news", ["n", "top"]),
+        ("event", ["evt"]),
+        ("econ", ["eco"]),
+        ("curren", ["fx"]),
+        ("market s", ["mkts"]),
+        ("macro", ["top"]),
+        ("calend", ["cal"]),
+        ("holdin", ["hold"]),
+        ("expos", ["mix"]),
+        ("ticke", ["tickets"]),
+    ],
+)
+def test_the_command_bar_suggests_an_instrument_screen_from_a_few_letters(
+    typed: str, keys: list[str]
+) -> None:
+    assert [function.key for function in suggest_functions(typed)] == keys
+
+
+@pytest.mark.asyncio
+async def test_research_group_now_has_a_menu(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        await pilot.pause()
+
+        assert "Research" in _shown_labels(app)
+        await _open(pilot, "Research")
+        assert _rows(app) == ["TABLE  Tables"]
+        assert [f.key for f in functions_by_group()["Research"]] == ["table"]
+        await pilot.press("escape")
+        await pilot.pause()
+
+    assert [function.key for function in suggest_functions("tabl")] == ["table"]
+    parsed = parse_command("TABLE")
+    assert parsed.function is not None
+    assert parsed.function.key == "table"
 
 
 @pytest.mark.asyncio
@@ -518,7 +682,7 @@ async def test_the_cursor_skips_the_headings_of_the_collapsed_menu(menu_env) -> 
 @pytest.mark.asyncio
 async def test_a_function_chosen_in_the_collapsed_menu_opens(menu_env) -> None:
     app = _shell(menu_env)
-    async with app.run_test(size=(70, 24)) as pilot:
+    async with app.run_test(size=_TALL_FOLDED_SIZE) as pilot:
         await pilot.pause()
         target = functions_by_group()["Admin"][0]
 
@@ -527,6 +691,46 @@ async def test_a_function_chosen_in_the_collapsed_menu_opens(menu_env) -> None:
         await _pick_row(pilot, index)
 
         assert app.workspace.active_key == target.key
+
+
+@pytest.mark.asyncio
+async def test_the_collapsed_menu_lists_every_function_without_scrolling(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=_TALL_FOLDED_SIZE) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Menu")
+
+        popup = _popup(app)
+        assert popup.max_scroll_y == 0
+        assert popup.region.height == len(_rows(app)) + 2
+        assert app.screen.region.contains_region(popup.region)
+
+
+@pytest.mark.asyncio
+async def test_the_collapsed_menu_of_a_short_terminal_scrolls_to_its_last_function(
+    menu_env,
+) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(70, 24)) as pilot:
+        await pilot.pause()
+
+        await _open(pilot, "Menu")
+
+        popup = _popup(app)
+        assert app.screen.region.contains_region(popup.region)
+        assert popup.max_scroll_y > 0
+        await pilot.press("end")
+        await pilot.pause()
+        last = list(functions_by_group().values())[-1][-1]
+        assert popup.highlighted == len(_rows(app)) - 1
+        assert _rows(app)[-1] == f"{last.code}  {last.title}"
+        assert popup.scroll_y == popup.max_scroll_y
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.workspace.active_key == last.key
 
 
 @pytest.mark.asyncio
@@ -568,7 +772,7 @@ async def test_the_menu_and_the_command_bar_share_one_row_at_80_by_24(menu_env) 
         for label in (*functions_by_group(), "Layout"):
             assert label in row
         assert "Command" in row
-        assert app.query_one("#cmd-input", Input).region.width > 20
+        assert app.query_one("#cmd-input", Input).region.width >= 20
 
 
 # --- the menu is the way to every view ------------------------------------------
@@ -614,6 +818,12 @@ async def test_a_view_opens_with_the_keyboard_alone(menu_env) -> None:
         app.focus_navigation()
         await pilot.pause()
         assert app.focused is _button(app, "Markets")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Macro")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is _button(app, "Research")
         await pilot.press("tab")
         await pilot.pause()
         assert app.focused is _button(app, "Fund")

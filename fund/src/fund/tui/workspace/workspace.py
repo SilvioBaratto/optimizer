@@ -16,12 +16,14 @@ ticker to its view when it changes, provided the view implements
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Container
 from textual.message import Message
 
+from fund.tui._views.open_instrument import OpenInstrument
 from fund.tui._views.shell import ShellView
 from fund.tui.workspace.layout import (
     SLOT_COUNT,
@@ -34,6 +36,13 @@ from fund.tui.workspace.layout import (
 from fund.tui.workspace.panel import Panel
 from fund.tui.workspace.registry import LEGACY_KEYS, chips_for
 from fund.tui.workspace.ticker import TickerAware
+
+if TYPE_CHECKING:
+    from fund.tui._views.news_article_pane import SiblingChips
+    from fund.tui._views.sec import SecView
+    from fund.tui._views.table_widgets import GridTable
+
+_DESCRIPTION_KEY = "des"
 
 _ARRANGEMENT_CLASS: dict[Arrangement, str] = {
     Arrangement.ONE: "-one",
@@ -363,6 +372,42 @@ class Workspace(Container):
         message.stop()
         self.hide(message.panel.key)
 
+    def on_grid_table_instrument_chosen(
+        self, message: GridTable.InstrumentChosen
+    ) -> None:
+        """Load the instrument of a clicked table cell or calendar row everywhere."""
+        message.stop()
+        self.set_ticker(message.symbol)
+
+    def on_sibling_chips_chosen(self, message: SiblingChips.Chosen) -> None:
+        """Load the instrument of a clicked "also in" chip into the whole workspace."""
+        message.stop()
+        self.set_ticker(message.symbol)
+
+    def on_sec_view_selected(self, message: SecView.Selected) -> None:
+        """Open the function a row of the SEC hub names, and move focus into it.
+
+        The function opens as :meth:`_open_beside` places it. The workspace ticker
+        needs no handing over: every linked panel, shown or hidden, already holds it.
+        """
+        message.stop()
+        self._open_beside(message.key, message.hub)
+
+    def on_open_instrument(self, message: OpenInstrument) -> None:
+        """Link the instrument a screen lists and show its description.
+
+        The description opens as :meth:`_open_beside` places it, so the screen that
+        asked stays visible whenever a second panel is on screen. A description panel
+        that does not follow the ticker is handed the instrument all the same, because
+        the user asked to see this one, and it stays unlinked.
+        """
+        message.stop()
+        self.set_ticker(message.symbol)
+        description = self._panel(_DESCRIPTION_KEY)
+        if not description.linked and isinstance(description.view, TickerAware):
+            description.view.set_ticker(self._ticker)
+        self._open_beside(_DESCRIPTION_KEY, message.source)
+
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
         """Announce a link flip; the panel has already stored the new value.
 
@@ -400,6 +445,26 @@ class Workspace(Container):
         if not 0 <= slot < len(visible):
             raise ValueError(f"slot {slot} is not one of the {len(visible)} visible")
         return slot
+
+    def _open_beside(self, key: str, source: str) -> None:
+        """Show ``key`` next to the screen ``source`` and move focus into it.
+
+        With several panels visible it opens in the slot that follows ``source``'s,
+        wrapping from the last slot to the first. With one panel it takes that screen's
+        own slot, so the screen is replaced and keeps its state. A function that is
+        already visible is only made active. It is repainted before focus moves, which
+        starts its read, as the menu bar's route does through the app's refresh.
+        """
+        panel = self.show(key, slot=self._slot_after(source))
+        panel.view.refresh_view()
+        panel.view.focus_primary()
+
+    def _slot_after(self, key: str) -> int | None:
+        """The visible slot after ``key``'s, wrapping; ``None`` when it is hidden."""
+        visible = self.visible_keys()
+        if key not in visible:
+            return None
+        return (visible.index(key) + 1) % len(visible)
 
     def _put_in_slot(self, key: str, target: int) -> None:
         if key in self._slots:
