@@ -181,6 +181,7 @@ def fetch_with_fault_retry(
     is_valid: Callable[[T], bool] | None = None,
     raise_on_lost: bool = False,
     on_attempt_failed: Callable[[], None] | None = None,
+    whole_answer: bool = False,
 ) -> T | None:
     """Run :func:`fetch_with_resilience`, retrying faults yfinance swallowed.
 
@@ -189,7 +190,7 @@ def fetch_with_fault_retry(
     result *is_valid* rejects after such a fault was seen, the fault is raised
     again so the attempt is retried and rate limits trip the circuit breaker;
     the tainted tickers are dropped from *cache* first. A usable result is kept
-    even if a side request failed on the way.
+    even if a side request failed on the way, unless *whole_answer* is set.
 
     Callers must have called :func:`~.infrastructure.install_fault_witness` and
     must report the symbols they touch through
@@ -209,6 +210,8 @@ def fetch_with_fault_retry(
             failed instead of returning ``None``.
         on_attempt_failed: Called after each failed attempt except Yahoo's
             final no-data answers.
+        whole_answer: Treat a result as failed when any request behind it did,
+            for a result whose missing fields would blank stored values.
 
     Returns:
         The result of *action*, or ``None`` when Yahoo has no usable data or
@@ -232,7 +235,7 @@ def fetch_with_fault_retry(
                     _drop_tainted(cache, watch)
                 raise
         usable = result is not None and (is_valid is None or is_valid(result))
-        if watch.fault is not None and not usable:
+        if watch.fault is not None and (whole_answer or not usable):
             _drop_tainted(cache, watch)
             raise watch.fault
         return result

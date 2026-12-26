@@ -111,6 +111,17 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **ingestion**: one refusal of Yahoo's login token no longer keeps itself going. `yfinance`
+  fetched a new token after any reply of 400 or more, a plain "not found" included, and kept
+  the text of a refused token request as the token; a long sweep was refused and then asked
+  again on every request, so profiles, holders, options and the screener failed for hours.
+  The token is now replaced only when Yahoo rejects it (401, 403), and a reply that is not
+  a token (a refusal, an error body or a web page) is discarded. When neither of the
+  library's two ways of signing in gets a token, none is asked for during a pause of
+  2 minutes doubling up to 30, and the client's circuit breaker pauses the workers.
+- **ingestion**: a profile built while one of its requests failed is no longer stored, so a
+  half-answered `info` cannot blank the stored market figures. It is fetched again by the
+  next run.
 - **fund**: closing the cockpit while a background repaint was still reading no longer
   ends it with an error. The read's result is now dropped, as a late timer tick already
   was.
