@@ -71,6 +71,7 @@ class UniverseBuilder:
     )
     _errors: list[str] = field(default_factory=list, init=False)
     _live_symbols: frozenset[str] = field(default_factory=frozenset, init=False)
+    _unjudged_symbols: frozenset[str] = field(default_factory=frozenset, init=False)
     _incomplete_types: frozenset[str] = field(default=frozenset(), init=False)
 
     def build(self) -> BuildResult:
@@ -83,11 +84,7 @@ class UniverseBuilder:
 
         exchanges = self.api_client.get_exchanges()
         instruments = self.api_client.get_instruments()
-        self._live_symbols = (
-            frozenset(self.api_client.get_live_symbols())
-            if isinstance(self.api_client, LiveSymbolReporter)
-            else frozenset()
-        )
+        self._read_source_liveness()
         # Read after get_instruments: a source that enumerates lazily only knows
         # which instrument types it failed to list once it has loaded.
         self._incomplete_types = frozenset(
@@ -135,6 +132,15 @@ class UniverseBuilder:
             filter_stats={},
             errors=self._errors.copy(),
         )
+
+    def _read_source_liveness(self) -> None:
+        """Take from the source which symbols it saw and which it could not read."""
+        source = self.api_client
+        if not isinstance(source, LiveSymbolReporter):
+            self._live_symbols = self._unjudged_symbols = frozenset()
+            return
+        self._live_symbols = frozenset(source.get_live_symbols())
+        self._unjudged_symbols = frozenset(source.get_unjudged_symbols())
 
     def fetch_metadata(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Return raw exchange and instrument lists from the source client."""
@@ -315,6 +321,25 @@ class UniverseBuilder:
         logger.warning(message)
         self._errors.append(message)
 
+    def _partial_answer_reason(
+        self, tickers_before: set[str], dropped: set[str]
+    ) -> str | None:
+        """Explain why the source answer looks cut off, or ``None`` if it does not.
+
+        Only dropped tickers the source did not return, or returned without the
+        data to judge them, count against ``config.max_delisting_fraction``. A
+        line lost to dedup, the floor or a change of type was answered for.
+        """
+        if len(tickers_before) < self.config.delisting_guard_min_tickers:
+            return None
+        unanswered = dropped - (self._live_symbols - self._unjudged_symbols)
+        if len(unanswered) / len(tickers_before) <= self.config.max_delisting_fraction:
+            return None
+        return (
+            f"{len(unanswered)} of {len(tickers_before)} active tickers are "
+            "missing or blank, which looks like a partial source answer"
+        )
+
     def _mark_delisted_instruments(
         self,
         tickers_before: set[str],
@@ -327,12 +352,11 @@ class UniverseBuilder:
 
         A ticker the source still reports as trading left the universe through
         dedup, the floor or the venue allowlist, so it is stamped without a
-        terminal return; the default -30% is reserved for tickers that vanished.
+        terminal return.
 
-        Skipped, with a warning in ``BuildResult.errors``, when the absences
-        exceed ``config.max_delisting_fraction`` of the venue's active tickers:
-        that pattern is a truncated source answer, and marking it would flag
-        live instruments as delisted until the next complete build.
+        Skipped, with a warning in ``BuildResult.errors``, when the source answer
+        looks cut off (see :meth:`_partial_answer_reason`): marking then would
+        flag live instruments as delisted until the next complete build.
         """
         if not hasattr(self.repository, "mark_delisted"):
             return
@@ -341,16 +365,8 @@ class UniverseBuilder:
         if not dropped:
             return
 
-        if (
-            len(tickers_before) >= self.config.delisting_guard_min_tickers
-            and len(dropped) / len(tickers_before) > self.config.max_delisting_fraction
-        ):
-            self._skip_reconciliation(
-                exchange_name,
-                instrument_type,
-                f"{len(dropped)} of {len(tickers_before)} active tickers are "
-                "missing, which looks like a partial source answer",
-            )
+        if reason := self._partial_answer_reason(tickers_before, dropped):
+            self._skip_reconciliation(exchange_name, instrument_type, reason)
             return
 
         today = date.today()

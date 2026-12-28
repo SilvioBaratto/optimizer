@@ -111,6 +111,13 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **ingestion**: the universe build no longer reports a cut-off Yahoo answer when it has
+  dropped listings itself. The check that stops a mass delisting counted every ticker its
+  own steps left out (a second listing of a company, a listing under the size floor, a fund
+  now listed as a fund rather than a stock), so it could skip a venue on every run and keep
+  stale and duplicate listings active for good. It now counts only tickers Yahoo did not
+  return, or returned without a price or company data. The next build may mark a backlog of
+  such listings as delisted, with no delisting return, so their price history is unchanged.
 - **ingestion**: price bars keep the dividends that `yfinance`'s price repair took for double
   listings. The repair removed one of any two payments of near-equal size up to 17 days apart,
   and its price adjustment with it, so daily and weekly payers, and funds with a second December

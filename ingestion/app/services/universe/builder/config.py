@@ -71,9 +71,9 @@ class UniverseBuilderConfig:
         "NYSE",
     )
 
-    # Delisting-reconciliation sanity guard. A venue losing more than this
-    # fraction of its active tickers in one run looks like a cut-off source
-    # answer rather than a mass delisting, so none of them is marked.
+    # Delisting-reconciliation sanity guard. When more than this fraction of a
+    # venue's active tickers is missing or blank in the source answer, the answer
+    # looks cut off rather than a mass delisting, so none of them is marked.
     max_delisting_fraction: float = 0.20
     # Below this many active tickers one delisting already exceeds any sensible
     # fraction, so the guard only applies to venues at least this large.
