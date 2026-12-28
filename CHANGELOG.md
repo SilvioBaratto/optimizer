@@ -118,6 +118,12 @@ The entries under Security affect privacy or configuration and come first.
   stale and duplicate listings active for good. It now counts only tickers Yahoo did not
   return, or returned without a price or company data. The next build may mark a backlog of
   such listings as delisted, with no delisting return, so their price history is unchanged.
+- **ingestion**: price bars keep the dividends that `yfinance`'s price repair took for double
+  listings. The repair removed one of any two payments of near-equal size up to 17 days apart,
+  and its price adjustment with it, so daily and weekly payers, and funds with a second December
+  distribution, lost the dividend on the bar and showed the ex-date drop as a loss. A payment
+  within 3 days of its twin is still removed as a double listing, unless such close pairs
+  recur. Bars already stored are corrected by the next full fetch.
 - **ingestion**: one refusal of Yahoo's login token no longer keeps itself going. `yfinance`
   fetched a new token after any reply of 400 or more, a plain "not found" included, and kept
   the text of a refused token request as the token; a long sweep was refused and then asked
