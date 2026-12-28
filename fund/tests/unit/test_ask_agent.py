@@ -1464,3 +1464,19 @@ def test_the_prompt_describes_candidates_neutrally_and_sends_approval_to_decisio
     assert "the user chooses" in prompt
     assert "Decisions view" in prompt
     assert "'approve the gate'" not in prompt
+
+
+@pytest.mark.parametrize("focus", [None, uuid.uuid4()], ids=["fund", "portfolio"])
+def test_the_prompt_lets_the_figures_the_user_types_be_calculated_with(focus) -> None:
+    """Validates fund.agents.ask_agent.ask_system_prompt: figures the user writes are
+    calculated with at once, without first searching for them, and attributed to
+    their message rather than passed off as application data, while inventing a
+    figure stays forbidden."""
+    prompt = ask_agent.ask_system_prompt(focus)
+
+    assert "(a tool name, a file path or the user's message)" in prompt
+    assert "calculate from them straight away" in prompt
+    assert "do not search for them" in prompt
+    assert "not on the application's data" in prompt
+    assert "shows a different figure" in prompt
+    assert "never invent figures" in prompt
