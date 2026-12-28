@@ -516,6 +516,70 @@ class TestDelistingSanityGuard:
         assert len(repo.delisted) == 5
 
 
+class _ReportingSource:
+    """A source that also says which symbols it saw, and which it could not read."""
+
+    def __init__(
+        self, instruments: list[dict[str, Any]], live: set[str], unjudged: set[str]
+    ) -> None:
+        self._instruments = instruments
+        self._live = live
+        self._unjudged = unjudged
+
+    def get_exchanges(self) -> list[dict[str, Any]]:
+        return [_NYSE_EXCHANGE]
+
+    def get_instruments(self) -> list[dict[str, Any]]:
+        return self._instruments
+
+    def get_live_symbols(self) -> set[str]:
+        return self._live
+
+    def get_unjudged_symbols(self) -> set[str]:
+        return self._unjudged
+
+
+def _reported_build(
+    *, admitted: int, answered: int, blank: int = 0
+) -> tuple[_DelistingRepo, Any]:
+    """Build over 100 active tickers, admitting the first ``admitted``.
+
+    The source returns the first ``answered`` of them; ``blank`` of those it did
+    not admit come back without price or company data.
+    """
+    repo = _DelistingRepo(active={f"T{i}_US" for i in range(100)})
+    mapper = MagicMock()
+    mapper.discover.side_effect = lambda short, ex: short
+    source = _ReportingSource(
+        [_stock(i) for i in range(admitted)],
+        live={f"T{i}_US" for i in range(answered)},
+        unjudged={f"T{i}_US" for i in range(admitted, admitted + blank)},
+    )
+    builder = _make_builder(api_client=source, ticker_mapper=mapper, repo=repo)
+    return repo, builder.build()
+
+
+class TestDelistingGuardCountsWhatTheSourceAnswered:
+    def test_lines_the_source_returned_do_not_read_as_a_cut_off_answer(self) -> None:
+        # De-duplication and the floor drop lines the source did return.
+        repo, result = _reported_build(admitted=40, answered=100)
+
+        assert sorted(repo.delisted) == sorted(f"T{i}_US" for i in range(40, 100))
+        assert result.errors == []
+
+    def test_tickers_absent_from_the_answer_still_delist_nothing(self) -> None:
+        repo, result = _reported_build(admitted=40, answered=70)
+
+        assert repo.delisted == []
+        assert any("30 of 100 active tickers" in e for e in result.errors)
+
+    def test_tickers_returned_without_data_still_delist_nothing(self) -> None:
+        repo, result = _reported_build(admitted=40, answered=100, blank=60)
+
+        assert repo.delisted == []
+        assert any("60 of 100 active tickers" in e for e in result.errors)
+
+
 class _PinningRepo(_DelistingRepo):
     """A delisting repo that also reports which active tickers are pinned."""
 

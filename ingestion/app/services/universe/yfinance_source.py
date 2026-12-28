@@ -374,6 +374,18 @@ def _quote_to_listing(quote: dict[str, Any]) -> Listing:
     )
 
 
+def _split_gapped(
+    listings: list[Listing], fx: dict[str, float]
+) -> tuple[list[Listing], list[Listing]]:
+    """Separate the lines that pass the existence gate from those with a data gap."""
+    real_lines: list[Listing] = []
+    gapped: list[Listing] = []
+    for lst in listings:
+        real = is_real_security_line(derive_metrics(lst, fx))
+        (real_lines if real else gapped).append(lst)
+    return real_lines, gapped
+
+
 @dataclass
 class PassThroughTickerMapper:
     """Yahoo symbols are already resolved tickers — ``discover`` echoes the symbol."""
@@ -409,6 +421,7 @@ class YFinanceUniverseSource:
     _exchanges: list[dict[str, Any]] = field(default_factory=list, init=False)
     _instruments: list[dict[str, Any]] = field(default_factory=list, init=False)
     _live_symbols: set[str] = field(default_factory=set, init=False)
+    _unjudged_symbols: set[str] = field(default_factory=set, init=False)
 
     def get_exchanges(self) -> list[dict[str, Any]]:
         self._ensure_loaded()
@@ -428,6 +441,15 @@ class YFinanceUniverseSource:
         """
         self._ensure_loaded()
         return self._live_symbols
+
+    def get_unjudged_symbols(self) -> set[str]:
+        """Symbols the screener returned without a price or company data.
+
+        Nothing can be decided about such a line, so the builder does not count
+        it as answered when it looks for a cut-off source answer.
+        """
+        self._ensure_loaded()
+        return self._unjudged_symbols
 
     def _build_queries(self) -> list[tuple[Any, str, str, int]]:
         """``(query, instrument_type, sort_field, cap)`` tuples.
@@ -585,11 +607,8 @@ class YFinanceUniverseSource:
         incumbents = frozenset(symbol for symbol, _ in members)
         # Existence is checked per line BEFORE canonical selection: a data gap on
         # the most liquid venue must not delete an entity a sibling line can carry.
-        candidates: list[Listing] = []
-        gapped: list[Listing] = []
-        for lst in parsed:
-            real = is_real_security_line(derive_metrics(lst, fx))
-            (candidates if real else gapped).append(lst)
+        candidates, gapped = _split_gapped(parsed, fx)
+        self._unjudged_symbols = {lst.symbol for lst in gapped}
         survivors = (
             dedup_canonical(
                 candidates,
