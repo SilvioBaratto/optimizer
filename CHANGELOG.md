@@ -111,6 +111,11 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **fund**: Ask is now told to calculate straight from figures and terms you write in your
+  message, and to say that the result rests on your message. It could refuse a simple total,
+  because the records you quoted were not in the application and it treated using them as
+  inventing a figure. Where the question also concerns data the application holds, it is told
+  to say where that data differs.
 - **ingestion**: the universe build no longer reports a cut-off Yahoo answer when it has
   dropped listings itself. The check that stops a mass delisting counted every ticker its
   own steps left out (a second listing of a company, a listing under the size floor, a fund

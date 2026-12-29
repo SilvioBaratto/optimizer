@@ -880,6 +880,17 @@ def build_ask_tools(
 
 # ------------------------------------------------------------------------- agent
 
+_SOURCE_RULES = (
+    "Say where each fact came from (a tool name, a file path or the user's message). "
+    "When the message itself gives the figures or terms to work from, calculate from "
+    "them straight away: do not search for them, and do not ask for a record or for "
+    "permission first. Say that the result rests on their message, not on the "
+    "application's data; this is not inventing figures. If the question is also "
+    "about something the application holds, read it with the tools and say where it "
+    "shows a different figure. If you cannot find the answer, say so plainly; never "
+    "invent figures."
+)
+
 
 def ask_system_prompt(focus: uuid.UUID | None, today: dt.date | None = None) -> str:
     """The agent's instructions for one scope.
@@ -905,9 +916,7 @@ def ask_system_prompt(focus: uuid.UUID | None, today: dt.date | None = None) -> 
         "application works: the docs are under /docs and the source under /code "
         "(start with ls, grep or glob, then read_file). Prefer a few targeted reads "
         "over many broad ones.\n\n"
-        "Be concise and specific. Say where each fact came from (a tool name or a file "
-        "path). If you cannot find the answer, say so plainly; never invent "
-        "figures.\n\n"
+        f"Be concise and specific. {_SOURCE_RULES}\n\n"
         "A rebalance run offers four candidate portfolios, listed by id: "
         f"{', '.join(CANDIDATE_IDS)}. When you describe them, describe every one "
         "neutrally, in that order and with the same measures for each; never "
