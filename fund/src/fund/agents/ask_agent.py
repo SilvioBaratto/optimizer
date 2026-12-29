@@ -52,6 +52,7 @@ from fund.agents.backend import (
     guarded_filesystem_backend,
     read_only_permissions,
 )
+from fund.agents.round_limit import recursion_limit
 from fund.agents.summarization import summarization_override
 from fund.config import FundConfig, settings
 from fund.schemas.candidates import CANDIDATE_IDS
@@ -942,6 +943,13 @@ def ask_system_prompt(focus: uuid.UUID | None, today: dt.date | None = None) -> 
     )
 
 
+def _turn_middleware(model: Any, backend: Any, config: FundConfig) -> list[Any]:
+    """The main agent's added middleware: compaction, then the last-round guard."""
+    from fund.agents.answer_round import AnswerOnLastRound
+
+    return [*summarization_override(model, backend, config), AnswerOnLastRound()]
+
+
 def build_ask_agent(
     *,
     model: Any,
@@ -993,7 +1001,7 @@ def build_ask_agent(
         backend=backend,
         permissions=read_only_permissions(),
         subagents=cast("Any", [helper]),
-        middleware=summarization_override(model, backend, config),
+        middleware=_turn_middleware(model, backend, config),
         checkpointer=persistence.saver,
         name="ask",
     )
@@ -1023,12 +1031,18 @@ def describe_step(name: str, args: dict[str, Any]) -> str:
 
 
 def _update_messages(update: Any) -> Iterator[Any]:
-    """The messages carried by one ``stream_mode="updates"`` chunk."""
+    """The new messages carried by one ``stream_mode="updates"`` chunk.
+
+    A chunk that removes messages is a rewrite of the history, made after a turn was
+    cut off inside a tool call: its earlier replies and calls are not new.
+    """
     if not isinstance(update, dict):
         return
     for payload in update.values():
         messages = payload.get("messages") if isinstance(payload, dict) else None
-        if isinstance(messages, list):
+        if not isinstance(messages, list):
+            continue
+        if not any(getattr(message, "type", "") == "remove" for message in messages):
             yield from messages
 
 
@@ -1081,7 +1095,7 @@ def run_ask_turn(
 
     max_steps = max(1, max_steps)
     config = {
-        "recursion_limit": max_steps * 2 + 1,
+        "recursion_limit": recursion_limit(max_steps),
         "configurable": {"thread_id": ask_thread_id(scope)},
     }
     deadline = clock() + timeout_seconds
@@ -1114,7 +1128,7 @@ def run_ask_turn(
                 msg = f"no answer after {timeout_seconds:.0f}s"
                 raise AskTimeoutError(msg)
     except GraphRecursionError:
-        return _STOPPED
+        return answer or _STOPPED  # the limit can trip after the answer arrived
     return answer or _NO_ANSWER
 
 
