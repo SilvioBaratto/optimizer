@@ -16,6 +16,8 @@ from .infrastructure import (
     retry_with_backoff,
     track_request_outcomes,
 )
+from .infrastructure.dividend_guard import install_dividend_guard
+from .infrastructure.token_guard import install_token_guard
 from .market import SearchClient
 from .news import (
     ArticleResult,
@@ -49,6 +51,11 @@ from .ticker import (
     HoldersClient,
     MetadataClient,
 )
+
+# Installed on import so that code reaching Yahoo without building a client is
+# covered too.
+install_token_guard()
+install_dividend_guard()
 
 __all__ = [
     "AnalysisClient",

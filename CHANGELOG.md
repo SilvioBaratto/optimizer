@@ -111,6 +111,47 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **fund**: Ask is now told to calculate straight from figures and terms you write in your
+  message, and to say that the result rests on your message. It could refuse a simple total,
+  because the records you quoted were not in the application and it treated using them as
+  inventing a figure. Where the question also concerns data the application holds, it is told
+  to say where that data differs.
+- **fund**: Ask is told to write its working before a total, and to take any count from the
+  items it names. With the default model it often wrote a total first and then made the
+  working agree with it, so sums of figures you typed came out wrong. This makes wrong totals
+  rarer but does not rule them out, so check a total before you use it.
+- **fund**: Ask now tries to answer when it reaches its step limit. A search for something
+  the application does not hold, or a long question about how it works, could use every step,
+  and everything Ask had read was then thrown away for "I ran out of steps". On the last step
+  the model is now told to answer from what it has read; if it searches anyway, you still get
+  that message. An answer that arrives on that step is no longer discarded.
+- **fund**: After a question was cut off in the middle of a search, for example by the time
+  limit, the next one no longer replays the earlier steps as if they were new, or hands back a
+  previous answer when it has none of its own.
+- **ingestion**: the universe build no longer reports a cut-off Yahoo answer when it has
+  dropped listings itself. The check that stops a mass delisting counted every ticker its
+  own steps left out (a second listing of a company, a listing under the size floor, a fund
+  now listed as a fund rather than a stock), so it could skip a venue on every run and keep
+  stale and duplicate listings active for good. It now counts only tickers Yahoo did not
+  return, or returned without a price or company data. The next build may mark a backlog of
+  such listings as delisted, with no delisting return, so their price history is unchanged.
+- **ingestion**: price bars keep the dividends that `yfinance`'s price repair took for double
+  listings. The repair removed one of any two payments of near-equal size up to 17 days apart,
+  and its price adjustment with it, so daily and weekly payers, and funds with a second December
+  distribution, lost the dividend on the bar and showed the ex-date drop as a loss. A payment
+  within 3 days of its twin is still removed as a double listing, unless such close pairs
+  recur. Bars already stored are corrected by the next full fetch.
+- **ingestion**: one refusal of Yahoo's login token no longer keeps itself going. `yfinance`
+  fetched a new token after any reply of 400 or more, a plain "not found" included, and kept
+  the text of a refused token request as the token; a long sweep was refused and then asked
+  again on every request, so profiles, holders, options and the screener failed for hours.
+  The token is now replaced only when Yahoo rejects it (401, 403), and a reply that is not
+  a token (a refusal, an error body or a web page) is discarded. When neither of the
+  library's two ways of signing in gets a token, none is asked for during a pause of
+  2 minutes doubling up to 30, and the client's circuit breaker pauses the workers.
+- **ingestion**: a profile built while one of its requests failed is no longer stored, so a
+  half-answered `info` cannot blank the stored market figures. It is fetched again by the
+  next run.
 - **fund**: closing the cockpit while a background repaint was still reading no longer
   ends it with an error. The read's result is now dropped, as a late timer tick already
   was.

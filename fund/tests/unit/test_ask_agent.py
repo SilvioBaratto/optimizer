@@ -25,6 +25,7 @@ from fund.agents.ask_agent import (
     run_ask_turn,
     stage_ask_workspace,
 )
+from fund.agents.round_limit import recursion_limit, rounds_within
 from fund.config import FundConfig
 
 PID = uuid.UUID("11111111-2222-3333-4444-555555555555")
@@ -76,6 +77,38 @@ def tool_call(name: str, args: dict[str, Any], call_id: str = "c1") -> AIMessage
     return AIMessage(
         content="", tool_calls=[{"name": name, "args": args, "id": call_id}]
     )
+
+
+class KeepsSearchingModel(NoToolsChatModel):
+    """Asks for a folder listing until the newest message says to call no more tools.
+
+    The real model does the same: it carries on from the tool calls already in its
+    history until it is told to stop.
+    """
+
+    _calls: list[tuple[bool, bool]] = PrivateAttr(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "keeps-searching"
+
+    @property
+    def calls(self) -> list[tuple[bool, bool]]:
+        """Per model call: were tools offered, and was it told to call none."""
+        return self._calls
+
+    def bind_tools(self, tools: Any, **_: Any) -> Any:
+        return self.bind(offered=True)
+
+    def _generate(self, messages, stop=None, run_manager=None, offered=False, **_):
+        told = "do not call any tool" in str(messages[-1].content)
+        self._calls.append((offered, told))
+        reply = (
+            AIMessage(content="No such record here.")
+            if told
+            else tool_call("ls", {"path": "/"}, f"c{len(self._calls)}")
+        )
+        return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
 @contextmanager
@@ -168,8 +201,9 @@ def test_a_changed_or_deleted_source_file_is_reflected(repo, runtime) -> None:
 # ------------------------------------------------- the agent and its file access
 
 
-def _agent(repo, runtime, script, scope="fund", saver=None):
-    model = ScriptedAskModel(script=script)
+def _agent(repo, runtime, script=(), scope="fund", saver=None, model=None):
+    if model is None:
+        model = ScriptedAskModel(script=list(script))
     agent = build_ask_agent(
         model=model,
         session_factory=_no_session,
@@ -766,6 +800,93 @@ def test_a_delegated_helper_cannot_run_past_its_call_cap(repo, runtime) -> None:
     run_ask_turn(agent, scope="fund", question="delegate", max_steps=3)
 
     assert len(model.seen) <= 14
+
+
+def test_a_search_that_reaches_the_step_cap_still_ends_in_an_answer(
+    repo, runtime
+) -> None:
+    """Validates fund.agents.answer_round.AnswerOnLastRound: the last round asks for
+    the answer, with the tools still declared for providers that need them.
+    """
+    model, agent = _agent(repo, runtime, model=KeepsSearchingModel())
+
+    answer = run_ask_turn(agent, scope="fund", question="find it", max_steps=3)
+
+    assert answer == "No such record here."
+    assert model.calls == [(True, False), (True, False), (True, True)]
+
+
+def test_each_question_of_a_conversation_gets_its_own_rounds(repo, runtime) -> None:
+    """Validates fund.agents.answer_round.AnswerOnLastRound: earlier questions never
+    use up the next one's rounds, and no note is kept.
+    """
+    model, agent = _agent(repo, runtime, model=KeepsSearchingModel())
+
+    first = run_ask_turn(agent, scope="fund", question="first", max_steps=3)
+    second = run_ask_turn(agent, scope="fund", question="second", max_steps=3)
+
+    assert first == second == "No such record here."
+    assert [told for _, told in model.calls] == [False, False, True] * 2
+    state = agent.get_state({"configurable": {"thread_id": ask_thread_id("fund")}})
+    asked = [m.content for m in state.values["messages"] if m.type == "human"]
+    assert asked == ["first", "second"]
+
+
+def test_an_answer_written_on_the_last_round_is_not_thrown_away(repo, runtime) -> None:
+    """Validates fund.agents.ask_agent.run_ask_turn: the graph's closing step can trip
+    the limit after the answer has arrived.
+    """
+    _, agent = _agent(
+        repo,
+        runtime,
+        [
+            tool_call("ls", {"path": "/"}, "c1"),
+            tool_call("ls", {"path": "/docs"}, "c2"),
+            AIMessage(content="Found it."),
+        ],
+    )
+
+    assert run_ask_turn(agent, scope="fund", question="q", max_steps=3) == "Found it."
+
+
+def test_an_earlier_reply_is_never_taken_for_this_questions_answer(
+    repo, runtime
+) -> None:
+    """Validates fund.agents.ask_agent.run_ask_turn: after a question is cut off, the
+    history is rewritten, and the old replies and steps in it are not this turn's.
+    """
+    model, agent = _agent(
+        repo,
+        runtime,
+        [
+            AIMessage(content="The first answer."),
+            tool_call("ls", {"path": "/"}, "c1"),
+            tool_call("ls", {"path": "/docs"}, "c2"),
+            tool_call("ls", {"path": "/code"}, "c3"),
+        ],
+    )
+    run_ask_turn(agent, scope="fund", question="first")
+    with pytest.raises(AskTimeoutError):
+        run_ask_turn(
+            agent,
+            scope="fund",
+            question="second",
+            clock=lambda: 0.0 if len(model.seen) < 2 else 1e9,
+        )
+    steps: list[str] = []
+
+    answer = run_ask_turn(
+        agent, scope="fund", question="third", max_steps=2, on_step=steps.append
+    )
+
+    assert "narrower question" in answer
+    assert steps == ["listing /docs", "listing /code"]
+
+
+@pytest.mark.parametrize("rounds", [1, 10, 25])
+def test_a_round_cap_reads_back_from_its_step_limit(rounds) -> None:
+    """Validates fund.agents.round_limit: the guard inverts the limit the turn sets."""
+    assert rounds_within(recursion_limit(rounds)) == rounds
 
 
 def test_every_write_is_denied_not_only_under_code(repo, runtime) -> None:
@@ -1464,3 +1585,33 @@ def test_the_prompt_describes_candidates_neutrally_and_sends_approval_to_decisio
     assert "the user chooses" in prompt
     assert "Decisions view" in prompt
     assert "'approve the gate'" not in prompt
+
+
+@pytest.mark.parametrize("focus", [None, uuid.uuid4()], ids=["fund", "portfolio"])
+def test_the_prompt_lets_the_figures_the_user_types_be_calculated_with(focus) -> None:
+    """Validates fund.agents.ask_agent.ask_system_prompt: figures the user writes are
+    calculated with at once, without first searching for them, and attributed to
+    their message rather than passed off as application data, while inventing a
+    figure stays forbidden."""
+    prompt = ask_agent.ask_system_prompt(focus)
+
+    assert "(a tool name, a file path or the user's message)" in prompt
+    assert "calculate from them straight away" in prompt
+    assert "do not search for them" in prompt
+    assert "not on the application's data" in prompt
+    assert "shows a different figure" in prompt
+    assert "never invent figures" in prompt
+
+
+@pytest.mark.parametrize("focus", [None, uuid.uuid4()], ids=["fund", "portfolio"])
+def test_the_prompt_asks_for_the_working_before_the_total(focus) -> None:
+    """Validates fund.agents.ask_agent.ask_system_prompt: a calculation shows its
+    working first, takes any count from the items it names and states the total
+    only after it. The model answers with no hidden reasoning pass, so a total
+    written first is a guess that the working is then bent to fit."""
+    prompt = ask_agent.ask_system_prompt(focus)
+
+    assert "do not open with the result: write the working first" in prompt
+    assert "taking any count from those names" in prompt
+    assert "state the total once, on the last line" in prompt
+    assert "Never state a total before its working." in prompt

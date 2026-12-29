@@ -82,6 +82,13 @@ def watch_for_faults() -> Iterator[FaultWatch]:
         _local.watch = previous
 
 
+def note_fault(fault: Exception) -> None:
+    """Record *fault* on the active watch, for a refusal yfinance swallows."""
+    watch: FaultWatch | None = getattr(_local, "watch", None)
+    if watch is not None:
+        watch.record(fault)
+
+
 def note_ticker(symbol: str) -> None:
     """Tell the active watch that *symbol*'s cached ticker is in use."""
     watch: FaultWatch | None = getattr(_local, "watch", None)

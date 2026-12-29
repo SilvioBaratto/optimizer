@@ -706,7 +706,9 @@ class TestFacadeSwallowedFaults:
     def test_stub_info_after_a_swallowed_server_error_is_retried(
         self, client: YFinanceClient, yahoo: _FakeYahoo
     ) -> None:
-        yahoo.handler = lambda: _Response(503)
+        # The first attempt only: its request and the library's own retry of it.
+        failures = iter([_Response(503), _Response(503)])
+        yahoo.handler = lambda: next(failures, _Response(200, {}))
         full = {f"field{n}": n for n in range(12)}
         info = PropertyMock(side_effect=self._swallowing([{}, full], self._PROBE))
 

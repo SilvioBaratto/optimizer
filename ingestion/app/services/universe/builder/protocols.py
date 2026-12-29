@@ -30,6 +30,10 @@ class LiveSymbolReporter(Protocol):
         """Symbols the source saw trading, whether or not they were admitted."""
         ...
 
+    def get_unjudged_symbols(self) -> set[str]:
+        """Live symbols returned without the price or company data to judge them."""
+        ...
+
 
 @runtime_checkable
 class UniverseRepository(Protocol):

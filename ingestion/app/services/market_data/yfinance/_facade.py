@@ -272,7 +272,8 @@ class YFinanceClient:
 
         Returns:
             The raw ``yf.Ticker.info`` dict, or ``None`` when Yahoo has no
-            usable profile or every attempt failed.
+            usable profile or every attempt failed. A profile built while one of
+            its requests failed is not usable.
         """
         max_retries = max_retries or self.default_max_retries
         logger.debug("Fetching info for '%s' (max_retries=%d)", symbol, max_retries)
@@ -288,6 +289,7 @@ class YFinanceClient:
             rate_limit_predicate=self._is_rate_limit_error,
             is_valid=lambda info: info is not None and len(info) >= min_fields,
             on_attempt_failed=lambda: self.cache.delete(symbol),
+            whole_answer=True,
         )
 
         if result is None:

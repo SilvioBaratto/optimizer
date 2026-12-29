@@ -910,6 +910,22 @@ def test_sibling_with_fundamentals_survives_a_more_liquid_line_without_them(
     assert "EUNA.DE" in src.get_live_symbols()
 
 
+def test_a_line_quoted_without_data_is_reported_as_unjudged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unpriced = _quote("BBB", "NYQ", regularMarketPrice=None)
+    too_small = _quote("CCC", "NYQ", sharesOutstanding=1)
+    src, _ = _source(
+        [{"quotes": [_quote("AAA", "NYQ"), unpriced, too_small]}, {"quotes": []}],
+        monkeypatch,
+    )
+
+    assert [i["ticker"] for i in src.get_instruments()] == ["AAA"]
+    # CCC was read and found too small; only BBB could not be read at all.
+    assert src.get_unjudged_symbols() == {"BBB"}
+    assert {"BBB", "CCC"} <= src.get_live_symbols()
+
+
 def test_existence_failing_line_without_a_sibling_is_dropped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
