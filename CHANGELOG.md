@@ -120,6 +120,14 @@ The entries under Security affect privacy or configuration and come first.
   items it names. With the default model it often wrote a total first and then made the
   working agree with it, so sums of figures you typed came out wrong. This makes wrong totals
   rarer but does not rule them out, so check a total before you use it.
+- **fund**: Ask now tries to answer when it reaches its step limit. A search for something
+  the application does not hold, or a long question about how it works, could use every step,
+  and everything Ask had read was then thrown away for "I ran out of steps". On the last step
+  the model is now told to answer from what it has read; if it searches anyway, you still get
+  that message. An answer that arrives on that step is no longer discarded.
+- **fund**: After a question was cut off in the middle of a search, for example by the time
+  limit, the next one no longer replays the earlier steps as if they were new, or hands back a
+  previous answer when it has none of its own.
 - **ingestion**: the universe build no longer reports a cut-off Yahoo answer when it has
   dropped listings itself. The check that stops a mass delisting counted every ticker its
   own steps left out (a second listing of a company, a listing under the size floor, a fund
