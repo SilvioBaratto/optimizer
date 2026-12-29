@@ -116,6 +116,10 @@ The entries under Security affect privacy or configuration and come first.
   because the records you quoted were not in the application and it treated using them as
   inventing a figure. Where the question also concerns data the application holds, it is told
   to say where that data differs.
+- **fund**: Ask is told to write its working before a total, and to take any count from the
+  items it names. With the default model it often wrote a total first and then made the
+  working agree with it, so sums of figures you typed came out wrong. This makes wrong totals
+  rarer but does not rule them out, so check a total before you use it.
 - **ingestion**: the universe build no longer reports a cut-off Yahoo answer when it has
   dropped listings itself. The check that stops a mass delisting counted every ticker its
   own steps left out (a second listing of a company, a listing under the size floor, a fund

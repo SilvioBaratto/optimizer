@@ -1480,3 +1480,17 @@ def test_the_prompt_lets_the_figures_the_user_types_be_calculated_with(focus) ->
     assert "not on the application's data" in prompt
     assert "shows a different figure" in prompt
     assert "never invent figures" in prompt
+
+
+@pytest.mark.parametrize("focus", [None, uuid.uuid4()], ids=["fund", "portfolio"])
+def test_the_prompt_asks_for_the_working_before_the_total(focus) -> None:
+    """Validates fund.agents.ask_agent.ask_system_prompt: a calculation shows its
+    working first, takes any count from the items it names and states the total
+    only after it. The model answers with no hidden reasoning pass, so a total
+    written first is a guess that the working is then bent to fit."""
+    prompt = ask_agent.ask_system_prompt(focus)
+
+    assert "do not open with the result: write the working first" in prompt
+    assert "taking any count from those names" in prompt
+    assert "state the total once, on the last line" in prompt
+    assert "Never state a total before its working." in prompt

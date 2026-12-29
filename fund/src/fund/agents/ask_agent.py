@@ -891,6 +891,16 @@ _SOURCE_RULES = (
     "invent figures."
 )
 
+# The default model answers with its thinking off: a total written before the
+# working is a guess, and the working that follows is then bent to fit it.
+_CALCULATION_RULES = (
+    "When an answer needs a calculation, do not open with the result: write the "
+    "working first, one line for each group or step, naming the items or days it "
+    "covers and taking any count from those names, and state the total once, on "
+    "the last line, worked out from those lines. Never state a total before its "
+    "working."
+)
+
 
 def ask_system_prompt(focus: uuid.UUID | None, today: dt.date | None = None) -> str:
     """The agent's instructions for one scope.
@@ -916,7 +926,7 @@ def ask_system_prompt(focus: uuid.UUID | None, today: dt.date | None = None) -> 
         "application works: the docs are under /docs and the source under /code "
         "(start with ls, grep or glob, then read_file). Prefer a few targeted reads "
         "over many broad ones.\n\n"
-        f"Be concise and specific. {_SOURCE_RULES}\n\n"
+        f"Be concise and specific. {_SOURCE_RULES} {_CALCULATION_RULES}\n\n"
         "A rebalance run offers four candidate portfolios, listed by id: "
         f"{', '.join(CANDIDATE_IDS)}. When you describe them, describe every one "
         "neutrally, in that order and with the same measures for each; never "
