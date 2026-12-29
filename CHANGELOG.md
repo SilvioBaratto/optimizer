@@ -111,6 +111,8 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **tests (fund)**: the test of the job heartbeat now waits for the second pulse. It slept for
+  0.15 s and expected two pulses by then, so a busy CI runner could fail it.
 - **fund**: Ask is now told to calculate straight from figures and terms you write in your
   message, and to say that the result rests on your message. It could refuse a simple total,
   because the records you quoted were not in the application and it treated using them as

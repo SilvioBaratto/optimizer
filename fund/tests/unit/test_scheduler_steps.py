@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 import uuid
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -1296,34 +1295,40 @@ def test_drift_monitor_survives_a_stored_mandate_that_no_longer_validates(
     assert _job_rows(session_factory, "fund_drift_monitor")[0].status == "completed"
 
 
-def test_heartbeat_thread_pulses_repeatedly(session_factory):
+# Each pulse commits to a file-backed SQLite database, so on a loaded machine the pulses
+# can outlast a fixed sleep. The tests wait for them instead, with a cap so that a dead
+# pulse thread fails the test instead of hanging it.
+_PULSE_WAIT_CAP_S = 10.0
+
+
+def test_heartbeat_thread_pulses_repeatedly(session_factory, monkeypatch):
+    """Test ``fund.scheduler._heartbeat``: after its immediate pulse the thread pulses
+    again while the block is still running."""
     with session_factory() as session:
         repo = FundJobRepository(session)
         job_id = repo.claim_or_create("fund_rebalance_sweep")
         repo.mark_running(job_id)
 
-    pulses = 0
+    calls: list[uuid.UUID] = []
+    pulsed_again = threading.Event()
     original = FundJobRepository.update_heartbeat
 
     def _counting(self, jid):
-        nonlocal pulses
-        pulses += 1
+        calls.append(jid)
+        if len(calls) > 1:
+            pulsed_again.set()
         return original(self, jid)
 
-    FundJobRepository.update_heartbeat = _counting  # type: ignore[method-assign]
-    try:
-        with _heartbeat(job_id, cadence=0.02, session_factory=session_factory):
-            time.sleep(0.15)  # long enough for the immediate pulse + loop iterations
-    finally:
-        FundJobRepository.update_heartbeat = original  # type: ignore[method-assign]
+    monkeypatch.setattr(FundJobRepository, "update_heartbeat", _counting)
 
-    assert pulses >= 2  # immediate pulse plus at least one loop iteration
+    with _heartbeat(job_id, cadence=0.02, session_factory=session_factory):
+        reached = pulsed_again.wait(timeout=_PULSE_WAIT_CAP_S)
+
+    assert reached
 
 
-# Five pulses mean three ran after the failing second one. The wait for them is capped
-# so a dead pulse thread fails the test instead of hanging it.
+# Five pulses mean three ran after the failing second one.
 _WANTED_PULSES = 5
-_PULSE_WAIT_CAP_S = 10.0
 
 
 def test_heartbeat_keeps_pulsing_after_a_failed_pulse(session_factory, monkeypatch):
