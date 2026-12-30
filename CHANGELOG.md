@@ -236,6 +236,15 @@ The entries under Security affect privacy or configuration and come first.
   out. `candidate_marks` names the methods behind a run's candidates. Graphical lasso is
   marked as slow above 300 names: it needed 3 s for 200 names over 1,250 made-up days, 7 to
   8 s for 300 and 12 to 15 s for 400 (measured on the host).
+- **fund**: the figures for typed views, which no screen shows yet. `fund.lab_views.apply_views`
+  applies them by entropy pooling, which re-weights the days of history until they hold, or
+  by Black-Litterman, which takes return views that say "is" and moves an estimate part of
+  the way. It gives each name's return and volatility a year before and after, each view's own
+  figure and, for holdings or a candidate, the portfolio's. A sector stands for the average
+  of its names. Every view is measured on the entropy pooling result, and when one is missed
+  by more than the tolerance for its kind there are no "after" figures. The library's default
+  solver gives up on, or misses, some views that can hold, so its second solver is then
+  tried; with three shortfall views on 200 names it took up to 23 s (measured on the host).
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run

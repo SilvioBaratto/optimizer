@@ -1,0 +1,482 @@
+"""The VIEWS screen's figures: what typed views do to each name's return and risk."""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+
+from fund.lab_estimates import candidate_marks
+from fund.lab_types import (
+    Relation,
+    View,
+    ViewKind,
+    ViewMethod,
+    ViewRefusal,
+    ViewResult,
+    ViewStart,
+    YearFigures,
+    black_litterman_allows,
+)
+from fund.lab_view_figures import (
+    TOLERANCES,
+    History,
+    Loadings,
+    is_beyond,
+    is_certain,
+    miss,
+    place,
+)
+
+if TYPE_CHECKING:
+    from optimizer.moments import MomentEstimationConfig
+    from optimizer.views import EntropyPoolingConfig
+
+_log = logging.getLogger(__name__)
+
+_Array = npt.NDArray[np.floating[Any]]
+# Each name's yearly return and the yearly covariance.
+_Moments = tuple[_Array, _Array]
+
+_OPERATORS = MappingProxyType(
+    {Relation.IS: "==", Relation.AT_LEAST: ">=", Relation.AT_MOST: "<="}
+)
+# The library's default solver, then its slower one: the first gives up on, or misses,
+# about one view in twenty that holds.
+_SOLVERS = ("TNC", "CLARABEL")
+# On fewer days there is no spread left: a solver can put all the weight on one day
+# and pass rounding noise off as the figure asked for.
+_MIN_EFFECTIVE_DAYS = 2.0
+
+
+@dataclass(frozen=True, eq=False)
+class _Case:
+    """The names that move, their days counting the same, and the views on them."""
+
+    names: tuple[str, ...]
+    history: History
+    held: _Array | None
+    views: tuple[View, ...]
+    placed: Mapping[int, Loadings]
+
+
+@dataclass(frozen=True, eq=False)
+class _Applied:
+    """What applying the views gave: the moments with them, or why there are none."""
+
+    before: _Moments | None
+    viewed: Mapping[int, tuple[float, float | None]] = field(default_factory=dict)
+    after: _Moments | None = None
+    effective_days: float | None = None
+    unmet: tuple[int, ...] = ()
+    refusal: ViewRefusal | None = None
+
+    def is_finite(self) -> bool:
+        pairs = self.viewed.values()
+        figures = [figure for pair in pairs for figure in pair if figure is not None]
+        moments = (*(self.before or ()), *(self.after or ()))
+        return all(np.isfinite(part).all() for part in (figures, *moments))
+
+
+def apply_views(
+    returns: pd.DataFrame,
+    views: Sequence[View],
+    *,
+    method: ViewMethod,
+    start: ViewStart,
+    sectors: Mapping[str, str],
+    weights: Mapping[str, float] | None,
+    candidate_method: str | None,
+    periods: int,
+) -> ViewResult:
+    """Apply typed views to a history and report what they do to each name.
+
+    Entropy pooling re-weights the days until the views hold, starting from every
+    day counting the same, and checks each view on the result. Black-Litterman
+    moves a starting estimate part of the way towards the views. A name whose
+    return never changes is left out, and views on it are inactive.
+
+    Args:
+        returns: Linear daily returns, one column per name, without gaps, over two
+            days or more.
+        views: The views typed; positions in the result refer to this order.
+        method: How to apply them.
+        start: What Black-Litterman starts from; entropy pooling ignores it.
+        sectors: Sector of each ticker that has one.
+        weights: Each name's share of the portfolio, or ``None`` for a list, which
+            then has no portfolio figures. What the shares lack to 1 is cash.
+            Equilibrium returns are worked from these shares, or from equal ones
+            without ``weights``.
+        candidate_method: The moment estimator recorded for a run's candidates, as
+            in ``LabBook.candidate_method``; decides Black-Litterman's estimates.
+        periods: Trading days in a year, by which daily figures are annualised.
+
+    Returns:
+        The figures before and after, or ``before`` with the reason for having no
+        ``after``. A library failure is a refusal, never an exception.
+    """
+    moving = returns.nunique() > 1
+    names = tuple(str(name) for name in returns.columns[moving])
+    values = returns.loc[:, moving].to_numpy(dtype=float)
+    held = None if weights is None else np.array([weights.get(n, 0.0) for n in names])
+    case = _Case(
+        names,
+        History(values, np.full(len(values), 1.0 / len(values)), periods),
+        held,
+        tuple(views),
+        place(views, names, sectors),
+    )
+    if method is ViewMethod.BLACK_LITTERMAN:
+        return _result(case, _black_litterman(case, start, candidate_method))
+    return _result(case, _entropy_pooling(case))
+
+
+def _guarded(solve: Callable[[], _Applied], unsolved: _Applied) -> _Applied:
+    """Run a step of the library, falling back to ``unsolved`` as a failure."""
+    try:
+        applied = solve()
+    # The library raises many kinds on data it cannot use, none worth showing.
+    except Exception:
+        _log.warning("views: could not be applied", exc_info=True)
+    else:
+        if applied.is_finite():
+            return applied
+    return replace(unsolved, refusal=ViewRefusal.FAILED)
+
+
+def _target(view: View, current: float) -> float:
+    return view.value * current if view.times_current else view.value
+
+
+def _entropy_pooling(case: _Case) -> _Applied:
+    current = {
+        index: case.history.readings(case.views[index].kind, loadings)[0]
+        for index, loadings in case.placed.items()
+    }
+    unsolved = _Applied(
+        case.history.moments(), {index: (now, None) for index, now in current.items()}
+    )
+    targets = {index: _target(case.views[index], now) for index, now in current.items()}
+    return _guarded(lambda: _pooled(case, unsolved, targets), unsolved)
+
+
+def _pooled(case: _Case, unsolved: _Applied, targets: Mapping[int, float]) -> _Applied:
+    if not np.isfinite(list(targets.values())).all():
+        return replace(unsolved, refusal=ViewRefusal.FAILED)
+    bounds = {
+        index: (
+            case.views[index].relation,
+            target,
+            case.history.reach(case.views[index].kind, case.placed[index]),
+        )
+        for index, target in targets.items()
+    }
+    beyond = tuple(index for index, bound in bounds.items() if is_beyond(*bound))
+    if beyond:
+        return replace(unsolved, unmet=beyond, refusal=ViewRefusal.BEYOND_HISTORY)
+    clashing = _clashing_shortfalls(case, targets)
+    if clashing:
+        return replace(unsolved, unmet=clashing, refusal=ViewRefusal.CANNOT_HOLD)
+    # What holds under any weighting is not sent: the library raises on some.
+    sent = tuple(index for index, bound in bounds.items() if not is_certain(*bound))
+    return _solved(case, unsolved, targets, sent)
+
+
+def _solved(
+    case: _Case,
+    unsolved: _Applied,
+    targets: Mapping[int, float],
+    sent: Sequence[int],
+) -> _Applied:
+    """Try the solvers in turn until every view holds on the weights found."""
+    outcome = replace(unsolved, unmet=tuple(sent), refusal=ViewRefusal.CANNOT_HOLD)
+    for solver in _SOLVERS:
+        solved = _reweighted(case, targets, sent, solver)
+        if solved is not None:
+            outcome = _checked(case, unsolved, targets, *solved)
+            if outcome.refusal is None:
+                break
+    return outcome
+
+
+def _clashing_shortfalls(case: _Case, targets: Mapping[int, float]) -> tuple[int, ...]:
+    """Find shortfall views that state two figures for one name.
+
+    The library cannot take two shortfall views of a name, even to find no solution.
+    """
+    by_name: dict[Loadings, list[int]] = {}
+    for index, loadings in case.placed.items():
+        if case.views[index].kind is ViewKind.SHORTFALL:
+            by_name.setdefault(loadings, []).append(index)
+    clashing = [
+        index
+        for group in by_name.values()
+        if len({targets[index] for index in group}) > 1
+        for index in group
+    ]
+    return tuple(sorted(clashing))
+
+
+def _reweighted(
+    case: _Case, targets: Mapping[int, float], sent: Sequence[int], solver: str
+) -> tuple[History, float] | None:
+    """Give the days the weights that meet the views sent, if any can be found."""
+    if not sent:
+        return case.history, float(len(case.history.weights))
+    # Loads skfolio, which importing this module must not.
+    from optimizer.views import build_entropy_pooling
+    from skfolio.exceptions import SolverError
+
+    model = build_entropy_pooling(_pooling_config(case, targets, sent, solver))
+    returns = case.history.returns
+    if returns.shape[1] == 1:
+        # The library cannot return the covariance of one column, and refuses one that
+        # never moves. No view is on this second column, which moves on the first day.
+        returns = np.hstack([returns, np.eye(len(returns), 1)])
+    try:
+        model.fit(_labelled(returns))
+    except SolverError:
+        return None
+    weights = np.asarray(model.return_distribution_.sample_weight, dtype=float)
+    effective_days = float(model.effective_number_of_scenarios_)
+    if effective_days < _MIN_EFFECTIVE_DAYS:
+        return None
+    return replace(case.history, weights=weights), effective_days
+
+
+def _pooling_config(
+    case: _Case, targets: Mapping[int, float], sent: Sequence[int], solver: str
+) -> EntropyPoolingConfig:
+    from optimizer.views import EntropyPoolingConfig
+
+    written: dict[ViewKind, dict[str, None]] = {kind: {} for kind in ViewKind}
+    # The library pairs shortfall views with names in column order, not as written.
+    for index in sorted(sent, key=lambda at: case.placed[at]):
+        view = case.views[index]
+        bound = _daily(view.kind, targets[index], case.history.periods)
+        written[view.kind][_expression(view, case.placed[index], bound)] = None
+
+    def of(kind: ViewKind) -> tuple[str, ...] | None:
+        return tuple(written[kind]) or None
+
+    return EntropyPoolingConfig(
+        mean_views=of(ViewKind.RETURN),
+        variance_views=of(ViewKind.VOLATILITY),
+        correlation_views=of(ViewKind.CORRELATION),
+        skew_views=of(ViewKind.SKEW),
+        kurtosis_views=of(ViewKind.KURTOSIS),
+        value_at_risk_views=of(ViewKind.VALUE_AT_RISK),
+        cvar_views=of(ViewKind.SHORTFALL),
+        solver=solver,
+    )
+
+
+def _daily(kind: ViewKind, figure: float, periods: int) -> float:
+    """Turn a view's figure into the units the library reads off daily returns."""
+    if kind is ViewKind.RETURN:
+        return float(figure) / periods
+    if kind is ViewKind.VOLATILITY:
+        return float(figure) ** 2 / periods
+    return float(figure)
+
+
+def _expression(view: View, loadings: Loadings, bound: float) -> str:
+    """Write a view for the library, naming columns by ``_labelled``'s labels.
+
+    No ticker or sector reaches the library's parser, whatever its spelling.
+    """
+    if view.kind is ViewKind.CORRELATION:
+        left = "({}, {})".format(*(f"a{column}" for column, _ in loadings))
+    elif view.kind is ViewKind.RETURN:
+        left = " + ".join(f"{load!r}*a{column}" for column, load in loadings)
+    else:
+        left = f"a{loadings[0][0]}"
+    return f"{left} {_OPERATORS[view.relation]} {bound!r}"
+
+
+def _labelled(returns: _Array) -> pd.DataFrame:
+    return pd.DataFrame(returns, columns=[f"a{at}" for at in range(returns.shape[1])])
+
+
+def _checked(
+    case: _Case,
+    unsolved: _Applied,
+    targets: Mapping[int, float],
+    history: History,
+    effective_days: float,
+) -> _Applied:
+    """Measure every view on the new weights: the library can claim one it missed."""
+    viewed: dict[int, tuple[float, float | None]] = {}
+    unmet: list[int] = []
+    for index, loadings in case.placed.items():
+        view = case.views[index]
+        readings = history.readings(view.kind, loadings)
+        figure, missed_by = _nearest(view.relation, readings, targets[index])
+        viewed[index] = (unsolved.viewed[index][0], figure)
+        if missed_by > TOLERANCES[view.kind]:
+            unmet.append(index)
+    if unmet:
+        return replace(unsolved, unmet=tuple(unmet), refusal=ViewRefusal.CANNOT_HOLD)
+    return replace(
+        unsolved,
+        viewed=viewed,
+        after=history.moments(),
+        effective_days=effective_days,
+    )
+
+
+def _nearest(
+    relation: Relation, readings: Sequence[float], target: float
+) -> tuple[float, float]:
+    """Pick the reading closest to the view, the first of equals, and its miss."""
+    figure = min(readings, key=lambda reading: miss(relation, reading, target))
+    return figure, miss(relation, figure, target)
+
+
+def _black_litterman(
+    case: _Case, start: ViewStart, candidate_method: str | None
+) -> _Applied:
+    if not case.names:
+        return _Applied(case.history.moments(), after=case.history.moments())
+    config = _starting_config(start, candidate_method)
+    market = pd.Series(
+        1.0 if case.held is None else case.held,
+        index=_labelled(case.history.returns).columns,
+    )
+    started = _guarded(lambda: _estimated(case, config, market), _Applied(None))
+    before = started.before
+    if before is None:
+        return started
+    current = {
+        index: _blended_return(before[0], loadings)
+        for index, loadings in case.placed.items()
+        if case.views[index].kind is ViewKind.RETURN
+    }
+    viewed = {index: (now, None) for index, now in current.items()}
+    unsolved = replace(started, viewed=viewed)
+    if not black_litterman_allows([case.views[index] for index in case.placed]):
+        return replace(unsolved, refusal=ViewRefusal.NEEDS_ENTROPY_POOLING)
+    return _guarded(lambda: _posterior(case, before, current, config, market), unsolved)
+
+
+def _estimated(
+    case: _Case, config: MomentEstimationConfig, market: pd.Series
+) -> _Applied:
+    """Fit the estimate Black-Litterman starts from."""
+    # Loads skfolio, which importing this module must not.
+    from optimizer.moments import build_prior
+
+    prior = build_prior(config, market_weights=market)
+    return _Applied(_fitted_moments(prior, case))
+
+
+def _starting_config(
+    start: ViewStart, candidate_method: str | None
+) -> MomentEstimationConfig:
+    from optimizer.moments import (
+        CovEstimatorType,
+        MomentEstimationConfig,
+        MuEstimatorType,
+    )
+
+    expected, risk, _ = candidate_marks(candidate_method)
+    if start is ViewStart.EQUILIBRIUM:
+        expected = MuEstimatorType.EQUILIBRIUM.value
+    return MomentEstimationConfig(
+        mu_estimator=MuEstimatorType(expected), cov_estimator=CovEstimatorType(risk)
+    )
+
+
+def _fitted_moments(prior: Any, case: _Case) -> _Moments:
+    distribution = prior.fit(_labelled(case.history.returns)).return_distribution_
+    periods = case.history.periods
+    return (
+        np.asarray(distribution.mu) * periods,
+        np.asarray(distribution.covariance) * periods,
+    )
+
+
+def _blended_return(mean: _Array, loadings: Loadings) -> float:
+    return float(sum(load * mean[column] for column, load in loadings))
+
+
+def _posterior(
+    case: _Case,
+    before: _Moments,
+    current: Mapping[int, float],
+    config: MomentEstimationConfig,
+    market: pd.Series,
+) -> _Applied:
+    """Move the starting estimate towards the views, each a return that is."""
+    from optimizer.views import BlackLittermanConfig, build_black_litterman
+
+    written = tuple(
+        _expression(
+            case.views[index],
+            case.placed[index],
+            _daily(
+                ViewKind.RETURN,
+                _target(case.views[index], now),
+                case.history.periods,
+            ),
+        )
+        for index, now in current.items()
+        # A view of names against themselves has nothing to move.
+        if case.placed[index]
+    )
+    after = before
+    if written:
+        model = build_black_litterman(
+            BlackLittermanConfig(views=written, prior_config=config),
+            market_weights=market,
+        )
+        after = _fitted_moments(model, case)
+    viewed = {
+        index: (now, _blended_return(after[0], case.placed[index]))
+        for index, now in current.items()
+    }
+    return _Applied(before, viewed, after)
+
+
+def _result(case: _Case, applied: _Applied) -> ViewResult:
+    positions = range(len(case.views))
+    return ViewResult(
+        before={} if applied.before is None else _by_name(case.names, applied.before),
+        after=None if applied.after is None else _by_name(case.names, applied.after),
+        viewed=tuple(applied.viewed.get(at, (None, None)) for at in positions),
+        portfolio_before=_portfolio(case.held, applied.before),
+        portfolio_after=_portfolio(case.held, applied.after),
+        effective_days=applied.effective_days,
+        unmet=applied.unmet,
+        inactive=tuple(at for at in positions if at not in case.placed),
+        refusal=applied.refusal,
+    )
+
+
+def _by_name(names: Sequence[str], moments: _Moments) -> dict[str, YearFigures]:
+    mean, covariance = moments
+    return {
+        name: YearFigures(float(expected), math.sqrt(variance))
+        for name, expected, variance in zip(
+            names, mean, np.diag(covariance), strict=True
+        )
+    }
+
+
+def _portfolio(held: _Array | None, moments: _Moments | None) -> YearFigures | None:
+    if held is None or moments is None or not held.size:
+        return None
+    mean, covariance = moments
+    # Rounding can leave a variance just under zero.
+    variance = max(float(held @ covariance @ held), 0.0)
+    return YearFigures(float(held @ mean), math.sqrt(variance))
+
+
+__all__ = ["apply_views", "black_litterman_allows"]

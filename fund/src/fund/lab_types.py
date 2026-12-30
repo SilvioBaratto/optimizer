@@ -7,7 +7,7 @@ without loading pandas or skfolio.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
@@ -44,6 +44,12 @@ __all__ = [
     "Subject",
     "View",
     "ViewKind",
+    "ViewMethod",
+    "ViewRefusal",
+    "ViewResult",
+    "ViewStart",
+    "YearFigures",
+    "black_litterman_allows",
 ]
 
 MAX_LIST_NAMES = 200
@@ -417,3 +423,82 @@ class EstAnalysis:
 
     period: Period
     figures: Estimates | None
+
+
+class ViewMethod(str, Enum):
+    """How typed views are applied to the history."""
+
+    ENTROPY_POOLING = "entropy_pooling"
+    BLACK_LITTERMAN = "black_litterman"
+
+
+class ViewStart(str, Enum):
+    """What Black-Litterman moves its estimate away from."""
+
+    CANDIDATES = "candidates"
+    EQUILIBRIUM = "equilibrium"
+
+
+class ViewRefusal(str, Enum):
+    """Why there are no figures with the views applied."""
+
+    NEEDS_ENTROPY_POOLING = "needs_entropy_pooling"
+    BEYOND_HISTORY = "beyond_history"
+    CANNOT_HOLD = "cannot_hold"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class YearFigures:
+    """Return and volatility a year of a name or a portfolio, as fractions."""
+
+    annual_return: float
+    volatility: float
+
+
+@dataclass(frozen=True)
+class ViewResult:
+    """What typed views do to each name's figures.
+
+    Attributes:
+        before: Figures of each name without the views; a name that never moves has
+            none. Empty when the starting estimate could not be computed.
+        after: Figures with the views applied; ``None`` when ``refusal`` is set.
+        viewed: Each view's figure without and with the views, in the views' order
+            and in the units of ``View.value``; a comparison is the first return less
+            the second. ``None`` for an inactive view, for the second figure when
+            refused, and for both of a view Black-Litterman cannot take.
+        portfolio_before: Figures of the weighted names; ``None`` without weights.
+        portfolio_after: The same with the views applied, ``None`` as ``after`` is.
+        effective_days: How many days still carry weight under entropy pooling;
+            ``None`` under Black-Litterman or when refused.
+        unmet: Positions of the views that cannot hold; all those applied when the
+            library found no weighting and so does not say which.
+        inactive: Positions of the views the source cannot carry, such as one naming
+            a ticker it does not hold.
+        refusal: Why there is no ``after``, or ``None``.
+    """
+
+    before: Mapping[str, YearFigures]
+    after: Mapping[str, YearFigures] | None
+    viewed: tuple[tuple[float | None, float | None], ...]
+    portfolio_before: YearFigures | None
+    portfolio_after: YearFigures | None
+    effective_days: float | None
+    unmet: tuple[int, ...]
+    inactive: tuple[int, ...]
+    refusal: ViewRefusal | None
+
+
+def black_litterman_allows(views: Sequence[View]) -> bool:
+    """Say whether Black-Litterman can take every one of ``views``.
+
+    Args:
+        views: The views to apply; none at all is allowed.
+
+    Returns:
+        Whether each is a return view that says what the return is.
+    """
+    return all(
+        view.kind is ViewKind.RETURN and view.relation is Relation.IS for view in views
+    )
