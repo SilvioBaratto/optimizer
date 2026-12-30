@@ -25,7 +25,7 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 20
+_EXTRA_COUNT = 22
 _FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
@@ -49,8 +49,15 @@ _MACRO_SCREENS = (
     ("top", "TOP", "Macro news"),
     ("cal", "CAL", "Calendars"),
 )
-# TICKETS, the Macro screens and TABLE follow the instrument screens.
-_AFTER_INSTRUMENT_SCREENS = 1 + len(_MACRO_SCREENS) + 1
+_ANALYSIS_SCREENS = (
+    ("risk", "RISK", "Risk"),
+    ("port", "PORT", "Portfolio analytics"),
+)
+# TABLE closes the registry, after the Analytics screens.
+_AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1
+# TICKETS, the Macro screens, the Analytics screens and TABLE follow the instrument
+# screens.
+_AFTER_INSTRUMENT_SCREENS = 1 + len(_MACRO_SCREENS) + _AFTER_MACRO_SCREENS
 
 _FUND_GROUP_KEYS = [
     "posture",
@@ -96,7 +103,7 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
     screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
 
-    assert len(FUNCTIONS) == _FUNCTION_COUNT == 30
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 32
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
@@ -117,6 +124,8 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         "MKTS",
         "TOP",
         "CAL",
+        "RISK",
+        "PORT",
         "TABLE",
     ]
     assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
@@ -154,8 +163,8 @@ def test_the_tickets_screen_is_a_fund_function_that_accepts_no_instrument() -> N
 
 
 def test_the_macro_screens_sit_before_table_and_accept_no_instrument() -> None:
-    first = -(len(_MACRO_SCREENS) + 1)
-    macro = FUNCTIONS[first:-1]
+    first = -(len(_MACRO_SCREENS) + _AFTER_MACRO_SCREENS)
+    macro = FUNCTIONS[first:-_AFTER_MACRO_SCREENS]
 
     assert [(f.key, f.code, f.title) for f in macro] == list(_MACRO_SCREENS)
     for function in macro:
@@ -170,7 +179,28 @@ def test_the_macro_screens_sit_before_table_and_accept_no_instrument() -> None:
         assert function.actions == ()
         assert function.key not in LEGACY_KEYS
         assert get_function(function.key) is function
-    assert tuple((f.key, f.title) for f in macro) == EXTRA_VIEW_SPECS[first:-1]
+    specs = EXTRA_VIEW_SPECS[first:-_AFTER_MACRO_SCREENS]
+    assert tuple((f.key, f.title) for f in macro) == specs
+
+
+def test_the_analysis_screens_sit_before_table_and_accept_no_instrument() -> None:
+    analysis = FUNCTIONS[-_AFTER_MACRO_SCREENS:-1]
+
+    assert [(f.key, f.code, f.title) for f in analysis] == list(_ANALYSIS_SCREENS)
+    for function in analysis:
+        assert (function.group, function.accepts) == ("Analytics", Accepts.NONE)
+        assert function.singleton is True
+        assert [(chip.action, chip.key_hint) for chip in function.actions] == [
+            ("next_source", "s"),
+            ("next_window", "w"),
+            ("leave_out", "x"),
+            ("put_back", "X"),
+            ("reload", "r"),
+        ]
+        assert function.key not in LEGACY_KEYS
+        assert get_function(function.key) is function
+    specs = EXTRA_VIEW_SPECS[-_AFTER_MACRO_SCREENS:-1]
+    assert tuple((f.key, f.title) for f in analysis) == specs
 
 
 def test_the_macro_group_sits_between_markets_and_the_rest() -> None:
@@ -178,7 +208,8 @@ def test_the_macro_group_sits_between_markets_and_the_rest() -> None:
 
 
 def test_instrument_screens_resolve_in_every_spelling() -> None:
-    for key, code, title in (*_INSTRUMENT_SCREENS, _TICKETS, *_MACRO_SCREENS):
+    screens = (*_INSTRUMENT_SCREENS, _TICKETS, *_MACRO_SCREENS, *_ANALYSIS_SCREENS)
+    for key, code, title in screens:
         function = get_function(key)
         for spelling in (code, code.lower(), title, title.upper(), f" {code} "):
             assert find_function(spelling) is function, spelling
@@ -195,7 +226,7 @@ def test_registry_lists_table_last() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "cal"
+    assert FUNCTIONS[-2].key == "port"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 
@@ -246,8 +277,16 @@ def test_get_function_rejects_an_unknown_key() -> None:
 def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None:
     grouped = functions_by_group()
 
-    assert tuple(grouped) == ("Markets", "Macro", "Research", "Fund", "Admin")
+    assert tuple(grouped) == (
+        "Markets",
+        "Macro",
+        "Research",
+        "Analytics",
+        "Fund",
+        "Admin",
+    )
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
+    assert [f.key for f in grouped["Analytics"]] == ["risk", "port"]
     assert [f.key for f in grouped["Markets"]] == [
         "gp",
         *(key for key, _code, _title in _INSTRUMENT_SCREENS),

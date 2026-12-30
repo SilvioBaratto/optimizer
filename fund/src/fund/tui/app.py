@@ -72,6 +72,7 @@ from textual.widgets import Footer, Header, Select, Static
 
 from fund.config import FundConfig, settings
 from fund.tui import ask as ask
+from fund.tui._mixins.analysis import AnalysisMixin
 from fund.tui._mixins.ask import _ASK_CONSEQUENCE as _ASK_CONSEQUENCE
 from fund.tui._mixins.ask import _ASK_GATE_VERBS as _ASK_GATE_VERBS
 from fund.tui._mixins.ask import (
@@ -191,6 +192,7 @@ class ShellApp(
     NamedLayoutsMixin,
     ChipsMixin,
     DbGateMixin,
+    AnalysisMixin,
     App[None],
 ):
     """Mission-control shell: a status header over one workspace of up to four panels.
@@ -558,7 +560,7 @@ class ShellApp(
         new_id = None if event.value is Select.NULL else uuid.UUID(str(event.value))
         if new_id == self._portfolio_id:
             return
-        self._portfolio_id = new_id
+        self._set_portfolio(new_id)
         self._refresh_runstate()
         self._refresh()
 
@@ -695,7 +697,7 @@ class ShellApp(
         keep showing a different portfolio from the one ``u`` / ``K`` / approvals act
         on, and re-choosing the old one would emit no change.
         """
-        self._portfolio_id = portfolio_id
+        self._set_portfolio(portfolio_id)
         if portfolio_id not in self._portfolio_ids:
             # ``set_options`` blanks the Select first; that echo would otherwise read
             # as a fund-wide pick and drop the focus just set.

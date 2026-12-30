@@ -1,0 +1,313 @@
+"""What the RISK and PORT screens say, and the choice the two of them share.
+
+Every reason a source, a holding or a benchmark is missing gets its words here, so no
+screen prints the name of an enum member. The module is pure: it imports no Textual, no
+``sqlalchemy``, no ``fund.observe`` module and no reader.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+
+from fund.analysis_left_out import LeftOutReason
+from fund.analysis_types import (
+    MIN_SHARED_DAYS,
+    STALE_AFTER_DAYS,
+    Analysis,
+    AnalysisSource,
+    BenchmarkNote,
+    Book,
+    Period,
+    SourceNote,
+    SourceOption,
+    Window,
+)
+from fund.text_safety import strip_control
+
+__all__ = [
+    "AnalysisSelection",
+    "benchmark_sentence",
+    "figures_sentence",
+    "header_lines",
+    "next_source",
+    "next_window",
+    "nothing_to_analyse",
+    "resolve_source",
+    "source_note_line",
+]
+
+_REASON_WORDS = {
+    LeftOutReason.NO_PRICES: "no prices",
+    LeftOutReason.DELISTED: "delisted",
+    LeftOutReason.STALE: "prices too old",
+    LeftOutReason.NO_FX: "no exchange rate",
+}
+_SOURCE_WORDS = {
+    SourceNote.NO_HOLDINGS: "nothing held",
+    SourceNote.NO_RUN: "no recent run stores candidates",
+    SourceNote.NO_WEIGHTS: "no weights",
+    SourceNote.BREAKS_LIMIT: "breaks a limit",
+}
+_BENCHMARK_WORDS = {
+    BenchmarkNote.NOT_SET: "the mandate names no benchmark",
+    BenchmarkNote.NO_PRICES: "benchmark {symbol} has no stored prices",
+    BenchmarkNote.DELISTED: "benchmark {symbol} was delisted",
+    BenchmarkNote.NO_FX: "benchmark {symbol} cannot be converted to your currency",
+}
+_SIMULATED = (
+    "Simulated from these weights on stored prices, not what the portfolio did."
+)
+_AS_BOUGHT = " · weights as bought"
+_PART_GAP = " · "
+
+
+@dataclass(frozen=True)
+class AnalysisSelection:
+    """What RISK and PORT analyse, shared by the two and never saved.
+
+    Attributes:
+        source: The source the user picked; ``None`` takes the holdings, or without
+            them the first candidate that can be analysed.
+        window: How far back the history reaches.
+        dropped: Holdings the user left out.
+    """
+
+    source: AnalysisSource | None = None
+    window: Window = Window.MAX
+    dropped: frozenset[str] = frozenset()
+
+    def with_source(self, source: AnalysisSource) -> AnalysisSelection:
+        """Analyse another source, with nothing left out.
+
+        Args:
+            source: The source picked.
+
+        Returns:
+            The new selection.
+        """
+        return replace(self, source=source, dropped=frozenset())
+
+    def with_window(self, window: Window) -> AnalysisSelection:
+        """Change how far back the history reaches.
+
+        Args:
+            window: The window picked.
+
+        Returns:
+            The new selection.
+        """
+        return replace(self, window=window)
+
+    def leaving_out(self, tickers: Iterable[str]) -> AnalysisSelection:
+        """Leave more holdings out.
+
+        Args:
+            tickers: The holdings to leave out as well as those already left out.
+
+        Returns:
+            The new selection.
+        """
+        return replace(self, dropped=self.dropped | frozenset(tickers))
+
+    def putting_all_back(self) -> AnalysisSelection:
+        """Return the selection with nothing left out."""
+        return replace(self, dropped=frozenset())
+
+    def for_new_portfolio(self) -> AnalysisSelection:
+        """Return the selection another portfolio starts with: only the window stays."""
+        return AnalysisSelection(window=self.window)
+
+
+def resolve_source(
+    options: Sequence[SourceOption], wanted: AnalysisSource | None
+) -> AnalysisSource | None:
+    """Choose the source to analyse.
+
+    Args:
+        options: The sources of the portfolio, the holdings first.
+        wanted: The source the user picked, or ``None``.
+
+    Returns:
+        ``wanted`` when it can be analysed, else the first source that can, else
+        ``None``.
+    """
+    available = [option.source for option in options if option.available]
+    if wanted in available:
+        return wanted
+    return available[0] if available else None
+
+
+def next_source(
+    options: Sequence[SourceOption], current: AnalysisSource | None
+) -> AnalysisSource | None:
+    """Return the source after the one analysed, going round.
+
+    Args:
+        options: The sources of the portfolio.
+        current: The source analysed now, or ``None``.
+
+    Returns:
+        The next source that can be analysed, or ``None`` when there is no other.
+    """
+    order = [option.source for option in options]
+    start = 0
+    if current is not None and current in order:
+        start = order.index(current) + 1
+    for option in (*options[start:], *options[:start]):
+        if option.available and option.source is not current:
+            return option.source
+    return None
+
+
+def next_window(window: Window) -> Window:
+    """Return the window after ``window``, going round.
+
+    Args:
+        window: The window shown now.
+
+    Returns:
+        The next member of :class:`~fund.analysis_types.Window`.
+    """
+    order = list(Window)
+    return order[(order.index(window) + 1) % len(order)]
+
+
+def header_lines(
+    book: Book,
+    analysis: Analysis,
+    *,
+    today: dt.date,
+    option: SourceOption | None = None,
+) -> tuple[str, ...]:
+    """Say which history the figures cover and what they leave out.
+
+    Args:
+        book: What was read about the source.
+        analysis: The figures computed from it.
+        today: Prices older than ``STALE_AFTER_DAYS`` before this day are flagged.
+        option: The source analysed, which says whether a candidate breaks a limit.
+
+    Returns:
+        One sentence per line; an empty line is never among them.
+    """
+    lines = (
+        _history_line(book, analysis.period, today),
+        _SIMULATED + (_AS_BOUGHT if book.weights_as_bought else ""),
+        _candidate_line(book, option),
+        _left_out_line(book, analysis.period),
+    )
+    return tuple(line for line in lines if line)
+
+
+def nothing_to_analyse(options: Sequence[SourceOption]) -> str:
+    """Say that no source of the portfolio can be analysed, and why.
+
+    Args:
+        options: The sources of the portfolio, none of them available.
+
+    Returns:
+        The sentence.
+    """
+    return f"nothing to analyse. {_reasons(options)}"
+
+
+def source_note_line(options: Sequence[SourceOption]) -> str:
+    """Say why each greyed-out source cannot be analysed.
+
+    Args:
+        options: The sources of the portfolio.
+
+    Returns:
+        The sentence, or an empty string when every source can be analysed.
+    """
+    reasons = _reasons(options)
+    return f"Not available. {reasons}" if reasons else ""
+
+
+def figures_sentence(book: Book, analysis: Analysis) -> str:
+    """Say why a source has no figures.
+
+    Args:
+        book: What was read about the source.
+        analysis: The figures computed from it.
+
+    Returns:
+        The sentence, or an empty string when there are figures.
+    """
+    if not book.weights:
+        return "nothing to analyse in this source"
+    if not analysis.weights and analysis.period.dropped:
+        return "every holding is left out; press X to put all back"
+    if not analysis.weights:
+        return "no holding has usable prices"
+    if analysis.risk is None:
+        return f"fewer than {MIN_SHARED_DAYS} shared days: no figures"
+    return ""
+
+
+def benchmark_sentence(note: BenchmarkNote, symbol: str | None) -> str:
+    """Say why there is no benchmark to compare with.
+
+    Args:
+        note: Why.
+        symbol: The benchmark's symbol; unused when the mandate names none.
+
+    Returns:
+        The sentence.
+    """
+    return _BENCHMARK_WORDS[note].format(symbol=strip_control(symbol or ""))
+
+
+def _history_line(book: Book, period: Period, today: dt.date) -> str:
+    parts: list[str] = []
+    if period.start is not None:
+        since = f"Since {period.start}" if period.days else "No shared days"
+        limiters = _named(period.limiters)
+        parts.append(f"{since}, limited by {limiters}" if limiters else since)
+    if book.asof is not None:
+        parts.append(f"prices to {book.asof}")
+        if (today - book.asof).days > STALE_AFTER_DAYS:
+            parts.append("stale")
+    return _PART_GAP.join(parts)
+
+
+def _candidate_line(book: Book, option: SourceOption | None) -> str:
+    if book.run_asof is None:
+        return ""
+    line = f"Candidate of the run decided {book.run_asof}"
+    if option is None or option.note is not SourceNote.BREAKS_LIMIT:
+        return line
+    return f"{line}{_PART_GAP}{_SOURCE_WORDS[option.note]}{_breaches(option)}"
+
+
+def _left_out_line(book: Book, period: Period) -> str:
+    unpriced = (
+        f"{strip_control(ticker)} ({_REASON_WORDS[reason]})"
+        for ticker, reason in book.left_out
+    )
+    names = ", ".join((*(strip_control(t) for t in period.dropped), *unpriced))
+    return f"Without {names}: not your full portfolio" if names else ""
+
+
+def _reasons(options: Sequence[SourceOption]) -> str:
+    """Name the unavailable sources, those with one reason together."""
+    labels: dict[str, list[str]] = {}
+    for option in options:
+        if option.available or option.note is None:
+            continue
+        reason = f"{_SOURCE_WORDS[option.note]}{_breaches(option)}"
+        labels.setdefault(reason, []).append(option.label)
+    return "; ".join(
+        f"{', '.join(named)}: {reason}" for reason, named in labels.items()
+    )
+
+
+def _breaches(option: SourceOption) -> str:
+    kinds = _named(option.breaches)
+    return f" ({kinds})" if kinds else ""
+
+
+def _named(names: Sequence[str]) -> str:
+    return ", ".join(strip_control(name) for name in names)

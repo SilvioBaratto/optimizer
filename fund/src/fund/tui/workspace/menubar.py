@@ -59,6 +59,16 @@ _ALL_GROUPS_LABEL = "Menu"
 _LAYOUT_LABEL = "Layout"
 _POPUP_ID = "menu-popup"
 _POPUP_BORDER_ROWS = 2
+# The narrowest input the command bar is still comfortable to type a function into.
+_COMMAND_MIN_WIDTH = 20
+# Textual pads a button's label by one cell on each side.
+_BUTTON_PADDING = 2
+# Below this terminal width the titles drop their arrows, which leaves the command bar
+# its room on the same row.
+_ARROWS_FROM_WIDTH = _COMMAND_MIN_WIDTH + sum(
+    len(title) + len(_ARROW) + _BUTTON_PADDING
+    for title in (*functions_by_group(), _LAYOUT_LABEL)
+)
 # The folded menu lists every group heading and every function, the longest list the
 # popup shows. It is capped lower only when the screen has no room for it, see
 # ``_popup_room``.
@@ -101,10 +111,19 @@ class _MenuButton(Button):
     ) -> None:
         super().__init__(f"{label}{_ARROW}", id=id, classes=classes, compact=True)
         self.rows = rows
+        self._title = label
         # Button drops every click that lands while its 0.2 s press flash runs, so a
         # second click on an open title could leave the popup open; the popup is the
         # feedback, so the flash goes.
         self.active_effect_duration = 0
+
+    def show_arrow(self, shown: bool) -> None:
+        """Write the title with its arrow, or alone on a narrow terminal.
+
+        Args:
+            shown: Whether the arrow follows the title.
+        """
+        self.label = f"{self._title}{_ARROW}" if shown else self._title
 
     def focus_on_click(self) -> bool:
         """Never take focus from a click."""
@@ -271,12 +290,16 @@ class MenuBar(Horizontal):
     def fit_width(self, width: int) -> None:
         """Show the group titles, or fold them into one ``Menu`` title when too narrow.
 
-        An open popup is closed when the form changes, because the title it hangs from
-        is gone.
+        A terminal too narrow for the titles and a usable command bar first drops the
+        arrows of the titles. An open popup is closed when the groups fold or unfold,
+        because the title it hangs from is gone.
 
         Args:
             width: Terminal width in columns.
         """
+        for child in self.children:
+            if isinstance(child, _MenuButton):
+                child.show_arrow(width >= _ARROWS_FROM_WIDTH)
         collapsed = width < COLLAPSE_BELOW_WIDTH
         if collapsed is self.has_class(_COLLAPSED_CLASS):
             return

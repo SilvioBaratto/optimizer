@@ -34,6 +34,7 @@ from textual.widgets import Button, Static
 from fund import observe
 from fund.audit import AgentRunRepository, HumanAuditLogRepository
 from fund.tui._mixins.dbgate import DB_WRITE_ACTIONS
+from fund.tui._views.shell import ShellView
 from fund.tui.app import ConfirmScreen, HelpScreen, ScopePickScreen, ShellApp
 from fund.tui.charts import ChartView
 from fund.tui.screens import _HELP_TEXT
@@ -83,6 +84,9 @@ _KEYBOARD_ONLY = frozenset({"focus_navigation"})
 
 _KEY_HINTS = {"left": "←", "right": "→", "enter": "↵"}
 
+# RISK and PORT grey these chips by what the screen holds, whatever the database does.
+_CONTENT_CHIPS = frozenset({"next_source", "leave_out", "put_back"})
+
 
 @pytest.fixture
 def empty_env(request):
@@ -109,7 +113,10 @@ def _app_bindings() -> list[Binding]:
 
 def _view_bindings(key: str) -> list[Binding]:
     views = {view.view_key: view for view in build_views()}
-    own = type(views[key]).__dict__.get("BINDINGS", [])
+    view_class = type(views[key])
+    lineage = view_class.__mro__[: view_class.__mro__.index(ShellView)]
+    # A frame two views share declares the keys of both.
+    own = [binding for each in lineage for binding in each.__dict__.get("BINDINGS", [])]
     return [
         binding
         for binding in Binding.make_bindings(own)
@@ -518,7 +525,11 @@ async def test_chips_are_disabled_while_the_database_gate_is_open(empty_env) -> 
         app._sync_db_gate()
         await pilot.pause()
 
-        buttons = list(app.query(ChipButton))
+        buttons = [
+            button
+            for button in app.query(ChipButton)
+            if button.chip.action not in _CONTENT_CHIPS
+        ]
         assert any(button.disabled for button in buttons)
         for button in buttons:
             name = parse(button.chip.action)[1]

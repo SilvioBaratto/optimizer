@@ -49,6 +49,7 @@ _PURE_MODULES = (
     "fund.tui._views.fx_model",
     "fund.tui._views.mkts_model",
     "fund.tui._views.top_model",
+    "fund.tui._views.analysis_model",
 )
 _FORBIDDEN = (
     "textual",

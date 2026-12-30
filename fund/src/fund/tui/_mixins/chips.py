@@ -25,8 +25,8 @@ class ChipsMixin(ShellHost):
     """Press and enablement of the action chips under each panel's title bar.
 
     Mixed into :class:`~fund.tui.app.ShellApp`. The poll tick's database gate calls
-    :meth:`_refresh_chips` when it flips, which is the only moment ``check_action``
-    changes its answer for a chip.
+    :meth:`_refresh_chips` when it flips. A screen whose ``check_action`` also depends
+    on what it holds calls it after painting.
     """
 
     async def on_panel_chip_pressed(self, message: Panel.ChipPressed) -> None:

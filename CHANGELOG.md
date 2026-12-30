@@ -174,6 +174,16 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
+  analytics), in a new Analytics menu; neither takes an instrument. They analyse the header
+  portfolio's holdings or a candidate of its latest run (chips, or `s`) over 1, 3, 5 years
+  or all stored prices (`w`), and share that choice. The header says the history is
+  simulated from these weights, names the holding that cuts it short, which `x` leaves out
+  (`X` puts it back), names what is left out and why, and flags prices more than 4 days
+  old. They read when shown, on a new portfolio or source and on `r`, never on the poll
+  tick; a new window or left-out holding is computed again from what was read. The figures
+  themselves are not drawn yet. To keep the command bar usable beside the extra menu, the
+  menu titles drop their arrows on terminals narrower than 92 columns.
 - **fund**: the price read behind the coming risk and portfolio screens (no screen yet; no
   table and no migration). `fund.tools.prices.load_analysis_panel` returns the closes of the
   asked tickers in the base currency, the date of the newest one, and each ticker it left out
