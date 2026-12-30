@@ -24,6 +24,7 @@ from fund.analysis_types import (
     Window,
 )
 from fund.lab_types import InstrumentList, LabSource
+from fund.text_safety import strip_control
 from fund.tui._views.analysis_model import (
     PricedBook,
     candidate_line,
@@ -37,6 +38,7 @@ __all__ = [
     "LabSelection",
     "PriceColumns",
     "SavedLists",
+    "flat_line",
     "next_lab_source",
     "nothing_to_show",
     "offered_list",
@@ -312,6 +314,19 @@ def shared_header_lines(
         left_out_line(book, period, whole=whole),
     )
     return tuple(line for line in lines if line)
+
+
+def flat_line(flat: Sequence[str]) -> str:
+    """Name the names whose price never moved.
+
+    Args:
+        flat: Their tickers.
+
+    Returns:
+        The sentence, or an empty string when there are none.
+    """
+    named = ", ".join(strip_control(ticker) for ticker in flat)
+    return f"No movement: {named}" if named else ""
 
 
 def shared_sentence(book: PriceColumns, period: Period) -> str:

@@ -26,14 +26,13 @@ from fund.lab_types import (
 )
 from fund.text_safety import strip_control
 from fund.tui._views.anr_actions import one_line
-from fund.tui._views.lab_model import PriceColumns, shared_sentence
+from fund.tui._views.lab_model import PriceColumns, flat_line, shared_sentence
 
 __all__ = [
     "CELL_WIDTH",
     "HeatCell",
     "HeatRow",
     "effective_similarity",
-    "flat_line",
     "group_line",
     "group_lines",
     "heat_rows",
@@ -267,19 +266,6 @@ def similarity_notes(chosen: Similarity, names: int) -> tuple[str, ...]:
             "opposite movements look alike."
         )
     return tuple(notes)
-
-
-def flat_line(flat: Sequence[str]) -> str:
-    """Name the names whose price never moved.
-
-    Args:
-        flat: Their tickers.
-
-    Returns:
-        The sentence, or an empty string when there are none.
-    """
-    named = ", ".join(strip_control(ticker) for ticker in flat)
-    return f"No movement: {named}" if named else ""
 
 
 def group_line(view: CorrView) -> str:

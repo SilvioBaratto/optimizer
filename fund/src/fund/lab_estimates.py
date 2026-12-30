@@ -11,13 +11,27 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from fund.lab_types import RETURN_FAILURE, RISK_FAILURE, Estimates
+from fund.analysis_types import MIN_SHARED_DAYS, Window
+from fund.lab_types import (
+    EW_MIN_DAYS,
+    NEEDS_SHARED_DAYS,
+    RETURN_FAILURE,
+    RISK_FAILURE,
+    EstAnalysis,
+    Estimates,
+    LabBook,
+)
+from fund.periods import periods_per_year
 from fund.schemas import MOMENT_ESTIMATOR_MAP, MomentsEstimator
 
 if TYPE_CHECKING:
     from optimizer.moments import CovEstimatorType, MuEstimatorType
 
 METHOD_FAILED = "Could not be computed from these days and names."
+
+_EXPONENTIAL = frozenset(
+    {f"{RETURN_FAILURE}ew", f"{RISK_FAILURE}ew", f"{RISK_FAILURE}regime_adjusted_ew"}
+)
 
 _log = logging.getLogger(__name__)
 
@@ -139,6 +153,14 @@ def _portfolios(fitted: Mapping[str, _Figures]) -> dict[str, float]:
     }
 
 
+def _explained(failed: Mapping[str, str], days: int) -> dict[str, str]:
+    """Say of a weighted method on too short a history how many days it needs."""
+    short = _EXPONENTIAL if days < EW_MIN_DAYS else frozenset()
+    return {
+        key: NEEDS_SHARED_DAYS if key in short else why for key, why in failed.items()
+    }
+
+
 def estimates(
     returns: pd.DataFrame,
     weights: Mapping[str, float] | None,
@@ -195,10 +217,56 @@ def estimates(
         },
         portfolio_return=_portfolios(by_return),
         portfolio_volatility=_portfolios(by_risk),
-        failed=failed,
+        failed=_explained(failed, len(returns)),
         names=names,
         flat=flat,
     )
+
+
+def book_estimates(
+    book: LabBook,
+    *,
+    window: Window | str,
+    dropped: frozenset[str],
+    return_methods: Sequence[str],
+    risk_methods: Sequence[str],
+) -> EstAnalysis:
+    """Estimate a book's names over the days they all have a price.
+
+    A name left out passes its weight to the names that stay, and the figures are a
+    year of the period's own calendar.
+
+    Args:
+        book: What was read about the source.
+        window: A ``Window`` or its value, counted back from the period's end.
+        dropped: Names to leave out; names the book does not price are ignored.
+        return_methods: As for :func:`estimates`.
+        risk_methods: As for :func:`estimates`.
+
+    Returns:
+        The shared period and, with ``MIN_SHARED_DAYS`` days or more and some weight
+        left to a book that has weights, the figures.
+
+    Raises:
+        ValueError: ``window`` or a method is not a known value.
+    """
+    # Loads skfolio, which importing this module must not.
+    from fund.analysis_period import reweight, shared_period
+
+    returns, period = shared_period(book.prices, window=window, dropped=dropped)
+    if period.days < MIN_SHARED_DAYS:
+        return EstAnalysis(period, None)
+    weights = None if book.weights is None else reweight(book.weights, returns.columns)
+    if weights == {}:
+        return EstAnalysis(period, None)
+    figures = estimates(
+        returns,
+        weights,
+        return_methods=return_methods,
+        risk_methods=risk_methods,
+        periods=periods_per_year(returns.index),
+    )
+    return EstAnalysis(period, figures)
 
 
 def candidate_marks(candidate_method: str | None) -> tuple[str, str, bool]:
@@ -219,4 +287,4 @@ def candidate_marks(candidate_method: str | None) -> tuple[str, str, bool]:
     return (*MOMENT_ESTIMATOR_MAP[recorded], False)
 
 
-__all__ = ["METHOD_FAILED", "candidate_marks", "estimates"]
+__all__ = ["METHOD_FAILED", "book_estimates", "candidate_marks", "estimates"]

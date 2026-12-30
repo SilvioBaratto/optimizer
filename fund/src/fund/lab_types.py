@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     import pandas as pd
 
 __all__ = [
+    "EW_MIN_DAYS",
     "MAX_LIST_NAMES",
+    "NEEDS_SHARED_DAYS",
     "RETURN_FAILURE",
     "RETURN_METHODS",
     "RISK_FAILURE",
@@ -29,6 +31,7 @@ __all__ = [
     "CorrAnalysis",
     "CorrFigure",
     "CorrView",
+    "EstAnalysis",
     "Estimates",
     "Grouping",
     "InstrumentList",
@@ -116,6 +119,10 @@ RISK_METHODS = (
 # A return and a risk method can share a value, so a failure names its side.
 RETURN_FAILURE = "return:"
 RISK_FAILURE = "risk:"
+# The library's exponentially weighted estimators give nothing under one half-life of
+# days, 40 by default.
+EW_MIN_DAYS = 40
+NEEDS_SHARED_DAYS = f"Needs {EW_MIN_DAYS} shared days."
 
 # Most names each method handles in under ten seconds on five years of days; a method
 # not listed stays under that for a list of any length.
@@ -396,3 +403,17 @@ class Estimates:
             The sentence, or ``None`` when the method did not fail.
         """
         return self.failed.get(RISK_FAILURE + method)
+
+
+@dataclass(frozen=True)
+class EstAnalysis:
+    """The estimates of a source over the days its names share.
+
+    Attributes:
+        period: The shared period, with what the user left out of it.
+        figures: Each name's figures; ``None`` under ``MIN_SHARED_DAYS`` days, or when
+            the names kept carry none of the holdings' or candidate's weight.
+    """
+
+    period: Period
+    figures: Estimates | None

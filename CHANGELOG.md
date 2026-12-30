@@ -174,9 +174,21 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
-- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-four
-  functions in all; neither takes an instrument. Both work on a saved list, the holdings or a
-  candidate of the latest run, and share that choice and the window: `s` goes to the next
+- **fund**: `EST`, in the Analytics menu, shows each name's volatility and return a year
+  under each estimation method, side by side, over the days the names share, with the
+  average correlation under each risk method and, for the holdings or a candidate, the
+  portfolio under each. It opens with the sample average and with sample, Ledoit-Wolf and
+  exponentially weighted risk; a click on a method's chip, or `m`, switches methods on and
+  off. `*` marks the methods the candidate's run used, or the default ones, said as such.
+  It shares its source, window and left-out names with `LIST` and `CORR`.
+- **fund**: on `EST`, a method that cannot run says why in its column (the exponentially
+  weighted ones need 40 shared days), graphical lasso is greyed above 300 names, and
+  equilibrium returns use equal weights for a list, as the screen says. The shrunk return is
+  shown as the library computes it, and the screen says so when it spreads the names further
+  apart than the sample average does. Nothing is ranked or recommended.
+- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-five
+  functions in all with `EST`; neither takes an instrument. Both work on a saved list, the
+  holdings or a candidate of the latest run, and share that choice and the window: `s` goes to the next
   source, `l` (or the `List:` chip) picks a list, `w` changes the window and `r` reads the
   lists and prices again. A list needs no portfolio; prices are in the header portfolio's
   base currency, else EUR. On opening they take the holdings, else the first candidate, else
@@ -1461,11 +1473,12 @@ The entries under Security affect privacy or configuration and come first.
 
 Behaviour changes to know about:
 
-- **fund**: the help overlay (`?`) has one line for `LIST` and one for `RISK`, `PORT` and
-  `CORR`, and folds its command-bar and mouse lines into one. A panel button no longer hides
-  its key when its cell is narrow.
+- **fund**: the help overlay (`?`) says once what `RISK`, `PORT`, `CORR` and `EST` share,
+  then each one's own keys, has one line for `LIST`, and packs its audit, menu-bar,
+  command-bar and mouse keys into two lines. A panel button no longer hides its key when its
+  cell is narrow.
 - **fund**: the frame of `RISK` and `PORT` (chips, reads, computation, painting) moved to
-  `fund.tui._views.sourced_view.SourcedView`, which `LIST` and `CORR` share.
+  `fund.tui._views.sourced_view.SourcedView`, which `LIST`, `CORR` and `EST` share.
 - **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
   has pending migrations now stops instead of migrating it. Both container entrypoints
   ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with

@@ -25,7 +25,6 @@ from fund.tui._views.analysis_model import next_member
 from fund.tui._views.analysis_reads import answering
 from fund.tui._views.corr_model import (
     effective_similarity,
-    flat_line,
     group_line,
     group_lines,
     heat_rows,
@@ -39,6 +38,7 @@ from fund.tui._views.corr_model import (
     tree_width,
 )
 from fund.tui._views.corr_model import working_sentence as computation_words
+from fund.tui._views.lab_model import flat_line
 from fund.tui._views.lab_view import LabView
 from fund.tui._views.sourced_view import LEAVE_OUT_BINDINGS
 from fund.tui._views.table_widgets import set_line
@@ -54,7 +54,6 @@ if TYPE_CHECKING:
     from fund.lab_types import CorrAnalysis, CorrView, LabBook
     from fund.tui._views.analysis_reads import FiguresKey
     from fund.tui._views.instrument_detail import DetailAnswer, DetailIdentity
-    from fund.tui._views.lab_reads import LabRead
 
 __all__ = ["CorrelationView"]
 
@@ -63,9 +62,6 @@ _NOTES_ID = "corr-notes"
 _GROUP_ID = "corr-group"
 _READOUT_ID = "corr-readout"
 _SCROLL_ID = "corr-scroll"
-# The levels worked out that are kept: going back and forth costs nothing, and a
-# screen resized many times does not keep them all.
-_KEPT_LEVELS = 16
 # Only until the screen is first laid out and measured: the chips, one header line, the
 # settings, the readout and the column marks are taken to be beside the rows.
 _FIRST_GUESS_BESIDE = 6
@@ -112,7 +108,6 @@ class CorrelationView(LabView):
         # made the tree.
         self._opened: tuple[int, ...] = ()
         self._opened_basis: tuple[object, ...] | None = None
-        self._levels: dict[DetailIdentity, CorrAnalysis] = {}
         self._drawn_members: tuple[tuple[str, ...], ...] = ()
         self._next_cursor: tuple[int, int] | None = None
         # The rows the laid-out screen leaves for the heatmap; None before the first
@@ -163,11 +158,8 @@ class CorrelationView(LabView):
         """
         key = cast("FiguresKey", identity.detail_key)
         options = dict(key.options)
-        kept = self._levels.get(identity)
 
         def work() -> CorrAnalysis:
-            if kept is not None:
-                return kept
             # skfolio and scipy are loaded here, so the cockpit's import stays light.
             from fund.lab_correlation import book_correlation
 
@@ -175,7 +167,7 @@ class CorrelationView(LabView):
                 book, window=key.window, dropped=key.dropped, **options
             )
 
-        return answering(request, identity, work)
+        return answering(request, identity, self.reusing(identity, work))
 
     def working_sentence(self, book: LabBook) -> str:
         """Say what is being worked out.
@@ -187,7 +179,10 @@ class CorrelationView(LabView):
             The sentence.
         """
         return computation_words(
-            self._names(), self._shown_figure, self._similarity_used(), self._grouping
+            self.analysed_names(),
+            self._shown_figure,
+            self._similarity_used(),
+            self._grouping,
         )
 
     def figures_sentence(self, book: Any, analysis: Any) -> str:
@@ -212,7 +207,7 @@ class CorrelationView(LabView):
             analysis: The figures of the choice shown.
             book: What they were computed from.
         """
-        self._keep(analysis)
+        self.keep_figures(analysis)
         # The frame asks only when :meth:`can_draw` allows, which needs a view.
         view = cast("CorrView", analysis.view)
         heatmap = self.query_one(TreeHeatmap)
@@ -272,7 +267,8 @@ class CorrelationView(LabView):
 
     def action_next_similarity(self) -> None:
         """Order the names by the next similarity that is quick enough."""
-        self._similarity = next_similarity(self._similarity_used(), self._names())
+        used = self._similarity_used()
+        self._similarity = next_similarity(used, self.analysed_names())
         self.update_analysis()
 
     def action_next_grouping(self) -> None:
@@ -331,7 +327,7 @@ class CorrelationView(LabView):
 
     def _rows_fitting(self) -> tuple[int, int]:
         """The rows the top level can have, and those an open group can."""
-        width, names = self.size.width, self._names()
+        width, names = self.size.width, self.analysed_names()
         room = self._room
         if room is None:
             room = self.size.height - _FIRST_GUESS_BESIDE
@@ -363,28 +359,12 @@ class CorrelationView(LabView):
 
     # --- what is held ---------------------------------------------------------------
 
-    def _names(self) -> int:
-        """How many names with prices are analysed; 0 before they are read."""
-        held = cast("LabRead | None", self._held())
-        if held is None or held.book is None:
-            return 0
-        dropped = self.dropped_names()
-        return sum(1 for ticker in held.book.prices.columns if ticker not in dropped)
-
     def _similarity_used(self) -> Similarity:
-        return effective_similarity(self._similarity, self._names())
+        return effective_similarity(self._similarity, self.analysed_names())
 
     def _view_shown(self) -> CorrView | None:
         analysis = cast("CorrAnalysis | None", self._analysis())
         return None if analysis is None else analysis.view
-
-    def _keep(self, analysis: CorrAnalysis) -> None:
-        task = self.figures_task()
-        if task is None:
-            return
-        self._levels[task[0]] = analysis
-        while len(self._levels) > _KEPT_LEVELS:
-            del self._levels[next(iter(self._levels))]
 
     def _read_out(self, view: CorrView) -> None:
         row, column = self.query_one(TreeHeatmap).cursor_cell

@@ -1,9 +1,10 @@
-"""The source and window chips of the RISK and PORT screens and of the list screens.
+"""The chips of the RISK and PORT screens and of the list screens.
 
 The chips are spans of one text laid out to the panel's width, so a chip is never split
 over two lines and a narrow panel wraps them. The chosen chip carries a mark and a
 source that cannot be analysed carries another and takes no click, so neither rests on
-colour. :class:`LabChips` adds the chip of a saved list after the other sources.
+colour. :class:`LabChips` adds the chip of a saved list after the other sources, and
+:class:`MethodChips` switches the methods of EST on and off.
 
 At module scope this imports Textual, Rich, the stdlib-only analysis types and the text
 safety helpers.
@@ -22,7 +23,7 @@ from textual.widgets import Static
 from fund.analysis_types import AnalysisSource, SourceOption, Window
 from fund.text_safety import strip_control
 
-__all__ = ["AnalysisChips", "LabChips", "ListChip"]
+__all__ = ["AnalysisChips", "LabChips", "ListChip", "MethodChip", "MethodChips"]
 
 _CHOSEN_MARK = "● "
 _GREYED_MARK = "⊘ "
@@ -210,3 +211,109 @@ class LabChips(AnalysisChips):
     def action_pick_list(self) -> None:
         """Tell the screen that the list chip was clicked."""
         self.post_message(self.ListPicked())
+
+
+class MethodChip(NamedTuple):
+    """What the chip of one estimation method says.
+
+    Attributes:
+        method: The method's value.
+        label: Its name, with its mark.
+        chosen: Whether it is switched on.
+        greyed: Whether it cannot be switched on.
+    """
+
+    method: str
+    label: str
+    chosen: bool
+    greyed: bool = False
+
+
+def _method_pieces(
+    title: str, chips: Sequence[MethodChip], action: str
+) -> tuple[_Piece, ...]:
+    pieces = (
+        _Piece(Text(f"{_GREYED_MARK}{chip.label}", _GREYED_STYLE), _GAP)
+        if chip.greyed
+        else _Piece(_chip(chip.label, chip.chosen, f"{action}({position})"), _GAP)
+        for position, chip in enumerate(chips)
+    )
+    return (_Piece(Text(title), ""), *pieces)
+
+
+class MethodChips(Static):
+    """A row of chips for the return methods and one for the risk methods."""
+
+    class Toggled(Message):
+        """The user clicked a method that can be switched.
+
+        Attributes:
+            method: The method's value.
+            risk: Whether it is a risk method.
+        """
+
+        def __init__(self, method: str, *, risk: bool) -> None:
+            super().__init__()
+            self.method = method
+            self.risk = risk
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Build empty rows.
+
+        Args:
+            **kwargs: Passed to the widget, such as ``id``.
+        """
+        super().__init__("", markup=False, **kwargs)
+        self._returns: Sequence[MethodChip] = ()
+        self._risks: Sequence[MethodChip] = ()
+
+    def show(
+        self,
+        returns: Sequence[MethodChip],
+        risks: Sequence[MethodChip],
+        *,
+        legend: str,
+        notes: Sequence[str],
+        width: int,
+    ) -> None:
+        """Draw the two rows and what goes with them.
+
+        Args:
+            returns: The return methods, in the order to draw them.
+            risks: The risk methods, on the same terms.
+            legend: What the marks of the labels mean, after the last chip; may be
+                empty.
+            notes: One line each, under the chips.
+            width: The width of a line.
+        """
+        self._returns, self._risks = returns, risks
+        marked = (_Piece(Text(legend), _GROUP_GAP),) if legend else ()
+        rows = (
+            _wrapped(_method_pieces("Return:", returns, "toggle_return"), width),
+            _wrapped(
+                (*_method_pieces("Risk:  ", risks, "toggle_risk"), *marked), width
+            ),
+        )
+        self.update(Text("\n").join((*rows, *(Text(note) for note in notes))))
+
+    def action_toggle_return(self, position: int) -> None:
+        """Tell the screen which return method was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        self._toggle(self._returns, position, risk=False)
+
+    def action_toggle_risk(self, position: int) -> None:
+        """Tell the screen which risk method was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        self._toggle(self._risks, position, risk=True)
+
+    def _toggle(
+        self, chips: Sequence[MethodChip], position: int, *, risk: bool
+    ) -> None:
+        if 0 <= position < len(chips):
+            self.post_message(self.Toggled(chips[position].method, risk=risk))

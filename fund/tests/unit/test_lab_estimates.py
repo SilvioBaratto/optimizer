@@ -15,8 +15,23 @@ import pandas as pd
 import pytest
 from optimizer.moments import CovEstimatorType, MuEstimatorType
 
-from fund.lab_estimates import METHOD_FAILED, candidate_marks, estimates
-from fund.lab_types import RETURN_METHODS, RISK_METHODS, Estimates
+from fund.analysis_types import Window
+from fund.lab_estimates import (
+    METHOD_FAILED,
+    book_estimates,
+    candidate_marks,
+    estimates,
+)
+from fund.lab_types import (
+    NEEDS_SHARED_DAYS,
+    RETURN_METHODS,
+    RISK_METHODS,
+    EstAnalysis,
+    Estimates,
+    LabBook,
+    LabSource,
+)
+from fund.periods import periods_per_year
 from fund.schemas import ConstraintSet, MomentsEstimator
 
 _PERIODS = 252
@@ -148,9 +163,9 @@ def test_more_names_than_days_fails_only_the_methods_that_need_them() -> None:
     figures = _all_methods(_noise(names=40, days=25))
 
     assert figures.failed == {
-        "return:ew": METHOD_FAILED,
-        "risk:ew": METHOD_FAILED,
-        "risk:regime_adjusted_ew": METHOD_FAILED,
+        "return:ew": NEEDS_SHARED_DAYS,
+        "risk:ew": NEEDS_SHARED_DAYS,
+        "risk:regime_adjusted_ew": NEEDS_SHARED_DAYS,
     }
     assert set(figures.returns_by_method) == set(RETURN_METHODS) - {"ew"}
     assert set(figures.volatility_by_method) == set(RISK_METHODS) - {
@@ -159,6 +174,17 @@ def test_more_names_than_days_fails_only_the_methods_that_need_them() -> None:
     }
     assert set(figures.average_correlation) == set(figures.volatility_by_method)
     assert all(len(column) == 40 for column in figures.volatility_by_method.values())
+
+
+@pytest.mark.parametrize(("days", "computed"), [(39, False), (40, True)])
+def test_a_weighted_method_says_it_needs_40_days(days: int, computed: bool) -> None:
+    figures = _all_methods(_noise(names=3, days=days))
+
+    needing = None if computed else NEEDS_SHARED_DAYS
+    assert figures.return_failure("ew") == needing
+    assert figures.risk_failure("ew") == needing
+    assert figures.risk_failure("regime_adjusted_ew") == needing
+    assert ("ew" in figures.volatility_by_method) is computed
 
 
 def test_one_name_has_no_average_correlation() -> None:
@@ -233,3 +259,83 @@ def test_a_runs_marks_are_what_its_optimizer_used(recorded: MomentsEstimator) ->
         used.cov_estimator.value,
         False,
     )
+
+
+# --- from a book ----------------------------------------------------------------
+
+
+def _priced(returns: pd.DataFrame) -> pd.DataFrame:
+    """Return closes on weekdays whose daily returns are ``returns``."""
+    opening = pd.DataFrame(0.0, index=[0], columns=returns.columns)
+    closes = (1 + pd.concat([opening, returns])).cumprod() * 100
+    closes.index = pd.bdate_range("2025-01-06", periods=len(closes))
+    return closes
+
+
+def _book(prices: pd.DataFrame, weights: Mapping[str, float] | None = None) -> LabBook:
+    return LabBook(
+        source=LabSource(list_name="made up"),
+        tickers=tuple(prices.columns),
+        weights=weights,
+        base_currency="EUR",
+        run_asof=None,
+        candidate_method=None,
+        prices=prices,
+        left_out=(),
+        asof=prices.index[-1].date(),
+        names={},
+        currencies={},
+        sectors={},
+    )
+
+
+def _from_book(book: LabBook, *dropped: str) -> EstAnalysis:
+    return book_estimates(
+        book,
+        window=Window.MAX,
+        dropped=frozenset(dropped),
+        return_methods=("empirical",),
+        risk_methods=("empirical",),
+    )
+
+
+def test_a_book_is_estimated_over_its_shared_days_and_calendar() -> None:
+    prices = _priced(_noise(names=3, days=60))
+
+    analysis = _from_book(_book(prices))
+
+    assert analysis.period.days == 60
+    assert analysis.figures is not None
+    daily = prices.pct_change().iloc[1:]
+    yearly = periods_per_year(daily.index)
+    assert analysis.figures.returns_by_method["empirical"]["N0"] == pytest.approx(
+        daily["N0"].mean() * yearly
+    )
+    assert analysis.figures.portfolio_return == {}
+
+
+def test_a_left_out_names_weight_goes_to_the_names_that_stay() -> None:
+    prices = _priced(_noise(names=3, days=60))
+    weights = {"N0": 0.5, "N1": 0.3, "N2": 0.1}
+
+    analysis = _from_book(_book(prices, weights), "N2")
+
+    assert analysis.figures is not None
+    own = analysis.figures.returns_by_method["empirical"]
+    assert analysis.figures.portfolio_return["empirical"] == pytest.approx(
+        0.9 * (0.5 * own["N0"] + 0.3 * own["N1"]) / 0.8
+    )
+
+
+def test_under_20_shared_days_there_are_no_figures() -> None:
+    analysis = _from_book(_book(_priced(_noise(names=2, days=19))))
+
+    assert (analysis.period.days, analysis.figures) == (19, None)
+
+
+def test_weights_that_leave_nothing_give_no_figures() -> None:
+    prices = _priced(_noise(names=2, days=60))
+
+    analysis = _from_book(_book(prices, {"N0": 1.0, "N1": 0.0}), "N0")
+
+    assert analysis.figures is None
