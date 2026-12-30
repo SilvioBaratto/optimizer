@@ -200,16 +200,19 @@ class AnalysisView(ShellView):
         """
         raise NotImplementedError
 
-    def chart_rows(self) -> int:
+    def chart_rows(self, share: float = _CHART_SHARE) -> int:
         """Return the rows a chart takes at the screen's size now.
 
+        Args:
+            share: The fraction of the screen's height the chart asks for.
+
         Returns:
-            About two fifths of the screen's height, or ``0`` when the screen is too
-            short for a chart and a line has to stand in.
+            That part of the height, with room enough to read, or ``0`` when the
+            screen is too short for a chart and a line has to stand in.
         """
         if self.size.height < _CHART_VIEW_ROWS:
             return 0
-        return max(_CHART_MIN_ROWS, round(self.size.height * _CHART_SHARE))
+        return max(_CHART_MIN_ROWS, round(self.size.height * share))
 
     # --- the workspace and the poll loop -------------------------------------------
 

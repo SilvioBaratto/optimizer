@@ -51,6 +51,7 @@ _PURE_MODULES = (
     "fund.tui._views.top_model",
     "fund.tui._views.analysis_model",
     "fund.tui._views.risk_model",
+    "fund.tui._views.port_model",
 )
 _FORBIDDEN = (
     "textual",

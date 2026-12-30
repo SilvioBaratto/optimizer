@@ -9,7 +9,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from fund.analysis_types import RiskFigures, RiskMeasureName, RiskShare
-from fund.tui._views.analysis_model import PART_GAP, bar, percent, switch
+from fund.tui._views.analysis_model import (
+    BAR_CELLS,
+    PART_GAP,
+    PERCENT_FACTOR,
+    TALLER_HINT,
+    bar,
+    percent,
+    switch,
+)
 from fund.tui._views.instrument_format import currency_label
 from fund.tui._views.instrument_text import safe
 
@@ -28,8 +36,6 @@ _TICKER_CHARS = 12
 _WEIGHT_HEADING = "Weight"
 # The longest share a row can carry, an offsetting holding's.
 _SHARE_WIDTH = len("-100.0%")
-_BAR_CELLS = 20
-_PERCENT = 100.0
 
 
 def tail_lines(
@@ -103,7 +109,7 @@ def share_rows(shares: Sequence[RiskShare], *, width: int) -> tuple[str, ...]:
     """
     tickers = _ticker_width(shares)
     fixed = tickers + len(_WEIGHT_HEADING) + _SHARE_WIDTH + 2 * len(_COLUMN_GAP) + 1
-    cells = max(min(_BAR_CELLS, width - fixed), 0)
+    cells = max(min(BAR_CELLS, width - fixed), 0)
     largest = max((row.share or 0.0 for row in shares), default=0.0)
     return tuple(
         _share_row(row, tickers, bar(row.share, largest=largest, cells=cells), cells)
@@ -122,9 +128,9 @@ def drawdown_line(figures: RiskFigures) -> str:
     """
     deepest = min(range(len(figures.drawdown)), key=figures.drawdown.__getitem__)
     return (
-        f"Drawdown now {percent(figures.drawdown[-1] / _PERCENT)}, deepest "
-        f"{percent(figures.drawdown[deepest] / _PERCENT)} on {figures.dates[deepest]} "
-        "(a taller panel draws it)"
+        f"Drawdown now {percent(figures.drawdown[-1] / PERCENT_FACTOR)}, deepest "
+        f"{percent(figures.drawdown[deepest] / PERCENT_FACTOR)} on "
+        f"{figures.dates[deepest]} {TALLER_HINT}"
     )
 
 

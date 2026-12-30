@@ -32,6 +32,7 @@ __all__ = [
     "BarData",
     "PriceStyle",
     "column_spec",
+    "growth_spec",
     "nav_spec",
     "price_spec",
 ]
@@ -45,6 +46,9 @@ _DROPPED_FIRST = 1
 _NAV_LABEL = "NAV"
 _BENCHMARK_LABEL = "Benchmark"
 _DRAWDOWN_LABEL = "Drawdown"
+# Said on the line itself: the history is worked out from weights, nobody lived it.
+_SIMULATED_LABEL = "Portfolio (simulated)"
+_GROWTH_TITLE = "Growth of 100"
 _PRICE_STYLE = "price"
 _BENCHMARK_STYLE = "benchmark"
 _VOLUME_STYLE = "volume"
@@ -151,28 +155,32 @@ def _units_differ(left: BarData, right: BarData) -> bool:
 
 def _require_aligned(
     dates: Sequence[dt.date],
-    nav: Sequence[float],
+    values: Sequence[float],
     benchmark: Sequence[float | None],
 ) -> None:
     # An empty benchmark means there is none; only a partial one is misaligned.
-    if len(nav) != len(dates) or (benchmark and len(benchmark) != len(dates)):
+    if len(values) != len(dates) or (benchmark and len(benchmark) != len(dates)):
         raise ValueError(
-            f"dates, nav and benchmark differ in length: {len(dates)}, {len(nav)}, "
-            f"{len(benchmark)}"
+            f"dates, values and benchmark differ in length: {len(dates)}, "
+            f"{len(values)}, {len(benchmark)}"
         )
 
 
-def _nav_lines(
+def _compared_lines(
     x: tuple[float, ...],
-    nav: Sequence[float],
+    values: Sequence[float],
     benchmark: Sequence[float | None],
+    *,
+    labels: tuple[str, str],
 ) -> tuple[Series, ...]:
-    lines = [Series(SeriesKind.LINE, _NAV_LABEL, _PRICE_STYLE, x, y=tuple(nav))]
+    """Draw ``values`` and, when it has any level, the benchmark beside them."""
+    own_label, benchmark_label = labels
+    lines = [Series(SeriesKind.LINE, own_label, _PRICE_STYLE, x, y=tuple(values))]
     if any(level is not None for level in benchmark):
         lines.append(
             Series(
                 SeriesKind.LINE,
-                _BENCHMARK_LABEL,
+                benchmark_label,
                 _BENCHMARK_STYLE,
                 x,
                 y=tuple(benchmark),
@@ -275,7 +283,7 @@ def nav_spec(
     _require_aligned(dates, nav, benchmark)
     x = _ordinals(dates)
     nav_pane = Pane(
-        _nav_lines(x, nav, benchmark),
+        _compared_lines(x, nav, benchmark, labels=(_NAV_LABEL, _BENCHMARK_LABEL)),
         weight=_MAIN_WEIGHT,
         title=_NAV_LABEL,
         unit=base_currency,
@@ -292,6 +300,44 @@ def nav_spec(
         priority=_DROPPED_FIRST,
     )
     return ChartSpec((nav_pane, drawdown_pane), XAxis.DATE, _NAV_LABEL, asof)
+
+
+def growth_spec(
+    dates: Sequence[dt.date],
+    portfolio: Sequence[float],
+    benchmark: Sequence[float | None],
+    *,
+    benchmark_label: str,
+    asof: dt.date | None,
+) -> ChartSpec:
+    """Build the growth of a simulated portfolio beside its benchmark, both rebased.
+
+    Args:
+        dates: The days of the history, ascending.
+        portfolio: Growth of the portfolio on each date.
+        benchmark: Growth of the benchmark on each date, ``None`` where it has no
+            history; an empty sequence, or one with no level at all, leaves it out.
+        benchmark_label: The benchmark's name in the legend and the readout.
+        asof: Date of the newest day, or ``None``.
+
+    Returns:
+        A spec of one pane that rebases each line to 100 at its own first visible
+        point, so a benchmark that starts later is 100 where it starts. A flat line
+        is drawn as one.
+
+    Raises:
+        ValueError: When ``portfolio`` or a non-empty ``benchmark`` does not have one
+            entry per date.
+    """
+    _require_aligned(dates, portfolio, benchmark)
+    lines = _compared_lines(
+        _ordinals(dates),
+        portfolio,
+        benchmark,
+        labels=(_SIMULATED_LABEL, benchmark_label),
+    )
+    pane = Pane(lines, title=_GROWTH_TITLE, rebase=True, draw_flat=True)
+    return ChartSpec((pane,), XAxis.DATE, _GROWTH_TITLE, asof)
 
 
 def column_spec(

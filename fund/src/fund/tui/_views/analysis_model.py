@@ -29,8 +29,11 @@ from fund.analysis_types import (
 from fund.text_safety import strip_control
 
 __all__ = [
+    "BAR_CELLS",
     "NO_FIGURE",
     "PART_GAP",
+    "PERCENT_FACTOR",
+    "TALLER_HINT",
     "AnalysisSelection",
     "bar",
     "benchmark_sentence",
@@ -48,8 +51,12 @@ __all__ = [
 
 NO_FIGURE = "—"
 PART_GAP = " · "
+# The longest bar either screen draws.
+BAR_CELLS = 20
+PERCENT_FACTOR = 100.0
+# Ends the line that stands in for a chart the screen has no room for.
+TALLER_HINT = "(a taller panel draws it)"
 _BAR_CELL = "█"
-_PERCENT = 100.0
 _Choice = TypeVar("_Choice", bound=Enum)
 
 _REASON_WORDS = {
@@ -227,7 +234,7 @@ def percent(fraction: float | None) -> str:
     if fraction is None:
         return NO_FIGURE
     # Adding zero keeps a rounded loss of nothing from reading "-0.0%".
-    return f"{round(fraction * _PERCENT, 1) + 0.0:.1f}%"
+    return f"{round(fraction * PERCENT_FACTOR, 1) + 0.0:.1f}%"
 
 
 def bar(fraction: float | None, *, largest: float, cells: int) -> str:

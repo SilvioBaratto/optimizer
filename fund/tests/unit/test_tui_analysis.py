@@ -217,7 +217,7 @@ async def test_both_screens_are_in_the_analytics_menu(analysis_env) -> None:
         ("PORT", "Portfolio analytics"),
     ]
     shared = ["s", "w", "x", "X", "r"]
-    for spec, own in zip(analytics, (["m"], []), strict=True):
+    for spec, own in zip(analytics, (["m"], ["m", "c", "h"]), strict=True):
         assert (spec.accepts, spec.singleton) == (Accepts.NONE, True)
         assert [chip.key_hint for chip in spec.actions] == [*shared, *own]
     assert FUNCTIONS[-1] is get_function("table")
@@ -791,6 +791,156 @@ async def test_at_80x24_the_chart_gives_way_to_a_line(analysis_env) -> None:
         assert _text(view, _DRAWDOWN_LINE) == ""
         (pane,) = chart.controller.spec.panes
         assert (pane.title, pane.unit, pane.draw_flat) == ("Drawdown", "%", True)
+
+
+# --- PORT: its body -------------------------------------------------------------
+
+_GROWTH = "#port-growth"
+_GROWTH_LINE = "#port-growth-line"
+_ROLLING = "#port-rolling"
+_ROLLING_HEADING = "#port-rolling-heading"
+_ROLLING_LINE = "#port-rolling-line"
+_MADE_OF = "#port-made-of"
+_EARNED_BY = "#port-earned-by"
+_ONE_HOLDING = {"AAA": 600.0}
+
+
+def _benchmarked(env: Any, *, days: int) -> None:
+    with env.get_session() as session:
+        _listing(session, "BENCH", _closes(days, end=_TODAY))
+        _mandate(session, _PID, benchmark="BENCH")
+        session.commit()
+
+
+def _series_labels(view: AnalysisView, selector: str) -> list[str]:
+    (pane,) = view.query_one(selector, ChartView).controller.spec.panes
+    return [series.label for series in pane.series]
+
+
+@pytest.mark.asyncio
+async def test_no_benchmark_is_said_and_the_portfolio_is_drawn_alone(
+    analysis_env,
+) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        assert "the mandate names no benchmark" in _body(view)
+        assert "Return a year" in _body(view)
+        assert _series_labels(view, _GROWTH) == ["Portfolio (simulated)"]
+
+
+@pytest.mark.asyncio
+async def test_a_shorter_benchmark_is_compared_and_said_from_when(
+    analysis_env,
+) -> None:
+    _benchmarked(analysis_env, days=200)
+    _hold(analysis_env, _ONE_HOLDING)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        assert "Against BENCH: beta" in _body(view)
+        assert "compared from" in _body(view)
+        assert _series_labels(view, _GROWTH) == ["Portfolio (simulated)", "BENCH"]
+        # The lines are named beside their colours, not told apart by colour alone.
+        legend = "Growth of 100  ● Portfolio (simulated)  ● BENCH"
+        assert legend in _on_screen(app)
+
+
+@pytest.mark.asyncio
+async def test_m_c_and_h_cycle_their_views(analysis_env, monkeypatch) -> None:
+    _hold(analysis_env, _ONE_HOLDING)
+    calls = _Calls(monkeypatch)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot, "port")
+        chart = view.query_one(_ROLLING, ChartView)
+
+        for marked in ("[sector]", "[currency]", "[asset class]"):
+            await pilot.press("c")
+            await _shows(pilot, lambda: _text(view, _MADE_OF), marked)
+        for marked in ("holding [sector]", "[holding] sector"):
+            await pilot.press("h")
+            await _shows(pilot, lambda: _text(view, _EARNED_BY), marked)
+        # Both only repaint what is already computed.
+        assert calls.counts["analysis_figures"] == 1
+
+        assert chart.controller.spec.title == "Rolling 6 months volatility"
+        for marked in ("[Sharpe]", "[beta]", "[volatility]"):
+            await pilot.press("m")
+            await _shows(pilot, lambda: _text(view, _ROLLING_HEADING), marked)
+        assert calls.counts["analysis_figures"] == 4
+        assert calls.reads == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_the_return_parts_are_labelled_average(analysis_env) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        earned = _text(view, _EARNED_BY)
+        assert "average (arithmetic) yearly return" in earned
+        assert "not compounded" in earned
+        assert "AAA" in earned and "cash" in earned
+
+
+@pytest.mark.asyncio
+async def test_a_short_history_has_one_line_instead_of_a_rolling_chart(
+    analysis_env,
+) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        assert "more than 126 daily returns" in _text(view, _ROLLING_LINE)
+        assert not view.query_one(_ROLLING, ChartView).display
+
+
+@pytest.mark.asyncio
+async def test_at_80x24_the_charts_of_port_give_way_to_lines(analysis_env) -> None:
+    _hold(analysis_env, _ONE_HOLDING)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        assert not view.query_one(_GROWTH, ChartView).display
+        assert not view.query_one(_ROLLING, ChartView).display
+        assert "Growth of 100: portfolio" in _text(view, _GROWTH_LINE)
+        assert "latest" in _text(view, _ROLLING_LINE)
+        for words in ("Return a year", "Growth of 100", "[volatility]", "latest"):
+            assert words in _on_screen(app)
+
+
+@pytest.mark.asyncio
+async def test_two_panels_at_160_columns_both_fit(analysis_env) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=(160, 45)) as pilot:
+        risk = await _ready(app, pilot)
+        app.query_one("#hdr-layout", Select).value = Arrangement.SIDE_BY_SIDE
+        await pilot.pause()
+        app.workspace.show("port", slot=1)
+        app._refresh()
+        port = app.workspace.view("port")
+        assert isinstance(port, AnalysisView)
+        await _shows(pilot, lambda: _body(port), _FIGURES)
+        await _shows(pilot, lambda: _body(risk), _FIGURES)
+
+        # A line that did not fit would be wrapped or cut, and so not be found whole.
+        painted = _on_screen(app)
+        for text in (
+            _body(risk),
+            _text(risk, "#risk-shares"),
+            _body(port),
+            _text(port, _MADE_OF),
+        ):
+            for line in text.splitlines():
+                assert line.rstrip() in painted
 
 
 # --- the pure model -------------------------------------------------------------

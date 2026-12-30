@@ -289,7 +289,13 @@ def _analysis_screen(key: str, title: str, *own: ActionChip) -> FunctionSpec:
 
 _ANALYSIS_SCREENS: tuple[FunctionSpec, ...] = (
     _analysis_screen("risk", "Risk", ActionChip("Measure", "switch_measure", "m")),
-    _analysis_screen("port", "Portfolio analytics"),
+    _analysis_screen(
+        "port",
+        "Portfolio analytics",
+        ActionChip("Rolling", "next_rolling", "m"),
+        ActionChip("Made of", "next_made_of", "c"),
+        ActionChip("Earned by", "next_earned_by", "h"),
+    ),
 )
 
 FUNCTIONS: tuple[FunctionSpec, ...] = (

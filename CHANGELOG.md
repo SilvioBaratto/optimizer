@@ -181,11 +181,20 @@ The entries under Security affect privacy or configuration and come first.
   simulated from these weights, names the holding that cuts it short, which `x` leaves out
   (`X` puts it back), names what is left out and why, and flags prices more than 4 days
   old. They read when shown, on a new portfolio or source and on `r`, never on the poll
-  tick; a new window or left-out holding is computed again from what was read. The figures
-  of `PORT` are not drawn yet. To keep the command bar usable beside the extra menu, the
-  menu titles drop their arrows on terminals narrower than 92 columns. When a price cannot
-  be converted to the base currency (the book, its market weights or the benchmark), the
-  cause is logged as a warning; the screen still says it in words only.
+  tick; a new window or left-out holding is computed again from what was read. To keep the
+  command bar usable beside the extra menu, the menu titles drop their arrows on terminals
+  narrower than 92 columns. When a price cannot be converted to the base currency (the
+  book, its market weights or the benchmark), the cause is logged as a warning; the screen
+  still says it in words only.
+- **fund**: `PORT` shows its figures. Compounded return a year, volatility, Sharpe,
+  Sortino (zero risk-free rate), maximum drawdown, best and worst day; beta and tracking
+  error against the mandate's benchmark, saying from when or to when it is compared if
+  that is not the whole history, or why there is none; a growth-of-100 chart of the
+  simulated portfolio and the benchmark; a rolling 6-month chart of volatility, Sharpe or
+  beta (`m`), or a line saying why there is none; the weight by asset class, sector or
+  currency (`c`); and each holding's or sector's part of the average (arithmetic) yearly
+  return (`h`), which is labelled as such. Sector tables that use a fund's reported weights
+  say they are estimates. On a short screen the charts give way to one line each.
 - **fund**: `RISK` shows its figures. One-day value at risk and expected shortfall at 95%
   and 99% (the 99% ones read `—` under 100 days), with the amount in the base currency
   for holdings that could be marked and have a stored value (taken on that whole value,

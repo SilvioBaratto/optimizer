@@ -56,7 +56,7 @@ _ANALYSIS_SCREENS = (
 # The chips of each screen after the five of the frame the two share.
 _OWN_ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
     "risk": [("switch_measure", "m")],
-    "port": [],
+    "port": [("next_rolling", "m"), ("next_made_of", "c"), ("next_earned_by", "h")],
 }
 # TABLE closes the registry, after the Analytics screens.
 _AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1
