@@ -25,7 +25,7 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 22
+_EXTRA_COUNT = 23
 _FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
@@ -52,11 +52,21 @@ _MACRO_SCREENS = (
 _ANALYSIS_SCREENS = (
     ("risk", "RISK", "Risk"),
     ("port", "PORT", "Portfolio analytics"),
+    ("list", "LIST", "Lists"),
 )
-# The chips of each screen after the five of the frame the two share.
-_OWN_ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
-    "risk": [("switch_measure", "m")],
-    "port": [("next_rolling", "m"), ("next_made_of", "c"), ("next_earned_by", "h")],
+_SOURCE_CHIPS = [("next_source", "s"), ("next_window", "w")]
+_LEAVE_CHIPS = [("leave_out", "x"), ("put_back", "X")]
+_RELOAD_CHIP = ("reload", "r")
+_SIMULATED_CHIPS = [*_SOURCE_CHIPS, *_LEAVE_CHIPS, _RELOAD_CHIP]
+_ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
+    "risk": [*_SIMULATED_CHIPS, ("switch_measure", "m")],
+    "port": [
+        *_SIMULATED_CHIPS,
+        ("next_rolling", "m"),
+        ("next_made_of", "c"),
+        ("next_earned_by", "h"),
+    ],
+    "list": [*_SOURCE_CHIPS, ("choose_list", "l"), _RELOAD_CHIP],
 }
 # TABLE closes the registry, after the Analytics screens.
 _AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1
@@ -108,7 +118,7 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
     screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
 
-    assert len(FUNCTIONS) == _FUNCTION_COUNT == 32
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 33
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
@@ -131,6 +141,7 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         "CAL",
         "RISK",
         "PORT",
+        "LIST",
         "TABLE",
     ]
     assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
@@ -195,14 +206,8 @@ def test_the_analysis_screens_sit_before_table_and_accept_no_instrument() -> Non
     for function in analysis:
         assert (function.group, function.accepts) == ("Analytics", Accepts.NONE)
         assert function.singleton is True
-        assert [(chip.action, chip.key_hint) for chip in function.actions] == [
-            ("next_source", "s"),
-            ("next_window", "w"),
-            ("leave_out", "x"),
-            ("put_back", "X"),
-            ("reload", "r"),
-            *_OWN_ANALYSIS_CHIPS[function.key],
-        ]
+        chips = [(chip.action, chip.key_hint) for chip in function.actions]
+        assert chips == _ANALYSIS_CHIPS[function.key]
         assert function.key not in LEGACY_KEYS
         assert get_function(function.key) is function
     specs = EXTRA_VIEW_SPECS[-_AFTER_MACRO_SCREENS:-1]
@@ -232,7 +237,7 @@ def test_registry_lists_table_last() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "port"
+    assert FUNCTIONS[-2].key == "list"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 
@@ -292,7 +297,7 @@ def test_functions_by_group_lists_only_non_empty_groups_in_group_order() -> None
         "Admin",
     )
     assert tuple(grouped) == tuple(g for g in GROUPS if g in grouped)
-    assert [f.key for f in grouped["Analytics"]] == ["risk", "port"]
+    assert [f.key for f in grouped["Analytics"]] == ["risk", "port", "list"]
     assert [f.key for f in grouped["Markets"]] == [
         "gp",
         *(key for key, _code, _title in _INSTRUMENT_SCREENS),

@@ -58,12 +58,26 @@ if TYPE_CHECKING:
     from fund.analysis_types import AnalysisSource, SourceOption, Window
     from fund.tui._views.instrument_detail import DetailAnswer
 
-__all__ = ["FIGURES_ID", "SourceChoice", "SourcedRead", "SourcedShell", "SourcedView"]
+__all__ = [
+    "CHIPS_ID",
+    "FIGURES_ID",
+    "LEAVE_OUT_BINDINGS",
+    "SourceChoice",
+    "SourcedRead",
+    "SourcedShell",
+    "SourcedView",
+]
 
 # The line of figures a screen's body writes its text into.
 FIGURES_ID = "analysis-figures"
+# The row of chips; a screen that composes its own chips keeps the frame's styling.
+CHIPS_ID = "analysis-chips"
+# Declared by the screens that offer leave-out, so that no other screen has the keys.
+LEAVE_OUT_BINDINGS: tuple[Binding, ...] = (
+    Binding("x", "leave_out", "Leave it out"),
+    Binding("X", "put_back", "Put all back"),
+)
 
-_CHIPS_ID = "analysis-chips"
 _NOTES_ID = "analysis-notes"
 _HEADER_ID = "analysis-header"
 _OFFERS_ID = "analysis-offers"
@@ -149,11 +163,12 @@ class SourcedShell(Protocol):
 class SourcedView(ShellView):
     """A screen over one chosen source: its chips, reads, computation and painting.
 
-    ``s`` moves to the next source, ``w`` to the next window, ``x`` leaves out the names
-    that limit the history, ``X`` puts them all back and ``r`` reads again. The source
-    and window chips and the two buttons do the same with a click. The arrow and page
-    keys scroll the part of the body a screen names; a screen with a row cursor binds
-    those keys itself, which replaces these.
+    ``s`` moves to the next source, ``w`` to the next window and ``r`` reads again. A
+    screen that offers leave-out declares :data:`LEAVE_OUT_BINDINGS`: ``x`` leaves out
+    the names that limit the history and ``X`` puts them all back. The source and window
+    chips and the two buttons do the same with a click. The arrow and page keys scroll
+    the part of the body a screen names; a screen with a row cursor binds those keys
+    itself, which replaces these.
 
     Attributes:
         BODY_SCROLL_ID: Id of the ``VerticalScroll`` a screen composes into its body.
@@ -174,14 +189,12 @@ class SourcedView(ShellView):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("s", "next_source", "Source"),
         Binding("w", "next_window", "Window"),
-        Binding("x", "leave_out", "Leave it out"),
-        Binding("X", "put_back", "Put all back"),
         Binding("r", "reload", "Reload"),
         *SCROLL_BINDINGS,
     ]
 
     DEFAULT_CSS = f"""
-    SourcedView #{_CHIPS_ID} {{ height: auto; }}
+    SourcedView #{CHIPS_ID} {{ height: auto; }}
     SourcedView #{_NOTES_ID} {{ height: auto; }}
     SourcedView #{_HEADER_ID} {{ height: auto; }}
     SourcedView #{_OFFERS_ID} {{ height: auto; }}
@@ -339,7 +352,7 @@ class SourcedView(ShellView):
             By default the source and window chips. A screen that yields another widget
             replaces :meth:`show_chips` too.
         """
-        yield AnalysisChips(id=_CHIPS_ID)
+        yield AnalysisChips(id=CHIPS_ID)
 
     def show_chips(
         self, options: tuple[SourceOption, ...], chosen: AnalysisSource | None
@@ -494,6 +507,11 @@ class SourcedView(ShellView):
         """Paint the held figures again, for a change of how they are shown."""
         self._painted = None
         self._paint()
+
+    @property
+    def body_shown(self) -> bool:
+        """Whether the figures of the choice now made are on screen."""
+        return self.query_one(f"#{_BODY_ID}", Vertical).display
 
     # --- keys and clicks -----------------------------------------------------------
 

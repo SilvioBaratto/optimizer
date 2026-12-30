@@ -112,6 +112,12 @@ def test_names_are_sorted_and_paged_past_100() -> None:
     assert lists.names() == names
 
 
+def test_every_list_is_read_at_once_and_a_broken_store_is_told_apart() -> None:
+    assert _kept(_ENERGY, _BANKS).load_all() == (_BANKS, _ENERGY)
+    assert _kept().load_all() == ()
+    assert ListStore(RaisingStore()).load_all() is None
+
+
 def test_rename_refuses_a_taken_name() -> None:
     lists = _kept(_BANKS, _ENERGY)
 

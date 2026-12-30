@@ -22,6 +22,7 @@ class _NameFacts(NamedTuple):
     names: dict[str, str]
     currencies: dict[str, str]
     sectors: dict[str, str]
+    unlisted: set[str]
 
 
 def _weighed(
@@ -57,10 +58,11 @@ def _name_facts(session: Any, tickers: Sequence[str]) -> _NameFacts:
     from fund.readers import price_reader
 
     catalog = price_reader(session)
-    facts = _NameFacts({}, {}, {})
+    facts = _NameFacts({}, {}, {}, set())
     for ticker in tickers:
         instrument = catalog.instrument_for(ticker)
         if instrument is None:
+            facts.unlisted.add(ticker)
             continue
         if instrument.name:
             facts.names[ticker] = instrument.name
@@ -121,6 +123,7 @@ def lab_book(
         names=facts.names,
         currencies=facts.currencies,
         sectors=facts.sectors,
+        unlisted=frozenset(facts.unlisted),
     )
 
 

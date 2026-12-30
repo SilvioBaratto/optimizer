@@ -1,5 +1,7 @@
 """The two pieces of work RISK and PORT run on worker threads: a read and a sum.
 
+:func:`answering` wraps any such work, and the list screens use it too.
+
 Each builder returns a function for :func:`~fund.tui._views.detail_worker.
 start_detail_read`: it takes no argument, never raises and answers with a
 :class:`~fund.tui._views.instrument_detail.DetailAnswer`, whose outcome is the result or
@@ -23,7 +25,13 @@ if TYPE_CHECKING:
     from fund.analysis_types import AnalysisSource, Book, SourceOption, Window
     from fund.tui._views.table_reads import SessionScope
 
-__all__ = ["FiguresKey", "SourceRead", "make_book_read", "make_figures_read"]
+__all__ = [
+    "FiguresKey",
+    "SourceRead",
+    "answering",
+    "make_book_read",
+    "make_figures_read",
+]
 
 
 class FiguresKey(NamedTuple):
@@ -102,7 +110,7 @@ def make_book_read(
             book = None
         return SourceRead(options, option, book)
 
-    return _answering(request, identity, read)
+    return answering(request, identity, read)
 
 
 def make_figures_read(
@@ -125,12 +133,24 @@ def make_figures_read(
             book, window=key.window, dropped=key.dropped, **dict(key.options)
         )
 
-    return _answering(request, identity, compute)
+    return answering(request, identity, compute)
 
 
-def _answering(
+def answering(
     request: int, identity: DetailIdentity, work: Callable[[], Any]
 ) -> Callable[[], DetailAnswer]:
+    """Wrap a piece of work for a worker thread, so that it always answers.
+
+    Args:
+        request: The number the work was started under.
+        identity: What it is for.
+        work: The read or computation.
+
+    Returns:
+        A function that never raises; its answer's outcome is what ``work`` returned or
+        the exception it raised.
+    """
+
     def run() -> DetailAnswer:
         try:
             outcome = work()

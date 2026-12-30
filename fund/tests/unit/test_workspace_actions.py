@@ -84,8 +84,9 @@ _KEYBOARD_ONLY = frozenset({"focus_navigation"})
 
 _KEY_HINTS = {"left": "←", "right": "→", "enter": "↵"}
 
-# RISK and PORT grey these chips by what the screen holds, whatever the database does.
-_CONTENT_CHIPS = frozenset({"next_source", "leave_out", "put_back"})
+# RISK, PORT and LIST grey these chips by what the screen holds, whatever the database
+# does.
+_CONTENT_CHIPS = frozenset({"next_source", "leave_out", "put_back", "choose_list"})
 
 
 @pytest.fixture

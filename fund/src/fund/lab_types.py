@@ -179,6 +179,8 @@ class LabBook:
         currencies: Quote currency of each instrument that has one, possibly a
             minor unit such as ``GBp``.
         sectors: Sector of each company that has one stored; funds have none.
+        unlisted: Names no listing of the instrument universe carries; a delisted
+            listing counts as one that carries its name.
     """
 
     source: LabSource
@@ -193,6 +195,7 @@ class LabBook:
     names: Mapping[str, str]
     currencies: Mapping[str, str]
     sectors: Mapping[str, str]
+    unlisted: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

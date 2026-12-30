@@ -17,17 +17,24 @@ from __future__ import annotations
 
 import uuid
 from functools import partial
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
 from fund.tui._views.analysis_model import figures_sentence as missing_figures_sentence
 from fund.tui._views.analysis_model import header_lines as history_lines
 from fund.tui._views.analysis_reads import make_book_read, make_figures_read
 from fund.tui._views.instrument_detail import DetailIdentity
 from fund.tui._views.shell import _short_session
-from fund.tui._views.sourced_view import FIGURES_ID, SourcedShell, SourcedView
+from fund.tui._views.sourced_view import (
+    FIGURES_ID,
+    LEAVE_OUT_BINDINGS,
+    SourcedShell,
+    SourcedView,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from textual.binding import BindingType
 
     from fund.analysis_types import Analysis, Book
     from fund.tui._views.analysis_model import AnalysisSelection
@@ -55,6 +62,8 @@ class AnalysisView(SourcedView):
     The keys, the chips and the two buttons are those of :class:`~fund.tui._views.
     sourced_view.SourcedView`; what they change is shared by RISK and PORT.
     """
+
+    BINDINGS: ClassVar[list[BindingType]] = [*LEAVE_OUT_BINDINGS]
 
     @property
     def _shell(self) -> _AnalysisShell:

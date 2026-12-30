@@ -50,6 +50,7 @@ from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_text import NO_LINK, delisted_banner, unknown_symbol
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.list_screen import InstrumentListView
 from fund.tui._views.mix import ExposureView
 from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
@@ -384,17 +385,16 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
     "RISK": (RiskView, ("s", "w", "x", "X", "r", "m")),
     "PORT": (PortView, ("s", "w", "x", "X", "r", "m", "c", "h")),
+    "LIST": (InstrumentListView, ("s", "w", "l", "r", "up", "down", "enter")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# RISK and PORT share one help line, which names the keys that switch a view together.
+# RISK, PORT and LIST share one help line, which names keys that go together at once.
 _ANALYSIS_HELP_WORDS = (
-    "s source",
-    "w window",
-    "x leave out",
-    "X put back",
+    "s/w source/window",
+    "x/X out/back",
     "r reload",
     "m c h switch",
 )
@@ -431,8 +431,10 @@ _HELP_WORDS_BY_FUNCTION = {
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
     "RISK": _ANALYSIS_HELP_WORDS,
     "PORT": _ANALYSIS_HELP_WORDS,
+    "LIST": ("s/w source/window", "l list", _MOVE_WORDS, _ENTER_WORDS, "r reload"),
 }
 _ROW_CURSOR_FUNCTIONS = (
+    "LIST",
     "SEC",
     "FIL",
     "N",

@@ -1,12 +1,13 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of thirty-two functions: ten views (Posture · Deliberation ·
+A mission-control shell of thirty-three functions: ten views (Posture · Deliberation ·
 Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
 ``GP`` price chart, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the
 ``TICKETS`` screen, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
-``CAL``, the ``RISK`` and ``PORT`` analysis screens and the ``TABLE`` browser of the
-database's tables, hosted one to four panels at a time in a
+``CAL``, the ``RISK`` and ``PORT`` analysis screens, the ``LIST`` screen of saved lists
+and the ``TABLE`` browser of the database's tables, hosted one to four panels at a time
+in a
 :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
 portfolio. A menu bar and a command bar open the functions, and each panel carries a
 row of action chips that run the same actions as the keys. Every data surface is read
@@ -102,6 +103,7 @@ from fund.tui._mixins.flight import _P as _P
 from fund.tui._mixins.flight import _ROUND_BUSY as _ROUND_BUSY
 from fund.tui._mixins.flight import _round_flight as _round_flight
 from fund.tui._mixins.flight import _single_flight as _single_flight
+from fund.tui._mixins.lists import ListsMixin
 from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.named_layouts import NamedLayoutsMixin
 from fund.tui._mixins.picker import PickerMixin
@@ -195,6 +197,7 @@ class ShellApp(
     NamedLayoutsMixin,
     ChipsMixin,
     DbGateMixin,
+    ListsMixin,
     AnalysisMixin,
     App[None],
 ):

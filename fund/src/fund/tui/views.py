@@ -85,6 +85,7 @@ from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.list_screen import InstrumentListView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -185,6 +186,7 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("cal", "Calendars"),
     ("risk", "Risk"),
     ("port", "Portfolio analytics"),
+    ("list", "Lists"),
     ("table", "Tables"),
 )
 
@@ -222,6 +224,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "cal": CalView,
     "risk": RiskView,
     "port": PortView,
+    "list": InstrumentListView,
     "table": TableView,
 }
 
@@ -261,6 +264,7 @@ __all__ = [
     "HdsView",
     "HoldView",
     "InsView",
+    "InstrumentListView",
     "InstrumentView",
     "MandateView",
     "MktsView",

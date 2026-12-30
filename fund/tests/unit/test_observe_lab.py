@@ -179,6 +179,22 @@ def test_a_candidate_without_a_run_is_an_empty_book(db_session) -> None:
     assert list_rows(book, window="max", periods=252) == ()
 
 
+def test_a_name_no_listing_carries_is_told_apart_from_a_delisted_one(
+    db_session,
+) -> None:
+    _listing(db_session, "OLD", _closes(30), delisted_at=dt.date(2024, 3, 1))
+
+    book = lab_book(
+        db_session,
+        _BANKS,
+        portfolio_id=None,
+        tickers=["OLD", "NOPE"],
+        today=_TODAY,
+    )
+
+    assert book.unlisted == {"NOPE"}
+
+
 def test_a_fund_has_no_sector(db_session) -> None:
     for ticker in ("STOCK", "FUND", "BARE"):
         instrument = _listing(db_session, ticker, _closes(30))

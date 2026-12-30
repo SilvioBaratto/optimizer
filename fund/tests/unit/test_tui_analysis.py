@@ -211,8 +211,9 @@ def _raising(error: Exception) -> Callable[..., Any]:
 
 @pytest.mark.asyncio
 async def test_both_screens_are_in_the_analytics_menu(analysis_env) -> None:
-    assert len(FUNCTIONS) == 32
-    analytics = functions_by_group()["Analytics"]
+    assert len(FUNCTIONS) == 33
+    # The group also holds LIST, which is not one of these two screens.
+    analytics = functions_by_group()["Analytics"][:2]
     assert [(spec.code, spec.title) for spec in analytics] == [
         ("RISK", "Risk"),
         ("PORT", "Portfolio analytics"),

@@ -11,7 +11,7 @@ import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from fund.analysis_left_out import LeftOutReason
 from fund.analysis_types import (
@@ -35,15 +35,21 @@ __all__ = [
     "PERCENT_FACTOR",
     "TALLER_HINT",
     "AnalysisSelection",
+    "PricedBook",
     "bar",
     "benchmark_sentence",
+    "candidate_line",
     "figures_sentence",
     "header_lines",
+    "history_line",
+    "left_out_line",
     "next_member",
     "next_source",
     "next_window",
     "nothing_to_analyse",
     "percent",
+    "price_date_parts",
+    "reason_words",
     "resolve_source",
     "source_note_line",
     "switch",
@@ -81,6 +87,25 @@ _SIMULATED = (
     "Simulated from these weights on stored prices, not what the portfolio did."
 )
 _AS_BOUGHT = f"{PART_GAP}weights as bought"
+
+
+class PricedBook(Protocol):
+    """What a header says of a source, whichever screen read it."""
+
+    @property
+    def asof(self) -> dt.date | None:
+        """Date of the newest price."""
+        ...
+
+    @property
+    def run_asof(self) -> dt.date | None:
+        """Decision date of the run a candidate comes from."""
+        ...
+
+    @property
+    def left_out(self) -> tuple[tuple[str, LeftOutReason], ...]:
+        """``(ticker, reason)`` for each name without prices."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -273,10 +298,10 @@ def header_lines(
         One sentence per line; an empty line is never among them.
     """
     lines = (
-        _history_line(book, analysis.period, today),
+        history_line(book, analysis.period, today),
         _SIMULATED + (_AS_BOUGHT if book.weights_as_bought else ""),
-        _candidate_line(book, option),
-        _left_out_line(book, analysis.period),
+        candidate_line(book, option),
+        left_out_line(book, analysis.period),
     )
     return tuple(line for line in lines if line)
 
@@ -340,20 +365,63 @@ def benchmark_sentence(note: BenchmarkNote, symbol: str | None) -> str:
     return _BENCHMARK_WORDS[note].format(symbol=strip_control(symbol or ""))
 
 
-def _history_line(book: Book, period: Period, today: dt.date) -> str:
+def reason_words(reason: LeftOutReason) -> str:
+    """Say why a listing has no prices to analyse.
+
+    Args:
+        reason: Why it was left out.
+
+    Returns:
+        A few words, such as ``delisted``.
+    """
+    return _REASON_WORDS[reason]
+
+
+def price_date_parts(asof: dt.date | None, today: dt.date) -> tuple[str, ...]:
+    """Date the newest price the figures rest on and flag an old one.
+
+    Args:
+        asof: Date of that price, or ``None`` without any.
+        today: A price older than ``STALE_AFTER_DAYS`` before this day is stale.
+
+    Returns:
+        The parts of a header line; none without a price.
+    """
+    if asof is None:
+        return ()
+    stale = ("stale",) if (today - asof).days > STALE_AFTER_DAYS else ()
+    return (f"prices to {asof}", *stale)
+
+
+def history_line(book: PricedBook, period: Period, today: dt.date) -> str:
+    """Say which shared history the figures cover and who cuts it short.
+
+    Args:
+        book: What was read about the source.
+        period: The period the figures were computed over.
+        today: Prices older than ``STALE_AFTER_DAYS`` before this day are flagged.
+
+    Returns:
+        The line, or an empty string when there is neither a period nor a price.
+    """
     parts: list[str] = []
     if period.start is not None:
         since = f"Since {period.start}" if period.days else "No shared days"
         limiters = _named(period.limiters)
         parts.append(f"{since}, limited by {limiters}" if limiters else since)
-    if book.asof is not None:
-        parts.append(f"prices to {book.asof}")
-        if (today - book.asof).days > STALE_AFTER_DAYS:
-            parts.append("stale")
-    return PART_GAP.join(parts)
+    return PART_GAP.join((*parts, *price_date_parts(book.asof, today)))
 
 
-def _candidate_line(book: Book, option: SourceOption | None) -> str:
+def candidate_line(book: PricedBook, option: SourceOption | None) -> str:
+    """Name the run a candidate comes from and the limits it breaks.
+
+    Args:
+        book: What was read about the source.
+        option: The source analysed, or ``None``.
+
+    Returns:
+        The line, or an empty string for a source that is no candidate.
+    """
     if book.run_asof is None:
         return ""
     line = f"Candidate of the run decided {book.run_asof}"
@@ -362,13 +430,23 @@ def _candidate_line(book: Book, option: SourceOption | None) -> str:
     return f"{line}{PART_GAP}{_SOURCE_WORDS[option.note]}{_breaches(option)}"
 
 
-def _left_out_line(book: Book, period: Period) -> str:
+def left_out_line(book: PricedBook, period: Period, *, whole: str = "portfolio") -> str:
+    """Warn that the figures are not those of every name of the source.
+
+    Args:
+        book: What was read about the source.
+        period: The period, with what the user left out of it.
+        whole: What the names belong to, such as ``list``.
+
+    Returns:
+        The line, or an empty string when nothing is missing.
+    """
     unpriced = (
-        f"{strip_control(ticker)} ({_REASON_WORDS[reason]})"
+        f"{strip_control(ticker)} ({reason_words(reason)})"
         for ticker, reason in book.left_out
     )
     names = ", ".join((*(strip_control(t) for t in period.dropped), *unpriced))
-    return f"Without {names}: not your full portfolio" if names else ""
+    return f"Without {names}: not your full {whole}" if names else ""
 
 
 def _reasons(options: Sequence[SourceOption]) -> str:

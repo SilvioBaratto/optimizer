@@ -52,7 +52,15 @@ class ListStore:
 
     def names(self) -> list[str]:
         """The names of the lists that can be read, sorted; empty on store failure."""
-        return self._attempt("list the lists", self._readable_names, [])
+        return [kept.name for kept in self.load_all() or ()]
+
+    def load_all(self) -> tuple[InstrumentList, ...] | None:
+        """Every list that can be read, sorted by name.
+
+        Returns:
+            The lists; ``None`` when the store failed, which an empty tuple is not.
+        """
+        return self._attempt("list the lists", self._readable_lists, None)
 
     def load(self, name: str) -> InstrumentList | None:
         """The list kept under ``name``.
@@ -146,7 +154,7 @@ class ListStore:
         item = self._store.get(_NAMESPACE, key)
         return None if item is None else _readable(key, item.value)
 
-    def _readable_names(self) -> list[str]:
+    def _readable_lists(self) -> tuple[InstrumentList, ...]:
         records: dict[str, Any] = {}
         offset = 0
         while True:
@@ -156,12 +164,13 @@ class ListStore:
             if len(page) < _PAGE:
                 break
             offset += _PAGE
-        return sorted(
-            key
-            for key, record in records.items()
+        found = (
+            _readable(key, record)
+            for key, record in sorted(records.items())
             # A key that cleaning would change can never be loaded by its name.
-            if key == _key(key) and _readable(key, record) is not None
+            if key == _key(key)
         )
+        return tuple(kept for kept in found if kept is not None)
 
 
 def _key(name: str) -> str:

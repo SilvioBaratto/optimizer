@@ -1,11 +1,12 @@
-"""The source and window chips of the RISK and PORT screens.
+"""The source and window chips of the RISK and PORT screens and of the list screens.
 
 The chips are spans of one text laid out to the panel's width, so a chip is never split
 over two lines and a narrow panel wraps them. The chosen chip carries a mark and a
 source that cannot be analysed carries another and takes no click, so neither rests on
-colour.
+colour. :class:`LabChips` adds the chip of a saved list after the other sources.
 
-At module scope this imports Textual, Rich and the stdlib-only analysis types.
+At module scope this imports Textual, Rich, the stdlib-only analysis types and the text
+safety helpers.
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ from textual.message import Message
 from textual.widgets import Static
 
 from fund.analysis_types import AnalysisSource, SourceOption, Window
+from fund.text_safety import strip_control
 
-__all__ = ["AnalysisChips"]
+__all__ = ["AnalysisChips", "LabChips", "ListChip"]
 
 _CHOSEN_MARK = "● "
 _GREYED_MARK = "⊘ "
@@ -49,6 +51,27 @@ def _source_piece(position: int, option: SourceOption, chosen: bool) -> _Piece:
     if not option.available:
         return _Piece(Text(f"{_GREYED_MARK}{option.label}", _GREYED_STYLE), _GAP)
     return _Piece(_chip(option.label, chosen, f"pick_source({position})"), _GAP)
+
+
+class ListChip(NamedTuple):
+    """What the chip of the saved lists says.
+
+    Attributes:
+        name: The list it stands for, or ``None`` when the user has to pick one.
+        chosen: Whether that list is the source shown.
+        saved: Whether there is a list to pick at all.
+    """
+
+    name: str | None
+    chosen: bool
+    saved: bool
+
+
+def _list_piece(chip: ListChip) -> _Piece:
+    if not chip.saved:
+        return _Piece(Text(f"{_GREYED_MARK}List: none saved", _GREYED_STYLE), _GAP)
+    name = "choose" if chip.name is None else strip_control(chip.name)
+    return _Piece(_chip(f"List: {name} ▾", chip.chosen, "pick_list"), _GAP)
 
 
 def _window_piece(chosen: Window) -> _Piece:
@@ -126,12 +149,17 @@ class AnalysisChips(Static):
             width: The width of a line.
         """
         self._options = options
-        self.display = bool(options)
+        extra = self._extra_pieces()
+        self.display = bool(options or extra)
         sources = (
             _source_piece(position, option, option.source is chosen)
             for position, option in enumerate(options)
         )
-        self.update(_wrapped((*sources, _window_piece(window)), width))
+        self.update(_wrapped((*sources, *extra, _window_piece(window)), width))
+
+    def _extra_pieces(self) -> tuple[_Piece, ...]:
+        """The chips a subclass puts after the sources."""
+        return ()
 
     def action_pick_source(self, position: int) -> None:
         """Tell the screen which source was clicked.
@@ -151,3 +179,34 @@ class AnalysisChips(Static):
         windows = list(Window)
         if 0 <= position < len(windows):
             self.post_message(self.WindowPicked(windows[position]))
+
+
+class LabChips(AnalysisChips):
+    """The chips with one more after the sources, for a saved list."""
+
+    class ListPicked(Message):
+        """The user clicked the chip of the saved lists."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Build an empty line without a list chip.
+
+        Args:
+            **kwargs: Passed to the widget, such as ``id``.
+        """
+        super().__init__(**kwargs)
+        self._list_chip: ListChip | None = None
+
+    def offer_list(self, chip: ListChip) -> None:
+        """Set the list chip that the next :meth:`show` draws.
+
+        Args:
+            chip: What it says.
+        """
+        self._list_chip = chip
+
+    def _extra_pieces(self) -> tuple[_Piece, ...]:
+        return () if self._list_chip is None else (_list_piece(self._list_chip),)
+
+    def action_pick_list(self) -> None:
+        """Tell the screen that the list chip was clicked."""
+        self.post_message(self.ListPicked())

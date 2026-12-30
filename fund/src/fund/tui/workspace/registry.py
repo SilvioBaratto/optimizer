@@ -6,8 +6,8 @@ ten existing cockpit views are the first ten functions, derived from
 price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
 tickets ``TICKETS``, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
-``CAL``, the portfolio analysis screens ``RISK`` and ``PORT`` and the database table
-list ``TABLE`` follow them; their keys and titles are in
+``CAL``, the portfolio analysis screens ``RISK`` and ``PORT``, the saved-list screen
+``LIST`` and the database table list ``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -298,6 +298,22 @@ _ANALYSIS_SCREENS: tuple[FunctionSpec, ...] = (
     ),
 )
 
+# LIST describes each name alone, so it has a list chip and none to leave a name out.
+_LISTS = FunctionSpec(
+    key="list",
+    code="LIST",
+    title="Lists",
+    group=GROUP_ANALYTICS,
+    accepts=Accepts.NONE,
+    singleton=True,
+    actions=(
+        ActionChip("Source", "next_source", "s"),
+        ActionChip("Window", "next_window", "w"),
+        ActionChip("List", "choose_list", "l"),
+        ActionChip("Reload", "reload", "r"),
+    ),
+)
+
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
@@ -305,6 +321,7 @@ FUNCTIONS: tuple[FunctionSpec, ...] = (
     _TICKETS,
     *_MACRO_SCREENS,
     *_ANALYSIS_SCREENS,
+    _LISTS,
     _TABLES,
 )
 

@@ -175,12 +175,21 @@ The entries under Security affect privacy or configuration and come first.
 ### Added
 
 - **fund**: the cockpit can keep named instrument lists, each with the views typed on it
-  (no screen uses them yet; no table and no migration). `fund.tui.list_store.ListStore` saves,
-  loads, renames and deletes them in the LangGraph store, and the types are in
-  `fund.lab_types`. A list holds at most 200 names; a list whose record cannot be read is not
-  listed. `fund.observe_lab.lab_book` reads the prices and stored facts of a list, the
-  holdings or a run's candidate (a list needs no portfolio), and `fund.lab_measures.list_rows`
-  gives each name's return and volatility a year over its own history.
+  (no table and no migration). `fund.tui.list_store.ListStore` saves, loads, renames and
+  deletes them in the LangGraph store, and the types are in `fund.lab_types`. A list holds at
+  most 200 names; a list whose record cannot be read is not listed. `fund.observe_lab.lab_book`
+  reads the prices and stored facts of a list, the holdings or a run's candidate (a list needs
+  no portfolio), and `fund.lab_measures.list_rows` gives each name's return and volatility a
+  year over its own history.
+- **fund**: a new `LIST` screen in the Analytics menu, for thirty-three functions in all,
+  shows one row for each name of a saved list, the holdings or a candidate of the latest run:
+  ticker, name, currency, first and last price date, days without a price, average return and
+  volatility a year, each from the name's own history. On opening it takes the holdings, else
+  the first candidate, else the list used last in this session, else the first list by name;
+  `s` goes to the next source, `l` (or the `List:` chip) picks a list, `w` changes the window,
+  `r` reads the lists and prices again, and `enter` or a click opens the instrument. A name
+  without prices stays listed with the reason. The screen cannot yet create or edit a list,
+  and says when lists cannot be saved.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
