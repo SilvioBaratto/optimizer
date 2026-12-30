@@ -13,6 +13,11 @@ from typing import Literal
 
 RiskMeasureName = Literal["volatility", "shortfall"]
 RollingName = Literal["volatility", "sharpe", "beta"]
+MadeOfGrouping = Literal["asset_class", "sector", "currency"]
+EarnedByGrouping = Literal["holding", "sector"]
+
+CASH_LABEL = "cash"
+NOT_KNOWN_LABEL = "not known"
 
 MIN_SHARED_DAYS = 20
 MIN_DAYS_99 = 100
@@ -145,3 +150,41 @@ class BehaviourFigures:
     growth: tuple[float, ...]
     benchmark_growth: tuple[float | None, ...]
     rolling: tuple[float | None, ...]
+
+
+@dataclass(frozen=True)
+class HoldingFacts:
+    """What is stored about one holding, for grouping it.
+
+    Attributes:
+        asset_class: Its asset class, or ``None`` when none is stored.
+        sector_weights: ``(sector, fraction)`` pairs: one pair at 1 for a stock, the
+            reported split for a fund, empty when nothing is stored. All holdings
+            name their sectors in one vocabulary, or a sector shows twice.
+        estimated: Whether the split is a fund's reported weights, not a fact of the
+            holding itself.
+        currency: The currency the listing trades in, possibly a minor unit such as
+            ``GBp``; ``None`` when none is stored.
+    """
+
+    asset_class: str | None
+    sector_weights: tuple[tuple[str, float], ...]
+    estimated: bool
+    currency: str | None
+
+
+@dataclass(frozen=True)
+class Slice:
+    """One group of a breakdown.
+
+    Attributes:
+        label: The holding, asset class, sector or currency; ``CASH_LABEL`` for the
+            uninvested rest and ``NOT_KNOWN_LABEL`` for what nothing is stored about.
+        weight: The group's fraction of the portfolio.
+        part_of_return: Its part of the average yearly return, as a fraction; the
+            parts add up to that average. ``None`` in a breakdown of weights only.
+    """
+
+    label: str
+    weight: float
+    part_of_return: float | None
