@@ -79,8 +79,11 @@ def settings(view: CorrelationView) -> str:
 
 
 def notes(view: CorrelationView) -> str:
-    """The lines about greyed methods, groups and names without movement."""
-    return _text(view, "#corr-notes") if view.body_shown else ""
+    """The lines about greyed methods, names without movement and an open group."""
+    if not view.body_shown:
+        return ""
+    found = (_text(view, "#corr-notes"), _text(view, "#corr-group"))
+    return "\n".join(line for line in found if line)
 
 
 def readout(view: CorrelationView) -> str:
@@ -119,10 +122,23 @@ async def open_corr(app: ShellApp, pilot: Pilot) -> CorrelationView:
     return view
 
 
+def settled(view: CorrelationView) -> bool:
+    """Whether the figures shown are those of the count the layout was measured for."""
+    return view._room is not None and view._analysis() is not None
+
+
 async def drawn(app: ShellApp, pilot: Pilot, ticker: str) -> CorrelationView:
-    """Open CORR and wait until the heatmap names ``ticker``."""
+    """Open CORR and wait until the settled heatmap names ``ticker``.
+
+    The first drawing of a small screen is made again for the rows its layout leaves,
+    and a key pressed in between would find no heatmap.
+    """
     view = await open_corr(app, pilot)
-    await shows(pilot, lambda: grid(view), ticker)
+    await until(
+        pilot,
+        lambda: settled(view) and ticker in grid(view),
+        f"a settled heatmap with {ticker!r}",
+    )
     return view
 
 

@@ -217,6 +217,19 @@ def test_an_opened_group_is_grouped_again_when_it_does_not_fit() -> None:
     assert _view(returns, max_rows=2, path=(1, 1)).labels == ("P3", "P4")
 
 
+def test_an_open_group_can_be_given_another_number_of_rows_than_the_top() -> None:
+    opened = correlation_view(
+        _nested_pairs(),
+        max_rows=2,
+        open_rows=4,
+        tree_width=12,
+        path=(1,),
+        periods=_PERIODS,
+    )
+
+    assert sorted(opened.members) == [("P1",), ("P2",), ("P3",), ("P4",)]
+
+
 @pytest.mark.parametrize(
     ("path", "opened"),
     [

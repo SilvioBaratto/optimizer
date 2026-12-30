@@ -4,8 +4,9 @@
 heatmap of correlation or covariance over the days the names share, in the order of a
 grouping tree, and reads out the chosen cell. When the names outnumber the rows the
 screen can draw, each row is a group, which can be opened. What is computed follows from
-the screen's choices and its size; a level already worked out for the same inputs is
-kept and not computed again. The words are made by :mod:`fund.tui._views.corr_model`.
+the screen's choices, its width and the rows its other lines leave for the heatmap, as
+laid out; a level already worked out for the same inputs is kept and not computed again.
+The words are made by :mod:`fund.tui._views.corr_model`.
 
 At module scope this imports Textual, the stdlib and pure or light modules; the figures
 are computed by a module imported on the worker thread.
@@ -26,10 +27,12 @@ from fund.tui._views.corr_model import (
     effective_similarity,
     flat_line,
     group_line,
+    group_lines,
     heat_rows,
     missing_sentence,
     next_similarity,
     readout,
+    readout_lines,
     rows_that_fit,
     settings_line,
     similarity_notes,
@@ -39,7 +42,7 @@ from fund.tui._views.corr_model import working_sentence as computation_words
 from fund.tui._views.lab_view import LabView
 from fund.tui._views.sourced_view import LEAVE_OUT_BINDINGS
 from fund.tui._views.table_widgets import set_line
-from fund.tui._views.tree_heatmap import TreeHeatmap
+from fund.tui._views.tree_heatmap import LINES_ABOVE, TreeHeatmap
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,11 +60,15 @@ __all__ = ["CorrelationView"]
 
 _SETTINGS_ID = "corr-settings"
 _NOTES_ID = "corr-notes"
+_GROUP_ID = "corr-group"
 _READOUT_ID = "corr-readout"
 _SCROLL_ID = "corr-scroll"
 # The levels worked out that are kept: going back and forth costs nothing, and a
 # screen resized many times does not keep them all.
 _KEPT_LEVELS = 16
+# Only until the screen is first laid out and measured: the chips, one header line, the
+# settings, the readout and the column marks are taken to be beside the rows.
+_FIRST_GUESS_BESIDE = 6
 
 
 class CorrelationView(LabView):
@@ -91,6 +98,7 @@ class CorrelationView(LabView):
     DEFAULT_CSS = f"""
     CorrelationView #{_SETTINGS_ID} {{ height: auto; }}
     CorrelationView #{_NOTES_ID} {{ height: auto; color: $text-muted; }}
+    CorrelationView #{_GROUP_ID} {{ height: auto; color: $text-muted; }}
     CorrelationView #{_READOUT_ID} {{ height: auto; text-style: bold; }}
     CorrelationView #{_SCROLL_ID} {{ height: 1fr; }}
     """
@@ -107,11 +115,15 @@ class CorrelationView(LabView):
         self._levels: dict[DetailIdentity, CorrAnalysis] = {}
         self._drawn_members: tuple[tuple[str, ...], ...] = ()
         self._next_cursor: tuple[int, int] | None = None
+        # The rows the laid-out screen leaves for the heatmap; None before the first
+        # layout with figures.
+        self._room: int | None = None
 
     def compose_body(self) -> ComposeResult:
         """Yield the settings, the notes, the readout and the heatmap."""
         yield Static("", id=_SETTINGS_ID, markup=False)
         yield Static("", id=_NOTES_ID, markup=False)
+        yield Static("", id=_GROUP_ID, markup=False)
         yield Static("", id=_READOUT_ID, markup=False)
         with VerticalScroll(id=_SCROLL_ID, can_focus=False):
             yield TreeHeatmap()
@@ -120,13 +132,14 @@ class CorrelationView(LabView):
 
     def figure_options(self) -> dict[str, Any]:
         """Return the choices of this screen and what fits on it."""
-        height, width = self.size.height, self.size.width
+        rows, open_rows = self._rows_fitting()
         return {
             "figure": self._shown_figure,
             "similarity": self._similarity_used(),
             "grouping": self._grouping,
-            "max_rows": rows_that_fit(height, width),
-            "tree_width": tree_width(width),
+            "max_rows": rows,
+            "open_rows": open_rows,
+            "tree_width": tree_width(self.size.width),
             "path": self._opened,
         }
 
@@ -216,14 +229,21 @@ class CorrelationView(LabView):
         )
         notes = (
             *similarity_notes(self._similarity, analysis.names),
-            group_line(view),
             flat_line(view.flat),
         )
         self._say(_SETTINGS_ID, settings)
         self._say(_NOTES_ID, "\n".join(line for line in notes if line))
+        self._say(_GROUP_ID, group_line(view))
         self._read_out(view)
 
     # --- the workspace --------------------------------------------------------------
+
+    def on_mount(self) -> None:
+        """Measure the room for the rows after every layout of the screen."""
+        # Not only on a resize: a line above the heatmap can come, go or wrap.
+        self.screen.screen_layout_refresh_signal.subscribe(
+            self, self._measure_room, immediate=True
+        )
 
     def update_analysis(self) -> None:
         """Leave the opened groups when their tree changes, then follow the frame."""
@@ -233,7 +253,7 @@ class CorrelationView(LabView):
             self.dropped_names(),
             self._similarity_used(),
             self._grouping,
-            rows_that_fit(self.size.height, self.size.width),
+            self._rows_fitting(),
         )
         if basis != self._opened_basis:
             self._opened, self._opened_basis = (), basis
@@ -306,6 +326,40 @@ class CorrelationView(LabView):
         if view is not None:
             self._opened = (*view.path, message.row)
             self.update_analysis()
+
+    # --- the room for the rows ------------------------------------------------------
+
+    def _rows_fitting(self) -> tuple[int, int]:
+        """The rows the top level can have, and those an open group can."""
+        width, names = self.size.width, self._names()
+        room = self._room
+        if room is None:
+            room = self.size.height - _FIRST_GUESS_BESIDE
+        return (
+            rows_that_fit(room, width, names),
+            rows_that_fit(room - group_lines(width), width, names),
+        )
+
+    def _measure_room(self, _screen: object) -> None:
+        # A hidden screen, or one without figures, has no sizes to go by.
+        if not (self.display and self.region and self.body_shown):
+            return
+        room = self._room_laid_out()
+        if room != self._room:
+            self._room = room
+            # The layout is still under way: the screen is changed after it.
+            self.call_next(self.update_analysis)
+
+    def _room_laid_out(self) -> int:
+        """The screen rows the present layout leaves for the rows of the heatmap."""
+        # The note about an open group and the readout follow what is on screen, and so
+        # the grouping: their lines are counted as free and a number that does not
+        # follow it is kept for the readout, or the grouping would never settle.
+        free = self.query_one(f"#{_SCROLL_ID}").outer_size.height
+        for line_id in (_GROUP_ID, _READOUT_ID):
+            line = self.query_one(f"#{line_id}", Static)
+            free += line.outer_size.height if line.display else 0
+        return free - readout_lines(self.size.width) - LINES_ABOVE
 
     # --- what is held ---------------------------------------------------------------
 

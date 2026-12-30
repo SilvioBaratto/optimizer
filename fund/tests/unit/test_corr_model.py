@@ -17,6 +17,7 @@ from fund.tui._views.corr_model import (
     missing_sentence,
     next_similarity,
     readout,
+    readout_lines,
     rows_that_fit,
     settings_line,
     similarity_notes,
@@ -275,9 +276,20 @@ def test_the_screen_says_what_it_is_working_out() -> None:
 # --- what fits ------------------------------------------------------------------
 
 
-def test_the_rows_that_fit_grow_with_the_panel_and_are_never_under_two() -> None:
-    assert rows_that_fit(1, 10) == 2
-    assert rows_that_fit(16, 78) < rows_that_fit(40, 78)
+def test_the_rows_that_fit_follow_the_room_left_and_are_never_under_two() -> None:
+    assert rows_that_fit(-1, 10, 20) == 2
+    assert rows_that_fit(8, 78, 20) == 8
     # The cells take two columns a name, so a narrow panel holds fewer rows.
-    assert rows_that_fit(60, 50) < rows_that_fit(60, 150)
+    assert rows_that_fit(60, 50, 200) < rows_that_fit(60, 150, 200)
     assert 4 <= tree_width(20) <= tree_width(200) <= 16
+
+
+def test_room_beyond_the_names_changes_nothing() -> None:
+    assert rows_that_fit(40, 78, 12) == rows_that_fit(12, 78, 12) == 12
+
+
+@pytest.mark.parametrize(("width", "lines"), [(150, 1), (80, 1), (40, 2)])
+def test_a_narrow_panel_keeps_a_second_line_for_the_readout(
+    width: int, lines: int
+) -> None:
+    assert readout_lines(width) == lines

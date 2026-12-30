@@ -35,10 +35,12 @@ __all__ = [
     "effective_similarity",
     "flat_line",
     "group_line",
+    "group_lines",
     "heat_rows",
     "missing_sentence",
     "next_similarity",
     "readout",
+    "readout_lines",
     "rows_that_fit",
     "settings_line",
     "similarity_notes",
@@ -57,13 +59,16 @@ _MIN_TREE, _MAX_TREE = 4, 16
 _TREE_SHARE = 8
 # The cursor's mark before a label and the space after it.
 _LABEL_MARGINS = 2
-# Screen rows taken by what is not a row of the heatmap: the chips, the header, the
-# settings, two notes, the readout and the line of column marks. Anything beyond that
-# scrolls the heatmap.
-_ROWS_BESIDE_HEATMAP = 7
 
 _CHOSEN, _UNCHOSEN = "● ", "  "
 _BETWEEN = "×"  # noqa: RUF001 - a multiplication sign, not the letter
+# The longest readout there can be: two labels at their longest and the wordiest
+# figure.
+_LONGEST_READOUT = (
+    f"{'X' * _LABEL_CHARS} {_BETWEEN} {'X' * _LABEL_CHARS}"
+    "   average covariance a year +0.0000"
+)
+_GROUP_NOTE = "Inside a group of {held} names; ⌫ goes back"
 _GREYED = "⊘ "
 _FIGURE_WORDS = {
     CorrFigure.CORRELATION: "Correlation",
@@ -288,7 +293,7 @@ def group_line(view: CorrView) -> str:
     if not view.path:
         return ""
     held = sum(len(members) for members in view.members)
-    return f"Inside a group of {held} names; ⌫ goes back"
+    return _GROUP_NOTE.format(held=held)
 
 
 def missing_sentence(book: PriceColumns, analysis: CorrAnalysis) -> str:
@@ -339,23 +344,50 @@ def tree_width(width: int) -> int:
     return max(_MIN_TREE, min(_MAX_TREE, width // _TREE_SHARE))
 
 
-def rows_that_fit(height: int, width: int) -> int:
-    """Return how many rows a heatmap on a screen of this size can draw.
-
-    It depends on the screen's size alone, so that what is on screen never changes the
-    number and with it the grouping.
+def rows_that_fit(room: int, width: int, names: int) -> int:
+    """Return how many rows a heatmap can draw.
 
     Args:
-        height: Rows of the screen.
+        room: Screen rows left for the rows of the heatmap.
         width: Columns of the screen.
+        names: How many names are analysed.
 
     Returns:
-        The rows that leave room for the rest of the screen and whose columns fit
-        beside the tree and the labels, never under two.
+        The rows that fit in ``room`` and whose columns fit beside the tree and the
+        labels, no more than there are names and never under two.
     """
     beside = tree_width(width) + _LABEL_CHARS + _LABEL_MARGINS
     across = (width - beside) // CELL_WIDTH
-    return max(_MIN_ROWS, min(height - _ROWS_BESIDE_HEATMAP, across))
+    return max(_MIN_ROWS, min(room, across, names))
+
+
+def readout_lines(width: int) -> int:
+    """Return the lines to keep for the readout, whichever cell is chosen.
+
+    Args:
+        width: Columns of the screen.
+
+    Returns:
+        The lines the longest readout there can be takes at that width.
+    """
+    return _wrapped_lines(_LONGEST_READOUT, width)
+
+
+def group_lines(width: int) -> int:
+    """Return the lines the note about an open group takes.
+
+    Args:
+        width: Columns of the screen.
+
+    Returns:
+        The lines at that width.
+    """
+    # Three digits: more names than a source can hold.
+    return _wrapped_lines(_GROUP_NOTE.format(held=999), width)
+
+
+def _wrapped_lines(text: str, width: int) -> int:
+    return -(-len(text) // max(width, 1))
 
 
 def _label(members: Sequence[str]) -> str:

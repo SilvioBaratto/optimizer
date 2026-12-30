@@ -439,13 +439,18 @@ def left_out_line(book: PricedBook, period: Period, *, whole: str = "portfolio")
         whole: What the names belong to, such as ``list``.
 
     Returns:
-        The line, or an empty string when nothing is missing.
+        The line, or an empty string when nothing is missing. Where it names both
+        what the user left out and what has no prices, the user's are marked
+        ``(left out)``.
     """
-    unpriced = (
+    unpriced = [
         f"{strip_control(ticker)} ({reason_words(reason)})"
         for ticker, reason in book.left_out
-    )
-    names = ", ".join((*(strip_control(t) for t in period.dropped), *unpriced))
+    ]
+    # Beside names that say why, a bare one would read as having the same reason.
+    mark = " (left out)" if unpriced else ""
+    dropped = (f"{strip_control(ticker)}{mark}" for ticker in period.dropped)
+    names = ", ".join((*dropped, *unpriced))
     return f"Without {names}: not your full {whole}" if names else ""
 
 

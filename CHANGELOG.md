@@ -199,10 +199,11 @@ The entries under Security affect privacy or configuration and come first.
   information) and `h` the next linkage (Ward at first, then single, complete, average,
   weighted, centroid, median); the cells are always the sample figure. The arrows or a click
   choose a cell, read out with both names and its sign, and a negative cell carries a minus
-  sign as well as its colour. With more names than rows each row is a group, its cells the
-  average over pairs; `enter` or a click on a group's label opens it and `backspace` returns.
-  A name whose price never moves is left out and named. Under 20 shared days the screen says
-  what limits them and offers to leave it out (`x`, and `X` puts all back).
+  sign as well as its colour. With more names than the panel has rows for, counted from the
+  room the lines above the heatmap leave, each row is a group, its cells the average over
+  pairs; `enter` or a click on a group's label opens it and `backspace` returns. A name whose
+  price never moves is left out and named. Under 20 shared days the screen says what limits
+  them and offers to leave it out (`x`, and `X` puts all back).
 - **fund**: on `CORR`, distance correlation is greyed above 50 names and Pearson is used
   instead: it needed 9 s for 50 names over 1,250 days, 36 s for 100 and 145 s for 200, while
   every other similarity stayed under 10 s for 200 names (measured on the host, not in the
@@ -214,12 +215,12 @@ The entries under Security affect privacy or configuration and come first.
   reads the prices and stored facts of a source, and `fund.lab_measures.list_rows` and
   `fund.lab_correlation.correlation_view` compute the figures.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
-  analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
+  analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
   (chips, or `s`) over 1, 3, 5 years or all stored prices (`w`), and share that choice. The header says the history is
   simulated from these weights, names the holding that cuts it short, which `x` leaves out
-  (`X` puts it back), names what is left out and why, and flags prices more than 4 days
-  old. They read when shown, on a new portfolio or source and on `r`, never on the poll
+  (`X` puts it back), names what is left out and why (beside those, your own are marked
+  `(left out)`), and flags prices more than 4 days old. They read when shown, on a new portfolio or source and on `r`, never on the poll
   tick; a new window or left-out holding is computed again from what was read. To keep the
   command bar usable beside the extra menu, the menu titles drop their arrows on terminals
   narrower than 92 columns. When a price cannot be converted to the base currency (the

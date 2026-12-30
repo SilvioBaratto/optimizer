@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from fund.analysis_left_out import LeftOutReason
 from fund.analysis_types import (
     AnalysisSource,
@@ -222,8 +224,32 @@ def test_the_shared_period_header_names_the_limiter_and_who_is_missing() -> None
 
     assert lines == (
         "Since 2024-03-04, limited by NEWF · prices to 2024-03-29",
-        "Without AAA, OLD (delisted): not your full list",
+        "Without AAA (left out), OLD (delisted): not your full list",
     )
+
+
+@pytest.mark.parametrize(
+    ("dropped", "unpriced", "warning"),
+    [
+        (("AAA", "BBB"), (), "Without AAA, BBB: not your full list"),
+        (
+            (),
+            (("OLD", LeftOutReason.DELISTED),),
+            "Without OLD (delisted): not your full list",
+        ),
+    ],
+)
+def test_one_kind_of_missing_name_needs_no_mark_of_the_user_s_choice(
+    dropped: tuple[str, ...],
+    unpriced: tuple[tuple[str, LeftOutReason], ...],
+    warning: str,
+) -> None:
+    book = _book(left_out=unpriced, columns=("NEWF",))
+    period = Period(dt.date(2024, 3, 4), _TODAY, 25, (), dropped)
+
+    lines = shared_header_lines(book, period, today=_TODAY)
+
+    assert lines[-1] == warning
 
 
 def test_fewer_than_twenty_shared_days_give_no_figures() -> None:

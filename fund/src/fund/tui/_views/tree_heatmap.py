@@ -27,10 +27,10 @@ from fund.tui.charts.theme import HEAT_BUCKET_LIMIT, style_for
 if TYPE_CHECKING:
     from textual import events
 
-__all__ = ["TreeHeatmap"]
+__all__ = ["LINES_ABOVE", "TreeHeatmap"]
 
 # The lines above the first row: the mark of the cursor's column.
-_LINES_ABOVE = 1
+LINES_ABOVE = 1
 _ROW_MARK = "▸"
 _COLUMN_MARK = "▼"
 _CURSOR = Style(reverse=True)
@@ -137,7 +137,7 @@ class TreeHeatmap(Widget):
     def on_click(self, event: events.Click) -> None:
         """Choose the cell under the pointer, or open the row whose label it is on."""
         event.stop()
-        row = event.y - _LINES_ABOVE
+        row = event.y - LINES_ABOVE
         if not 0 <= row < len(self._heat_rows):
             return
         column = (event.x - self._cells_start()) // CELL_WIDTH
@@ -180,7 +180,7 @@ class TreeHeatmap(Widget):
         self.refresh()
         # A screen too short for the rows scrolls them; the cursor stays in sight.
         if isinstance(self.parent, Widget):
-            line = Region(0, cell[0] + _LINES_ABOVE, 1, 1)
+            line = Region(0, cell[0] + LINES_ABOVE, 1, 1)
             self.parent.scroll_to_region(line, animate=False)
         self.post_message(self.CellChosen(*cell))
 

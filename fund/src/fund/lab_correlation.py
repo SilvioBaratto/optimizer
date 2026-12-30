@@ -101,7 +101,11 @@ def _level(
 
 
 def _open_path(
-    distances: _Matrix, grouping: Grouping, max_rows: int, path: tuple[int, ...]
+    distances: _Matrix,
+    grouping: Grouping,
+    max_rows: int,
+    open_rows: int,
+    path: tuple[int, ...],
 ) -> tuple[_Matrix, list[list[int]], npt.NDArray[np.intp], tuple[int, ...]]:
     """Follow ``path`` down the groups for as long as it names one.
 
@@ -116,7 +120,7 @@ def _open_path(
             break
         positions = positions[rows[choice]]
         within = distances[np.ix_(positions, positions)]
-        linkage, rows = _level(within, grouping, max_rows)
+        linkage, rows = _level(within, grouping, open_rows)
         opened.append(choice)
     return linkage, rows, positions, tuple(opened)
 
@@ -168,6 +172,7 @@ def _arranged(
     grouping: Grouping,
     *,
     max_rows: int,
+    open_rows: int,
     tree_width: int,
     path: tuple[int, ...],
 ) -> tuple[list[npt.NDArray[np.intp]], tuple[str, ...], tuple[int, ...]]:
@@ -175,7 +180,7 @@ def _arranged(
     if returns.shape[1] < 2:
         return [np.arange(1)] * returns.shape[1], (), ()
     linkage, rows, positions, opened = _open_path(
-        _distances(returns, similarity), grouping, max_rows, path
+        _distances(returns, similarity), grouping, max_rows, open_rows, path
     )
     tree = _tree_lines(linkage, rows, tree_width)
     return [positions[row] for row in rows], tree, opened
@@ -213,6 +218,7 @@ def correlation_view(
     similarity: Similarity | str = Similarity.PEARSON,
     grouping: Grouping | str = Grouping.WARD,
     max_rows: int,
+    open_rows: int | None = None,
     tree_width: int,
     path: tuple[int, ...] = (),
     periods: int,
@@ -230,6 +236,8 @@ def correlation_view(
         grouping: A ``Grouping`` or its value: how the tree joins them.
         max_rows: Rows the caller can draw; under 2 is taken as 2. With more names
             than this, each row is a group of names.
+        open_rows: Rows the caller can draw once a group is open; under 2 is taken as
+            2, and ``None`` for as many as ``max_rows``.
         tree_width: Characters in each line of the tree.
         path: Rows chosen so far, outermost first, each opening that row's group of
             the level before it. It is cut at the first row that is no group.
@@ -249,6 +257,7 @@ def correlation_view(
         Similarity(similarity),
         Grouping(grouping),
         max_rows=max(max_rows, _MIN_ROWS),
+        open_rows=max(max_rows if open_rows is None else open_rows, _MIN_ROWS),
         tree_width=tree_width,
         path=path,
     )
@@ -277,6 +286,7 @@ def book_correlation(
     window: Window | str,
     dropped: frozenset[str],
     max_rows: int,
+    open_rows: int | None = None,
     tree_width: int,
     figure: CorrFigure | str = CorrFigure.CORRELATION,
     similarity: Similarity | str = Similarity.PEARSON,
@@ -290,6 +300,7 @@ def book_correlation(
         window: A ``Window`` or its value, counted back from the period's end.
         dropped: Names to leave out; names the book does not price are ignored.
         max_rows: As for :func:`correlation_view`.
+        open_rows: As for :func:`correlation_view`.
         tree_width: As for :func:`correlation_view`.
         figure: As for :func:`correlation_view`.
         similarity: As for :func:`correlation_view`.
@@ -317,6 +328,7 @@ def book_correlation(
         similarity=similarity,
         grouping=grouping,
         max_rows=max_rows,
+        open_rows=open_rows,
         tree_width=tree_width,
         path=path,
         periods=periods_per_year(returns.index),
