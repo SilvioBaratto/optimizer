@@ -24,6 +24,7 @@ from fund.schemas.candidates import (
     ConstraintCheck,
 )
 from fund.schemas.constraint_set import (
+    MOMENT_ESTIMATOR_MAP,
     Bounds,
     ConstraintSet,
     EsgPolicy,
@@ -59,7 +60,7 @@ from fund.schemas.structured import (
 from fund.schemas.views import View, ViewKind, ViewSet
 
 # Plain ``sorted()`` order, which the surface tests pin; ruff's isort-style order
-# would lift the one constant to the top.
+# would lift the constants to the top.
 __all__ = [  # noqa: RUF022
     "AllocDecision",
     "Bounds",
@@ -79,6 +80,7 @@ __all__ = [  # noqa: RUF022
     "KnowledgeAnswers",
     "KnowledgeLevel",
     "LossReaction",
+    "MOMENT_ESTIMATOR_MAP",
     "MiFIDAnswers",
     "MiFIDQuestion",
     "MomentsEstimator",

@@ -21,10 +21,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MAX_LIST_NAMES",
+    "RETURN_FAILURE",
+    "RETURN_METHODS",
+    "RISK_FAILURE",
+    "RISK_METHODS",
     "SLOW_LIMITS",
     "CorrAnalysis",
     "CorrFigure",
     "CorrView",
+    "Estimates",
     "Grouping",
     "InstrumentList",
     "LabBook",
@@ -92,10 +97,30 @@ class Grouping(str, Enum):
     MEDIAN = "median"
 
 
+# The library's expected return and covariance estimators by value, without implied
+# covariance, which needs option data.
+RETURN_METHODS = ("empirical", "shrunk", "ew", "equilibrium")
+RISK_METHODS = (
+    "empirical",
+    "ledoit_wolf",
+    "oas",
+    "shrunk",
+    "ew",
+    "regime_adjusted_ew",
+    "gerber",
+    "graphical_lasso_cv",
+    "denoise",
+    "detone",
+)
+
+# A return and a risk method can share a value, so a failure names its side.
+RETURN_FAILURE = "return:"
+RISK_FAILURE = "risk:"
+
 # Most names each method handles in under ten seconds on five years of days; a method
 # not listed stays under that for a list of any length.
-SLOW_LIMITS: Mapping[Similarity, int] = MappingProxyType(
-    {Similarity.DISTANCE_CORRELATION: 50}
+SLOW_LIMITS: Mapping[str, int] = MappingProxyType(
+    {Similarity.DISTANCE_CORRELATION: 50, "graphical_lasso_cv": 300}
 )
 
 
@@ -317,3 +342,57 @@ class CorrAnalysis:
     period: Period
     names: int
     view: CorrView | None
+
+
+@dataclass(frozen=True)
+class Estimates:
+    """Each name's yearly return and volatility under each method asked for.
+
+    Methods are keyed by their value in ``RETURN_METHODS`` or ``RISK_METHODS``. One
+    that failed has no figures, only its sentence in ``failed``.
+
+    Attributes:
+        returns_by_method: Return a year of each name, by return method.
+        volatility_by_method: Volatility a year of each name, by risk method.
+        average_correlation: Mean correlation over the pairs of names, by risk method;
+            empty with one name.
+        portfolio_return: Return a year of the weighted names, by return method;
+            empty without weights.
+        portfolio_volatility: Volatility a year of the weighted names, by risk method;
+            empty without weights.
+        failed: Why a method has no figures, keyed by ``RETURN_FAILURE`` or
+            ``RISK_FAILURE`` followed by the method.
+        names: The tickers the figures cover, in the order of the returns.
+        flat: Tickers whose price never moved, which have no figures.
+    """
+
+    returns_by_method: Mapping[str, Mapping[str, float]]
+    volatility_by_method: Mapping[str, Mapping[str, float]]
+    average_correlation: Mapping[str, float]
+    portfolio_return: Mapping[str, float]
+    portfolio_volatility: Mapping[str, float]
+    failed: Mapping[str, str]
+    names: tuple[str, ...]
+    flat: tuple[str, ...] = ()
+
+    def return_failure(self, method: str) -> str | None:
+        """Say why a return method has no figures.
+
+        Args:
+            method: A value of ``RETURN_METHODS``.
+
+        Returns:
+            The sentence, or ``None`` when the method did not fail.
+        """
+        return self.failed.get(RETURN_FAILURE + method)
+
+    def risk_failure(self, method: str) -> str | None:
+        """Say why a risk method has no figures.
+
+        Args:
+            method: A value of ``RISK_METHODS``.
+
+        Returns:
+            The sentence, or ``None`` when the method did not fail.
+        """
+        return self.failed.get(RISK_FAILURE + method)

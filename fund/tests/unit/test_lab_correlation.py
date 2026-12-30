@@ -20,6 +20,7 @@ from optimizer.distance import DistanceEstimatorType
 from fund.lab_correlation import book_correlation, correlation_view
 from fund.lab_types import (
     MAX_LIST_NAMES,
+    RISK_METHODS,
     SLOW_LIMITS,
     CorrAnalysis,
     CorrFigure,
@@ -402,9 +403,10 @@ def test_the_choices_are_the_ones_the_library_offers() -> None:
     }
 
 
-def test_a_size_limit_is_listed_only_when_a_list_can_exceed_it() -> None:
-    assert all(limit < MAX_LIST_NAMES for limit in SLOW_LIMITS.values())
-    assert set(SLOW_LIMITS) <= set(Similarity)
+def test_a_size_limit_is_listed_only_for_a_method_the_screens_offer() -> None:
+    assert set(SLOW_LIMITS) <= {*Similarity, *RISK_METHODS}
+    # Holdings and candidates have no cap, so a risk method's limit may pass a list's.
+    assert all(SLOW_LIMITS.get(each, 0) < MAX_LIST_NAMES for each in Similarity)
 
 
 # --- from a book ----------------------------------------------------------------

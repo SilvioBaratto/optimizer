@@ -253,8 +253,9 @@ def similarity_notes(chosen: Similarity, names: int) -> tuple[str, ...]:
     """
     used = effective_similarity(chosen, names)
     notes = []
-    for similarity, limit in SLOW_LIMITS.items():
-        if names <= limit:
+    for similarity in Similarity:
+        limit = SLOW_LIMITS.get(similarity)
+        if limit is None or names <= limit:
             continue
         note = f"{_GREYED}{_SIMILARITY_WORDS[similarity]}: too slow above {limit} names"
         if similarity is chosen:

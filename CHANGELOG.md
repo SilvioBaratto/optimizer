@@ -214,6 +214,16 @@ The entries under Security affect privacy or configuration and come first.
   writes yet, and a record that cannot be read is not listed), `fund.observe_lab.lab_book`
   reads the prices and stored facts of a source, and `fund.lab_measures.list_rows` and
   `fund.lab_correlation.correlation_view` compute the figures.
+- **fund**: the figures for comparing estimation methods, which no screen shows yet.
+  `fund.lab_estimates.estimates` gives each name's return a year under the sample, shrunk,
+  exponentially weighted and equilibrium estimators, its volatility a year under every
+  covariance estimator of the library but implied, the average correlation and, for holdings
+  and candidates, the portfolio's figures (equilibrium uses their weights, or equal ones for a
+  list). A method that cannot run on the data says so in one fixed sentence; the
+  exponentially weighted ones need 40 days. A name whose price never moves is named and left
+  out. `candidate_marks` names the methods behind a run's candidates. Graphical lasso is
+  marked as slow above 300 names: it needed 3 s for 200 names over 1,250 made-up days, 7 to
+  8 s for 300 and 12 to 15 s for 400 (measured on the host).
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
