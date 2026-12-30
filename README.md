@@ -521,11 +521,11 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with thirty functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-two functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
 brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
 data, TICKETS (a portfolio's paper tickets), the five market-wide screens of the Macro
-menu (ECO, FX, MKTS, TOP and CAL) and TABLE,
+menu (ECO, FX, MKTS, TOP and CAL), RISK and PORT of the Analytics menu and TABLE,
 a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
 chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
 on an indexed column, and the cockpit adds no index). The twelve screens follow the linked
@@ -548,6 +548,18 @@ currency and flag data as stale when it is older than 4 days (profile, analysts,
 insiders, company and macro news, events, daily economic series, currency rates), 10 days
 (financials, options, filings, calendars, ETF data, market summary) or 40 days (monthly
 economic series).
+
+**RISK** and **PORT** show figures on the portfolio picked in the header: what it holds, or
+one of the four candidates of its latest run. They are computed from stored prices as if
+today's weights had been held all along, so they are a simulated history, not what the
+portfolio did, and the screens say so. RISK gives the one-day value at risk and expected
+shortfall, volatility, drawdown and each holding's share of the risk. PORT gives the
+return and risk ratios, the comparison with the portfolio's benchmark, the growth of 100,
+a rolling 6-month figure, what the portfolio is made of and which holdings or sectors
+earned the return. Both look back 1, 3 or 5 years or over all shared prices, name what
+they had to leave out, can leave out a holding whose short history cuts the period, and
+only read.
+
 Every action it takes (approve, reject, freeze, settings edits, starting a data job) lands
 in the audit log;
 approving a rebalance gate's candidate, a killswitch, a re-arm and every action

@@ -116,7 +116,7 @@ benchmark, both rebased to 100. It reads five years, opens on `1Y`, and `MAX` re
 every stored bar. Charts, GP's and the Performance NAV chart alike: the wheel zooms about
 the pointer, a drag pans, a click pins the crosshair and its readout, `←`/`→` move it,
 `+`/`-` zoom, `0` shows everything, and the buttons above the plot set the range
-(`1M 3M 6M 1Y 5Y MAX`); the charts of FA, ECO, FX and TABLE take the same. A chart smaller
+(`1M 3M 6M 1Y 5Y MAX`); the charts of FA, ECO, FX, TABLE, RISK and PORT take the same. A chart smaller
 than 24 columns by 6 rows is replaced by one line of text. Charts only read and draw.
 
 **SEC, DES, FA and ANR** are the twelfth to fifteenth functions, in the menu's Markets
@@ -211,7 +211,31 @@ link written as text and never opened; `PageUp`, `PageDown`, `Home` and `End` sc
 after 10 days; a click or `enter` on a row with a ticker links the workspace to it when
 the ticker is a stored listing.
 
-**TABLE** (database browser) is a thirtieth function, in the menu's Research group, one
+**RISK and PORT** are the thirtieth and thirty-first functions, in the menu's Analytics
+group, one panel each, and read well side by side. They take no instrument: both follow the
+portfolio picked in the header and analyse the same thing. The source chips (or `s`) choose
+what you hold or one of the four candidates of the latest run that stores them, and
+`1Y 3Y 5Y MAX` (or `w`) how far back to look. The figures apply today's weights, held
+constant, to stored prices: a simulated history, not what the portfolio did (that is
+**Performance**), and the header says so. Holdings are weighted at market value with cash,
+which earns nothing; a book that cannot be marked uses the weights it was bought at, and
+says so. Prices are converted to the portfolio's base currency, and a holding with no
+usable price or exchange rate is left out and named. The history is the one every holding
+shares: when a young holding cuts it short the header names it, `x` leaves it out (the
+others are scaled up, cash unchanged) and `X` puts all back. Under 20 shared days there are
+no figures, and prices older than 4 days are flagged `stale`. **RISK** shows one-day value
+at risk and expected shortfall at 95% and 99% (the 99% ones from 100 days), with amounts
+for your holdings, volatility, maximum drawdown, each holding's share of the risk (`m`
+switches between volatility and expected shortfall) and a drawdown chart. **PORT** shows
+the return a year, volatility, Sharpe and Sortino (zero risk-free rate), drawdown, best and
+worst day, beta and tracking error against the portfolio's benchmark, the growth of 100, a
+rolling 6-month chart of volatility, Sharpe or beta (`m`, from more than 126 days), what the
+portfolio is made of (`c`: asset class, sector, currency) and which holdings or sectors
+earned the average yearly return (`h`). A benchmark with a shorter history is compared from
+its first day, where the growth chart then starts both lines. The arrow, page, `Home` and
+`End` keys scroll, `r` or `Reload` reads again, and the screens only read.
+
+**TABLE** (database browser) is the thirty-second function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
