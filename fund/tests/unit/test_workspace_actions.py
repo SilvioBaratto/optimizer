@@ -82,10 +82,17 @@ _APP_LEVEL_CHIPS: dict[str, tuple[str, ...]] = {
 # hands the keyboard to the menu bar, which the mouse reaches directly.
 _KEYBOARD_ONLY = frozenset({"focus_navigation"})
 
-_KEY_HINTS = {"left": "←", "right": "→", "enter": "↵", "plus": "+", "minus": "-"}
+_KEY_HINTS = {
+    "left": "←",
+    "right": "→",
+    "enter": "↵",
+    "backspace": "⌫",
+    "plus": "+",
+    "minus": "-",
+}
 
-# RISK, PORT and LIST grey these chips by what the screen holds, whatever the database
-# does.
+# RISK, PORT, LIST and CORR grey these chips by what the screen holds, whatever the
+# database does.
 _CONTENT_CHIPS = frozenset(
     {
         "next_source",
@@ -97,6 +104,8 @@ _CONTENT_CHIPS = frozenset(
         "add_name",
         "add_linked",
         "remove_name",
+        "open_group",
+        "close_group",
     }
 )
 

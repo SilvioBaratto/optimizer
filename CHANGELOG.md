@@ -199,8 +199,17 @@ The entries under Security affect privacy or configuration and come first.
   not audited, and one that cannot be saved is said in a notification. The help overlay now
   has one line for `LIST` and one for `RISK` and `PORT`, and folds its command-bar and mouse
   lines into one. A panel button no longer hides its key when its cell is narrow.
-- **fund**: `fund.lab_correlation.correlation_view` works out what a correlation heatmap of a
-  source's names shows (the `CORR` screen that draws it is not there yet). Names are ordered
+- **fund**: a new `CORR` screen in the Analytics menu, for thirty-four functions in all, shows
+  a correlation heatmap with its grouping tree for the source, window and left-out names that
+  `LIST` shows. `v` switches between correlation and covariance, `m` and `h` take the next
+  similarity and grouping, the arrows or a click choose a cell, which is read out with both
+  names and its sign, and `enter` or a click on a group's label opens the group, from which
+  `backspace` returns. A negative cell carries a minus sign as well as its colour. Under 20
+  shared days the screen says what limits them and offers to leave it out. The figures are
+  computed off the interface and only when an input changes. The help overlay names `CORR`'s
+  keys on the line of `RISK` and `PORT`.
+- **fund**: `fund.lab_correlation.correlation_view` works out what the `CORR` heatmap of a
+  source's names shows. Names are ordered
   by a grouping tree, drawn in box characters: Pearson distance with Ward linkage by default,
   or Kendall, Spearman, Gerber covariance, distance correlation or mutual information, with
   single, complete, average, weighted, centroid or median linkage. Each cell is the sample

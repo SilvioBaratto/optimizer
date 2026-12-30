@@ -39,6 +39,7 @@ from fund import observe
 from fund.tui import views as tui_views
 from fund.tui._views.anr import AnrView
 from fund.tui._views.cal import CalView
+from fund.tui._views.corr import CorrelationView
 from fund.tui._views.des import DesView
 from fund.tui._views.eco import EcoView
 from fund.tui._views.evt import EvtView
@@ -388,17 +389,21 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "RISK": (RiskView, ("s", "w", "x", "X", "r", "m")),
     "PORT": (PortView, ("s", "w", "x", "X", "r", "m", "c", "h")),
     "LIST": (InstrumentListView, _LIST_KEYS),
+    "CORR": (
+        CorrelationView,
+        ("s", "w", "x", "X", "r", "m", "l", "v", "h", "enter", "backspace"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# RISK and PORT share one help line, which names keys that go together at once.
+# RISK, PORT and CORR share one help line, which names keys that go together at once.
 _ANALYSIS_HELP_WORDS = (
-    "s/w source/window",
+    "s/w",
     "x/X out/back",
     "r reload",
-    "m c h switch",
+    "m switch",
 )
 # The help merges the screens into family lines (scroll, row cursor, paging and one line
 # for FA), so a function is named on every line of its family and each word listed here
@@ -432,7 +437,8 @@ _HELP_WORDS_BY_FUNCTION = {
     "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
     "RISK": _ANALYSIS_HELP_WORDS,
-    "PORT": _ANALYSIS_HELP_WORDS,
+    "PORT": (*_ANALYSIS_HELP_WORDS, "PORT c h"),
+    "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v h ↵ ⌫"),
     "LIST": (
         "s/w source/window",
         "l list",
@@ -447,6 +453,7 @@ _HELP_WORDS_BY_FUNCTION = {
     ),
 }
 _ROW_CURSOR_FUNCTIONS = (
+    "CORR",
     "LIST",
     "SEC",
     "FIL",

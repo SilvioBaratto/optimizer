@@ -62,14 +62,14 @@ def lists_env(request) -> Any:
 
 @pytest.mark.asyncio
 async def test_list_is_in_the_analytics_menu(lists_env) -> None:
-    assert len(FUNCTIONS) == 33
+    assert len(FUNCTIONS) == 34
     analytics = functions_by_group()["Analytics"]
-    assert [spec.code for spec in analytics] == ["RISK", "PORT", "LIST"]
+    assert [spec.code for spec in analytics] == ["RISK", "PORT", "LIST", "CORR"]
     spec = get_function("list")
     assert (spec.title, spec.accepts, spec.singleton) == ("Lists", Accepts.NONE, True)
     hints = [chip.key_hint for chip in spec.actions]
     assert hints == ["s", "w", "l", "r", "c", "m", "d", "+", "i", "-"]
-    assert FUNCTIONS[-2] is spec
+    assert FUNCTIONS[-3] is spec
 
     app = shell(lists_env)
     async with app.run_test(size=FULL) as pilot:

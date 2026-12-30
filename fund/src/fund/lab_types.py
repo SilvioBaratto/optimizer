@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from fund.analysis_left_out import LeftOutReason
-from fund.analysis_types import AnalysisSource
+from fund.analysis_types import AnalysisSource, Period
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_LIST_NAMES",
     "SLOW_LIMITS",
+    "CorrAnalysis",
     "CorrFigure",
     "CorrView",
     "Grouping",
@@ -300,3 +301,19 @@ class CorrView:
     tree: tuple[str, ...]
     flat: tuple[str, ...]
     path: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class CorrAnalysis:
+    """The correlation heatmap of a source over the days its names share.
+
+    Attributes:
+        period: The shared period, with what the user left out of it.
+        names: Names with prices that were not left out, those that never move
+            included.
+        view: The heatmap; ``None`` under two names or ``MIN_SHARED_DAYS`` days.
+    """
+
+    period: Period
+    names: int
+    view: CorrView | None

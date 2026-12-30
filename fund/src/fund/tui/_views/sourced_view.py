@@ -470,6 +470,17 @@ class SourcedView(ShellView):
         """
         return ""
 
+    def working_sentence(self, book: Any) -> str:
+        """Say what is being worked out while there are no figures yet.
+
+        Args:
+            book: What was read about the source.
+
+        Returns:
+            The sentence; ``calculating…`` by default.
+        """
+        return _CALCULATING
+
     def chart_rows(self, share: float = _CHART_SHARE) -> int:
         """Return the rows a chart takes at the screen's size now.
 
@@ -723,7 +734,7 @@ class SourcedView(ShellView):
         if held.book is None:
             return self.bookless_sentence(held)
         if analysis is None:
-            return _CALCULATING
+            return self.working_sentence(held.book)
         return self.figures_sentence(held.book, analysis)
 
     def _paint_offers(self, held: SourcedRead | None) -> None:

@@ -10,7 +10,16 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from fund.lab_types import CorrFigure, CorrView, Grouping, Similarity
+from fund.analysis_types import MIN_SHARED_DAYS, Window
+from fund.lab_types import (
+    CorrAnalysis,
+    CorrFigure,
+    CorrView,
+    Grouping,
+    LabBook,
+    Similarity,
+)
+from fund.periods import periods_per_year
 
 if TYPE_CHECKING:
     from skfolio.cluster import HierarchicalClustering
@@ -262,4 +271,57 @@ def correlation_view(
     )
 
 
-__all__ = ["correlation_view"]
+def book_correlation(
+    book: LabBook,
+    *,
+    window: Window | str,
+    dropped: frozenset[str],
+    max_rows: int,
+    tree_width: int,
+    figure: CorrFigure | str = CorrFigure.CORRELATION,
+    similarity: Similarity | str = Similarity.PEARSON,
+    grouping: Grouping | str = Grouping.WARD,
+    path: tuple[int, ...] = (),
+) -> CorrAnalysis:
+    """Arrange a book's names for a heatmap over the days they all have a price.
+
+    Args:
+        book: What was read about the source.
+        window: A ``Window`` or its value, counted back from the period's end.
+        dropped: Names to leave out; names the book does not price are ignored.
+        max_rows: As for :func:`correlation_view`.
+        tree_width: As for :func:`correlation_view`.
+        figure: As for :func:`correlation_view`.
+        similarity: As for :func:`correlation_view`.
+        grouping: As for :func:`correlation_view`.
+        path: As for :func:`correlation_view`.
+
+    Returns:
+        The shared period and, with two names and ``MIN_SHARED_DAYS`` days or more,
+        the heatmap; a covariance is a year of the period's own calendar.
+
+    Raises:
+        ValueError: ``window``, ``figure``, ``similarity`` or ``grouping`` is not a
+            known value.
+    """
+    # Loads skfolio, which importing this module must not.
+    from fund.analysis_period import shared_period
+
+    returns, period = shared_period(book.prices, window=window, dropped=dropped)
+    names = sum(1 for ticker in book.prices.columns if ticker not in dropped)
+    if names < _MIN_ROWS or period.days < MIN_SHARED_DAYS:
+        return CorrAnalysis(period, names, None)
+    view = correlation_view(
+        returns,
+        figure=figure,
+        similarity=similarity,
+        grouping=grouping,
+        max_rows=max_rows,
+        tree_width=tree_width,
+        path=path,
+        periods=periods_per_year(returns.index),
+    )
+    return CorrAnalysis(period, names, view)
+
+
+__all__ = ["book_correlation", "correlation_view"]

@@ -555,8 +555,8 @@ VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask ↵ ask, /clear, e export  Daily brief ←/→ day, ↵ deliberation, e export
- RISK PORT s/w source/window  x/X out/back  m c h switch  r reload
  LIST s/w source/window  l list  c new m rename d delete +/- name i linked
+ RISK PORT CORR s/w x/X out/back m switch r reload  PORT c h  CORR l v h ↵ ⌫
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
  DES ANR HDS INS EVT OMON MIX  ↑ ↓ PgUp PgDn Home End scroll  r reload

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -16,15 +17,19 @@ import pytest
 from optimizer.cluster import LinkageMethodType
 from optimizer.distance import DistanceEstimatorType
 
-from fund.lab_correlation import correlation_view
+from fund.lab_correlation import book_correlation, correlation_view
 from fund.lab_types import (
     MAX_LIST_NAMES,
     SLOW_LIMITS,
+    CorrAnalysis,
     CorrFigure,
     CorrView,
     Grouping,
+    LabBook,
+    LabSource,
     Similarity,
 )
+from fund.periods import periods_per_year
 
 _PERIODS = 252
 # Four turns of the patterns: mutual information cannot bin fewer than nine days.
@@ -387,3 +392,76 @@ def test_the_choices_are_the_ones_the_library_offers() -> None:
 def test_a_size_limit_is_listed_only_when_a_list_can_exceed_it() -> None:
     assert all(limit < MAX_LIST_NAMES for limit in SLOW_LIMITS.values())
     assert set(SLOW_LIMITS) <= set(Similarity)
+
+
+# --- from a book ----------------------------------------------------------------
+
+
+def _priced(returns: pd.DataFrame) -> pd.DataFrame:
+    """Return closes on weekdays whose daily returns are ``returns``."""
+    opening = pd.DataFrame(0.0, index=[0], columns=returns.columns)
+    closes = (1 + pd.concat([opening, returns])).cumprod() * 100
+    closes.index = pd.bdate_range("2025-01-06", periods=len(closes))
+    return closes
+
+
+def _book(prices: pd.DataFrame) -> LabBook:
+    return LabBook(
+        source=LabSource(list_name="made up"),
+        tickers=tuple(prices.columns),
+        weights=None,
+        base_currency="EUR",
+        run_asof=None,
+        candidate_method=None,
+        prices=prices,
+        left_out=(),
+        asof=prices.index[-1].date(),
+        names={},
+        currencies={},
+        sectors={},
+    )
+
+
+def _from_book(
+    prices: pd.DataFrame, *, dropped: frozenset[str] = frozenset(), **changes: Any
+) -> CorrAnalysis:
+    options: dict[str, Any] = {"max_rows": 20, "tree_width": 8} | changes
+    return book_correlation(_book(prices), window="max", dropped=dropped, **options)
+
+
+def test_a_book_is_arranged_over_the_days_its_names_share() -> None:
+    prices = _priced(_two_pairs())
+    prices.loc[prices.index[:4], "B2"] = np.nan
+
+    analysis = _from_book(prices, figure="covariance")
+
+    assert (analysis.names, analysis.period.days) == (4, _DAYS - 4)
+    assert analysis.period.start == prices.index[4].date()
+    assert analysis.view is not None
+    assert _names_of(analysis.view) == ["A", "A2", "B", "B2"]
+    # A year of the book's own calendar, which holds weekdays only.
+    shared = prices.iloc[4:].pct_change().iloc[1:]
+    expected = shared["A"].var() * periods_per_year(shared.index)
+    row = analysis.view.labels.index("A")
+    assert analysis.view.cells[row][row] == pytest.approx(expected)
+
+
+def test_a_left_out_name_is_not_analysed() -> None:
+    analysis = _from_book(_priced(_two_pairs()), dropped=frozenset({"B2", "ZZZ"}))
+
+    assert analysis.names == 3
+    assert analysis.view is not None
+    assert _names_of(analysis.view) == ["A", "A2", "B"]
+
+
+def test_one_name_has_no_view() -> None:
+    analysis = _from_book(_priced(_returns(A=(1,))))
+
+    assert (analysis.names, analysis.view) == (1, None)
+
+
+def test_under_20_shared_days_has_no_view() -> None:
+    analysis = _from_book(_priced(_two_pairs().iloc[:19]))
+
+    assert (analysis.period.days, analysis.view) == (19, None)
+    assert _from_book(_priced(_two_pairs().iloc[:20])).view is not None
