@@ -277,7 +277,7 @@ def _carried_base_prices(
     return converted.reindex(prices.index)
 
 
-def _unit_rescale(row_unit: str | None, target_unit: str | None) -> float:
+def unit_rescale(row_unit: str | None, target_unit: str | None) -> float:
     """Factor expressing a quote in ``row_unit`` as the same currency's ``target_unit``.
 
     Covers the minor/major flip of one currency (pence to pounds) that a listing can
@@ -349,7 +349,7 @@ def _load_price_frame(
             ((r.date, r.price_unit) for r in rows if r.price_unit), default=(None, None)
         )[1]
         closes = {
-            r.date: float(r.close) * _unit_rescale(r.price_unit, newest_unit)
+            r.date: float(r.close) * unit_rescale(r.price_unit, newest_unit)
             for r in rows
             if r.close is not None
         }

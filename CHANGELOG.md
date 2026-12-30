@@ -174,6 +174,70 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
+  analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
+  instrument. They analyse the header portfolio's holdings or a candidate of its latest run
+  (chips, or `s`) over 1, 3, 5 years or all stored prices (`w`), and share that choice. The header says the history is
+  simulated from these weights, names the holding that cuts it short, which `x` leaves out
+  (`X` puts it back), names what is left out and why, and flags prices more than 4 days
+  old. They read when shown, on a new portfolio or source and on `r`, never on the poll
+  tick; a new window or left-out holding is computed again from what was read. To keep the
+  command bar usable beside the extra menu, the menu titles drop their arrows on terminals
+  narrower than 92 columns. When a price cannot be converted to the base currency (the
+  book, its market weights or the benchmark), the cause is logged as a warning; the screen
+  still says it in words only.
+- **fund**: `RISK` shows one-day value at risk and expected shortfall at 95%
+  and 99% (the 99% ones read `—` under 100 days), with the amount in the base currency
+  for holdings that could be marked and have a stored value (taken on that whole value,
+  also while holdings are left out; never for a candidate); volatility a year, maximum
+  drawdown and the number of daily returns behind them; each holding's weight and share
+  of the risk with a bar, largest first (a holding that offsets the others shows its
+  negative share and no bar), by volatility or, on `m`, by expected shortfall at 95%; and
+  a drawdown chart, which gives way to one line on a short screen.
+- **fund**: `PORT` shows compounded return a year, volatility, Sharpe,
+  Sortino (zero risk-free rate), maximum drawdown, best and worst day; beta and tracking
+  error against the mandate's benchmark, saying from when or to when it is compared if
+  that is not the whole history, or why there is none; a growth-of-100 chart of the
+  simulated portfolio and the benchmark, both starting on the benchmark's first day where
+  that is later than the portfolio's, which the heading then names; a rolling 6-month
+  chart of volatility, Sharpe or beta (`m`), or a line saying why there is none; the
+  weight by asset class, sector or currency (`c`); and each holding's or sector's part of
+  the average (arithmetic) yearly return (`h`), which is labelled as such. Sector tables
+  that use a fund's reported weights say they are estimates. On a short screen the charts
+  give way to one line each.
+- **fund**: on `RISK` and `PORT` the arrow, page, Home and End keys scroll the tables that
+  run below the fold.
+- **fund**: the price read behind `RISK` and `PORT` (no table and no migration).
+  `fund.tools.prices.load_analysis_panel` returns the closes of the
+  asked tickers in the base currency, the date of the newest one, and each ticker it left out
+  with its reason (`fund.analysis_left_out.LeftOutReason`): `no_prices`, `delisted`, `stale`
+  (more than 10 days behind the newest close among them) or `no_fx`. Unlike the read behind
+  the candidate portfolios it never keeps a listing in its own currency: one with no rate, or
+  with no stored currency, is left out. A listing whose bars change unit (pence to pounds) is
+  read in one unit. `load_price_frame` behaves as before.
+- **fund**: the computation behind `RISK` and `PORT` (nothing is read or stored).
+  `fund.analysis_period.shared_period` finds the days every
+  analysed holding has a price, names the holding that cuts the history short (only one
+  that starts more than 7 days late, so differing exchange holidays name nothing) and returns
+  the daily returns: a missing day inside it is a zero return, and it ends at the earliest
+  last price, so a lagging listing adds no flat days. `reweight` shares the invested weight
+  among the holdings that stay, leaving cash as it was. `fund.analysis_measures` computes,
+  for constant weights with cash earning nothing and a zero risk-free rate, the one-day
+  value at risk and expected shortfall (95%, and 99% from 100 days), volatility, drawdown,
+  each holding's share of the risk, the compounded yearly return, Sharpe, Sortino (downside
+  below zero), best and worst day, beta and tracking error against the benchmark over the
+  shared days (from 20), and 126-day rolling figures. `fund.analysis_breakdown` splits the
+  weight by asset class, sector or currency and the average yearly return by holding or
+  sector. The limits, result types and choices are in `fund.analysis_types`.
+- **fund**: the reads behind `RISK` and `PORT` (read-only, no table and no migration).
+  `fund.observe_analysis.analysis_sources` lists what can be
+  analysed: the holdings and the four candidates of the newest run that stores a set, each
+  with why it cannot be or that it breaks a limit. `analysis_book` reads one of them: the
+  holdings at market weights with cash (as bought when the book cannot be marked) and the
+  latest NAV as their value, the closes in the base currency, the mandate's benchmark and
+  each holding's asset class, sectors and currency. `analysis_figures` computes every figure
+  and breakdown from that without reading again, and gives none under 20 shared days.
+  `fund.tools.universe.yahoo_sector_name` spells a fund's sector as a company profile does.
 - **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
   workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
   one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,

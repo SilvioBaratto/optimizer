@@ -1,14 +1,17 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of twenty-three functions: ten views (Posture · Deliberation ·
+A mission-control shell of thirty-two functions: ten views (Posture · Deliberation ·
 Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
-``GP`` price chart, the ten instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
-``HDS``, ``INS``, ``OMON``, ``FIL``, ``N`` and ``EVT``, the ``CAL`` market calendars and
-the ``TABLE`` browser of the database's tables, hosted one to four panels at a time in a
+``GP`` price chart, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
+``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the
+``TICKETS`` screen, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
+``CAL``, the ``RISK`` and ``PORT`` analysis screens and the ``TABLE`` browser of the
+database's tables, hosted one to four panels at a time in a
 :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
 portfolio. A menu bar and a command bar open the functions, and each panel carries a
 row of action chips that run the same actions as the keys. Every data surface is read
-from the model-free read model (``fund.observe``); the App owns all side effects:
+through the model-free read models (``fund.observe`` and its sibling modules); the App
+owns all side effects:
 
 * **Polling, not pushing.** ``ShellApp._poll`` runs on a ``set_interval``
   timer (``poll_interval``, ~2s) and repaints every visible view the way
@@ -31,7 +34,7 @@ from the model-free read model (``fund.observe``); the App owns all side effects
   ``fund.observe`` on a worker, builds a ``ChartSpec`` and hands it to a ``ChartView``,
   which holds no session and runs no action. Mouse input is coalesced onto a redraw
   timer, so a flood of moves costs one repaint per tick.
-* **Instrument screens only read.** The ten instrument screens follow the workspace's
+* **Instrument screens only read.** The twelve instrument screens follow the workspace's
   linked ticker and read one listing's stored data through ``fund.observe`` on a worker,
   in a ``READ ONLY`` transaction with a 5 s limit; ``CAL`` follows no ticker and reads
   one market-wide calendar the same way. None takes an action or converts a currency.
@@ -72,6 +75,7 @@ from textual.widgets import Footer, Header, Select, Static
 
 from fund.config import FundConfig, settings
 from fund.tui import ask as ask
+from fund.tui._mixins.analysis import AnalysisMixin
 from fund.tui._mixins.ask import _ASK_CONSEQUENCE as _ASK_CONSEQUENCE
 from fund.tui._mixins.ask import _ASK_GATE_VERBS as _ASK_GATE_VERBS
 from fund.tui._mixins.ask import (
@@ -191,6 +195,7 @@ class ShellApp(
     NamedLayoutsMixin,
     ChipsMixin,
     DbGateMixin,
+    AnalysisMixin,
     App[None],
 ):
     """Mission-control shell: a status header over one workspace of up to four panels.
@@ -558,7 +563,7 @@ class ShellApp(
         new_id = None if event.value is Select.NULL else uuid.UUID(str(event.value))
         if new_id == self._portfolio_id:
             return
-        self._portfolio_id = new_id
+        self._set_portfolio(new_id)
         self._refresh_runstate()
         self._refresh()
 
@@ -695,7 +700,7 @@ class ShellApp(
         keep showing a different portfolio from the one ``u`` / ``K`` / approvals act
         on, and re-choosing the old one would emit no change.
         """
-        self._portfolio_id = portfolio_id
+        self._set_portfolio(portfolio_id)
         if portfolio_id not in self._portfolio_ids:
             # ``set_options`` blanks the Select first; that echo would otherwise read
             # as a fund-wide pick and drop the focus just set.

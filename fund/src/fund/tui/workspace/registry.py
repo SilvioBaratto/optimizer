@@ -6,7 +6,8 @@ ten existing cockpit views are the first ten functions, derived from
 price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
 tickets ``TICKETS``, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
-``CAL`` and the database table list ``TABLE`` follow them; their keys and titles are in
+``CAL``, the portfolio analysis screens ``RISK`` and ``PORT`` and the database table
+list ``TABLE`` follow them; their keys and titles are in
 :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
@@ -260,12 +261,50 @@ _MACRO_SCREENS: tuple[FunctionSpec, ...] = (
     _macro_screen("cal", "Calendars"),
 )
 
+# One chip per key of the screen; each mirrors a binding of the screens' shared frame.
+_ANALYSIS_ACTIONS: tuple[ActionChip, ...] = (
+    ActionChip("Source", "next_source", "s"),
+    ActionChip("Window", "next_window", "w"),
+    ActionChip("Leave it out", "leave_out", "x"),
+    ActionChip("Put all back", "put_back", "X"),
+    ActionChip("Reload", "reload", "r"),
+)
+
+
+def _analysis_screen(key: str, title: str, *own: ActionChip) -> FunctionSpec:
+    """Build a screen of the header portfolio's figures, which follows no instrument.
+
+    ``own`` are the chips of the keys the screen adds to those of the shared frame.
+    """
+    return FunctionSpec(
+        key=key,
+        code=key.upper(),
+        title=title,
+        group=GROUP_ANALYTICS,
+        accepts=Accepts.NONE,
+        singleton=True,
+        actions=(*_ANALYSIS_ACTIONS, *own),
+    )
+
+
+_ANALYSIS_SCREENS: tuple[FunctionSpec, ...] = (
+    _analysis_screen("risk", "Risk", ActionChip("Measure", "switch_measure", "m")),
+    _analysis_screen(
+        "port",
+        "Portfolio analytics",
+        ActionChip("Rolling", "next_rolling", "m"),
+        ActionChip("Made of", "next_made_of", "c"),
+        ActionChip("Earned by", "next_earned_by", "h"),
+    ),
+)
+
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
     *_INSTRUMENT_SCREENS,
     _TICKETS,
     *_MACRO_SCREENS,
+    *_ANALYSIS_SCREENS,
     _TABLES,
 )
 

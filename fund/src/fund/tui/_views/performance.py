@@ -14,7 +14,7 @@ from textual.widgets import DataTable, Label, Static
 
 from fund import observe
 from fund.tui._views.shell import ShellView, _keep_cursor, _short_session
-from fund.tui.charts import ChartSpec, ChartView, style_for
+from fund.tui.charts import ChartView, legend_text
 from fund.tui.charts.builders import nav_spec
 from fund.tui.charts.frame import clean_text
 
@@ -47,9 +47,6 @@ _PERF_HORIZONS: tuple[str, ...] = ("1D", "1M", "YTD", "1Y", "max")
 _CHART_ID = "perf-chart"
 _CHART_LEGEND_ID = "perf-chart-legend"
 _CHART_LINE_ID = "perf-chart-line"
-_LEGEND_DOT = "●"
-_LEGEND_LABEL_CHARS = 24
-_REBASED_NOTE = " · rebased to 100"
 # Below this many rows the holdings table needs the room more than a curve does.
 _CHART_MIN_ROWS = 24
 # A curve needs a segment to draw, so one mark is a count and not a chart.
@@ -149,25 +146,6 @@ def _chart_line(nav: NavSeries | None, error: str | None, chart_shown: bool) -> 
     if error is not None:
         parts.append(f"NAV chart: could not refresh ({error}); showing the last read")
     return "; ".join(parts)
-
-
-def _legend_text(spec: ChartSpec) -> Text:
-    """Name the lines of the chart's first pane, each with a dot in its own colour.
-
-    The entries come from the spec the chart draws, so the names and the colours cannot
-    drift from the lines, and a benchmark that was left out of the spec is left out
-    here. The word beside each dot is what tells the lines apart where colour does not.
-    """
-    pane = spec.panes[0]
-    legend = Text()
-    for index, series in enumerate(pane.series):
-        if index:
-            legend.append("  ")
-        legend.append(_LEGEND_DOT, style=style_for(series.style))
-        legend.append(f" {clean_text(series.label, _LEGEND_LABEL_CHARS)}")
-    if pane.rebase:
-        legend.append(_REBASED_NOTE)
-    return legend
 
 
 @dataclass(frozen=True)
@@ -393,7 +371,7 @@ class PerformanceView(ShellView):
                 base_currency=nav.base_currency,
                 asof=nav.asof,
             )
-            legend = _legend_text(spec)
+            legend = legend_text(spec)
         self.legend_text = legend.plain
         self.query_one(f"#{_CHART_LEGEND_ID}", Static).update(legend)
         self.query_one(f"#{_CHART_ID}", ChartView).set_spec(spec)

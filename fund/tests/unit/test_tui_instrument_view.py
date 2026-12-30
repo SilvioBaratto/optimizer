@@ -54,6 +54,8 @@ from fund.tui._views.mix import ExposureView
 from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
+from fund.tui._views.port import PortView
+from fund.tui._views.risk import RiskView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui._views.tickets import TicketsView
@@ -380,11 +382,22 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "FX": (FxView, ("up", "down", "enter", "escape", "r")),
     "MKTS": (MktsView, ("up", "down", "enter", "escape", "r")),
     "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
+    "RISK": (RiskView, ("s", "w", "x", "X", "r", "m")),
+    "PORT": (PortView, ("s", "w", "x", "X", "r", "m", "c", "h")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
+# RISK and PORT share one help line, which names the keys that switch a view together.
+_ANALYSIS_HELP_WORDS = (
+    "s source",
+    "w window",
+    "x leave out",
+    "X put back",
+    "r reload",
+    "m c h switch",
+)
 # The help merges the screens into family lines (scroll, row cursor, paging and one line
 # for FA), so a function is named on every line of its family and each word listed here
 # must be on one of them. The screens of _ROW_CURSOR_FUNCTIONS keep a row cursor on the
@@ -416,6 +429,8 @@ _HELP_WORDS_BY_FUNCTION = {
     "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
     "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
+    "RISK": _ANALYSIS_HELP_WORDS,
+    "PORT": _ANALYSIS_HELP_WORDS,
 }
 _ROW_CURSOR_FUNCTIONS = (
     "SEC",

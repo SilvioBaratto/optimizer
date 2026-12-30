@@ -109,6 +109,7 @@ from fund.tui._views.performance import _PerformanceRead as _PerformanceRead
 from fund.tui._views.performance import _ratio as _ratio
 from fund.tui._views.performance import _read_performance as _read_performance
 from fund.tui._views.performance import _unsigned_pct as _unsigned_pct
+from fund.tui._views.port import PortView
 from fund.tui._views.posture import _HEALTH_BREACH as _HEALTH_BREACH
 from fund.tui._views.posture import _HEALTH_OK as _HEALTH_OK
 from fund.tui._views.posture import _HEALTH_UNREADABLE as _HEALTH_UNREADABLE
@@ -129,6 +130,7 @@ from fund.tui._views.posture import _roster_row as _roster_row
 from fund.tui._views.posture import _roster_row_or_error as _roster_row_or_error
 from fund.tui._views.posture import _RosterRow as _RosterRow
 from fund.tui._views.posture import _run_glyph as _run_glyph
+from fund.tui._views.risk import RiskView
 from fund.tui._views.sec import SecView
 from fund.tui._views.shell import _ERROR_TEXT_MAX as _ERROR_TEXT_MAX
 from fund.tui._views.shell import _PAINTED_SCOPE as _PAINTED_SCOPE
@@ -181,6 +183,8 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("mkts", "Market summary"),
     ("top", "Macro news"),
     ("cal", "Calendars"),
+    ("risk", "Risk"),
+    ("port", "Portfolio analytics"),
     ("table", "Tables"),
 )
 
@@ -216,6 +220,8 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "mkts": MktsView,
     "top": TopView,
     "cal": CalView,
+    "risk": RiskView,
+    "port": PortView,
     "table": TableView,
 }
 
@@ -261,7 +267,9 @@ __all__ = [
     "NewsView",
     "OmonView",
     "PerformanceView",
+    "PortView",
     "PostureView",
+    "RiskView",
     "SecView",
     "ShellView",
     "StackView",
