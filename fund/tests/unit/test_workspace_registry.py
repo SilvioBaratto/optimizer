@@ -66,7 +66,17 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("next_made_of", "c"),
         ("next_earned_by", "h"),
     ],
-    "list": [*_SOURCE_CHIPS, ("choose_list", "l"), _RELOAD_CHIP],
+    "list": [
+        *_SOURCE_CHIPS,
+        ("choose_list", "l"),
+        _RELOAD_CHIP,
+        ("new_list", "c"),
+        ("rename_list", "m"),
+        ("delete_list", "d"),
+        ("add_name", "+"),
+        ("add_linked", "i"),
+        ("remove_name", "-"),
+    ],
 }
 # TABLE closes the registry, after the Analytics screens.
 _AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1

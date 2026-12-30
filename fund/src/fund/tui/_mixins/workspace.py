@@ -370,6 +370,8 @@ class WorkspaceMixin(ShellHost):
         """
         self._follow_layout_in_selector()
         self._follow_ticker_in_label()
+        # A chip may depend on the linked instrument, which no view is told about.
+        self._refresh_chips()
         self._note_legacy_view()
         self._save_layout_soon()
 

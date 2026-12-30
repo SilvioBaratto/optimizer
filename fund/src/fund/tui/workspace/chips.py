@@ -71,6 +71,9 @@ class ChipButton(Button):
         super().__init__(chip_text(chip), compact=True)
         self.chip = chip
         self.can_focus = False
+        # A button's own line padding takes two columns the bar's cell width does not
+        # count, and the key would wrap out of sight. The stylesheet refuses a zero.
+        self.styles.line_pad = 0
 
 
 class ChipBar(Widget):

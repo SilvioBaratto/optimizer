@@ -188,8 +188,17 @@ The entries under Security affect privacy or configuration and come first.
   the first candidate, else the list used last in this session, else the first list by name;
   `s` goes to the next source, `l` (or the `List:` chip) picks a list, `w` changes the window,
   `r` reads the lists and prices again, and `enter` or a click opens the instrument. A name
-  without prices stays listed with the reason. The screen cannot yet create or edit a list,
-  and says when lists cannot be saved.
+  without prices stays listed with the reason. The screen says when lists cannot be saved.
+- **fund**: saved lists are made and changed on `LIST`, each key also a button. `c` makes a
+  list, which becomes the shown source; `m` renames and `d` deletes the list on screen, the
+  delete behind a confirm; `plus` adds an instrument found by name or ticker as the command
+  bar finds it, storing its Yahoo symbol; `i` adds the instrument linked in the cockpit and
+  `minus` removes the row under the cursor. List names are unique and a list holds at most 200
+  names. With the holdings or a candidate as the source the rows are read-only and only `c`
+  stays available. Changes are written to the LangGraph store on the background thread, are
+  not audited, and one that cannot be saved is said in a notification. The help overlay now
+  has one line for `LIST` and one for `RISK` and `PORT`, and folds its command-bar and mouse
+  lines into one. A panel button no longer hides its key when its cell is narrow.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run

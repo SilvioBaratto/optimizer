@@ -67,7 +67,8 @@ async def test_list_is_in_the_analytics_menu(lists_env) -> None:
     assert [spec.code for spec in analytics] == ["RISK", "PORT", "LIST"]
     spec = get_function("list")
     assert (spec.title, spec.accepts, spec.singleton) == ("Lists", Accepts.NONE, True)
-    assert [chip.key_hint for chip in spec.actions] == ["s", "w", "l", "r"]
+    hints = [chip.key_hint for chip in spec.actions]
+    assert hints == ["s", "w", "l", "r", "c", "m", "d", "+", "i", "-"]
     assert FUNCTIONS[-2] is spec
 
     app = shell(lists_env)
@@ -94,7 +95,7 @@ def test_no_lab_key_is_an_app_key() -> None:
 
     keys = _bound_keys(InstrumentListView)
 
-    assert "l" in keys
+    assert {"l", "c", "m", "d", "plus", "i", "minus"} <= keys
     assert keys & app_keys == {"r"}
 
 

@@ -311,6 +311,12 @@ _LISTS = FunctionSpec(
         ActionChip("Window", "next_window", "w"),
         ActionChip("List", "choose_list", "l"),
         ActionChip("Reload", "reload", "r"),
+        ActionChip("New list", "new_list", "c"),
+        ActionChip("Rename", "rename_list", "m"),
+        ActionChip("Delete", "delete_list", "d"),
+        ActionChip("Add", "add_name", "+"),
+        ActionChip("Add selected", "add_linked", "i"),
+        ActionChip("Remove", "remove_name", "-"),
     ),
 )
 

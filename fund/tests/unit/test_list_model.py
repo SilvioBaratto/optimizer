@@ -110,6 +110,24 @@ def test_another_portfolio_keeps_a_picked_list_but_not_its_own_sources() -> None
     assert weighed.for_new_portfolio() == LabSelection(window=Window.ONE_YEAR)
 
 
+def test_an_edited_list_becomes_the_pick_and_keeps_what_is_left_out() -> None:
+    followed = LabSelection(dropped=frozenset({"AAA"})).pinning("banks")
+
+    assert followed == LabSelection(_BANKS, dropped=frozenset({"AAA"}))
+    assert followed.pinning("banks") == followed
+
+
+def test_a_renamed_list_is_followed_only_by_its_own_pick() -> None:
+    picked = LabSelection(_BANKS, dropped=frozenset({"AAA"}))
+    other = LabSelection(_HRP)
+
+    renamed = picked.following_rename("banks", "lenders")
+
+    assert renamed.source == LabSource(list_name="lenders")
+    assert renamed.dropped == {"AAA"}
+    assert other.following_rename("banks", "lenders") is other
+
+
 def test_saved_lists_answer_by_name() -> None:
     saved = SavedLists((InstrumentList("banks", ("AAA",)),))
 

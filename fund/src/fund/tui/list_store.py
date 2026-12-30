@@ -62,6 +62,21 @@ class ListStore:
         """
         return self._attempt("list the lists", self._readable_lists, None)
 
+    def holds(self, name: str) -> bool | None:
+        """Say whether a record is kept under ``name``, readable or not.
+
+        A list that cannot be read is in neither :meth:`names` nor :meth:`load`, yet
+        :meth:`save` would replace it, so a new name is checked here.
+
+        Returns:
+            Whether the name is taken; ``None`` when the store failed.
+        """
+        return self._attempt(
+            "look a list up",
+            lambda: self._store.get(_NAMESPACE, _key(name)) is not None,
+            None,
+        )
+
     def load(self, name: str) -> InstrumentList | None:
         """The list kept under ``name``.
 

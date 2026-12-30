@@ -361,6 +361,8 @@ async def test_a_linked_symbol_reaches_every_instrument_function(
 # stand for. The line is one of at most 76 columns, so the words are short; the keys
 # are looked up in the view's real bindings so a renamed key fails here, not in use.
 _SCROLL_KEYS = ("up", "down", "pageup", "pagedown", "home", "end")
+_LIST_EDITING_KEYS = ("c", "m", "d", "plus", "minus", "i")
+_LIST_KEYS = ("s", "w", "l", "r", "up", "down", "enter", *_LIST_EDITING_KEYS)
 _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "SEC": (SecView, ("up", "down", "enter", "pageup", "pagedown", "home", "end", "r")),
     "DES": (DesView, (*_SCROLL_KEYS, "r")),
@@ -385,13 +387,13 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
     "RISK": (RiskView, ("s", "w", "x", "X", "r", "m")),
     "PORT": (PortView, ("s", "w", "x", "X", "r", "m", "c", "h")),
-    "LIST": (InstrumentListView, ("s", "w", "l", "r", "up", "down", "enter")),
+    "LIST": (InstrumentListView, _LIST_KEYS),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# RISK, PORT and LIST share one help line, which names keys that go together at once.
+# RISK and PORT share one help line, which names keys that go together at once.
 _ANALYSIS_HELP_WORDS = (
     "s/w source/window",
     "x/X out/back",
@@ -431,7 +433,18 @@ _HELP_WORDS_BY_FUNCTION = {
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
     "RISK": _ANALYSIS_HELP_WORDS,
     "PORT": _ANALYSIS_HELP_WORDS,
-    "LIST": ("s/w source/window", "l list", _MOVE_WORDS, _ENTER_WORDS, "r reload"),
+    "LIST": (
+        "s/w source/window",
+        "l list",
+        "c new",
+        "m rename",
+        "d delete",
+        "+/- name",
+        "i linked",
+        _MOVE_WORDS,
+        _ENTER_WORDS,
+        "r reload",
+    ),
 }
 _ROW_CURSOR_FUNCTIONS = (
     "LIST",

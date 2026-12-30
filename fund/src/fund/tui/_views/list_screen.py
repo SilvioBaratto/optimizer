@@ -2,7 +2,8 @@
 
 Each name is described from its own history, so a young one shortens no other and there
 is nothing to leave out. A row cursor picks a name and ``enter``, or a click, opens the
-instrument.
+instrument. The keys that change a saved list are those of
+:class:`~fund.tui._views.list_editing.ListEditingView`.
 
 At module scope this imports Textual, the stdlib and pure or light modules; the figures
 are computed by a module imported on the worker thread.
@@ -17,7 +18,7 @@ from textual.widgets import Static
 
 from fund.tui._views.analysis_reads import answering
 from fund.tui._views.cal_model import not_in_universe
-from fund.tui._views.lab_view import LabView
+from fund.tui._views.list_editing import ListEditingView
 from fund.tui._views.list_model import (
     LIST_NOTES,
     list_header_lines,
@@ -47,7 +48,7 @@ _FOOTNOTE_ID = "list-footnote"
 _CHOICE_ID = "list-choice"
 
 
-class InstrumentListView(LabView):
+class InstrumentListView(ListEditingView):
     """The names of the source with their dates, gaps, return and volatility.
 
     ``up`` and ``down`` move the cursor and ``enter``, or a click on a row, opens the
@@ -135,8 +136,14 @@ class InstrumentListView(LabView):
             analysis: One row for each name.
             book: What the rows were computed from.
         """
+        names_changed = [row.ticker for row in analysis] != [
+            row.ticker for row in self._rows
+        ]
         if book.source != self._drawn_source:
             self._drawn_source, self._cursor = book.source, 0
+            names_changed = True
+        # The line about a chosen row may name one that is no longer listed.
+        if names_changed:
             self._say("")
         self._rows, self._unlisted = analysis, book.unlisted
         self._cursor = min(self._cursor, len(self._rows) - 1)
@@ -152,11 +159,17 @@ class InstrumentListView(LabView):
         """Move the cursor to the previous name; it stops at the first one."""
         self._move_cursor(self._cursor - 1)
 
+    def cursor_ticker(self) -> str | None:
+        """Return the instrument of the row under the cursor, ``None`` without one."""
+        if not self._rows or not self.body_shown:
+            return None
+        return self._rows[self._cursor].ticker
+
     def action_open_row(self) -> None:
         """Open the name under the cursor, or say it is not in the universe."""
-        if not self._rows or not self.body_shown:
+        ticker = self.cursor_ticker()
+        if ticker is None:
             return
-        ticker = self._rows[self._cursor].ticker
         if ticker in self._unlisted:
             self._say(not_in_universe(ticker))
         else:

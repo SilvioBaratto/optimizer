@@ -86,6 +86,34 @@ class LabSelection:
         """
         return self.picking(LabSource(list_name=name))
 
+    def pinning(self, name: str) -> LabSelection:
+        """Keep a list shown as the user's own pick, with what is left out of it.
+
+        A list shown by the opening order can give way to another source once it is
+        changed, so the user's change makes it the pick.
+
+        Args:
+            name: The list on screen.
+
+        Returns:
+            The new selection.
+        """
+        return replace(self, source=LabSource(list_name=name))
+
+    def following_rename(self, old: str, new: str) -> LabSelection:
+        """Move the pick of a renamed list to its new name.
+
+        Args:
+            old: The name the list had.
+            new: The name it has now.
+
+        Returns:
+            The new selection, or this one when ``old`` is not the list picked.
+        """
+        if self.source != LabSource(list_name=old):
+            return self
+        return replace(self, source=LabSource(list_name=new))
+
     def with_window(self, window: Window) -> LabSelection:
         """Change how far back the history reaches.
 

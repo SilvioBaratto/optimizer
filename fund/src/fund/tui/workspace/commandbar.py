@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
     InstrumentSearch = Callable[[str, int], list[InstrumentHit]]
 
-__all__ = ["SEARCH_DEBOUNCE_SECONDS", "CommandBar"]
+__all__ = ["SEARCH_DEBOUNCE_SECONDS", "CommandBar", "hit_prompt", "linked_symbol"]
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ class _Choice:
         if self.function is not None:
             return _function_prompt(self.function)
         if self.hit is not None:
-            return _hit_prompt(self.hit)
+            return hit_prompt(self.hit)
         return Text()
 
 
@@ -102,19 +102,33 @@ def _function_prompt(function: FunctionSpec) -> Text:
     )
 
 
-def _linked_symbol(hit: InstrumentHit) -> str:
-    """The symbol the workspace is pointed at when ``hit`` is chosen, cleaned.
+def linked_symbol(hit: InstrumentHit) -> str:
+    """Return the symbol that stands for ``hit`` once it is chosen, cleaned.
 
     The Yahoo symbol, because the charts and the market reads key on it and the
     exchange-native ticker alone does not tell the listings of one ticker apart. A row
-    with no Yahoo symbol, or none left after cleaning, links its ticker.
+    with no Yahoo symbol, or none left after cleaning, gives its ticker.
+
+    Args:
+        hit: One listing a search found.
+
+    Returns:
+        The symbol, empty only when both are empty once cleaned.
     """
     return clean_label(hit.yfinance_ticker, TICKER_CHARS) or clean_label(
         hit.ticker, TICKER_CHARS
     )
 
 
-def _hit_prompt(hit: InstrumentHit) -> Text:
+def hit_prompt(hit: InstrumentHit) -> Text:
+    """Draw one found listing as a row of plain text.
+
+    Args:
+        hit: One listing a search found; nothing in it is read as markup.
+
+    Returns:
+        The ticker, the Yahoo symbol when it differs, the name, exchange and type.
+    """
     ticker = clean_label(hit.ticker, TICKER_CHARS)
     text = Text(ticker, style="bold")
     yahoo_symbol = clean_label(hit.yfinance_ticker, TICKER_CHARS)
@@ -138,7 +152,7 @@ def _combined_prompt(function: FunctionSpec, hit: InstrumentHit) -> Text:
         "Open ",
         (clean_label(function.title, _NAME_CHARS), "bold"),
         " on ",
-        (_linked_symbol(hit), "bold"),
+        (linked_symbol(hit), "bold"),
     )
 
 
@@ -213,7 +227,7 @@ class CommandBar(Vertical):
         @property
         def symbol(self) -> str:
             """The cleaned symbol to link: the Yahoo symbol, else the ticker."""
-            return _linked_symbol(self.hit)
+            return linked_symbol(self.hit)
 
     class Dismissed(Message):
         """The user cleared the bar with ``Escape`` and focus should go back."""

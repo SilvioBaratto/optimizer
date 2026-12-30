@@ -103,7 +103,7 @@ from fund.tui._mixins.flight import _P as _P
 from fund.tui._mixins.flight import _ROUND_BUSY as _ROUND_BUSY
 from fund.tui._mixins.flight import _round_flight as _round_flight
 from fund.tui._mixins.flight import _single_flight as _single_flight
-from fund.tui._mixins.lists import ListsMixin
+from fund.tui._mixins.list_prompts import ListPromptsMixin
 from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.named_layouts import NamedLayoutsMixin
 from fund.tui._mixins.picker import PickerMixin
@@ -197,7 +197,7 @@ class ShellApp(
     NamedLayoutsMixin,
     ChipsMixin,
     DbGateMixin,
-    ListsMixin,
+    ListPromptsMixin,
     AnalysisMixin,
     App[None],
 ):
