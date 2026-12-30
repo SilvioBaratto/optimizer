@@ -17,6 +17,7 @@ from skfolio import Portfolio, RiskMeasure
 from skfolio.measures import cvar, value_at_risk
 
 from fund.analysis_types import (
+    GROWTH_BASE,
     MIN_DAYS_99,
     MIN_SHARED_DAYS,
     ROLLING_DAYS,
@@ -32,7 +33,6 @@ from fund.analysis_types import (
 # over it would read as enormous instead of undefined.
 _FLAT = 1e-12
 _PERCENT = 100.0
-_GROWTH_BASE = 100.0
 _SHORTFALL_LEVEL = 0.95
 # Each tail level with the fewest days that can show it.
 _TAIL_LEVELS = ((_SHORTFALL_LEVEL, 1), (0.99, MIN_DAYS_99))
@@ -159,7 +159,7 @@ def _on_calendar(benchmark: pd.Series | None, calendar: pd.DatetimeIndex) -> pd.
 def _growth(daily: pd.Series) -> pd.Series:
     """Return the growth of 100 invested at the close of the first day."""
     wealth = (1.0 + daily).cumprod()
-    return _GROWTH_BASE * wealth / wealth.iloc[0]
+    return GROWTH_BASE * wealth / wealth.iloc[0]
 
 
 def _compare(daily: pd.Series, benchmark: pd.Series, periods: int) -> _Comparison:

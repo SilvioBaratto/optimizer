@@ -813,6 +813,11 @@ def _benchmarked(env: Any, *, days: int) -> None:
         session.commit()
 
 
+def _first_return(days: int) -> dt.date:
+    """The first day with a return of a listing seeded over ``days`` closes."""
+    return sorted(_closes(days, end=_TODAY))[1]
+
+
 def _series_labels(view: AnalysisView, selector: str) -> list[str]:
     (pane,) = view.query_one(selector, ChartView).controller.spec.panes
     return [series.label for series in pane.series]
@@ -845,9 +850,28 @@ async def test_a_shorter_benchmark_is_compared_and_said_from_when(
         assert "Against BENCH: beta" in _body(view)
         assert "compared from" in _body(view)
         assert _series_labels(view, _GROWTH) == ["Portfolio (simulated)", "BENCH"]
+        first = _first_return(200)
+        (pane,) = view.query_one(_GROWTH, ChartView).controller.spec.panes
+        # Both lines start on one day at one level, so their heights compare.
+        for series in pane.series:
+            assert (series.x[0], series.y[0]) == (first.toordinal(), 100.0)
         # The lines are named beside their colours, not told apart by colour alone.
-        legend = "Growth of 100  ● Portfolio (simulated)  ● BENCH"
+        legend = f"Growth of 100 from {first}  ● Portfolio (simulated)  ● BENCH"
         assert legend in _on_screen(app)
+
+
+@pytest.mark.asyncio
+async def test_the_growth_line_of_a_late_benchmark_names_the_common_day(
+    analysis_env,
+) -> None:
+    _benchmarked(analysis_env, days=200)
+    _hold(analysis_env, _ONE_HOLDING)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _ready(app, pilot, "port")
+
+        line = _text(view, _GROWTH_LINE)
+        assert line.startswith(f"Growth of 100 from {_first_return(200)}: portfolio")
 
 
 @pytest.mark.asyncio

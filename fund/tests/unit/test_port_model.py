@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+import pytest
+
 from fund.analysis_types import (
     CASH_LABEL,
     NOT_KNOWN_LABEL,
@@ -23,7 +25,9 @@ from fund.analysis_types import (
 )
 from fund.tui._views.port_model import (
     earned_by_lines,
+    growth_heading,
     growth_line,
+    growth_series,
     made_of_lines,
     rolling_heading,
     rolling_line,
@@ -129,12 +133,59 @@ def test_a_benchmark_sharing_no_day_says_so() -> None:
     assert third == "Against BENCH: no day of this history to compare"
 
 
+def _late_benchmark() -> BehaviourFigures:
+    days = _days(4)
+    return _figures(
+        dates=days,
+        growth=(100.0, 125.0, 150.0, 100.0),
+        benchmark_from=days[1],
+        benchmark_growth=(None, 100.0, 104.0, 110.0),
+    )
+
+
+def test_a_late_benchmark_starts_both_growth_lines_on_its_first_day() -> None:
+    days = _days(4)
+
+    series = growth_series(_late_benchmark())
+
+    assert (series.since, series.dates) == (days[1], days[1:])
+    assert series.portfolio == pytest.approx((100.0, 120.0, 80.0))
+    assert series.benchmark == (100.0, 104.0, 110.0)
+
+
+@pytest.mark.parametrize(
+    "changes", [{}, {"benchmark_from": None, "benchmark_growth": ()}]
+)
+def test_the_growth_is_left_whole_without_a_late_benchmark(
+    changes: dict[str, Any],
+) -> None:
+    figures = _figures(**changes)
+
+    series = growth_series(figures)
+
+    assert series.since is None
+    assert series.dates == figures.dates
+    assert series.portfolio == figures.growth
+    assert series.benchmark == figures.benchmark_growth
+
+
 def test_the_line_that_stands_in_for_the_growth_chart() -> None:
-    assert growth_line("Growth of 100", _figures(), "BENCH") == (
+    whole = growth_series(_figures())
+    assert growth_line("Growth of 100", whole, "BENCH") == (
         "Growth of 100: portfolio 129.0, BENCH 114.5 (a taller panel draws it)"
     )
-    alone = _figures(benchmark_growth=(), benchmark_from=None)
+    alone = growth_series(_figures(benchmark_growth=(), benchmark_from=None))
     assert "BENCH" not in growth_line("Growth of 100", alone, "BENCH")
+
+
+def test_the_heading_and_line_of_a_late_benchmark_name_the_common_day() -> None:
+    series = growth_series(_late_benchmark())
+    named = f"Growth of 100 from {_days(4)[1]}"
+
+    assert growth_heading("Growth of 100", series) == named
+    assert growth_line("Growth of 100", series, "BENCH") == (
+        f"{named}: portfolio 80.0, BENCH 110.0 (a taller panel draws it)"
+    )
 
 
 def test_the_rolling_heading_marks_the_figure_followed() -> None:

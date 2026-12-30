@@ -24,6 +24,8 @@ MIN_SHARED_DAYS = 20
 MIN_DAYS_99 = 100
 ROLLING_DAYS = 126
 STALE_AFTER_DAYS = 4
+# The level a growth line starts from.
+GROWTH_BASE = 100.0
 # Holidays that differ between exchanges put first prices a few days apart, so only a
 # start later than this counts as one holding cutting the history short.
 LIMITER_GRACE_DAYS = 7

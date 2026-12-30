@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple
 
 from fund.analysis_types import (
+    GROWTH_BASE,
     ROLLING_DAYS,
     STALE_AFTER_DAYS,
     BehaviourFigures,
@@ -35,9 +36,12 @@ from fund.tui._views.analysis_model import (
 from fund.tui._views.instrument_text import safe
 
 __all__ = [
+    "GrowthSeries",
     "RollingSeries",
     "earned_by_lines",
+    "growth_heading",
     "growth_line",
+    "growth_series",
     "made_of_lines",
     "rolling_heading",
     "rolling_line",
@@ -72,6 +76,24 @@ _WEIGHT_HEADING = "Weight"
 _PART_HEADING = "Part"
 # The longest part of a return a row can carry, a loss in the hundreds.
 _PART_WIDTH = len("-100.0%")
+
+
+class GrowthSeries(NamedTuple):
+    """The growth of the portfolio beside its benchmark, ready to draw.
+
+    Attributes:
+        since: The day both lines start on, where that is later than the first day of
+            the history; else ``None``.
+        dates: The days drawn.
+        portfolio: Growth of the portfolio on each day.
+        benchmark: Growth of the benchmark on each day, ``None`` where it has no
+            history; empty when there is nothing to compare with.
+    """
+
+    since: dt.date | None
+    dates: tuple[dt.date, ...]
+    portfolio: tuple[float, ...]
+    benchmark: tuple[float | None, ...]
 
 
 class RollingSeries(NamedTuple):
@@ -126,21 +148,57 @@ def summary_lines(
     )
 
 
-def growth_line(
-    title: str, figures: BehaviourFigures, benchmark_label: str | None
-) -> str:
+def growth_series(figures: BehaviourFigures) -> GrowthSeries:
+    """Start the portfolio and its benchmark on one day, so their levels compare.
+
+    Args:
+        figures: The behaviour figures.
+
+    Returns:
+        The whole history, or, where the benchmark starts later than it, both lines
+        from that day with 100 on it.
+    """
+    since = _late_start(figures)
+    if since is None:
+        return GrowthSeries(
+            None, figures.dates, figures.growth, figures.benchmark_growth
+        )
+    start = figures.dates.index(since)
+    level_at_start = figures.growth[start]
+    portfolio = tuple(
+        GROWTH_BASE * (level / level_at_start) for level in figures.growth[start:]
+    )
+    return GrowthSeries(
+        since, figures.dates[start:], portfolio, figures.benchmark_growth[start:]
+    )
+
+
+def growth_heading(title: str, series: GrowthSeries) -> str:
+    """Name the growth, with the day it starts on where that is not the first.
+
+    Args:
+        title: The chart's title.
+        series: The series drawn under it.
+
+    Returns:
+        The heading.
+    """
+    return title if series.since is None else f"{title} from {series.since}"
+
+
+def growth_line(title: str, series: GrowthSeries, benchmark_label: str | None) -> str:
     """Say where 100 invested would stand, for a screen too short for the chart.
 
     Args:
         title: The chart's title, which the line stands in for.
-        figures: The behaviour figures.
+        series: The series the chart would draw.
         benchmark_label: The benchmark's symbol, or ``None``.
 
     Returns:
         The line.
     """
-    standing = f"{title}: portfolio {figures.growth[-1]:.1f}"
-    compared = [level for level in figures.benchmark_growth if level is not None]
+    standing = f"{growth_heading(title, series)}: portfolio {series.portfolio[-1]:.1f}"
+    compared = [level for level in series.benchmark if level is not None]
     if compared:
         standing = f"{standing}, {safe(benchmark_label, _LABEL_CHARS)} "
         standing += f"{compared[-1]:.1f}"
@@ -343,11 +401,17 @@ def _compared_span(figures: BehaviourFigures) -> str:
         for day, level in zip(figures.dates, figures.benchmark_growth, strict=True)
         if level is not None
     )
-    starts_late = figures.benchmark_from != figures.dates[0]
-    since = f" from {figures.benchmark_from}" if starts_late else ""
+    late = _late_start(figures)
+    since = f" from {late}" if late else ""
     ends_early = (figures.dates[-1] - last).days > STALE_AFTER_DAYS
     until = f" to {last}" if ends_early else ""
     return f", compared{since}{until}" if since or until else ""
+
+
+def _late_start(figures: BehaviourFigures) -> dt.date | None:
+    """Return the benchmark's first compared day, if the history starts before it."""
+    first = figures.benchmark_from
+    return None if first == figures.dates[0] else first
 
 
 def _ratio(value: float | None) -> str:

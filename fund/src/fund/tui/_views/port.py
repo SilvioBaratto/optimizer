@@ -23,7 +23,9 @@ from fund.tui._views.analysis_model import next_member
 from fund.tui._views.analysis_view import FIGURES_ID, AnalysisView
 from fund.tui._views.port_model import (
     earned_by_lines,
+    growth_heading,
     growth_line,
+    growth_series,
     made_of_lines,
     rolling_heading,
     rolling_line,
@@ -135,10 +137,11 @@ class PortView(AnalysisView):
     def _draw_growth(
         self, figures: BehaviourFigures, benchmark: str | None, rows: int
     ) -> None:
+        series = growth_series(figures)
         spec = growth_spec(
-            figures.dates,
-            figures.growth,
-            figures.benchmark_growth,
+            series.dates,
+            series.portfolio,
+            series.benchmark,
             benchmark_label=benchmark or "",
             asof=figures.dates[-1],
         )
@@ -146,10 +149,10 @@ class PortView(AnalysisView):
         chart.display = bool(rows)
         line = self.query_one(f"#{_GROWTH_LINE_ID}", Static)
         if not rows:
-            line.update(growth_line(spec.title, figures, benchmark))
+            line.update(growth_line(spec.title, series, benchmark))
             return
         legend = legend_text(spec, say_rebased=False)
-        line.update(Text.assemble(f"{spec.title}  ", legend))
+        line.update(Text.assemble(f"{growth_heading(spec.title, series)}  ", legend))
         chart.styles.height = rows
         chart.set_spec(spec)
 

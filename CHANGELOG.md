@@ -190,7 +190,9 @@ The entries under Security affect privacy or configuration and come first.
   Sortino (zero risk-free rate), maximum drawdown, best and worst day; beta and tracking
   error against the mandate's benchmark, saying from when or to when it is compared if
   that is not the whole history, or why there is none; a growth-of-100 chart of the
-  simulated portfolio and the benchmark; a rolling 6-month chart of volatility, Sharpe or
+  simulated portfolio and the benchmark, both starting on the benchmark's first day where
+  that is later than the portfolio's, which the heading then names; a rolling 6-month
+  chart of volatility, Sharpe or
   beta (`m`), or a line saying why there is none; the weight by asset class, sector or
   currency (`c`); and each holding's or sector's part of the average (arithmetic) yearly
   return (`h`), which is labelled as such. Sector tables that use a fund's reported weights
