@@ -53,6 +53,11 @@ _ANALYSIS_SCREENS = (
     ("risk", "RISK", "Risk"),
     ("port", "PORT", "Portfolio analytics"),
 )
+# The chips of each screen after the five of the frame the two share.
+_OWN_ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
+    "risk": [("switch_measure", "m")],
+    "port": [],
+}
 # TABLE closes the registry, after the Analytics screens.
 _AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1
 # TICKETS, the Macro screens, the Analytics screens and TABLE follow the instrument
@@ -196,6 +201,7 @@ def test_the_analysis_screens_sit_before_table_and_accept_no_instrument() -> Non
             ("leave_out", "x"),
             ("put_back", "X"),
             ("reload", "r"),
+            *_OWN_ANALYSIS_CHIPS[function.key],
         ]
         assert function.key not in LEGACY_KEYS
         assert get_function(function.key) is function

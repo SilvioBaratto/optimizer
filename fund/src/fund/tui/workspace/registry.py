@@ -271,8 +271,11 @@ _ANALYSIS_ACTIONS: tuple[ActionChip, ...] = (
 )
 
 
-def _analysis_screen(key: str, title: str) -> FunctionSpec:
-    """Build a screen of the header portfolio's figures, which follows no instrument."""
+def _analysis_screen(key: str, title: str, *own: ActionChip) -> FunctionSpec:
+    """Build a screen of the header portfolio's figures, which follows no instrument.
+
+    ``own`` are the chips of the keys the screen adds to those of the shared frame.
+    """
     return FunctionSpec(
         key=key,
         code=key.upper(),
@@ -280,12 +283,12 @@ def _analysis_screen(key: str, title: str) -> FunctionSpec:
         group=GROUP_ANALYTICS,
         accepts=Accepts.NONE,
         singleton=True,
-        actions=_ANALYSIS_ACTIONS,
+        actions=(*_ANALYSIS_ACTIONS, *own),
     )
 
 
 _ANALYSIS_SCREENS: tuple[FunctionSpec, ...] = (
-    _analysis_screen("risk", "Risk"),
+    _analysis_screen("risk", "Risk", ActionChip("Measure", "switch_measure", "m")),
     _analysis_screen("port", "Portfolio analytics"),
 )
 

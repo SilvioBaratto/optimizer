@@ -182,10 +182,18 @@ The entries under Security affect privacy or configuration and come first.
   (`X` puts it back), names what is left out and why, and flags prices more than 4 days
   old. They read when shown, on a new portfolio or source and on `r`, never on the poll
   tick; a new window or left-out holding is computed again from what was read. The figures
-  themselves are not drawn yet. To keep the command bar usable beside the extra menu, the
+  of `PORT` are not drawn yet. To keep the command bar usable beside the extra menu, the
   menu titles drop their arrows on terminals narrower than 92 columns. When a price cannot
   be converted to the base currency (the book, its market weights or the benchmark), the
   cause is logged as a warning; the screen still says it in words only.
+- **fund**: `RISK` shows its figures. One-day value at risk and expected shortfall at 95%
+  and 99% (the 99% ones read `—` under 100 days), with the amount in the base currency
+  for holdings that could be marked and have a stored value (taken on that whole value,
+  also while holdings are left out; never for a candidate); volatility a year, maximum
+  drawdown and the number of daily returns behind them; each holding's weight and share
+  of the risk with a bar, largest first (a holding that offsets the others shows its
+  negative share and no bar), by volatility or, on `m`, by expected shortfall at 95%; and
+  a drawdown chart, which gives way to one line on a short screen.
 - **fund**: the price read behind the coming risk and portfolio screens (no screen yet; no
   table and no migration). `fund.tools.prices.load_analysis_panel` returns the closes of the
   asked tickers in the base currency, the date of the newest one, and each ticker it left out

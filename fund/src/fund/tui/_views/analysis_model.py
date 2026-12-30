@@ -8,8 +8,10 @@ screen prints the name of an enum member. The module is pure: it imports no Text
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
+from typing import TypeVar
 
 from fund.analysis_left_out import LeftOutReason
 from fund.analysis_types import (
@@ -27,16 +29,28 @@ from fund.analysis_types import (
 from fund.text_safety import strip_control
 
 __all__ = [
+    "NO_FIGURE",
+    "PART_GAP",
     "AnalysisSelection",
+    "bar",
     "benchmark_sentence",
     "figures_sentence",
     "header_lines",
+    "next_member",
     "next_source",
     "next_window",
     "nothing_to_analyse",
+    "percent",
     "resolve_source",
     "source_note_line",
+    "switch",
 ]
+
+NO_FIGURE = "—"
+PART_GAP = " · "
+_BAR_CELL = "█"
+_PERCENT = 100.0
+_Choice = TypeVar("_Choice", bound=Enum)
 
 _REASON_WORDS = {
     LeftOutReason.NO_PRICES: "no prices",
@@ -59,8 +73,7 @@ _BENCHMARK_WORDS = {
 _SIMULATED = (
     "Simulated from these weights on stored prices, not what the portfolio did."
 )
-_AS_BOUGHT = " · weights as bought"
-_PART_GAP = " · "
+_AS_BOUGHT = f"{PART_GAP}weights as bought"
 
 
 @dataclass(frozen=True)
@@ -170,8 +183,68 @@ def next_window(window: Window) -> Window:
     Returns:
         The next member of :class:`~fund.analysis_types.Window`.
     """
-    order = list(Window)
-    return order[(order.index(window) + 1) % len(order)]
+    return next_member(window)
+
+
+def next_member(choice: _Choice) -> _Choice:
+    """Return the member after ``choice`` in its enum, going round.
+
+    Args:
+        choice: The choice in force.
+
+    Returns:
+        The next choice.
+    """
+    order = list(type(choice))
+    return order[(order.index(choice) + 1) % len(order)]
+
+
+def switch(labels: Mapping[_Choice, str], selected: _Choice) -> str:
+    """Write the choices of a switch in a row, the one in force in brackets.
+
+    Args:
+        labels: The words of each choice, in the order to write them.
+        selected: The choice in force.
+
+    Returns:
+        The line.
+    """
+    return " ".join(
+        f"[{label}]" if choice is selected else label
+        for choice, label in labels.items()
+    )
+
+
+def percent(fraction: float | None) -> str:
+    """Spell a fraction as a percentage with one decimal.
+
+    Args:
+        fraction: The fraction, where 0.1 is 10%, or ``None`` when there is no figure.
+
+    Returns:
+        The percentage, or ``—``.
+    """
+    if fraction is None:
+        return NO_FIGURE
+    # Adding zero keeps a rounded loss of nothing from reading "-0.0%".
+    return f"{round(fraction * _PERCENT, 1) + 0.0:.1f}%"
+
+
+def bar(fraction: float | None, *, largest: float, cells: int) -> str:
+    """Draw a fraction of a table as a bar.
+
+    Args:
+        fraction: The fraction of the row, or ``None``.
+        largest: The fraction that fills the bar, the largest of the table.
+        cells: The columns a full bar takes.
+
+    Returns:
+        At least one cell for a fraction above zero, however small; nothing for a
+        fraction that is zero, negative or ``None``, or when there is no room.
+    """
+    if fraction is None or fraction <= 0 or largest <= 0 or cells < 1:
+        return ""
+    return _BAR_CELL * max(1, round(cells * min(fraction / largest, 1.0)))
 
 
 def header_lines(
@@ -270,7 +343,7 @@ def _history_line(book: Book, period: Period, today: dt.date) -> str:
         parts.append(f"prices to {book.asof}")
         if (today - book.asof).days > STALE_AFTER_DAYS:
             parts.append("stale")
-    return _PART_GAP.join(parts)
+    return PART_GAP.join(parts)
 
 
 def _candidate_line(book: Book, option: SourceOption | None) -> str:
@@ -279,7 +352,7 @@ def _candidate_line(book: Book, option: SourceOption | None) -> str:
     line = f"Candidate of the run decided {book.run_asof}"
     if option is None or option.note is not SourceNote.BREAKS_LIMIT:
         return line
-    return f"{line}{_PART_GAP}{_SOURCE_WORDS[option.note]}{_breaches(option)}"
+    return f"{line}{PART_GAP}{_SOURCE_WORDS[option.note]}{_breaches(option)}"
 
 
 def _left_out_line(book: Book, period: Period) -> str:

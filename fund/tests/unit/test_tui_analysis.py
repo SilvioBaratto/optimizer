@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -27,6 +28,7 @@ from test_observe_analysis import (
     _closes,
     _listing,
     _mandate,
+    _navs,
     _run,
 )
 from test_tui import _screen_lines
@@ -60,6 +62,7 @@ from fund.tui._views.analysis_view import AnalysisView
 from fund.tui._views.port import PortView
 from fund.tui._views.risk import RiskView
 from fund.tui.app import ShellApp
+from fund.tui.charts import ChartView
 from fund.tui.workspace import (
     FUNCTIONS,
     Accepts,
@@ -213,9 +216,10 @@ async def test_both_screens_are_in_the_analytics_menu(analysis_env) -> None:
         ("RISK", "Risk"),
         ("PORT", "Portfolio analytics"),
     ]
-    for spec in analytics:
+    shared = ["s", "w", "x", "X", "r"]
+    for spec, own in zip(analytics, (["m"], []), strict=True):
         assert (spec.accepts, spec.singleton) == (Accepts.NONE, True)
-        assert [chip.key_hint for chip in spec.actions] == ["s", "w", "x", "X", "r"]
+        assert [chip.key_hint for chip in spec.actions] == [*shared, *own]
     assert FUNCTIONS[-1] is get_function("table")
 
     app = _shell(analysis_env)
@@ -698,6 +702,95 @@ async def test_the_chips_wrap_on_a_narrow_terminal(analysis_env) -> None:
         assert lines[-1].split() == ["1Y", "3Y", "5Y", "●", "MAX"]
         for label in ("Holdings", "Risk parity", "MAX"):
             assert label in _on_screen(app)
+
+
+# --- RISK: its body -------------------------------------------------------------
+
+_NAV = 100_000.0
+_HEADING = "#risk-shares-heading"
+_DRAWDOWN_LINE = "#risk-drawdown-line"
+
+
+def _value(env: Any, nav: float) -> None:
+    with env.get_session() as session:
+        _navs(session, _PID, {_TODAY - dt.timedelta(days=1): nav})
+        session.commit()
+
+
+def _assert_amounts_are_of(body: str, value: float) -> None:
+    """Each loss printed with an amount is that percentage of ``value``."""
+    pairs = re.findall(r"(\d+\.\d)%\s+([\d,]+\.\d\d) EUR", body)
+    assert len(pairs) >= 2, body
+    for shown_percent, amount in pairs:
+        expected = float(shown_percent) / 100 * value
+        # The percentage is rounded to one decimal, so the amount is within half of it.
+        assert float(amount.replace(",", "")) == pytest.approx(
+            expected, abs=value * 0.0005
+        )
+
+
+@pytest.mark.asyncio
+async def test_amounts_show_for_holdings_and_not_for_a_candidate(
+    analysis_env,
+) -> None:
+    _hold(analysis_env)
+    _propose(analysis_env)
+    _value(analysis_env, _NAV)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot)
+        _assert_amounts_are_of(_body(view), _NAV)
+
+        # Leaving a holding out changes the losses, never the value they are taken on.
+        await pilot.press("x")
+        await _shows(pilot, lambda: _body(view), f"{_LONG_DAYS - 1} {_FIGURES}")
+        _assert_amounts_are_of(_body(view), _NAV)
+
+        await pilot.press("s")
+        await _shows(pilot, lambda: _header(view), "run decided")
+        await _shows(pilot, lambda: _body(view), _FIGURES)
+        assert "EUR" not in _body(view)
+
+
+@pytest.mark.asyncio
+async def test_m_switches_the_share_measure(analysis_env, monkeypatch) -> None:
+    _hold(analysis_env)
+    calls = _Calls(monkeypatch)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        view = await _ready(app, pilot)
+        assert "[volatility] expected shortfall" in _text(view, _HEADING)
+
+        await pilot.press("m")
+        await _shows(
+            pilot, lambda: _text(view, _HEADING), "volatility [expected shortfall]"
+        )
+        await pilot.press("m")
+        await _shows(pilot, lambda: _text(view, _HEADING), "[volatility]")
+
+        assert calls.reads == (1, 1)
+        assert calls.counts["analysis_figures"] == 3
+
+
+@pytest.mark.asyncio
+async def test_at_80x24_the_chart_gives_way_to_a_line(analysis_env) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_COMPACT) as pilot:
+        view = await _ready(app, pilot)
+        chart = view.query_one(ChartView)
+
+        assert not chart.display
+        assert "Drawdown now" in _text(view, _DRAWDOWN_LINE)
+        for words in ("Value at risk", "Share of risk", "AAA", "Drawdown now"):
+            assert words in _on_screen(app)
+
+        await pilot.resize_terminal(*_FULL)
+        await waited_until(pilot, lambda: chart.display, "the chart")
+
+        assert _text(view, _DRAWDOWN_LINE) == ""
+        (pane,) = chart.controller.spec.panes
+        assert (pane.title, pane.unit, pane.draw_flat) == ("Drawdown", "%", True)
 
 
 # --- the pure model -------------------------------------------------------------

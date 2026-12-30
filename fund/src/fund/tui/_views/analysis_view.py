@@ -83,6 +83,10 @@ _BODY_ID = "analysis-body"
 _BOOK_READ = "book"
 _BOOK_GROUP = "analysis-book"
 _FIGURES_GROUP = "analysis-figures"
+# A screen shorter than this has no room for a chart under its figures.
+_CHART_VIEW_ROWS = 24
+_CHART_MIN_ROWS = 8
+_CHART_SHARE = 0.4
 
 _NO_PORTFOLIO = "(no portfolio focused — pick one in the header)"
 _CALCULATING = "calculating…"
@@ -195,6 +199,17 @@ class AnalysisView(ShellView):
             NotImplementedError: A screen must supply it.
         """
         raise NotImplementedError
+
+    def chart_rows(self) -> int:
+        """Return the rows a chart takes at the screen's size now.
+
+        Returns:
+            About two fifths of the screen's height, or ``0`` when the screen is too
+            short for a chart and a line has to stand in.
+        """
+        if self.size.height < _CHART_VIEW_ROWS:
+            return 0
+        return max(_CHART_MIN_ROWS, round(self.size.height * _CHART_SHARE))
 
     # --- the workspace and the poll loop -------------------------------------------
 

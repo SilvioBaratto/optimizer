@@ -382,7 +382,7 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     "FX": (FxView, ("up", "down", "enter", "escape", "r")),
     "MKTS": (MktsView, ("up", "down", "enter", "escape", "r")),
     "TOP": (TopView, ("n", "p", "enter", *_SCROLL_KEYS, "r")),
-    "RISK": (RiskView, ("s", "w", "x", "X", "r")),
+    "RISK": (RiskView, ("s", "w", "x", "X", "r", "m")),
     "PORT": (PortView, ("s", "w", "x", "X", "r")),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
@@ -420,7 +420,14 @@ _HELP_WORDS_BY_FUNCTION = {
     "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
     "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
-    "RISK": ("s source", "w window", "x leave out", "X put back", "r reload"),
+    "RISK": (
+        "s source",
+        "w window",
+        "x leave out",
+        "X put back",
+        "r reload",
+        "m measure",
+    ),
     "PORT": ("s source", "w window", "x leave out", "X put back", "r reload"),
 }
 _ROW_CURSOR_FUNCTIONS = (
