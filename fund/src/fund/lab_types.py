@@ -1,4 +1,4 @@
-"""Limits and types of the named instrument lists, their views and the screens' reads.
+"""Limits and types of the instrument lists, their views and the screens' figures.
 
 Standard library only, so the screens' text models and the list store can use them
 without loading pandas or skfolio.
@@ -10,6 +10,7 @@ import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from fund.analysis_left_out import LeftOutReason
@@ -20,12 +21,17 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MAX_LIST_NAMES",
+    "SLOW_LIMITS",
+    "CorrFigure",
+    "CorrView",
+    "Grouping",
     "InstrumentList",
     "LabBook",
     "LabSource",
     "ListFull",
     "ListRow",
     "Relation",
+    "Similarity",
     "Subject",
     "View",
     "ViewKind",
@@ -52,6 +58,44 @@ class Relation(str, Enum):
     IS = "is"
     AT_LEAST = "at_least"
     AT_MOST = "at_most"
+
+
+class CorrFigure(str, Enum):
+    """What a cell of the correlation heatmap holds."""
+
+    CORRELATION = "correlation"
+    COVARIANCE = "covariance"
+
+
+class Similarity(str, Enum):
+    """How alike two names are judged when the grouping tree is built."""
+
+    PEARSON = "pearson"
+    KENDALL = "kendall"
+    SPEARMAN = "spearman"
+    # The library's covariance distance, over its default Gerber covariance.
+    COVARIANCE = "covariance"
+    DISTANCE_CORRELATION = "distance_correlation"
+    MUTUAL_INFORMATION = "mutual_information"
+
+
+class Grouping(str, Enum):
+    """How the grouping tree joins names that are alike."""
+
+    WARD = "ward"
+    SINGLE = "single"
+    COMPLETE = "complete"
+    AVERAGE = "average"
+    WEIGHTED = "weighted"
+    CENTROID = "centroid"
+    MEDIAN = "median"
+
+
+# Most names each method handles in under ten seconds on five years of days; a method
+# not listed stays under that for a list of any length.
+SLOW_LIMITS: Mapping[Similarity, int] = MappingProxyType(
+    {Similarity.DISTANCE_CORRELATION: 50}
+)
 
 
 # Named for the state a caller handles, without the usual ``Error`` suffix.
@@ -227,3 +271,32 @@ class ListRow:
     annual_return: float | None = None
     volatility: float | None = None
     reason: LeftOutReason | None = None
+
+
+@dataclass(frozen=True)
+class CorrView:
+    """One level of the correlation heatmap, its rows and columns in the same order.
+
+    Attributes:
+        labels: Text of each row: its ticker, or for a group its first ticker and how
+            many more it holds, such as ``AAPL +3``.
+        members: The tickers each row stands for, in the order of the tree. A row of
+            more than one can be opened.
+        cells: Correlation, or covariance a year, of row and column. Between two
+            groups it is the average over their pairs, and on a group's diagonal the
+            average over the pairs within it. ``None`` where the figure is not a
+            finite number.
+        tree: One line of box characters per row, each as wide as asked for, the
+            root at the left and the row at the right end. Empty with fewer than two
+            rows.
+        flat: Tickers whose price never moved, which no row holds.
+        path: The rows opened to reach this level: the path asked for, cut where
+            it stopped naming a group.
+    """
+
+    labels: tuple[str, ...]
+    members: tuple[tuple[str, ...], ...]
+    cells: tuple[tuple[float | None, ...], ...]
+    tree: tuple[str, ...]
+    flat: tuple[str, ...]
+    path: tuple[int, ...] = ()

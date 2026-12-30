@@ -199,6 +199,17 @@ The entries under Security affect privacy or configuration and come first.
   not audited, and one that cannot be saved is said in a notification. The help overlay now
   has one line for `LIST` and one for `RISK` and `PORT`, and folds its command-bar and mouse
   lines into one. A panel button no longer hides its key when its cell is narrow.
+- **fund**: `fund.lab_correlation.correlation_view` works out what a correlation heatmap of a
+  source's names shows (the `CORR` screen that draws it is not there yet). Names are ordered
+  by a grouping tree, drawn in box characters: Pearson distance with Ward linkage by default,
+  or Kendall, Spearman, Gerber covariance, distance correlation or mutual information, with
+  single, complete, average, weighted, centroid or median linkage. Each cell is the sample
+  correlation, or the covariance a year, whatever ordered the names. With more names than
+  rows each row is a group, its cells the average over pairs, and a group can be opened. A
+  name whose price never moves is left out and named. `fund.lab_types.SLOW_LIMITS` holds the
+  most names a slow method takes: 50 for distance correlation, which needed 9 s for 50 names
+  over 1,250 days, 36 s for 100 and 145 s for 200; every other method stayed under 10 s for
+  200 names.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
