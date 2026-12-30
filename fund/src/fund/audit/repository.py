@@ -405,6 +405,23 @@ class AgentRunRepository(RepositoryBase):
             ``None`` when the run has none or its payload is not a JSON object (that
             case is logged as a warning naming the run and the decision index).
         """
+        row = self._latest_candidate_row(run_id)
+        if row is None or not row.llm_response:
+            return None
+        payload = _stored_candidate_set(row)
+        return None if payload is None else (row.decision_index, payload)
+
+    def latest_candidate_constraints(self, run_id: uuid.UUID) -> dict[str, Any] | None:
+        """The constraint set the run's newest candidate set was computed under.
+
+        Returns:
+            What is stored on the row :meth:`latest_candidate_set` reads, or
+            ``None`` when the run has no candidate set or that row records none.
+        """
+        row = self._latest_candidate_row(run_id)
+        return None if row is None else row.constraint_set
+
+    def _latest_candidate_row(self, run_id: uuid.UUID) -> AgentDecision | None:
         stmt = (
             select(AgentDecision)
             .where(
@@ -414,11 +431,7 @@ class AgentRunRepository(RepositoryBase):
             )
             .order_by(AgentDecision.decision_index.desc())
         )
-        row = self.session.execute(stmt).scalars().first()
-        if row is None or not row.llm_response:
-            return None
-        payload = _stored_candidate_set(row)
-        return None if payload is None else (row.decision_index, payload)
+        return self.session.execute(stmt).scalars().first()
 
     def append_candidate_selection(
         self,

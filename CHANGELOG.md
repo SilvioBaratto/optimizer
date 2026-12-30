@@ -178,7 +178,9 @@ The entries under Security affect privacy or configuration and come first.
   (no screen uses them yet; no table and no migration). `fund.tui.list_store.ListStore` saves,
   loads, renames and deletes them in the LangGraph store, and the types are in
   `fund.lab_types`. A list holds at most 200 names; a list whose record cannot be read is not
-  listed.
+  listed. `fund.observe_lab.lab_book` reads the prices and stored facts of a list, the
+  holdings or a run's candidate (a list needs no portfolio), and `fund.lab_measures.list_rows`
+  gives each name's return and volatility a year over its own history.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run

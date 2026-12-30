@@ -1,4 +1,4 @@
-"""Limits and types of the named instrument lists and the views typed on them.
+"""Limits and types of the named instrument lists, their views and the screens' reads.
 
 Standard library only, so the screens' text models and the list store can use them
 without loading pandas or skfolio.
@@ -6,13 +6,25 @@ without loading pandas or skfolio.
 
 from __future__ import annotations
 
+import datetime as dt
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
+from typing import TYPE_CHECKING
+
+from fund.analysis_left_out import LeftOutReason
+from fund.analysis_types import AnalysisSource
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 __all__ = [
     "MAX_LIST_NAMES",
     "InstrumentList",
+    "LabBook",
+    "LabSource",
     "ListFull",
+    "ListRow",
     "Relation",
     "Subject",
     "View",
@@ -121,3 +133,94 @@ class InstrumentList:
         """
         kept = tuple(held for held in self.tickers if held != ticker)
         return replace(self, tickers=kept)
+
+
+@dataclass(frozen=True)
+class LabSource:
+    """Whose names the list, correlation, estimator and view screens work on.
+
+    Attributes:
+        analysis: The holdings, or a run's candidate, of the header portfolio.
+        list_name: A saved list's name.
+
+    Raises:
+        ValueError: Both are given, or neither.
+    """
+
+    analysis: AnalysisSource | None = None
+    list_name: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.analysis is None) == (self.list_name is None):
+            raise ValueError("a source is either an analysis source or a list")
+
+
+# Comparing prices is elementwise, so a book is equal only to itself.
+@dataclass(frozen=True, eq=False)
+class LabBook:
+    """Everything read about one source, enough to compute every screen's figures.
+
+    Attributes:
+        source: Whose names these are.
+        tickers: Every name of the source once, those without prices included.
+        weights: Weight of each name of the holdings or of a candidate; ``None``
+            for a list, which has none.
+        base_currency: The currency every price is in.
+        run_asof: Decision date of the run a candidate comes from; ``None``
+            otherwise.
+        candidate_method: The moment estimator recorded for that run's candidates
+            (``ledoit_wolf``, ``empirical`` or ``ew``); ``None`` for another source
+            or when none is recorded.
+        prices: Closes in ``base_currency``, one column per usable name, NaN where
+            a name has no price.
+        left_out: ``(ticker, reason)`` for each name without a column.
+        asof: Date of the newest close in ``prices``; ``None`` when it is empty.
+        names: Stored name of each instrument that has one, as stored.
+        currencies: Quote currency of each instrument that has one, possibly a
+            minor unit such as ``GBp``.
+        sectors: Sector of each company that has one stored; funds have none.
+    """
+
+    source: LabSource
+    tickers: tuple[str, ...]
+    weights: Mapping[str, float] | None
+    base_currency: str
+    run_asof: dt.date | None
+    candidate_method: str | None
+    prices: pd.DataFrame
+    left_out: tuple[tuple[str, LeftOutReason], ...]
+    asof: dt.date | None
+    names: Mapping[str, str]
+    currencies: Mapping[str, str]
+    sectors: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class ListRow:
+    """One name of a source, described from its own history inside the window.
+
+    Attributes:
+        ticker: The instrument.
+        name: Its stored name, not yet cleaned for display; ``None`` when none is
+            stored.
+        currency: The currency it is quoted in; ``None`` when none is stored.
+        first: Date of its first price; ``None`` without a price in the window.
+        last: Date of its last price, on the same terms.
+        missing: Days between ``first`` and ``last`` on which another name of the
+            source has a price and this one does not; ``None`` without prices.
+        annual_return: Average daily linear return times the trading days of a
+            year; ``None`` under ``MIN_SHARED_DAYS`` returns of its own.
+        volatility: Standard deviation of the daily returns times the square root
+            of the trading days, on the same terms.
+        reason: Why the name has no prices at all, or ``None``.
+    """
+
+    ticker: str
+    name: str | None
+    currency: str | None
+    first: dt.date | None = None
+    last: dt.date | None = None
+    missing: int | None = None
+    annual_return: float | None = None
+    volatility: float | None = None
+    reason: LeftOutReason | None = None
