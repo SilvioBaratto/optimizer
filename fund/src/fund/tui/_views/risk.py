@@ -20,12 +20,13 @@ from fund.analysis_types import RiskMeasureName
 from fund.tui._views.analysis_model import next_member
 from fund.tui._views.analysis_view import FIGURES_ID, AnalysisView
 from fund.tui._views.risk_model import (
+    DRAWDOWN_HEADING,
+    DRAWDOWN_TITLE,
     drawdown_line,
     share_heading,
     share_rows,
     tail_lines,
 )
-from fund.tui._views.table_widgets import set_line
 from fund.tui.charts import ChartView, column_spec
 
 if TYPE_CHECKING:
@@ -47,6 +48,8 @@ _SCROLLBAR_COLUMNS = 2
 class RiskView(AnalysisView):
     """The one-day losses, shares of risk and drawdown of the source chosen."""
 
+    BODY_SCROLL_ID = _SCROLL_ID
+
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("m", "switch_measure", "Measure"),
     ]
@@ -67,7 +70,7 @@ class RiskView(AnalysisView):
         """Yield the losses, the share table and the drawdown with its stand-in."""
         yield Static("", id=FIGURES_ID, markup=False)
         yield Static("", id=_HEADING_ID, markup=False)
-        with VerticalScroll(id=_SCROLL_ID):
+        with VerticalScroll(id=_SCROLL_ID, can_focus=False):
             yield Static("", id=_SHARES_ID, markup=False)
         yield Static("", id=_LINE_ID, markup=False)
         yield ChartView(id=_CHART_ID)
@@ -104,14 +107,15 @@ class RiskView(AnalysisView):
         chart = self.query_one(f"#{_CHART_ID}", ChartView)
         chart.display = bool(rows)
         line = self.query_one(f"#{_LINE_ID}", Static)
-        set_line(line, "" if rows else drawdown_line(risk))
+        # The chart draws no title of its own, so the line above it names it.
+        line.update(DRAWDOWN_HEADING if rows else drawdown_line(risk))
         if not rows:
             return
         chart.styles.height = rows
         spec = column_spec(
             risk.dates,
             risk.drawdown,
-            label="Drawdown",
+            label=DRAWDOWN_TITLE,
             unit="%",
             draw_flat=True,
         )

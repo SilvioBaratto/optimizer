@@ -195,6 +195,8 @@ The entries under Security affect privacy or configuration and come first.
   currency (`c`); and each holding's or sector's part of the average (arithmetic) yearly
   return (`h`), which is labelled as such. Sector tables that use a fund's reported weights
   say they are estimates. On a short screen the charts give way to one line each.
+- **fund**: on `RISK` and `PORT` the arrow, page, Home and End keys scroll the tables that
+  run below the fold, and the drawdown chart of `RISK` has a heading.
 - **fund**: `RISK` shows its figures. One-day value at risk and expected shortfall at 95%
   and 99% (the 99% ones read `—` under 100 days), with the amount in the base currency
   for holdings that could be marked and have a stored value (taken on that whole value,

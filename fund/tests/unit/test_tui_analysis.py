@@ -20,7 +20,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
-from _workspace_helpers import open_view, waited_until
+from _workspace_helpers import open_view, scrolled_until, waited_until
 from sqlalchemy.exc import OperationalError
 from test_observe_analysis import (
     _book_of,
@@ -33,6 +33,7 @@ from test_observe_analysis import (
 )
 from test_tui import _screen_lines
 from test_tui_workspace import _make_shell, shell_env  # noqa: F401  (``analysis_env``)
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Select, Static
 
@@ -788,7 +789,7 @@ async def test_at_80x24_the_chart_gives_way_to_a_line(analysis_env) -> None:
         await pilot.resize_terminal(*_FULL)
         await waited_until(pilot, lambda: chart.display, "the chart")
 
-        assert _text(view, _DRAWDOWN_LINE) == ""
+        assert _text(view, _DRAWDOWN_LINE) == "Drawdown from the highest value so far"
         (pane,) = chart.controller.spec.panes
         assert (pane.title, pane.unit, pane.draw_flat) == ("Drawdown", "%", True)
 
@@ -914,6 +915,42 @@ async def test_at_80x24_the_charts_of_port_give_way_to_lines(analysis_env) -> No
         assert "latest" in _text(view, _ROLLING_LINE)
         for words in ("Return a year", "Growth of 100", "[volatility]", "latest"):
             assert words in _on_screen(app)
+
+
+@pytest.mark.asyncio
+async def test_the_drawdown_chart_is_named(analysis_env) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_FULL) as pilot:
+        await _ready(app, pilot)
+
+        assert "Drawdown from the highest value so far" in _on_screen(app)
+
+
+# Short enough for the tables of both screens to run below the fold.
+_SHORT = (80, 20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "selector"),
+    [("risk", "#risk-shares-scroll"), ("port", "#port-scroll")],
+)
+async def test_the_scroll_keys_reach_what_is_below_the_fold(
+    analysis_env, key, selector
+) -> None:
+    _hold(analysis_env)
+    app = _shell(analysis_env)
+    async with app.run_test(size=_SHORT) as pilot:
+        view = await _ready(app, pilot, key)
+        body = view.query_one(selector, VerticalScroll)
+        assert app.focused is view and body.max_scroll_y > 0
+
+        await pilot.press("end")
+        await scrolled_until(pilot, body, lambda: body.scroll_y == body.max_scroll_y)
+
+        await pilot.press("home")
+        await scrolled_until(pilot, body, lambda: body.scroll_y == 0)
 
 
 @pytest.mark.asyncio

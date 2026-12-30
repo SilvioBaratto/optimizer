@@ -21,8 +21,17 @@ from fund.tui._views.analysis_model import (
 from fund.tui._views.instrument_format import currency_label
 from fund.tui._views.instrument_text import safe
 
-__all__ = ["drawdown_line", "share_heading", "share_rows", "tail_lines"]
+__all__ = [
+    "DRAWDOWN_HEADING",
+    "DRAWDOWN_TITLE",
+    "drawdown_line",
+    "share_heading",
+    "share_rows",
+    "tail_lines",
+]
 
+DRAWDOWN_TITLE = "Drawdown"
+DRAWDOWN_HEADING = f"{DRAWDOWN_TITLE} from the highest value so far"
 _MEASURE_LABELS = {
     RiskMeasureName.VOLATILITY: "volatility",
     RiskMeasureName.SHORTFALL: "expected shortfall",
@@ -127,9 +136,10 @@ def drawdown_line(figures: RiskFigures) -> str:
         How far below its peak the history ends, and its deepest fall with the day.
     """
     deepest = min(range(len(figures.drawdown)), key=figures.drawdown.__getitem__)
+    now = percent(figures.drawdown[-1] / PERCENT_FACTOR)
+    worst = percent(figures.drawdown[deepest] / PERCENT_FACTOR)
     return (
-        f"Drawdown now {percent(figures.drawdown[-1] / PERCENT_FACTOR)}, deepest "
-        f"{percent(figures.drawdown[deepest] / PERCENT_FACTOR)} on "
+        f"{DRAWDOWN_TITLE} now {now}, deepest {worst} on "
         f"{figures.dates[deepest]} {TALLER_HINT}"
     )
 

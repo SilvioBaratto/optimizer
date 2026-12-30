@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Resize
 from textual.widgets import Button, Static
 
@@ -51,6 +51,7 @@ from fund.tui._views.instrument_detail import (
     DetailIdentity,
     DetailStatus,
 )
+from fund.tui._views.scroll_keys import SCROLL_BINDINGS
 from fund.tui._views.shell import ShellView, _short_session
 from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_widgets import set_line, toolbar_button
@@ -114,8 +115,14 @@ class AnalysisView(ShellView):
 
     ``s`` moves to the next source, ``w`` to the next window, ``x`` leaves out the
     holdings that limit the history, ``X`` puts them all back and ``r`` reads again. The
-    source and window chips and the two buttons do the same with a click.
+    source and window chips and the two buttons do the same with a click. The arrow and
+    page keys scroll the part of the body a screen names.
+
+    Attributes:
+        BODY_SCROLL_ID: Id of the ``VerticalScroll`` a screen composes into its body.
     """
+
+    BODY_SCROLL_ID: ClassVar[str | None] = None
 
     can_focus = True
 
@@ -125,6 +132,7 @@ class AnalysisView(ShellView):
         Binding("x", "leave_out", "Leave it out"),
         Binding("X", "put_back", "Put all back"),
         Binding("r", "reload", "Reload"),
+        *SCROLL_BINDINGS,
     ]
 
     DEFAULT_CSS = f"""
@@ -269,6 +277,18 @@ class AnalysisView(ShellView):
         """Read the portfolio again."""
         self._books.reset()
         self.update_analysis()
+
+    def action_scroll_body(self, scroll_action: str) -> None:
+        """Scroll the body, since the view and not the container holds the focus.
+
+        Args:
+            scroll_action: Name of the ``VerticalScroll`` action to run, such as
+                ``"page_down"`` or ``"scroll_end"``.
+        """
+        if self.BODY_SCROLL_ID is None:
+            return
+        body = self.query_one(f"#{self.BODY_SCROLL_ID}", VerticalScroll)
+        getattr(body, f"action_{scroll_action}")()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         """Say whether a key would do anything now, which greys out its chip."""

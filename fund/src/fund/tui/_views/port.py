@@ -59,6 +59,8 @@ _SCROLLBAR_COLUMNS = 2
 class PortView(AnalysisView):
     """The behaviour figures and breakdowns of the source chosen."""
 
+    BODY_SCROLL_ID = _SCROLL_ID
+
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("m", "next_rolling", "Rolling"),
         Binding("c", "next_made_of", "Made of"),
@@ -81,7 +83,7 @@ class PortView(AnalysisView):
 
     def compose_body(self) -> ComposeResult:
         """Yield the figures, the two charts with their lines and the two tables."""
-        with VerticalScroll(id=_SCROLL_ID):
+        with VerticalScroll(id=_SCROLL_ID, can_focus=False):
             yield Static("", id=FIGURES_ID, markup=False)
             yield Static("", id=_GROWTH_LINE_ID, markup=False)
             yield ChartView(id=_GROWTH_ID)

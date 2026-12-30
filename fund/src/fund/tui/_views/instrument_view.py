@@ -43,6 +43,7 @@ from textual.widgets import Button, Static
 from fund import observe
 from fund.tui._views.instrument_detail_mixin import DETAIL_NOTE_ID, DetailReads
 from fund.tui._views.instrument_screen import DRAWN_STATUSES, Failed, Screen, screen_for
+from fund.tui._views.scroll_keys import SCROLL_BINDINGS
 from fund.tui._views.shell import ShellView, _short_session
 from fund.tui._views.table_failures import FailureLog
 from fund.tui._views.table_reads import ReadCounter
@@ -114,12 +115,7 @@ class InstrumentView(DetailReads, ShellView):
     can_focus = True
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("r", "reload", "Reload", show=False),
-        Binding("up", "scroll_body('scroll_up')", "Scroll up", show=False),
-        Binding("down", "scroll_body('scroll_down')", "Scroll down", show=False),
-        Binding("pageup", "scroll_body('page_up')", "Page up", show=False),
-        Binding("pagedown", "scroll_body('page_down')", "Page down", show=False),
-        Binding("home", "scroll_body('scroll_home')", "Top", show=False),
-        Binding("end", "scroll_body('scroll_end')", "Bottom", show=False),
+        *SCROLL_BINDINGS,
     ]
 
     DEFAULT_CSS = f"""
