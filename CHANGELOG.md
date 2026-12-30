@@ -174,6 +174,11 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the cockpit can keep named instrument lists, each with the views typed on it
+  (no screen uses them yet; no table and no migration). `fund.tui.list_store.ListStore` saves,
+  loads, renames and deletes them in the LangGraph store, and the types are in
+  `fund.lab_types`. A list holds at most 200 names; a list whose record cannot be read is not
+  listed.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
