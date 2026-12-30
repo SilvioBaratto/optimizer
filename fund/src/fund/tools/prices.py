@@ -21,12 +21,13 @@ from __future__ import annotations
 import datetime as dt
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from fund.performance import FxCoverageError, convert_prices_to_base
+from fund.analysis_left_out import LeftOutReason
+from fund.performance import FxCoverageError, convert_prices_to_base, unit_rescale
 from fund.readers import fx_rate_reader, price_reader
 from fund.tools._base import (
     ToolResult,
@@ -80,42 +81,43 @@ class AnalysisPanel:
             order, on a sorted ``DatetimeIndex``. A day without a price for a
             listing is NaN.
         left_out: ``(ticker, reason)`` for each requested ticker without a column,
-            in requested order. The reason is ``no_prices``, ``delisted``,
-            ``stale`` or ``no_fx``.
+            in requested order.
         asof: Date of the newest close in ``frame``; ``None`` when it is empty.
     """
 
     frame: pd.DataFrame
-    left_out: tuple[tuple[str, str], ...]
+    left_out: tuple[tuple[str, LeftOutReason], ...]
     asof: dt.date | None
 
 
 @dataclass(frozen=True)
 class _ListingSeries:
-    """One listing's stored values of one column, still in its quote unit."""
+    """One listing's stored values of one column, as quoted.
+
+    ``unit`` is the newest bar's, else the instrument's currency; ``value_units``
+    holds what each value was stored in, in the order of ``values``.
+    """
 
     values: pd.Series
     last_bar: dt.date
     unit: str | None
+    value_units: tuple[str | None, ...]
 
 
 def _read_listing(
     prices: PriceReader, ticker: str, end_date: dt.date, field: str
-) -> _ListingSeries | str:
+) -> _ListingSeries | LeftOutReason:
     """Read one listing up to ``end_date``, or return why it cannot be used."""
     instrument = prices.instrument_for(ticker)
     if instrument is None:
-        return "no_prices"
+        return LeftOutReason.NO_PRICES
     if instrument.delisted_at is not None and instrument.delisted_at <= end_date:
-        return "delisted"
+        return LeftOutReason.DELISTED
     rows = prices.price_bars_for(instrument.id, end_date=end_date)
-    values = {
-        row.date: float(getattr(row, field))
-        for row in rows
-        if getattr(row, field) is not None
-    }
+    priced = [row for row in rows if getattr(row, field) is not None]
+    values = {row.date: float(getattr(row, field)) for row in priced}
     if not values:
-        return "no_prices"
+        return LeftOutReason.NO_PRICES
     # A price level is dense, so its own last value is the freshness test: a
     # recent row whose close is NULL must not hide a weeks-old last close.
     # A sparse column (dividends) is legitimately NULL on most days, so it
@@ -124,22 +126,33 @@ def _read_listing(
         max(values) if field in _PRICE_LEVEL_FIELDS else max(row.date for row in rows)
     )
     unit = next((row.price_unit for row in rows if row.price_unit), None)
-    return _ListingSeries(pd.Series(values), last_bar, unit or instrument.currency_code)
+    return _ListingSeries(
+        values=pd.Series(values),
+        last_bar=last_bar,
+        unit=unit or instrument.currency_code,
+        value_units=tuple(row.price_unit for row in priced),
+    )
 
 
 def _read_listings(
     prices: PriceReader, tickers: Sequence[str], end_date: dt.date, field: str
-) -> tuple[dict[str, _ListingSeries], dict[str, str]]:
+) -> tuple[dict[str, _ListingSeries], dict[str, LeftOutReason]]:
     """Read every ticker; the second mapping holds why a ticker is unusable."""
     listings: dict[str, _ListingSeries] = {}
-    unusable: dict[str, str] = {}
+    unusable: dict[str, LeftOutReason] = {}
     for ticker in tickers:
         found = _read_listing(prices, ticker, end_date, field)
-        if isinstance(found, str):
+        if isinstance(found, LeftOutReason):
             unusable[ticker] = found
         else:
             listings[ticker] = found
     return listings, unusable
+
+
+def _in_one_unit(listing: _ListingSeries) -> _ListingSeries:
+    """Requote every value in ``listing.unit``, so a unit change is no price jump."""
+    factors = [unit_rescale(unit, listing.unit) for unit in listing.value_units]
+    return replace(listing, values=listing.values * factors)
 
 
 def _stale_tickers(
@@ -243,10 +256,10 @@ def load_analysis_panel(
             before it is left out.
 
     Returns:
-        The panel. A ticker is left out as ``no_prices`` (no instrument or no
-        close), ``delisted``, ``stale`` (newest close more than
-        ``_MAX_STALE_DAYS`` days behind the newest among ``tickers``) or ``no_fx``
-        (no rate to ``base_currency``).
+        The panel. A ticker is left out as ``NO_PRICES`` (no instrument or no
+        close), ``DELISTED``, ``STALE`` (newest close more than
+        ``_MAX_STALE_DAYS`` days behind the newest among ``tickers``) or ``NO_FX``
+        (no rate to ``base_currency``, or no stored currency to convert from).
 
     Raises:
         FxCoverageError: A listing is in a foreign currency and the converter does
@@ -255,12 +268,18 @@ def load_analysis_panel(
     listings, left_out = _read_listings(price_reader(session), tickers, today, "close")
     newest = max((listing.last_bar for listing in listings.values()), default=today)
     stale = _stale_tickers(listings, newest)
-    current = {t: listing for t, listing in listings.items() if t not in stale}
+    # A listing of unknown currency would pass through the converter as if in base.
+    current = {
+        t: _in_one_unit(listing)
+        for t, listing in listings.items()
+        if t not in stale and listing.unit
+    }
     frame = _only_in_base(
         session, _wide_frame(current), _quote_units(current), base_currency
     )
-    left_out |= dict.fromkeys(stale, "stale")
-    left_out |= {t: "no_fx" for t in current if t not in frame.columns}
+    left_out |= dict.fromkeys(stale, LeftOutReason.STALE)
+    unconverted = listings.keys() - stale - set(frame.columns)
+    left_out |= dict.fromkeys(unconverted, LeftOutReason.NO_FX)
     return AnalysisPanel(
         frame=frame,
         left_out=tuple(
@@ -315,7 +334,9 @@ def load_price_frame(
     end_date = coerce_date(asof)
     listings, unusable = _read_listings(price_reader(session), tickers, end_date, field)
     stale = _stale_tickers(listings, end_date)
-    excluded = [t for t in tickers if t in stale or unusable.get(t) == "delisted"]
+    excluded = [
+        t for t in tickers if t in stale or unusable.get(t) is LeftOutReason.DELISTED
+    ]
     if excluded:
         logger.warning(
             "price panel as of %s excludes delisted/stale tickers: %s",

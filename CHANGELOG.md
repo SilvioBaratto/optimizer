@@ -174,6 +174,14 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the price read behind the coming risk and portfolio screens (no screen yet; no
+  table and no migration). `fund.tools.prices.load_analysis_panel` returns the closes of the
+  asked tickers in the base currency, the date of the newest one, and each ticker it left out
+  with its reason (`fund.analysis_left_out.LeftOutReason`): `no_prices`, `delisted`, `stale`
+  (more than 10 days behind the newest close among them) or `no_fx`. Unlike the read behind
+  the candidate portfolios it never keeps a listing in its own currency: one with no rate, or
+  with no stored currency, is left out. A listing whose bars change unit (pence to pounds) is
+  read in one unit. `load_price_frame` behaves as before.
 - **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
   workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
   one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,
