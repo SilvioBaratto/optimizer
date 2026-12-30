@@ -1,0 +1,408 @@
+"""The reads behind the RISK and PORT screens, and the figures computed from them.
+
+``analysis_sources`` and ``analysis_book`` read the database and never write.
+``analysis_figures`` works from a :class:`~fund.analysis_types.Book` alone, so a change
+of window or of what is left out reads nothing. Readers, tools and computation are
+imported inside the functions, so importing this module loads neither skfolio nor the
+agent stack.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import uuid
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from fund.analysis_types import (
+    MIN_SHARED_DAYS,
+    Analysis,
+    AnalysisSource,
+    BenchmarkNote,
+    Book,
+    EarnedByGrouping,
+    HoldingFacts,
+    MadeOfGrouping,
+    Period,
+    RiskMeasureName,
+    RollingFigure,
+    SourceNote,
+    SourceOption,
+    Window,
+)
+from fund.observe import benchmark_symbol, candidate_set, get_mandate
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from portopt_db.ports import InstrumentSummary
+
+    from fund.schemas.candidates import Candidate, CandidateSet
+
+logger = logging.getLogger(__name__)
+
+_RUNS_SEARCHED = 10
+# The currency the FX feed is seeded in, for a portfolio without a mandate.
+_DEFAULT_BASE_CURRENCY = "EUR"
+_FUND_TYPE = "ETF"
+_LABELS = {
+    AnalysisSource.HOLDINGS: "Holdings",
+    AnalysisSource.HRP: "HRP",
+    AnalysisSource.MEAN_RISK: "Mean-risk",
+    AnalysisSource.MIN_RISK: "Min variance",
+    AnalysisSource.RISK_PARITY: "Risk parity",
+}
+
+
+class _Held(NamedTuple):
+    weights: dict[str, float]
+    as_bought: bool = False
+    value: float | None = None
+    run_asof: dt.date | None = None
+
+
+class _Benchmark(NamedTuple):
+    symbol: str | None
+    prices: pd.Series | None
+    note: BenchmarkNote | None
+
+
+def _invested(weights: Mapping[str, float]) -> dict[str, float]:
+    """Drop the zero weights, which would limit the period and show as 0% rows."""
+    return {ticker: float(share) for ticker, share in weights.items() if share}
+
+
+def _bought_weights(session: Any, portfolio_id: uuid.UUID) -> dict[str, float]:
+    from fund.audit.positions_repository import PositionRepository
+
+    positions = PositionRepository(session).get_holdings(portfolio_id)
+    return _invested({position.ticker: position.weight for position in positions})
+
+
+def _newest_candidates(
+    session: Any, portfolio_id: uuid.UUID
+) -> tuple[dt.date, CandidateSet] | None:
+    """Return the newest stored candidate set with its run's decision date."""
+    from fund.audit.repository import AgentRunRepository
+
+    runs = AgentRunRepository(session).list_runs_for_portfolio(
+        portfolio_id, limit=_RUNS_SEARCHED
+    )
+    for run in runs:
+        stored = candidate_set(session, run.id)
+        if stored is not None:
+            return run.asof, stored
+    return None
+
+
+def _candidate_of(candidates: CandidateSet, source: AnalysisSource) -> Candidate:
+    return next(
+        candidate
+        for candidate in candidates.candidates
+        if candidate.candidate_id == source.value
+    )
+
+
+def _holdings_option(session: Any, portfolio_id: uuid.UUID) -> SourceOption:
+    held = bool(_bought_weights(session, portfolio_id))
+    note = None if held else SourceNote.NO_HOLDINGS
+    source = AnalysisSource.HOLDINGS
+    return SourceOption(source, _LABELS[source], held, note)
+
+
+def _candidate_option(
+    source: AnalysisSource, candidates: CandidateSet | None
+) -> SourceOption:
+    label = _LABELS[source]
+    if candidates is None:
+        return SourceOption(source, label, False, SourceNote.NO_RUN)
+    candidate = _candidate_of(candidates, source)
+    kinds = (str(entry["type"]) for entry in candidate.breaches if "type" in entry)
+    breaches = tuple(dict.fromkeys(kinds))
+    if not _invested(candidate.weights):
+        return SourceOption(source, label, False, SourceNote.NO_WEIGHTS, breaches)
+    note = None if candidate.feasible else SourceNote.BREAKS_LIMIT
+    return SourceOption(source, label, True, note, breaches)
+
+
+def analysis_sources(session: Any, portfolio_id: uuid.UUID) -> tuple[SourceOption, ...]:
+    """Say what of a portfolio can be analysed.
+
+    Candidates come from the newest of the portfolio's last ``10`` runs that stores a
+    candidate set.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        portfolio_id: The portfolio to read.
+
+    Returns:
+        One option per ``AnalysisSource``, in the order of the enum, available or not.
+    """
+    stored = _newest_candidates(session, portfolio_id)
+    candidates = None if stored is None else stored[1]
+    return (
+        _holdings_option(session, portfolio_id),
+        *(
+            _candidate_option(source, candidates)
+            for source in AnalysisSource
+            if source is not AnalysisSource.HOLDINGS
+        ),
+    )
+
+
+def _latest_nav(session: Any, portfolio_id: uuid.UUID) -> float | None:
+    from fund.audit.nav_history_repository import NavHistoryRepository
+
+    repository = NavHistoryRepository(session)
+    newest = repository.get_navs(
+        portfolio_id, start=repository.last_nav_date(portfolio_id)
+    )
+    return float(newest[-1].nav) if newest else None
+
+
+def _holdings(
+    session: Any, portfolio_id: uuid.UUID, base_currency: str, today: dt.date
+) -> _Held:
+    """Weigh the book at market, or as it was built to when it cannot be marked."""
+    from fund.performance import FxCoverageError, marked_weights
+
+    try:
+        marked = marked_weights(
+            portfolio_id, session=session, base_currency=base_currency, asof=today
+        )
+    except FxCoverageError:
+        logger.debug("analysis: no FX coverage to mark %s", portfolio_id)
+        marked = None
+    if marked is None:
+        return _Held(_bought_weights(session, portfolio_id), as_bought=True)
+    return _Held(_invested(marked), value=_latest_nav(session, portfolio_id))
+
+
+def _proposed(session: Any, portfolio_id: uuid.UUID, source: AnalysisSource) -> _Held:
+    stored = _newest_candidates(session, portfolio_id)
+    if stored is None:
+        return _Held({})
+    run_asof, candidates = stored
+    weights = _candidate_of(candidates, source).weights
+    return _Held(_invested(weights), run_asof=run_asof)
+
+
+def _benchmark_history(
+    session: Any, symbol: str, base_currency: str, today: dt.date
+) -> _Benchmark:
+    from fund.performance import FxCoverageError
+    from fund.tools.prices import load_analysis_panel
+
+    # Loaded apart from the holdings, so it moves neither their date nor staleness.
+    try:
+        panel = load_analysis_panel(
+            session, [symbol], base_currency=base_currency, today=today
+        )
+    except FxCoverageError:
+        logger.debug("analysis: no FX coverage for benchmark %s", symbol)
+        return _Benchmark(symbol, None, BenchmarkNote.NO_FX)
+    if panel.left_out:
+        # Read alone a listing is never stale, so each possible reason has a note.
+        _, reason = panel.left_out[0]
+        return _Benchmark(symbol, None, BenchmarkNote(reason.value))
+    return _Benchmark(symbol, panel.frame[symbol], None)
+
+
+def _benchmark(
+    session: Any, portfolio_id: uuid.UUID, base_currency: str, today: dt.date
+) -> _Benchmark:
+    from fund.performance import resolve_benchmark
+
+    typed = benchmark_symbol(session, portfolio_id)
+    if typed is None:
+        return _Benchmark(None, None, BenchmarkNote.NOT_SET)
+    symbol = resolve_benchmark(session, typed)
+    if symbol is None:
+        return _Benchmark(typed, None, BenchmarkNote.NO_PRICES)
+    return _benchmark_history(session, symbol, base_currency, today)
+
+
+def _sector_name(label: str) -> str:
+    from fund.tools.universe import yahoo_sector_name
+
+    return yahoo_sector_name(label) or label
+
+
+def _fund_sectors(
+    session: Any, instrument_id: uuid.UUID
+) -> tuple[tuple[str, float], ...]:
+    from fund.readers import etf_reader
+
+    mix = etf_reader(session).mix(instrument_id)
+    if mix is None or mix.sectors is None:
+        return ()
+    return tuple(
+        (_sector_name(row.label), row.weight)
+        for row in mix.sectors.rows
+        if row.weight is not None
+    )
+
+
+def _stock_sectors(
+    session: Any, instrument_id: uuid.UUID
+) -> tuple[tuple[str, float], ...]:
+    from fund.readers import price_reader
+
+    profile = price_reader(session).profile_for(instrument_id)
+    if profile is None or not profile.sector:
+        return ()
+    return ((_sector_name(profile.sector), 1.0),)
+
+
+def _facts_of(
+    session: Any, instrument: InstrumentSummary, asset_class: str | None
+) -> HoldingFacts:
+    is_fund = instrument.instrument_type == _FUND_TYPE
+    read_sectors = _fund_sectors if is_fund else _stock_sectors
+    sectors = read_sectors(session, instrument.id)
+    return HoldingFacts(
+        asset_class=asset_class,
+        sector_weights=sectors,
+        estimated=is_fund and bool(sectors),
+        currency=instrument.currency_code,
+    )
+
+
+def _holding_facts(session: Any, tickers: Collection[str]) -> dict[str, HoldingFacts]:
+    from fund.readers import price_reader, universe_reader
+
+    asset_classes: dict[str, str] = {}
+    # The first row of a symbol is the listing the price reader chooses.
+    for row in universe_reader(session).instrument_classes_for(tickers):
+        asset_classes.setdefault(row.yfinance_ticker, row.asset_class)
+    catalog = price_reader(session)
+    listings = ((ticker, catalog.instrument_for(ticker)) for ticker in tickers)
+    return {
+        ticker: _facts_of(session, instrument, asset_classes.get(ticker))
+        for ticker, instrument in listings
+        if instrument is not None
+    }
+
+
+def analysis_book(
+    session: Any,
+    portfolio_id: uuid.UUID,
+    source: AnalysisSource | str,
+    *,
+    today: dt.date,
+) -> Book:
+    """Read everything the figures of one source are computed from.
+
+    Args:
+        session: An injected sync ``portopt_db`` session opened for reading; it is
+            left read-only on PostgreSQL when a holding is a fund.
+        portfolio_id: The portfolio to read.
+        source: An ``AnalysisSource`` or its value.
+        today: Prices and paper fills after this date are ignored.
+
+    Returns:
+        The book. A source with nothing to analyse gives one without weights.
+
+    Raises:
+        ValueError: ``source`` is not the value of an ``AnalysisSource``.
+        fund.performance.FxCoverageError: A holding is in a foreign currency and the
+            prices cannot be converted to the mandate's base currency at all.
+    """
+    from fund.tools.prices import load_analysis_panel
+
+    chosen = AnalysisSource(source)
+    mandate = get_mandate(session, portfolio_id)
+    base = _DEFAULT_BASE_CURRENCY if mandate is None else mandate.base_currency
+    if chosen is AnalysisSource.HOLDINGS:
+        held = _holdings(session, portfolio_id, base, today)
+    else:
+        held = _proposed(session, portfolio_id, chosen)
+    tickers = list(held.weights)
+    panel = load_analysis_panel(session, tickers, base_currency=base, today=today)
+    benchmark = _benchmark(session, portfolio_id, base, today)
+    return Book(
+        source=chosen,
+        weights=held.weights,
+        weights_as_bought=held.as_bought,
+        value=held.value,
+        base_currency=base,
+        run_asof=held.run_asof,
+        prices=panel.frame,
+        left_out=panel.left_out,
+        asof=panel.asof,
+        benchmark=benchmark.symbol,
+        benchmark_prices=benchmark.prices,
+        benchmark_note=benchmark.note,
+        # Read last: a fund's read makes the rest of the transaction read-only.
+        facts=_holding_facts(session, tickers),
+    )
+
+
+def _full_analysis(
+    book: Book,
+    returns: pd.DataFrame,
+    weights: Mapping[str, float],
+    period: Period,
+    measure: RiskMeasureName | str,
+    rolling: RollingFigure | str,
+) -> Analysis:
+    from fund.analysis_breakdown import earned_by, made_of
+    from fund.analysis_measures import behaviour_figures, risk_figures
+    from fund.periods import periods_per_year
+
+    periods = periods_per_year(returns.index)
+    closes = book.benchmark_prices
+    # On its own days: the figures restate them on the holdings' calendar.
+    benchmark = None if closes is None else closes.dropna().pct_change().iloc[1:]
+    return Analysis(
+        period=period,
+        weights=weights,
+        risk=risk_figures(returns, weights, measure=measure, periods=periods),
+        behaviour=behaviour_figures(
+            returns, weights, benchmark, rolling=rolling, periods=periods
+        ),
+        made_of={by: made_of(weights, book.facts, by=by) for by in MadeOfGrouping},
+        earned_by={
+            by: earned_by(returns, weights, book.facts, by=by, periods=periods)
+            for by in EarnedByGrouping
+        },
+    )
+
+
+def analysis_figures(
+    book: Book,
+    *,
+    window: Window | str,
+    dropped: frozenset[str],
+    measure: RiskMeasureName | str = RiskMeasureName.VOLATILITY,
+    rolling: RollingFigure | str = RollingFigure.VOLATILITY,
+) -> Analysis:
+    """Compute every figure of a book, without reading anything.
+
+    Args:
+        book: What :func:`analysis_book` read.
+        window: A ``Window`` or its value, counted back from the newest shared day.
+        dropped: Holdings the user left out. Their weight, and that of the holdings
+            without prices, is shared among the rest; cash is unchanged.
+        measure: A ``RiskMeasureName`` or its value: the risk shared out between
+            holdings.
+        rolling: A ``RollingFigure`` or its value: the figure followed over time.
+
+    Returns:
+        The analysis. Under ``MIN_SHARED_DAYS`` shared days, or with no holding
+        kept, it carries the period and weights but no figures.
+
+    Raises:
+        ValueError: ``window``, ``measure`` or ``rolling`` is not a value of its
+            type; ``measure`` and ``rolling`` are checked only when there are figures.
+    """
+    from fund.analysis_period import reweight, shared_period
+
+    returns, period = shared_period(book.prices, window=window, dropped=dropped)
+    weights = reweight(book.weights, returns.columns)
+    if period.days < MIN_SHARED_DAYS or not weights:
+        return Analysis(period, weights, None, None, {}, {})
+    return _full_analysis(book, returns, weights, period, measure, rolling)
+
+
+__all__ = ["analysis_book", "analysis_figures", "analysis_sources"]

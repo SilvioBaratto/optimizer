@@ -196,6 +196,15 @@ The entries under Security affect privacy or configuration and come first.
   shared days (from 20), and 126-day rolling figures. `fund.analysis_breakdown` splits the
   weight by asset class, sector or currency and the average yearly return by holding or
   sector. The limits, result types and choices are in `fund.analysis_types`.
+- **fund**: the reads behind the coming risk and portfolio screens (no screen yet; read-only,
+  no table and no migration). `fund.observe_analysis.analysis_sources` lists what can be
+  analysed: the holdings and the four candidates of the newest run that stores a set, each
+  with why it cannot be or that it breaks a limit. `analysis_book` reads one of them: the
+  holdings at market weights with cash (as bought when the book cannot be marked) and the
+  latest NAV as their value, the closes in the base currency, the mandate's benchmark and
+  each holding's asset class, sectors and currency. `analysis_figures` computes every figure
+  and breakdown from that without reading again, and gives none under 20 shared days.
+  `fund.tools.universe.yahoo_sector_name` spells a fund's sector as a company profile does.
 - **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
   workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
   one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,

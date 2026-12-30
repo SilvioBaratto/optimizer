@@ -135,6 +135,20 @@ def _label(name: str) -> str:
     return "_".join(name.replace("-", " ").lower().split())
 
 
+def yahoo_sector_name(label: str) -> str | None:
+    """Return the company-profile spelling of a sector name.
+
+    Args:
+        label: A sector as a company profile spells it (``Consumer Cyclical``) or as
+            fund sector weights do (``consumer_cyclical``, ``realestate``).
+
+    Returns:
+        The profile spelling, or ``None`` for a name outside the eleven sectors.
+    """
+    gics = _YAHOO_SECTOR_TO_GICS.get(_label(label))
+    return None if gics is None else _SECTOR_NAME_BY_GICS[gics]
+
+
 def _labels_of(sectors: Collection[GicsSector]) -> set[str]:
     """Every stored spelling (GICS value or Yahoo label) of the given sectors."""
     return {sector.value for sector in sectors} | {
@@ -586,4 +600,5 @@ __all__ = [
     "list_universe",
     "uninvestable_reasons",
     "universe_filter",
+    "yahoo_sector_name",
 ]
