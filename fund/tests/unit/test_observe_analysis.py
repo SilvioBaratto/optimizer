@@ -8,6 +8,7 @@ Every test reads built SQLite data. ``analysis_sources`` says what can be analys
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import subprocess
 import sys
 import textwrap
@@ -582,6 +583,48 @@ def test_a_holding_with_nothing_stored_has_empty_facts(db_session) -> None:
     book = analysis_book(db_session, portfolio_id, "hrp", today=_TODAY)
 
     assert book.facts == {"FUND": HoldingFacts("equity", (), False, "EUR")}
+
+
+# --- what is logged ------------------------------------------------------------
+
+
+def _fx_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The warnings that carry the FX error they report."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.exc_info is not None
+        and isinstance(record.exc_info[1], FxCoverageError)
+    ]
+
+
+def test_a_book_that_cannot_be_marked_is_logged_with_its_cause(
+    db_session, caplog
+) -> None:
+    portfolio_id = uuid.uuid4()
+    _listing(db_session, "AAA", _closes(30))
+    _listing(db_session, "BBB", _closes(30), unit="CHF")
+    lines = {"AAA": 600.0, "BBB": 200.0}
+    _book_of(db_session, portfolio_id, lines, filled=dt.date(2024, 3, 25))
+
+    analysis_book(db_session, portfolio_id, "holdings", today=_TODAY)
+
+    assert any(str(portfolio_id) in message for message in _fx_warnings(caplog))
+
+
+def test_a_benchmark_that_cannot_be_converted_is_logged_with_its_cause(
+    db_session, caplog
+) -> None:
+    portfolio_id = uuid.uuid4()
+    _listing(db_session, "AAA", _closes(30), unit="XYZ")
+    _listing(db_session, "SMI", _closes(30), unit="CHF")
+    _mandate(db_session, portfolio_id, benchmark="SMI", base_currency="XYZ")
+    _run(db_session, portfolio_id, _TODAY, {"AAA": 1.0})
+
+    analysis_book(db_session, portfolio_id, "hrp", today=_TODAY)
+
+    assert any("SMI" in message for message in _fx_warnings(caplog))
 
 
 def test_importing_the_module_loads_no_skfolio_and_no_agent_stack() -> None:

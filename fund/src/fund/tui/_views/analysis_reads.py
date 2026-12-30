@@ -96,7 +96,9 @@ def make_book_read(
                     session, portfolio_id, source, today=today
                 )
         except FxCoverageError:
-            logger.debug("analysis: no FX coverage for %s", portfolio_id)
+            logger.warning(
+                "analysis: no FX coverage for %s", portfolio_id, exc_info=True
+            )
             book = None
         return SourceRead(options, option, book)
 

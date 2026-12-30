@@ -623,6 +623,20 @@ async def test_a_layout_choice_the_terminal_cannot_show_is_remembered(menu_env) 
         assert len(app.workspace.visible_keys()) < 4
 
 
+@pytest.mark.asyncio
+async def test_the_titles_drop_their_arrows_below_92_columns(menu_env) -> None:
+    app = _shell(menu_env)
+    async with app.run_test(size=(91, 24)) as pilot:
+        await pilot.pause()
+        titles = [button for button in _menu(app).query(Button) if button.display]
+        assert not any(str(button.label).endswith(_ARROW) for button in titles)
+
+        await pilot.resize_terminal(92, 24)
+        await pilot.pause()
+
+        assert all(str(button.label).endswith(_ARROW) for button in titles)
+
+
 # --- the collapsed menu --------------------------------------------------------
 
 

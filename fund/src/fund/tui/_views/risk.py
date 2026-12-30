@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from textual.widgets import Static
 
-from fund.tui._views.analysis_view import AnalysisView
+from fund.tui._views.analysis_view import FIGURES_ID, AnalysisView
 
 if TYPE_CHECKING:
     from fund.analysis_types import Analysis, Book
@@ -28,6 +28,6 @@ class RiskView(AnalysisView):
             analysis: The figures of the choice shown.
             book: What they were computed from.
         """
-        self.query_one("#analysis-figures", Static).update(
+        self.query_one(f"#{FIGURES_ID}", Static).update(
             f"risk figures over {analysis.period.days} daily returns"
         )

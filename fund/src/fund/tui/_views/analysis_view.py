@@ -67,7 +67,10 @@ if TYPE_CHECKING:
     from fund.tui._views.analysis_reads import SourceRead
     from fund.tui._views.instrument_detail import DetailAnswer
 
-__all__ = ["AnalysisView"]
+__all__ = ["FIGURES_ID", "AnalysisView"]
+
+# The line of figures a screen's body writes its text into.
+FIGURES_ID = "analysis-figures"
 
 _CHIPS_ID = "analysis-chips"
 _NOTES_ID = "analysis-notes"
@@ -77,7 +80,6 @@ _LEAVE_ID = "analysis-leave"
 _BACK_ID = "analysis-back"
 _MESSAGE_ID = "analysis-message"
 _BODY_ID = "analysis-body"
-_FIGURES_ID = "analysis-figures"
 _BOOK_READ = "book"
 _BOOK_GROUP = "analysis-book"
 _FIGURES_GROUP = "analysis-figures"
@@ -165,9 +167,9 @@ class AnalysisView(ShellView):
         """Yield the widgets the figures are drawn into.
 
         Returns:
-            By default one line of text, ``#analysis-figures``.
+            By default one line of text under :data:`FIGURES_ID`.
         """
-        yield Static("", id=_FIGURES_ID, markup=False)
+        yield Static("", id=FIGURES_ID, markup=False)
 
     def figure_options(self) -> dict[str, Any]:
         """Return the screen's own arguments of ``analysis_figures``.

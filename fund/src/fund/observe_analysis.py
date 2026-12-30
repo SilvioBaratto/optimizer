@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from portopt_db.ports import InstrumentSummary
 
-    from fund.schemas.candidates import Candidate, CandidateSet
+    from fund.schemas.candidates import CandidateSet
 
 logger = logging.getLogger(__name__)
 
@@ -95,14 +95,6 @@ def _newest_candidates(
     return None
 
 
-def _candidate_of(candidates: CandidateSet, source: AnalysisSource) -> Candidate:
-    return next(
-        candidate
-        for candidate in candidates.candidates
-        if candidate.candidate_id == source.value
-    )
-
-
 def _holdings_option(session: Any, portfolio_id: uuid.UUID) -> SourceOption:
     held = bool(_bought_weights(session, portfolio_id))
     note = None if held else SourceNote.NO_HOLDINGS
@@ -114,9 +106,10 @@ def _candidate_option(
     source: AnalysisSource, candidates: CandidateSet | None
 ) -> SourceOption:
     label = _LABELS[source]
-    if candidates is None:
+    # A stored set holds all four candidates, so only a missing set gives none.
+    candidate = None if candidates is None else candidates.candidate(source.value)
+    if candidate is None:
         return SourceOption(source, label, False, SourceNote.NO_RUN)
-    candidate = _candidate_of(candidates, source)
     kinds = (str(entry["type"]) for entry in candidate.breaches if "type" in entry)
     breaches = tuple(dict.fromkeys(kinds))
     if not _invested(candidate.weights):
@@ -171,7 +164,9 @@ def _holdings(
             portfolio_id, session=session, base_currency=base_currency, asof=today
         )
     except FxCoverageError:
-        logger.debug("analysis: no FX coverage to mark %s", portfolio_id)
+        logger.warning(
+            "analysis: no FX coverage to mark %s", portfolio_id, exc_info=True
+        )
         marked = None
     if marked is None:
         return _Held(_bought_weights(session, portfolio_id), as_bought=True)
@@ -183,7 +178,8 @@ def _proposed(session: Any, portfolio_id: uuid.UUID, source: AnalysisSource) -> 
     if stored is None:
         return _Held({})
     run_asof, candidates = stored
-    weights = _candidate_of(candidates, source).weights
+    candidate = candidates.candidate(source.value)
+    weights = {} if candidate is None else candidate.weights
     return _Held(_invested(weights), run_asof=run_asof)
 
 
@@ -199,7 +195,9 @@ def _benchmark_history(
             session, [symbol], base_currency=base_currency, today=today
         )
     except FxCoverageError:
-        logger.debug("analysis: no FX coverage for benchmark %s", symbol)
+        logger.warning(
+            "analysis: no FX coverage for benchmark %s", symbol, exc_info=True
+        )
         return _Benchmark(symbol, None, BenchmarkNote.NO_FX)
     if panel.left_out:
         # Read alone a listing is never stale, so each possible reason has a note.

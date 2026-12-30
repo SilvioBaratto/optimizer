@@ -11,6 +11,7 @@ wait for what they check.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -273,7 +274,7 @@ async def test_a_failed_read_is_one_sentence_without_its_cause(
 
 @pytest.mark.asyncio
 async def test_an_unconvertible_currency_is_one_sentence(
-    analysis_env, monkeypatch
+    analysis_env, monkeypatch, caplog
 ) -> None:
     _hold(analysis_env)
     error = FxCoverageError("no rate for hunter2")
@@ -285,6 +286,13 @@ async def test_an_unconvertible_currency_is_one_sentence(
         await _shows(pilot, lambda: _message(view), "cannot be converted")
         assert "● Holdings" in _chips(view)
         assert "hunter2" not in _on_screen(app)
+    # The screen hides the cause, so the log has to keep it.
+    assert any(
+        record.levelno == logging.WARNING
+        and record.exc_info is not None
+        and record.exc_info[1] is error
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
