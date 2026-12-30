@@ -24,7 +24,7 @@ from fund.analysis_types import (
     RiskFigures,
     RiskMeasureName,
     RiskShare,
-    RollingName,
+    RollingFigure,
     TailLoss,
 )
 
@@ -37,8 +37,8 @@ _SHORTFALL_LEVEL = 0.95
 # Each tail level with the fewest days that can show it.
 _TAIL_LEVELS = ((_SHORTFALL_LEVEL, 1), (0.99, MIN_DAYS_99))
 _RISK_MEASURES = {
-    "volatility": RiskMeasure.STANDARD_DEVIATION,
-    "shortfall": RiskMeasure.CVAR,
+    RiskMeasureName.VOLATILITY: RiskMeasure.STANDARD_DEVIATION,
+    RiskMeasureName.SHORTFALL: RiskMeasure.CVAR,
 }
 
 
@@ -105,7 +105,7 @@ def risk_figures(
     returns: pd.DataFrame,
     weights: Mapping[str, float],
     *,
-    measure: RiskMeasureName,
+    measure: RiskMeasureName | str,
     periods: int,
 ) -> RiskFigures:
     """Compute how much a portfolio held at constant weights could lose.
@@ -115,16 +115,18 @@ def risk_figures(
             two days of them; ``MIN_SHARED_DAYS`` is the caller's to enforce.
         weights: Weight of each holding, every one a column of ``returns``. What
             they leave of 1 is cash earning nothing.
-        measure: The risk that is shared out between the holdings: volatility, or
-            expected shortfall at 95%.
+        measure: A ``RiskMeasureName`` or its value: the risk that is shared out
+            between the holdings.
         periods: Trading days in a year.
 
     Returns:
         The one-day losses, volatility, drawdown and each holding's share of the risk.
 
     Raises:
-        KeyError: A weight has no column in ``returns``, or ``measure`` is unknown.
+        KeyError: A weight has no column in ``returns``.
+        ValueError: ``measure`` is not the value of a ``RiskMeasureName``.
     """
+    chosen_measure = RiskMeasureName(measure)
     portfolio = _portfolio(returns, weights, periods)
     return RiskFigures(
         tails=tuple(
@@ -133,7 +135,7 @@ def risk_figures(
         ),
         volatility=float(portfolio.annualized_standard_deviation),
         max_drawdown=float(portfolio.max_drawdown) + 0.0,
-        shares=_risk_shares(portfolio, weights, measure),
+        shares=_risk_shares(portfolio, weights, chosen_measure),
         dates=_dates(returns.index),
         drawdown=tuple((portfolio.drawdowns * _PERCENT).tolist()),
     )
@@ -179,16 +181,16 @@ def _compare(daily: pd.Series, benchmark: pd.Series, periods: int) -> _Compariso
 
 
 def _rolling(
-    daily: pd.Series, benchmark: pd.Series, figure: RollingName, periods: int
+    daily: pd.Series, benchmark: pd.Series, figure: RollingFigure, periods: int
 ) -> tuple[float | None, ...]:
     if len(daily) <= ROLLING_DAYS:
         return ()
     window = daily.rolling(ROLLING_DAYS)
-    if figure == "beta":
+    if figure is RollingFigure.BETA:
         variance = benchmark.rolling(ROLLING_DAYS).var()
         return _gaps(window.cov(benchmark) / variance.where(variance > _FLAT**2))
     spread = window.std()
-    if figure == "volatility":
+    if figure is RollingFigure.VOLATILITY:
         return _gaps(spread * math.sqrt(periods))
     return _gaps(window.mean() / spread.where(spread > _FLAT) * math.sqrt(periods))
 
@@ -198,7 +200,7 @@ def behaviour_figures(
     weights: Mapping[str, float],
     benchmark: pd.Series | None,
     *,
-    rolling: RollingName,
+    rolling: RollingFigure | str,
     periods: int,
 ) -> BehaviourFigures:
     """Compute how a portfolio held at constant weights would have behaved.
@@ -213,7 +215,8 @@ def behaviour_figures(
             returns are restated on the days of ``returns`` and compared only
             within its own history. NaN entries are ignored; ``None`` compares
             with nothing.
-        rolling: The figure followed over the trailing ``ROLLING_DAYS``.
+        rolling: A ``RollingFigure`` or its value: the figure followed over the
+            trailing ``ROLLING_DAYS``.
         periods: Trading days in a year.
 
     Returns:
@@ -221,7 +224,9 @@ def behaviour_figures(
 
     Raises:
         KeyError: A weight has no column in ``returns``.
+        ValueError: ``rolling`` is not the value of a ``RollingFigure``.
     """
+    followed = RollingFigure(rolling)
     portfolio = _portfolio(returns, weights, periods)
     calendar = pd.DatetimeIndex(returns.index)
     daily = pd.Series(portfolio.returns, index=calendar)
@@ -240,6 +245,6 @@ def behaviour_figures(
         worst_day=float(daily.min()),
         dates=_dates(calendar),
         growth=tuple(_growth(daily).tolist()),
-        rolling=_rolling(daily, restated, rolling, periods),
+        rolling=_rolling(daily, restated, followed, periods),
         **comparison._asdict(),
     )

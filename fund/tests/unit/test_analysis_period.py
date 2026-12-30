@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from fund.analysis_period import reweight, shared_period
+from fund.analysis_types import WINDOWS, Window
 
 
 def _prices(**closes: dict[str, float]) -> pd.DataFrame:
@@ -74,6 +75,14 @@ def test_leaving_the_youngest_out_extends_the_period() -> None:
     assert period.limiters == ()
     assert period.dropped == ("B",)
     assert list(returns.columns) == ["A"]
+
+
+def test_the_windows_are_four_choices_and_another_is_refused() -> None:
+    assert [choice.value for choice in Window] == ["1y", "3y", "5y", "max"]
+    assert set(WINDOWS) == set(Window)
+
+    with pytest.raises(ValueError, match="2y"):
+        shared_period(_a_old_and_b_young(), window="2y", dropped=frozenset({"A", "B"}))
 
 
 def test_reweight_keeps_the_invested_total() -> None:

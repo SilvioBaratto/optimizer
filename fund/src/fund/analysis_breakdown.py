@@ -40,10 +40,10 @@ def _sectors(facts: HoldingFacts | None) -> dict[str, float]:
     return split
 
 
-def _label(facts: HoldingFacts | None, by: MadeOfGrouping) -> str:
+def _label(facts: HoldingFacts | None, grouping: MadeOfGrouping) -> str:
     if facts is None:
         return NOT_KNOWN_LABEL
-    if by == "asset_class":
+    if grouping is MadeOfGrouping.ASSET_CLASS:
         return facts.asset_class or NOT_KNOWN_LABEL
     if not facts.currency:
         return NOT_KNOWN_LABEL
@@ -72,25 +72,29 @@ def made_of(
     weights: Mapping[str, float],
     facts: Mapping[str, HoldingFacts],
     *,
-    by: MadeOfGrouping,
+    by: MadeOfGrouping | str,
 ) -> tuple[Slice, ...]:
     """Split the portfolio's weight by asset class, sector or currency.
 
     Args:
         weights: Weight of each holding. What they leave of 1 is cash.
         facts: What is stored about each holding; one without facts is not known.
-        by: The grouping. A fund is split across sectors by its sector weights, and
-            a minor currency unit counts as its currency.
+        by: A ``MadeOfGrouping`` or its value. A fund is split across sectors by its
+            sector weights, and a minor currency unit counts as its currency.
 
     Returns:
         The groups, heaviest first, without a part of the return. Their weights add
         up to 1.
+
+    Raises:
+        ValueError: ``by`` is not the value of a ``MadeOfGrouping``.
     """
+    grouping = MadeOfGrouping(by)
 
     def split_of(ticker: str) -> Mapping[str, float]:
-        if by == "sector":
+        if grouping is MadeOfGrouping.SECTOR:
             return _sectors(facts.get(ticker))
-        return {_label(facts.get(ticker), by): 1.0}
+        return {_label(facts.get(ticker), grouping): 1.0}
 
     slices = (
         Slice(label, weight, None)
@@ -104,7 +108,7 @@ def earned_by(
     weights: Mapping[str, float],
     facts: Mapping[str, HoldingFacts],
     *,
-    by: EarnedByGrouping,
+    by: EarnedByGrouping | str,
     periods: int,
 ) -> tuple[Slice, ...]:
     """Split the average yearly return by holding or by sector.
@@ -117,7 +121,7 @@ def earned_by(
         weights: Weight of each holding, every one a column of ``returns``. What
             they leave of 1 is cash earning nothing.
         facts: What is stored about each holding, read for the sector grouping.
-        by: The grouping.
+        by: An ``EarnedByGrouping`` or its value.
         periods: Trading days in a year.
 
     Returns:
@@ -126,11 +130,15 @@ def earned_by(
 
     Raises:
         KeyError: A weight has no column in ``returns``.
+        ValueError: ``by`` is not the value of an ``EarnedByGrouping``.
     """
+    grouping = EarnedByGrouping(by)
     yearly = (returns[list(weights)].mean() * periods).to_dict()
 
     def split_of(ticker: str) -> Mapping[str, float]:
-        return _sectors(facts.get(ticker)) if by == "sector" else {ticker: 1.0}
+        if grouping is EarnedByGrouping.SECTOR:
+            return _sectors(facts.get(ticker))
+        return {ticker: 1.0}
 
     slices = (Slice(*group) for group in _gather(weights, split_of, yearly))
     return tuple(

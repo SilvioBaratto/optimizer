@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import get_args
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -53,7 +51,7 @@ def test_sector_weights_over_one_leave_no_negative_rest() -> None:
     )
 
 
-@pytest.mark.parametrize("by", get_args(MadeOfGrouping))
+@pytest.mark.parametrize("by", list(MadeOfGrouping))
 def test_cash_is_its_own_group(by: MadeOfGrouping) -> None:
     facts = {"A": _stock("technology"), "B": _stock("energy")}
 
@@ -85,6 +83,21 @@ def test_pence_listings_count_as_pounds() -> None:
     assert _weights_of(slices) == pytest.approx({"GBP": 0.7, "not known": 0.3})
 
 
+def test_the_groupings_keep_their_values_and_another_is_refused() -> None:
+    returns = pd.DataFrame({"A": [0.01, 0.02]})
+
+    assert [choice.value for choice in MadeOfGrouping] == [
+        "asset_class",
+        "sector",
+        "currency",
+    ]
+    assert [choice.value for choice in EarnedByGrouping] == ["holding", "sector"]
+    with pytest.raises(ValueError, match="holding"):
+        made_of({"A": 1.0}, {}, by="holding")
+    with pytest.raises(ValueError, match="currency"):
+        earned_by(returns, {"A": 1.0}, {}, by="currency", periods=_YEAR)
+
+
 def test_parts_add_up_to_the_average_yearly_return() -> None:
     noise = np.random.default_rng(11).normal(0.0004, 0.01, (60, 3))
     returns = pd.DataFrame(noise, columns=["A", "B", "FUND"])
@@ -96,7 +109,7 @@ def test_parts_add_up_to_the_average_yearly_return() -> None:
     }
     yearly = (returns[list(weights)] @ pd.Series(weights)).mean() * _YEAR
 
-    for by in get_args(EarnedByGrouping):
+    for by in EarnedByGrouping:
         slices = earned_by(returns, weights, facts, by=by, periods=_YEAR)
 
         parts = [row.part_of_return for row in slices]

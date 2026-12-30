@@ -182,6 +182,19 @@ The entries under Security affect privacy or configuration and come first.
   the candidate portfolios it never keeps a listing in its own currency: one with no rate, or
   with no stored currency, is left out. A listing whose bars change unit (pence to pounds) is
   read in one unit. `load_price_frame` behaves as before.
+- **fund**: the computation behind the coming risk and portfolio screens (no screen yet;
+  nothing is read or stored). `fund.analysis_period.shared_period` finds the days every
+  analysed holding has a price, names the holding that cuts the history short and returns
+  the daily returns: a missing day inside it is a zero return, and it ends at the earliest
+  last price, so a lagging listing adds no flat days. `reweight` shares the invested weight
+  among the holdings that stay, leaving cash as it was. `fund.analysis_measures` computes,
+  for constant weights with cash earning nothing and a zero risk-free rate, the one-day
+  value at risk and expected shortfall (95%, and 99% from 100 days), volatility, drawdown,
+  each holding's share of the risk, the compounded yearly return, Sharpe, Sortino (downside
+  below zero), best and worst day, beta and tracking error against the benchmark over the
+  shared days (from 20), and 126-day rolling figures. `fund.analysis_breakdown` splits the
+  weight by asset class, sector or currency and the average yearly return by holding or
+  sector. The limits, result types and choices are in `fund.analysis_types`.
 - **portopt-db**: the read port behind the ETF screens of part 3d of the terminal
   workspace (no table and no migration). `portopt_db.etf_views` holds the result types of
   one fund's holdings, asset, sector, valuation and bond mix, and facts (fee, size,

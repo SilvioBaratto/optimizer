@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import get_args
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from fund.analysis_measures import behaviour_figures, risk_figures
-from fund.analysis_types import RiskMeasureName, RollingName
+from fund.analysis_types import RiskMeasureName, RollingFigure
 
 _YEAR = 252
 
@@ -25,7 +24,7 @@ def _noise(days: int, seed: int = 7) -> np.ndarray:
     return np.random.default_rng(seed).normal(0.0005, 0.01, days)
 
 
-def _risk(returns: pd.DataFrame, measure: RiskMeasureName = "volatility"):
+def _risk(returns: pd.DataFrame, measure: str = "volatility"):
     weights = dict.fromkeys(returns.columns, 1.0 / len(returns.columns))
     return risk_figures(returns, weights, measure=measure, periods=_YEAR)
 
@@ -33,7 +32,7 @@ def _risk(returns: pd.DataFrame, measure: RiskMeasureName = "volatility"):
 def _behaviour(
     returns: pd.DataFrame,
     benchmark: pd.Series | None = None,
-    rolling: RollingName = "volatility",
+    rolling: str = "volatility",
 ):
     weights = dict.fromkeys(returns.columns, 1.0 / len(returns.columns))
     return behaviour_figures(
@@ -93,7 +92,7 @@ def test_the_99_figures_need_100_days() -> None:
     assert enough.expected_shortfall is not None
 
 
-@pytest.mark.parametrize("measure", get_args(RiskMeasureName))
+@pytest.mark.parametrize("measure", list(RiskMeasureName))
 def test_shares_sum_to_one_and_a_hedge_is_negative(measure: RiskMeasureName) -> None:
     held = _noise(250, seed=1)
     returns = _returns(HEDGE=-0.5 * held + 0.1 * _noise(250, seed=2), HELD=held)
@@ -108,7 +107,7 @@ def test_shares_sum_to_one_and_a_hedge_is_negative(measure: RiskMeasureName) -> 
     assert figures.shares[1].share < 0
 
 
-@pytest.mark.parametrize("measure", get_args(RiskMeasureName))
+@pytest.mark.parametrize("measure", list(RiskMeasureName))
 def test_a_book_without_risk_has_no_shares(measure: RiskMeasureName) -> None:
     figures = _risk(_returns(A=[0.0001] * 40, B=[0.0001] * 40), measure)
 
@@ -195,8 +194,8 @@ def test_an_overlap_under_20_days_gives_no_beta() -> None:
     assert figures.benchmark_from == returns.index[-19].date()
 
 
-@pytest.mark.parametrize("rolling", get_args(RollingName))
-def test_rolling_needs_more_than_126_days(rolling: RollingName) -> None:
+@pytest.mark.parametrize("rolling", list(RollingFigure))
+def test_rolling_needs_more_than_126_days(rolling: RollingFigure) -> None:
     short = _returns(A=_noise(126))
     enough = _returns(A=_noise(127))
 
@@ -222,6 +221,21 @@ def test_each_rolling_figure_covers_the_last_126_days() -> None:
     assert beta == pytest.approx(
         last.cov(against.iloc[-126:]) / against.iloc[-126:].var()
     )
+
+
+def test_the_choices_keep_their_values_and_another_is_refused() -> None:
+    returns = _returns(A=_noise(30))
+
+    assert [choice.value for choice in RiskMeasureName] == ["volatility", "shortfall"]
+    assert [choice.value for choice in RollingFigure] == [
+        "volatility",
+        "sharpe",
+        "beta",
+    ]
+    with pytest.raises(ValueError, match="variance"):
+        _risk(returns, "variance")
+    with pytest.raises(ValueError, match="sortino"):
+        _behaviour(returns, rolling="sortino")
 
 
 def test_a_flat_series_has_no_sharpe() -> None:

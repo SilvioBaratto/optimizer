@@ -9,12 +9,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
-
-RiskMeasureName = Literal["volatility", "shortfall"]
-RollingName = Literal["volatility", "sharpe", "beta"]
-MadeOfGrouping = Literal["asset_class", "sector", "currency"]
-EarnedByGrouping = Literal["holding", "sector"]
+from enum import Enum
 
 CASH_LABEL = "cash"
 NOT_KNOWN_LABEL = "not known"
@@ -24,8 +19,53 @@ MIN_DAYS_99 = 100
 ROLLING_DAYS = 126
 STALE_AFTER_DAYS = 4
 
+
+class Window(str, Enum):
+    """How far back the analysed history reaches; ``MAX`` takes all that is shared."""
+
+    ONE_YEAR = "1y"
+    THREE_YEARS = "3y"
+    FIVE_YEARS = "5y"
+    MAX = "max"
+
+
+class RiskMeasureName(str, Enum):
+    """The risk shared out between holdings; ``SHORTFALL`` is taken at 95%."""
+
+    VOLATILITY = "volatility"
+    SHORTFALL = "shortfall"
+
+
+class RollingFigure(str, Enum):
+    """The figure followed over the trailing ``ROLLING_DAYS``."""
+
+    VOLATILITY = "volatility"
+    SHARPE = "sharpe"
+    BETA = "beta"
+
+
+class MadeOfGrouping(str, Enum):
+    """What a breakdown of the portfolio's weight groups by."""
+
+    ASSET_CLASS = "asset_class"
+    SECTOR = "sector"
+    CURRENCY = "currency"
+
+
+class EarnedByGrouping(str, Enum):
+    """What a breakdown of the portfolio's return groups by."""
+
+    HOLDING = "holding"
+    SECTOR = "sector"
+
+
 # Calendar days each window reaches back from the end of the shared period.
-WINDOWS: Mapping[str, int | None] = {"1y": 365, "3y": 1095, "5y": 1826, "max": None}
+WINDOWS: Mapping[Window, int | None] = {
+    Window.ONE_YEAR: 365,
+    Window.THREE_YEARS: 1095,
+    Window.FIVE_YEARS: 1826,
+    Window.MAX: None,
+}
 
 
 @dataclass(frozen=True)

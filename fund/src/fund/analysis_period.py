@@ -8,11 +8,11 @@ from typing import cast
 import pandas as pd
 from skfolio.preprocessing import prices_to_returns
 
-from fund.analysis_types import WINDOWS, Period
+from fund.analysis_types import WINDOWS, Period, Window
 
 
 def _bounds(
-    kept: pd.DataFrame, window: str
+    kept: pd.DataFrame, window: Window
 ) -> tuple[pd.Timestamp, pd.Timestamp, tuple[str, ...]]:
     """Return where the kept holdings' period starts and ends, and who limits it."""
     priced = kept.notna()
@@ -31,7 +31,7 @@ def _bounds(
 
 
 def shared_period(
-    prices: pd.DataFrame, *, window: str, dropped: frozenset[str]
+    prices: pd.DataFrame, *, window: Window | str, dropped: frozenset[str]
 ) -> tuple[pd.DataFrame, Period]:
     """Turn closes into linear returns over the days the kept holdings share.
 
@@ -43,7 +43,7 @@ def shared_period(
         prices: Closes in one currency, one column per holding on a sorted
             ``DatetimeIndex``, NaN where a holding has no price. Every column holds
             at least one price.
-        window: A key of ``WINDOWS``, counted back from the period's end.
+        window: A ``Window`` or its value, counted back from the period's end.
         dropped: Holdings to leave out; names that are not columns are ignored.
 
     Returns:
@@ -51,14 +51,15 @@ def shared_period(
         period they cover. With fewer than two shared prices the returns are empty.
 
     Raises:
-        KeyError: ``window`` is not a key of ``WINDOWS``.
+        ValueError: ``window`` is not the value of a ``Window``.
     """
+    chosen_window = Window(window)
     left_out = tuple(ticker for ticker in prices.columns if ticker in dropped)
     # A day that only a left-out holding traded is no kept holding's missing day.
     kept = prices.drop(columns=list(left_out)).dropna(how="all")
     if kept.empty:
         return kept.iloc[0:0], Period(None, None, 0, (), left_out)
-    start, end, limiters = _bounds(kept, window)
+    start, end, limiters = _bounds(kept, chosen_window)
     # Filled before cutting, so a holiday on the first day keeps its earlier price.
     span = kept.ffill().loc[start:end]
     returns = (
