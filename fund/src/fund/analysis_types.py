@@ -9,6 +9,10 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
+
+RiskMeasureName = Literal["volatility", "shortfall"]
+RollingName = Literal["volatility", "sharpe", "beta"]
 
 MIN_SHARED_DAYS = 20
 MIN_DAYS_99 = 100
@@ -39,3 +43,105 @@ class Period:
     days: int
     limiters: tuple[str, ...]
     dropped: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TailLoss:
+    """Historical one-day loss at one confidence level.
+
+    Attributes:
+        level: Confidence level as a fraction, ``0.95`` or ``0.99``.
+        value_at_risk: Loss not exceeded at ``level``, as a positive fraction of the
+            portfolio; negative when even that day was a gain. ``None`` when the
+            history is too short for the level.
+        expected_shortfall: Average loss in the tail beyond ``level``, on the same
+            terms.
+    """
+
+    level: float
+    value_at_risk: float | None
+    expected_shortfall: float | None
+
+
+@dataclass(frozen=True)
+class RiskShare:
+    """One holding's part of the portfolio's risk.
+
+    Attributes:
+        ticker: The holding.
+        weight: Its weight as a fraction of the portfolio.
+        share: Its fraction of the risk measure. The shares sum to 1, and a holding
+            that offsets the others has a negative one. ``None`` when the portfolio
+            has no risk to divide.
+    """
+
+    ticker: str
+    weight: float
+    share: float | None
+
+
+@dataclass(frozen=True)
+class RiskFigures:
+    """How much a set of weights could lose.
+
+    Attributes:
+        tails: The one-day losses at 95% and then at 99%.
+        volatility: Standard deviation of the returns a year, as a fraction.
+        max_drawdown: Largest fall from a peak, as a positive fraction.
+        shares: Each holding's part of the chosen risk measure, largest first.
+        dates: The days of the history.
+        drawdown: Fall from the running peak on each date, in percent and at most 0.
+    """
+
+    tails: tuple[TailLoss, ...]
+    volatility: float
+    max_drawdown: float
+    shares: tuple[RiskShare, ...]
+    dates: tuple[dt.date, ...]
+    drawdown: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class BehaviourFigures:
+    """How a set of weights would have behaved.
+
+    Attributes:
+        annual_return: Compounded return a year, as a fraction.
+        volatility: Standard deviation of the returns a year, as a fraction.
+        sharpe: Yearly Sharpe ratio at a zero risk-free rate; ``None`` when the
+            returns do not vary.
+        sortino: Yearly Sortino ratio with downside measured below zero; ``None``
+            when there is no losing day.
+        max_drawdown: Largest fall from a peak, as a positive fraction.
+        best_day: Highest daily return.
+        worst_day: Lowest daily return.
+        beta: Slope against the benchmark over the shared days; ``None`` under
+            ``MIN_SHARED_DAYS`` of them or when the benchmark does not vary.
+        tracking_error: Standard deviation a year of the return difference over the
+            shared days; ``None`` under ``MIN_SHARED_DAYS`` of them.
+        benchmark_from: First day compared with the benchmark; ``None`` when no day
+            is shared.
+        dates: The days of the history.
+        growth: Growth of the portfolio on each date, 100 on the first one.
+        benchmark_growth: Growth of the benchmark on each date, 100 on
+            ``benchmark_from`` and ``None`` where it has no history; empty when no
+            day is shared.
+        rolling: The chosen figure over the ``ROLLING_DAYS`` ending on each date,
+            ``None`` where it cannot be computed; empty when the history is not
+            longer than ``ROLLING_DAYS``.
+    """
+
+    annual_return: float
+    volatility: float
+    sharpe: float | None
+    sortino: float | None
+    max_drawdown: float
+    best_day: float
+    worst_day: float
+    beta: float | None
+    tracking_error: float | None
+    benchmark_from: dt.date | None
+    dates: tuple[dt.date, ...]
+    growth: tuple[float, ...]
+    benchmark_growth: tuple[float | None, ...]
+    rolling: tuple[float | None, ...]
