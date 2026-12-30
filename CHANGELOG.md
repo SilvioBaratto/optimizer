@@ -1793,6 +1793,8 @@ Wording only, no behaviour change:
   "hard limit conflict". Prose only, no identifier or behaviour changes; the guard
   `fund/tests/unit/test_no_advice_language.py` now also scans the comments and
   docstrings of `fund` and `portopt_db` (REQ-FUND-052).
+- **fund**: the frame of `RISK` and `PORT` (chips, reads, computation, painting) moved
+  to `fund.tui._views.sourced_view.SourcedView`, so other screens can share it.
 
 Version moves, from 0.2.0 to now:
 
