@@ -150,8 +150,40 @@ def test_leaving_everything_out_gives_an_empty_period() -> None:
     assert period.dropped == ("A",)
 
 
+def _every_day(start: dt.date, end: dt.date) -> dict[str, float]:
+    return {str(day.date()): 10.0 for day in pd.date_range(start, end)}
+
+
+@pytest.mark.parametrize(("days_late", "named"), [(1, ()), (7, ()), (8, ("B",))])
+def test_only_a_first_price_over_a_week_after_the_earliest_is_a_limiter(
+    days_late: int, named: tuple[str, ...]
+) -> None:
+    first, end = dt.date(2024, 1, 1), dt.date(2024, 3, 29)
+    late = first + dt.timedelta(days=days_late)
+    prices = _prices(A=_every_day(first, end), B=_every_day(late, end))
+
+    _, period = shared_period(prices, window="max", dropped=frozenset())
+
+    assert period.limiters == named
+    assert period.start == late
+
+
+@pytest.mark.parametrize(("days_late", "named"), [(1, ()), (7, ()), (8, ("B",))])
+def test_only_a_first_price_over_a_week_into_the_window_is_a_limiter(
+    days_late: int, named: tuple[str, ...]
+) -> None:
+    end = dt.date(2024, 3, 29)
+    late = end - dt.timedelta(days=365) + dt.timedelta(days=days_late)
+    prices = _prices(A=_every_day(dt.date(2022, 1, 3), end), B=_every_day(late, end))
+
+    _, period = shared_period(prices, window="1y", dropped=frozenset())
+
+    assert period.limiters == named
+    assert period.start == late
+
+
 def test_holdings_that_share_no_day_still_name_the_youngest() -> None:
-    prices = _prices(A={"2024-01-02": 10.0, "2024-01-03": 11.0}, B={"2024-01-04": 2.0})
+    prices = _prices(A={"2024-01-02": 10.0, "2024-01-03": 11.0}, B={"2024-01-12": 2.0})
 
     returns, period = shared_period(prices, window="max", dropped=frozenset())
 

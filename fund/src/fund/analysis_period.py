@@ -8,7 +8,7 @@ from typing import cast
 import pandas as pd
 from skfolio.preprocessing import prices_to_returns
 
-from fund.analysis_types import WINDOWS, Period, Window
+from fund.analysis_types import LIMITER_GRACE_DAYS, WINDOWS, Period, Window
 
 
 def _bounds(
@@ -25,7 +25,8 @@ def _bounds(
         "pd.Timestamp",
         first_days.min() if days_back is None else end - pd.Timedelta(days=days_back),
     )
-    cutting = (first_days == shared_start) & (first_days > window_start)
+    grace_end = window_start + pd.Timedelta(days=LIMITER_GRACE_DAYS)
+    cutting = (first_days == shared_start) & (first_days > grace_end)
     limiters = tuple(str(ticker) for ticker in first_days[cutting].index)
     return max(shared_start, window_start), end, limiters
 

@@ -18,6 +18,9 @@ MIN_SHARED_DAYS = 20
 MIN_DAYS_99 = 100
 ROLLING_DAYS = 126
 STALE_AFTER_DAYS = 4
+# Holidays that differ between exchanges put first prices a few days apart, so only a
+# start later than this counts as one holding cutting the history short.
+LIMITER_GRACE_DAYS = 7
 
 
 class Window(str, Enum):
@@ -78,8 +81,9 @@ class Period:
             holdings share no day.
         end: Date of the last price used; ``None`` when no holding is kept.
         days: Number of daily returns in the period.
-        limiters: Holdings whose first price sets ``start``, cutting the window
-            short.
+        limiters: Holdings whose first price sets ``start`` and comes more than
+            ``LIMITER_GRACE_DAYS`` after the window's start (for ``MAX``, after the
+            earliest first price), cutting the window short.
         dropped: Holdings the user left out.
     """
 

@@ -184,7 +184,8 @@ The entries under Security affect privacy or configuration and come first.
   read in one unit. `load_price_frame` behaves as before.
 - **fund**: the computation behind the coming risk and portfolio screens (no screen yet;
   nothing is read or stored). `fund.analysis_period.shared_period` finds the days every
-  analysed holding has a price, names the holding that cuts the history short and returns
+  analysed holding has a price, names the holding that cuts the history short (only one
+  that starts more than 7 days late, so differing exchange holidays name nothing) and returns
   the daily returns: a missing day inside it is a zero return, and it ends at the earliest
   last price, so a lagging listing adds no flat days. `reweight` shares the invested weight
   among the holdings that stay, leaving cash as it was. `fund.analysis_measures` computes,
