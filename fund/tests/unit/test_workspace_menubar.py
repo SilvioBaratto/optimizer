@@ -41,7 +41,7 @@ from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
 _SIZE = (120, 40)
 # Narrow enough to fold the menu and tall enough to show the whole folded list.
-_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 46)
+_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 47)
 _WIDE = (200, 50)
 _ARROW = " ▾"
 

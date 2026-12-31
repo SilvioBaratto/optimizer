@@ -2453,6 +2453,10 @@ _VIEWS_SKILL_DIR = _SKILLS_DIR / "views-construction"
 
 _VIEW_OR_PRIOR_NAME = re.compile(r"view|prior|black|litterman", re.IGNORECASE)
 _VIEW_BRIDGE_NAMES = frozenset({"ViewSet", "BlackLittermanConfig"})
+# The VIEWS screen's computation applies what the user typed to figures it only shows.
+# It is not run code, and nothing but that screen may import it.
+_SCREEN_VIEWS_PATH = "lab_views.py"
+_SCREEN_VIEWS_MODULES = frozenset({"fund.lab_views", "fund.lab_views_book"})
 
 # Phrases that tell an agent the optimizer consumes the economist's views.
 _VIEW_INPUT_CLAIM = re.compile(
@@ -2574,7 +2578,7 @@ def test_no_run_code_reaches_the_viewset_bridge() -> None:
     offenders: list[str] = []
     for path in sorted(_FUND_SRC.rglob("*.py")):
         rel = path.relative_to(_FUND_SRC)
-        if rel.parts[0] == "schemas":
+        if rel.parts[0] == "schemas" or rel.as_posix() == _SCREEN_VIEWS_PATH:
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute):
@@ -2592,6 +2596,30 @@ def test_no_run_code_reaches_the_viewset_bridge() -> None:
             if hit:
                 offenders.append(f"{rel.as_posix()}:{node.lineno}")
     assert not offenders, f"run code now reaches the views bridge: {offenders}"
+
+
+def _imported_modules(node: ast.AST) -> set[str]:
+    """The dotted names one statement imports, a member of a package included."""
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    if isinstance(node, ast.ImportFrom) and node.module:
+        return {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
+    return set()
+
+
+def test_only_the_views_screen_imports_its_computation_of_views() -> None:
+    importers = {
+        path.relative_to(_FUND_SRC).as_posix()
+        for path in _FUND_SRC.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if _imported_modules(node) & _SCREEN_VIEWS_MODULES
+    }
+
+    assert importers == {
+        "lab_views_book.py",
+        "tui/_views/views_model.py",
+        "tui/_views/views_screen.py",
+    }
 
 
 @pytest.mark.parametrize("surface", sorted(_ALL_SURFACES))

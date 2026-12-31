@@ -550,12 +550,12 @@ GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  tab/shift+tab focus  / command bar  ?/F1 help  q quit  MOUSE titles/buttons
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
-VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
+FUND  Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask ↵ ask, /clear, e export  Daily brief ←/→ day, ↵ deliberation, e export
- RISK PORT CORR EST  s/w source/window  x/X out/back  r reload
- RISK m  PORT m c h  CORR l v m h ↵ ⌫  EST l list, m methods
+ RISK PORT CORR EST VIEWS  s/w source/window  x/X out/back  r reload
+ RISK m  PORT m c h  CORR l v m h ↵ ⌫  EST l m  VIEWS l c d m z ↑ ↓
  LIST s/w source/window  l list  c new m rename d delete +/- name i linked
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)

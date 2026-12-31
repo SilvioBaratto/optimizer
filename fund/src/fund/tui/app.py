@@ -1,6 +1,6 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of thirty-five functions: ten views (Posture · Deliberation ·
+A mission-control shell of thirty-six functions: ten views (Posture · Deliberation ·
 Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
 ``GP`` price chart, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the

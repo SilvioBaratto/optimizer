@@ -63,6 +63,7 @@ from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui._views.tickets import TicketsView
 from fund.tui._views.top import TopView
+from fund.tui._views.views_screen import TypedViewsView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -395,12 +396,16 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
         ("s", "w", "x", "X", "r", "m", "l", "v", "h", "enter", "backspace"),
     ),
     "EST": (EstimatesView, ("s", "w", "x", "X", "r", "l", "m")),
+    "VIEWS": (
+        TypedViewsView,
+        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "z", "up", "down"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# What RISK, PORT, CORR and EST share is said once, then each screen's own keys.
+# What RISK, PORT, CORR, EST and VIEWS share is said once, then each one's own keys.
 _ANALYSIS_HELP_WORDS = (
     "s/w source/window",
     "x/X out/back",
@@ -440,7 +445,8 @@ _HELP_WORDS_BY_FUNCTION = {
     "RISK": (*_ANALYSIS_HELP_WORDS, "RISK m"),
     "PORT": (*_ANALYSIS_HELP_WORDS, "PORT m c h"),
     "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v m h ↵ ⌫"),
-    "EST": (*_ANALYSIS_HELP_WORDS, "EST l list, m methods"),
+    "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
+    "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
     "LIST": (
         "s/w source/window",
         "l list",
@@ -457,6 +463,7 @@ _HELP_WORDS_BY_FUNCTION = {
 _ROW_CURSOR_FUNCTIONS = (
     "CORR",
     "LIST",
+    "VIEWS",
     "SEC",
     "FIL",
     "N",

@@ -9,6 +9,7 @@ not audited. The choice is never saved.
 from __future__ import annotations
 
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from fund.tui import list_changes
@@ -19,7 +20,10 @@ from fund.tui.workspace.layout import NAME_CHARS, clean_label
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+
+    from fund.analysis_types import AnalysisSource
+    from fund.lab_types import LabSource, View
 
 
 class ListsMixin(ShellHost):
@@ -37,6 +41,11 @@ class ListsMixin(ShellHost):
     instrument_lists: SavedLists | None = None
     last_list: str | None = None
     _lists_requested = False
+    # Views typed on holdings or a candidate, by portfolio and source. They are
+    # never written: a list's views are the only ones kept.
+    _unsaved_views: Mapping[
+        tuple[uuid.UUID | None, AnalysisSource | None], tuple[View, ...]
+    ] = MappingProxyType({})
 
     def want_instrument_lists(self) -> None:
         """Read the saved lists unless they were already asked for."""
@@ -118,6 +127,50 @@ class ListsMixin(ShellHost):
         self.choose_lab(self.lab_selection.pinning(name))
         self._change_lists(partial(list_changes.remove, name=name, ticker=ticker))
 
+    def views_of(self, source: LabSource) -> tuple[View, ...]:
+        """Return the views typed on a source of the list screens.
+
+        Args:
+            source: A saved list, or the header portfolio's holdings or candidate.
+
+        Returns:
+            The views, in the order they were added.
+        """
+        if source.list_name is None:
+            key = (self._portfolio_id, source.analysis)
+            return self._unsaved_views.get(key, ())
+        lists = self.instrument_lists
+        return () if lists is None else lists.views_of(source.list_name)
+
+    def add_view(self, source: LabSource, view: View) -> None:
+        """Keep a view with its source; a list's views are saved with it.
+
+        Args:
+            source: What the view was typed on.
+            view: The view; one the source already has is said to be there.
+        """
+        if source.list_name is not None:
+            name = source.list_name
+            self._change_lists(partial(list_changes.add_view, name=name, view=view))
+        elif view in self.views_of(source):
+            self.say_refusal(list_changes.VIEW_ALREADY_THERE)
+        else:
+            self._hold_views(source, (*self.views_of(source), view))
+
+    def remove_view(self, source: LabSource, view: View) -> None:
+        """Take a view off its source.
+
+        Args:
+            source: What the view was typed on.
+            view: The view.
+        """
+        if source.list_name is not None:
+            name = source.list_name
+            self._change_lists(partial(list_changes.remove_view, name=name, view=view))
+        else:
+            others = tuple(each for each in self.views_of(source) if each != view)
+            self._hold_views(source, others)
+
     def say_refusal(self, refusal: list_changes.Refusal) -> None:
         """Tell the user why a list was not changed.
 
@@ -148,6 +201,11 @@ class ListsMixin(ShellHost):
             self.say_refusal(outcome.refusal)
         elif saved_it is not None:
             saved_it()
+        self._follow_lab()
+
+    def _hold_views(self, source: LabSource, views: tuple[View, ...]) -> None:
+        key = (self._portfolio_id, source.analysis)
+        self._unsaved_views = {**self._unsaved_views, key: views}
         self._follow_lab()
 
     def _show_list(self, name: str) -> None:

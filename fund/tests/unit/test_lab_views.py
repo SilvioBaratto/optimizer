@@ -20,7 +20,10 @@ import pandas as pd
 import pytest
 from sklearn.covariance import ledoit_wolf
 
+from fund.analysis_types import Window
 from fund.lab_types import (
+    LabBook,
+    LabSource,
     Relation,
     Subject,
     View,
@@ -32,6 +35,8 @@ from fund.lab_types import (
     YearFigures,
 )
 from fund.lab_views import apply_views, black_litterman_allows
+from fund.lab_views_book import book_views
+from fund.periods import periods_per_year
 
 _PERIODS = 252
 _ROOT_PERIODS = math.sqrt(_PERIODS)
@@ -639,6 +644,82 @@ def test_a_start_that_cannot_be_estimated_fails_without_figures() -> None:
     _assert_refused(result, ViewRefusal.FAILED)
     assert result.before == {}
     assert result.portfolio_before is None
+
+
+def _book(returns: pd.DataFrame, weights: Mapping[str, float] | None) -> LabBook:
+    closes = 100.0 * (1.0 + returns).cumprod()
+    closes.index = pd.bdate_range("2024-01-01", periods=len(closes))
+    return LabBook(
+        source=LabSource(list_name="made up"),
+        tickers=tuple(returns.columns),
+        weights=weights,
+        base_currency="EUR",
+        run_asof=None,
+        candidate_method=None,
+        prices=closes,
+        left_out=(),
+        asof=closes.index[-1].date(),
+        names={},
+        currencies={},
+        sectors=_SECTORS,
+    )
+
+
+def _on_book(book: LabBook, *views: View, dropped: frozenset[str] = frozenset()):
+    return book_views(
+        book,
+        window=Window.MAX,
+        dropped=dropped,
+        views=views,
+        method=ViewMethod.ENTROPY_POOLING,
+        start=ViewStart.CANDIDATES,
+    )
+
+
+def test_a_book_is_analysed_over_its_shared_days_with_the_views() -> None:
+    returns = _noise()
+    returns["FLAT"] = 0.0
+    view = _returns_view("A", 0.2)
+
+    analysis = _on_book(_book(returns, None), view)
+
+    assert analysis.period.days == 499
+    assert (analysis.names, analysis.flat) == (("A", "B", "C"), ("FLAT",))
+    assert (analysis.views, analysis.method, analysis.start) == (
+        (view,),
+        ViewMethod.ENTROPY_POOLING,
+        ViewStart.CANDIDATES,
+    )
+    assert analysis.result is not None
+    assert analysis.result.after is not None
+    assert analysis.result.after["A"].annual_return == pytest.approx(0.2, abs=0.0025)
+
+
+def test_a_name_left_out_passes_its_weight_to_those_that_stay() -> None:
+    book = _book(_noise(), {"A": 0.5, "B": 0.25, "C": 0.25})
+
+    analysis = _on_book(book, dropped=frozenset({"A"}))
+
+    assert analysis.result is not None and analysis.result.portfolio_before is not None
+    daily = book.prices.pct_change().dropna()[["B", "C"]]
+    # Half each, a year being the trading days of the book's own calendar.
+    expected = float(daily.mean().mean()) * periods_per_year(daily.index)
+    assert analysis.result.portfolio_before.annual_return == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("returns", "weights"),
+    [
+        (_noise(days=15), None),
+        (_noise(), {"Z": 1.0}),
+    ],
+    ids=["too few days", "no weight among the names"],
+)
+def test_a_book_that_gives_no_figures_has_no_result(returns, weights) -> None:
+    analysis = _on_book(_book(returns, weights))
+
+    assert analysis.result is None
+    assert analysis.names == ()
 
 
 def test_importing_the_module_loads_no_library() -> None:

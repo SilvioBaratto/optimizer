@@ -23,7 +23,7 @@ from fund.analysis_types import (
     SourceOption,
     Window,
 )
-from fund.lab_types import InstrumentList, LabSource
+from fund.lab_types import InstrumentList, LabSource, View
 from fund.text_safety import strip_control
 from fund.tui._views.analysis_model import (
     PricedBook,
@@ -186,6 +186,10 @@ class SavedLists:
     def tickers_of(self, name: str) -> tuple[str, ...] | None:
         """Return the names of the list ``name``, or ``None`` when there is none."""
         return next((kept.tickers for kept in self.lists if kept.name == name), None)
+
+    def views_of(self, name: str) -> tuple[View, ...]:
+        """Return the views kept with the list ``name``; none when there is no list."""
+        return next((kept.views for kept in self.lists if kept.name == name), ())
 
 
 class PriceColumns(PricedBook, Protocol):

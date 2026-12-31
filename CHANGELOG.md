@@ -174,6 +174,19 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: `VIEWS`, in the Analytics menu, applies typed views to the names of a saved list,
+  the holdings or a candidate, and shows each name's return and volatility a year before and
+  after. `c` opens a form that offers only what the kind of figure allows (return,
+  volatility, correlation, skew, kurtosis, value at risk or expected shortfall; only a
+  return takes a sector, and a comparison of returns takes no multiple of "before"), `d`
+  removes the view under the cursor, `m` switches between entropy pooling and
+  Black-Litterman and `z` chooses what Black-Litterman starts from (the candidates'
+  estimates or equilibrium returns). When the views cannot be met the screen names them and
+  shows no "after"; a view on a name the source lacks is greyed with the reason. It shares
+  its source, window and left-out names with `LIST`, `CORR` and `EST`. The views of a saved
+  list are saved with it; those of holdings or a candidate last until the cockpit closes and
+  are never written. Figures are computed off the interface and only when an input or a
+  view changes.
 - **fund**: `EST`, in the Analytics menu, shows each name's volatility and return a year
   under each estimation method, side by side, over the days the names share, with the
   average correlation under each risk method and, for the holdings or a candidate, the
@@ -186,10 +199,10 @@ The entries under Security affect privacy or configuration and come first.
   equilibrium returns use equal weights for a list, as the screen says. The shrunk return is
   shown as the library computes it, and the screen says so when it spreads the names further
   apart than the sample average does. Nothing is ranked or recommended.
-- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-five
-  functions in all with `EST`; neither takes an instrument. Both work on a saved list, the
-  holdings or a candidate of the latest run, and share that choice and the window: `s` goes to the next
-  source, `l` (or the `List:` chip) picks a list, `w` changes the window and `r` reads the
+- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-six
+  functions in all with `EST` and `VIEWS`; neither takes an instrument. Both work on a saved
+  list, the holdings or a candidate of the latest run, and share that choice and the window:
+  `s` goes to the next source, `l` (or the `List:` chip) picks a list, `w` changes the window and `r` reads the
   lists and prices again. A list needs no portfolio; prices are in the header portfolio's
   base currency, else EUR. On opening they take the holdings, else the first candidate, else
   the list used last in this session, else the first list by name.
@@ -222,11 +235,11 @@ The entries under Security affect privacy or configuration and come first.
   container). The screen also says that distance correlation and mutual information ignore
   the sign. Figures are computed off the interface and only when an input changes.
 - **fund**: behind the two screens, `fund.tui.list_store.ListStore` saves, loads, renames and
-  deletes lists (types in `fund.lab_types`; a list can also keep views, which no screen
-  writes yet, and a record that cannot be read is not listed), `fund.observe_lab.lab_book`
+  deletes lists (types in `fund.lab_types`; a list also keeps the views typed on it with
+  `VIEWS`, and a record that cannot be read is not listed), `fund.observe_lab.lab_book`
   reads the prices and stored facts of a source, and `fund.lab_measures.list_rows` and
   `fund.lab_correlation.correlation_view` compute the figures.
-- **fund**: the figures for comparing estimation methods, which no screen shows yet.
+- **fund**: the figures behind `EST`, for comparing estimation methods.
   `fund.lab_estimates.estimates` gives each name's return a year under the sample, shrunk,
   exponentially weighted and equilibrium estimators, its volatility a year under every
   covariance estimator of the library but implied, the average correlation and, for holdings
@@ -236,7 +249,7 @@ The entries under Security affect privacy or configuration and come first.
   out. `candidate_marks` names the methods behind a run's candidates. Graphical lasso is
   marked as slow above 300 names: it needed 3 s for 200 names over 1,250 made-up days, 7 to
   8 s for 300 and 12 to 15 s for 400 (measured on the host).
-- **fund**: the figures for typed views, which no screen shows yet. `fund.lab_views.apply_views`
+- **fund**: the figures behind `VIEWS`, for typed views. `fund.lab_views.apply_views`
   applies them by entropy pooling, which re-weights the days of history until they hold, or
   by Black-Litterman, which takes return views that say "is" and moves an estimate part of
   the way. It gives each name's return and volatility a year before and after, each view's own
@@ -1482,12 +1495,13 @@ The entries under Security affect privacy or configuration and come first.
 
 Behaviour changes to know about:
 
-- **fund**: the help overlay (`?`) says once what `RISK`, `PORT`, `CORR` and `EST` share,
-  then each one's own keys, has one line for `LIST`, and packs its audit, menu-bar,
-  command-bar and mouse keys into two lines. A panel button no longer hides its key when its
-  cell is narrow.
+- **fund**: the help overlay (`?`) says once what `RISK`, `PORT`, `CORR`, `EST` and `VIEWS`
+  share, then each one's own keys, has one line for `LIST`, heads the lines of the Fund
+  screens `FUND` (it said `VIEWS`, now the name of a function), and packs its audit,
+  menu-bar, command-bar and mouse keys into two lines. A panel button no longer hides its
+  key when its cell is narrow.
 - **fund**: the frame of `RISK` and `PORT` (chips, reads, computation, painting) moved to
-  `fund.tui._views.sourced_view.SourcedView`, which `LIST`, `CORR` and `EST` share.
+  `fund.tui._views.sourced_view.SourcedView`, which `LIST`, `CORR`, `EST` and `VIEWS` share.
 - **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
   has pending migrations now stops instead of migrating it. Both container entrypoints
   ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with
