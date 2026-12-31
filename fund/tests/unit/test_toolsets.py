@@ -2454,8 +2454,10 @@ _VIEWS_SKILL_DIR = _SKILLS_DIR / "views-construction"
 _VIEW_OR_PRIOR_NAME = re.compile(r"view|prior|black|litterman", re.IGNORECASE)
 _VIEW_BRIDGE_NAMES = frozenset({"ViewSet", "BlackLittermanConfig"})
 # The VIEWS screen's computation applies what the user typed to figures it only shows.
-# It is not run code, and nothing but that screen may import it.
+# It is not run code, and nothing but that screen may import it. It is let off only for
+# what that takes: the library's view builders and the config it builds with them.
 _SCREEN_VIEWS_PATH = "lab_views.py"
+_SCREEN_VIEWS_NAMES = frozenset({"BlackLittermanConfig"})
 _SCREEN_VIEWS_MODULES = frozenset({"fund.lab_views", "fund.lab_views_book"})
 
 # Phrases that tell an agent the optimizer consumes the economist's views.
@@ -2571,6 +2573,21 @@ def test_allocator_tools_run_on_the_default_prior(db_session, monkeypatch) -> No
     assert all(c.prior_config == MomentEstimationConfig() for c in optimizer_cfgs)
 
 
+def _reaches_viewset_bridge(node: ast.AST, *, screen: bool) -> bool:
+    """Whether one node uses the bridge; ``screen`` for the VIEWS computation."""
+    names = _VIEW_BRIDGE_NAMES - (_SCREEN_VIEWS_NAMES if screen else frozenset())
+    if isinstance(node, ast.Attribute):
+        return node.attr == "to_black_litterman_config"
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if isinstance(node, ast.ImportFrom):
+        library = (node.module or "").startswith("optimizer.views")
+        return (library and not screen) or any(a.name in names for a in node.names)
+    if isinstance(node, ast.Import):
+        return any(a.name.startswith("optimizer.views") for a in node.names)
+    return False
+
+
 def test_no_run_code_reaches_the_viewset_bridge() -> None:
     # Static: ``ViewSet.to_black_litterman_config`` is defined in ``fund.schemas``
     # and called nowhere else, and run code never imports ``optimizer.views``; a
@@ -2578,23 +2595,14 @@ def test_no_run_code_reaches_the_viewset_bridge() -> None:
     offenders: list[str] = []
     for path in sorted(_FUND_SRC.rglob("*.py")):
         rel = path.relative_to(_FUND_SRC)
-        if rel.parts[0] == "schemas" or rel.as_posix() == _SCREEN_VIEWS_PATH:
+        if rel.parts[0] == "schemas":
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute):
-                hit = node.attr == "to_black_litterman_config"
-            elif isinstance(node, ast.Name):
-                hit = node.id in _VIEW_BRIDGE_NAMES
-            elif isinstance(node, ast.ImportFrom):
-                hit = (node.module or "").startswith("optimizer.views") or any(
-                    a.name in _VIEW_BRIDGE_NAMES for a in node.names
-                )
-            elif isinstance(node, ast.Import):
-                hit = any(a.name.startswith("optimizer.views") for a in node.names)
-            else:
-                hit = False
-            if hit:
-                offenders.append(f"{rel.as_posix()}:{node.lineno}")
+        screen = rel.as_posix() == _SCREEN_VIEWS_PATH
+        offenders += [
+            f"{rel.as_posix()}:{node.lineno}"
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if _reaches_viewset_bridge(node, screen=screen)
+        ]
     assert not offenders, f"run code now reaches the views bridge: {offenders}"
 
 
