@@ -210,6 +210,13 @@ The entries under Security affect privacy or configuration and come first.
   on such a row and is named. Nested clusters' two optimisers and the one that combines a
   stacking row now put the risk aversion of a maximum-utility objective on the scale of
   their risk measure, as the other mean-risk rows do.
+- **fund**: the figures of an optimiser row (`fund.lab_opt_figures`; no screen uses them
+  yet): return, volatility and Sharpe as `PORT` computes them, on every day and held out
+  (fitted on the first three quarters of the period, measured on the last), worst drawdown,
+  CVaR 95%, the largest weight, how many names are held and the effective number of names,
+  and what breaks the profile: its floor, cap or most names, or a name the mandate bars.
+  Under a most-names limit the floor is judged on the names held. A row with less history
+  than a run needs computes nothing and says why.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

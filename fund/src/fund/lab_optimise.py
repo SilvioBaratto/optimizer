@@ -80,6 +80,9 @@ class OptInputs:
         views: The views typed on this source.
         sectors: The sector of each company, by name.
         candidate_method: The estimator the run's candidates recorded, if any.
+        prices: Closes of the names over the chosen window, gaps where a name has no
+            price; a row needs returns for at least half their median history.
+            ``None`` leaves that rule out. ``fit_row`` does not read it.
     """
 
     returns: pd.DataFrame
@@ -91,6 +94,7 @@ class OptInputs:
     views: tuple[View, ...] = ()
     sectors: Mapping[str, str] = field(default_factory=dict)
     candidate_method: str | None = None
+    prices: pd.DataFrame | None = None
 
 
 def fit_row(row: OptRow, inputs: OptInputs) -> RowFit:

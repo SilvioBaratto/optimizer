@@ -21,6 +21,7 @@ __all__ = [
     "POOLING_REMEDY",
     "failure_reason",
     "limits_reason",
+    "percent",
     "row_notes",
     "views_reason",
 ]
@@ -31,7 +32,15 @@ _TOLERANCE = 1e-9
 _RADIUS_RANGE = (1e-4, 2e-3)
 
 
-def _percent(share: float) -> str:
+def percent(share: float) -> str:
+    """Spell a limit as the owner types it: 0.025 is ``2.5%``.
+
+    Args:
+        share: The limit as a fraction.
+
+    Returns:
+        The percentage without trailing zeros.
+    """
     return f"{share * 100:g}%"
 
 
@@ -124,16 +133,16 @@ def _bounds_reason(values: Mapping[str, SettingValue], names: int) -> str | None
     cap = cast("float | None", values.get("cap"))
     if cap is not None and cap * held < budget - _TOLERANCE:
         return (
-            f"With a cap of {_percent(cap)}, {held} names hold at most "
-            f"{_percent(cap * held)}, not the {_percent(budget)} to invest."
+            f"With a cap of {percent(cap)}, {held} names hold at most "
+            f"{percent(cap * held)}, not the {percent(budget)} to invest."
         )
     # With a limit on the names, the floor holds only the names held.
     floored = names if most is None else 1
     floor = cast("float | None", values.get("floor"))
     if floor is not None and floor * floored > budget + _TOLERANCE:
         return (
-            f"With a floor of {_percent(floor)}, {floored} names need at least "
-            f"{_percent(floor * floored)}, more than the {_percent(budget)} to invest."
+            f"With a floor of {percent(floor)}, {floored} names need at least "
+            f"{percent(floor * floored)}, more than the {percent(budget)} to invest."
         )
     return None
 
@@ -143,7 +152,7 @@ def _radius_reason(values: Mapping[str, SettingValue]) -> str | None:
     low, high = _RADIUS_RANGE
     if radius is None or low - _TOLERANCE <= radius <= high + _TOLERANCE:
         return None
-    return f"The radius must be between {_percent(low)} and {_percent(high)}."
+    return f"The radius must be between {percent(low)} and {percent(high)}."
 
 
 def _budgets_reason(
@@ -160,11 +169,10 @@ def _budgets_reason(
         )
     total = sum(typed.values())
     if total > 1.0 + _TOLERANCE:
-        return f"The typed budgets add to {_percent(total)}, more than 100%."
+        return f"The typed budgets add to {percent(total)}, more than 100%."
     if len(typed) == len(names) and total < 1.0 - _TOLERANCE:
         return (
-            "Every name has a typed budget and they add to "
-            f"{_percent(total)}, not 100%."
+            f"Every name has a typed budget and they add to {percent(total)}, not 100%."
         )
     return None
 
@@ -182,7 +190,7 @@ def _sector_reason(
     for sector, floor in typed_pairs(values, "sector_floors").items():
         if floor > 0.0 and not _exposed(inputs, sector):
             return (
-                f"No name counts in {sector}, so its floor of {_percent(floor)} "
+                f"No name counts in {sector}, so its floor of {percent(floor)} "
                 "cannot be met."
             )
     if optimiser is not Optimiser.RISK_BUDGETING:
@@ -238,8 +246,8 @@ def failure_reason(values: Mapping[str, SettingValue]) -> str:
     floor = cast("float", values.get("floor", 0.0))
     cap = cast("float", values.get("cap", 1.0))
     limits = [
-        f"a floor of {_percent(floor)}" if floor > 0.0 else "",
-        f"a cap of {_percent(cap)}" if cap < 1.0 else "",
+        f"a floor of {percent(floor)}" if floor > 0.0 else "",
+        f"a cap of {percent(cap)}" if cap < 1.0 else "",
         f"at most {values['most_names']} names" if "most_names" in values else "",
         "sector caps" if values.get("sector_caps") else "",
         "sector floors" if values.get("sector_floors") else "",

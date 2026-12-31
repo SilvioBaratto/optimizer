@@ -14,11 +14,14 @@ __all__ = [
     "MAX_ROWS",
     "OBJECTIVES",
     "RISK_MEASURES",
+    "Figures",
     "FrontierChoice",
     "OptRow",
     "Optimiser",
     "RowFit",
+    "RowResult",
     "SettingValue",
+    "held_out_days",
     "restore_starting",
     "starting_rows",
 ]
@@ -150,3 +153,68 @@ class RowFit:
     weights: Mapping[str, float] | None
     reason: str | None = None
     notes: tuple[str, ...] = ()
+
+
+# Here, not beside the figures, so a column header can say how long the check is
+# without loading skfolio.
+def held_out_days(days: int) -> int:
+    """Return how many of ``days`` are kept back to measure a row: the last quarter.
+
+    Args:
+        days: Daily returns of the whole period.
+
+    Returns:
+        What is left after three quarters of them, rounded down, are fitted on.
+    """
+    return days - days * 3 // 4
+
+
+@dataclass(frozen=True)
+class Figures:
+    """How a set of constant weights did over one run of days.
+
+    Attributes:
+        annual_return: Compounded return a year, as a fraction.
+        volatility: Standard deviation of the returns a year, as a fraction.
+        sharpe: Yearly Sharpe ratio at a zero risk-free rate; ``None`` when the
+            returns do not vary.
+    """
+
+    annual_return: float | None
+    volatility: float | None
+    sharpe: float | None
+
+
+@dataclass(frozen=True)
+class RowResult:
+    """Everything the screen shows for one line of its table.
+
+    Attributes:
+        row: The row; ``None`` for the ``now`` line, the source's own weights.
+        weights: Weight of each name; ``None`` when the row was not solved.
+        fitted: Figures over every day, of the weights fitted on every day.
+        held_out: Figures over the last quarter, of weights fitted on the days before
+            it (the ``now`` line's own weights); ``None`` when not measured.
+        max_drawdown: Largest fall from a peak over every day, as a positive fraction.
+        cvar_95: Average loss on the worst 5% of all days, as a positive fraction.
+        largest: The largest weight; ``None`` when nothing is held.
+        names: How many names have a weight above 0.
+        effective_names: One over the sum of the squared shares of what is invested;
+            ``None`` when nothing is held.
+        breaches: One line for each limit of the profile the weights break.
+        reason: Why there are no figures, in one line; ``None`` when there are.
+        notes: What the owner should know about the weights or the figures.
+    """
+
+    row: OptRow | None
+    weights: Mapping[str, float] | None
+    fitted: Figures | None
+    held_out: Figures | None
+    max_drawdown: float | None
+    cvar_95: float | None
+    largest: float | None
+    names: int
+    effective_names: float | None
+    breaches: tuple[str, ...]
+    reason: str | None
+    notes: tuple[str, ...]
