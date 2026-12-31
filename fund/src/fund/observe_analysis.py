@@ -54,11 +54,31 @@ _LABELS = {
 }
 
 
-class _Held(NamedTuple):
+class Held(NamedTuple):
+    """The weights of one source of a portfolio, and where they come from.
+
+    Attributes:
+        weights: Weight of each holding with one.
+        as_bought: Whether the holdings could not be marked, so the weights are the
+            ones the book was built to.
+        value: The portfolio's value in the base currency, cash included; only for
+            holdings that were marked and have a stored NAV.
+        run_asof: Decision date of the run a candidate comes from; ``None`` for
+            holdings or without such a run.
+        run_id: That run, on the same terms as ``run_asof``.
+    """
+
     weights: dict[str, float]
     as_bought: bool = False
     value: float | None = None
     run_asof: dt.date | None = None
+    run_id: uuid.UUID | None = None
+
+
+class _StoredSet(NamedTuple):
+    run_id: uuid.UUID
+    run_asof: dt.date
+    candidates: CandidateSet
 
 
 class _Benchmark(NamedTuple):
@@ -79,10 +99,8 @@ def _bought_weights(session: Any, portfolio_id: uuid.UUID) -> dict[str, float]:
     return _invested({position.ticker: position.weight for position in positions})
 
 
-def _newest_candidates(
-    session: Any, portfolio_id: uuid.UUID
-) -> tuple[dt.date, CandidateSet] | None:
-    """Return the newest stored candidate set with its run's decision date."""
+def _newest_candidates(session: Any, portfolio_id: uuid.UUID) -> _StoredSet | None:
+    """Return the newest stored candidate set and the run it belongs to."""
     from fund.audit.repository import AgentRunRepository
 
     runs = AgentRunRepository(session).list_runs_for_portfolio(
@@ -91,7 +109,7 @@ def _newest_candidates(
     for run in runs:
         stored = candidate_set(session, run.id)
         if stored is not None:
-            return run.asof, stored
+            return _StoredSet(run.id, run.asof, stored)
     return None
 
 
@@ -132,7 +150,7 @@ def analysis_sources(session: Any, portfolio_id: uuid.UUID) -> tuple[SourceOptio
         One option per ``AnalysisSource``, in the order of the enum, available or not.
     """
     stored = _newest_candidates(session, portfolio_id)
-    candidates = None if stored is None else stored[1]
+    candidates = None if stored is None else stored.candidates
     return (
         _holdings_option(session, portfolio_id),
         *(
@@ -155,7 +173,7 @@ def _latest_nav(session: Any, portfolio_id: uuid.UUID) -> float | None:
 
 def _holdings(
     session: Any, portfolio_id: uuid.UUID, base_currency: str, today: dt.date
-) -> _Held:
+) -> Held:
     """Weigh the book at market, or as it was built to when it cannot be marked."""
     from fund.performance import FxCoverageError, marked_weights
 
@@ -169,18 +187,56 @@ def _holdings(
         )
         marked = None
     if marked is None:
-        return _Held(_bought_weights(session, portfolio_id), as_bought=True)
-    return _Held(_invested(marked), value=_latest_nav(session, portfolio_id))
+        return Held(_bought_weights(session, portfolio_id), as_bought=True)
+    return Held(_invested(marked), value=_latest_nav(session, portfolio_id))
 
 
-def _proposed(session: Any, portfolio_id: uuid.UUID, source: AnalysisSource) -> _Held:
+def _proposed(session: Any, portfolio_id: uuid.UUID, source: AnalysisSource) -> Held:
     stored = _newest_candidates(session, portfolio_id)
     if stored is None:
-        return _Held({})
-    run_asof, candidates = stored
-    candidate = candidates.candidate(source.value)
+        return Held({})
+    candidate = stored.candidates.candidate(source.value)
     weights = {} if candidate is None else candidate.weights
-    return _Held(_invested(weights), run_asof=run_asof)
+    return Held(_invested(weights), run_asof=stored.run_asof, run_id=stored.run_id)
+
+
+def base_currency_of(session: Any, portfolio_id: uuid.UUID | None) -> str:
+    """Give the currency the figures read for a portfolio are expressed in.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        portfolio_id: The portfolio to read, or ``None`` when there is none.
+
+    Returns:
+        The mandate's base currency; EUR without a portfolio or a mandate.
+    """
+    mandate = None if portfolio_id is None else get_mandate(session, portfolio_id)
+    return _DEFAULT_BASE_CURRENCY if mandate is None else mandate.base_currency
+
+
+def held_weights(
+    session: Any,
+    portfolio_id: uuid.UUID,
+    source: AnalysisSource,
+    *,
+    base_currency: str,
+    today: dt.date,
+) -> Held:
+    """Weigh the holdings, or the candidate of the newest run that stores a set.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        portfolio_id: The portfolio to read.
+        source: Whose weights to read.
+        base_currency: The currency the holdings are marked in.
+        today: Prices and paper fills after this date are ignored.
+
+    Returns:
+        The weights without the zero ones; empty when the source has nothing.
+    """
+    if source is AnalysisSource.HOLDINGS:
+        return _holdings(session, portfolio_id, base_currency, today)
+    return _proposed(session, portfolio_id, source)
 
 
 def _benchmark_history(
@@ -241,15 +297,30 @@ def _fund_sectors(
     )
 
 
-def _stock_sectors(
-    session: Any, instrument_id: uuid.UUID
-) -> tuple[tuple[str, float], ...]:
+def stock_sector(session: Any, instrument_id: uuid.UUID) -> str | None:
+    """Give a company's stored sector, spelled as the funds' sectors are here.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        instrument_id: The listing of a company; a fund's profile says nothing
+            about what it holds.
+
+    Returns:
+        The sector's name, or ``None`` when none is stored.
+    """
     from fund.readers import price_reader
 
     profile = price_reader(session).profile_for(instrument_id)
     if profile is None or not profile.sector:
-        return ()
-    return ((_sector_name(profile.sector), 1.0),)
+        return None
+    return _sector_name(profile.sector)
+
+
+def _stock_sectors(
+    session: Any, instrument_id: uuid.UUID
+) -> tuple[tuple[str, float], ...]:
+    sector = stock_sector(session, instrument_id)
+    return () if sector is None else ((sector, 1.0),)
 
 
 def _facts_of(
@@ -309,12 +380,8 @@ def analysis_book(
     from fund.tools.prices import load_analysis_panel
 
     chosen = AnalysisSource(source)
-    mandate = get_mandate(session, portfolio_id)
-    base = _DEFAULT_BASE_CURRENCY if mandate is None else mandate.base_currency
-    if chosen is AnalysisSource.HOLDINGS:
-        held = _holdings(session, portfolio_id, base, today)
-    else:
-        held = _proposed(session, portfolio_id, chosen)
+    base = base_currency_of(session, portfolio_id)
+    held = held_weights(session, portfolio_id, chosen, base_currency=base, today=today)
     tickers = list(held.weights)
     panel = load_analysis_panel(session, tickers, base_currency=base, today=today)
     benchmark = _benchmark(session, portfolio_id, base, today)
@@ -403,4 +470,12 @@ def analysis_figures(
     return _full_analysis(book, returns, weights, period, measure, rolling)
 
 
-__all__ = ["analysis_book", "analysis_figures", "analysis_sources"]
+__all__ = [
+    "Held",
+    "analysis_book",
+    "analysis_figures",
+    "analysis_sources",
+    "base_currency_of",
+    "held_weights",
+    "stock_sector",
+]

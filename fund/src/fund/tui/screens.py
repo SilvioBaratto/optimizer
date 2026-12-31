@@ -548,19 +548,19 @@ GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  o override risk limit  n new portfolio  p inputs  u run now  b barge in
  t audit actor   f audit overrides   g audit this-pf   e export (Audit)
  tab/shift+tab move focus; menu bar: ↵ opens, ↑/↓ move, ↵ picks, esc closes
- / command bar: function, instrument or both (esc clears)  ?/F1 help  q quit
-MOUSE  click a title to pick a panel or function; each key is also a button
+ / command bar (esc clears)  ?/F1 help  q quit  MOUSE click titles/buttons
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
 VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask ↵ ask, /clear, e export  Daily brief ←/→ day, ↵ deliberation, e export
- RISK PORT s source w window x leave out X put back r reload  m c h switch
+ LIST s/w source/window  l list  c new m rename d delete +/- name i linked
+ RISK PORT CORR s/w x/X out/back m switch r reload  PORT c h  CORR l v h ↵ ⌫
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
  DES ANR HDS INS EVT OMON MIX  ↑ ↓ PgUp PgDn Home End scroll  r reload
- SEC FIL N CAL TOP HOLD TICKETS ECO FX MKTS  ↑ ↓ move  ↵ opens  r reload
+ SEC FIL N CAL TOP HOLD TICKETS ECO FX MKTS LIST  ↑ ↓ move ↵ opens  r reload
  SEC FIL N CAL TOP  PgUp PgDn Home End jump   CAL 1-4 calendar  w window
  ANR INS FIL N CAL TOP n/p page OMON n/p expiry FIL 1-7 form MKTS ECO FX esc
  FA            1-6 mode  y annual  m quarterly  g chart  esc back  r reload

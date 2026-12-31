@@ -174,13 +174,53 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-four
+  functions in all; neither takes an instrument. Both work on a saved list, the holdings or a
+  candidate of the latest run, and share that choice and the window: `s` goes to the next
+  source, `l` (or the `List:` chip) picks a list, `w` changes the window and `r` reads the
+  lists and prices again. A list needs no portfolio; prices are in the header portfolio's
+  base currency, else EUR. On opening they take the holdings, else the first candidate, else
+  the list used last in this session, else the first list by name.
+- **fund**: `LIST` shows one row for each name: ticker, name, currency, first and last price
+  date, days without a price, and average return and volatility a year. Each name's figures
+  use its own history, so a young listing shortens no other; they need 20 daily returns, and
+  another market's holiday counts as a day without a price, as the screen says. A name
+  without prices stays listed with the reason, and `enter` or a click opens the instrument.
+- **fund**: named instrument lists, made and changed on `LIST`, each key also a button: `c`
+  new, `m` rename, `d` delete (behind a confirm), `plus` add by name or ticker, `i` add the
+  instrument linked in the cockpit, `minus` remove the row under the cursor. With the holdings
+  or a candidate shown, only `c` applies. Names are unique and a list holds at most 200. The
+  lists are kept in the LangGraph store (no table and no migration), belong to no portfolio
+  and are not audited. The screen says when the store cannot be reached, and a notification
+  says when a change could not be saved.
+- **fund**: `CORR` shows a heatmap of correlation or, on `v`, covariance a year over the days
+  the names share, ordered by a grouping tree. `m` takes the next similarity (Pearson at
+  first, then Kendall, Spearman, Gerber covariance, distance correlation, mutual
+  information) and `h` the next linkage (Ward at first, then single, complete, average,
+  weighted, centroid, median); the cells are always the sample figure. The arrows or a click
+  choose a cell, read out with both names and its sign, and a negative cell carries a minus
+  sign as well as its colour. With more names than the panel has rows for, counted from the
+  room the lines above the heatmap leave, each row is a group, its cells the average over
+  pairs; `enter` or a click on a group's label opens it and `backspace` returns. A name whose
+  price never moves is left out and named. Under 20 shared days the screen says what limits
+  them and offers to leave it out (`x`, and `X` puts all back).
+- **fund**: on `CORR`, distance correlation is greyed above 50 names and Pearson is used
+  instead: it needed 9 s for 50 names over 1,250 days, 36 s for 100 and 145 s for 200, while
+  every other similarity stayed under 10 s for 200 names (measured on the host, not in the
+  container). The screen also says that distance correlation and mutual information ignore
+  the sign. Figures are computed off the interface and only when an input changes.
+- **fund**: behind the two screens, `fund.tui.list_store.ListStore` saves, loads, renames and
+  deletes lists (types in `fund.lab_types`; a list can also keep views, which no screen
+  writes yet, and a record that cannot be read is not listed), `fund.observe_lab.lab_book`
+  reads the prices and stored facts of a source, and `fund.lab_measures.list_rows` and
+  `fund.lab_correlation.correlation_view` compute the figures.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
-  analytics), in a new Analytics menu, for thirty-two functions in all; neither takes an
+  analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
   (chips, or `s`) over 1, 3, 5 years or all stored prices (`w`), and share that choice. The header says the history is
   simulated from these weights, names the holding that cuts it short, which `x` leaves out
-  (`X` puts it back), names what is left out and why, and flags prices more than 4 days
-  old. They read when shown, on a new portfolio or source and on `r`, never on the poll
+  (`X` puts it back), names what is left out and why (beside those, your own are marked
+  `(left out)`), and flags prices more than 4 days old. They read when shown, on a new portfolio or source and on `r`, never on the poll
   tick; a new window or left-out holding is computed again from what was read. To keep the
   command bar usable beside the extra menu, the menu titles drop their arrows on terminals
   narrower than 92 columns. When a price cannot be converted to the base currency (the
@@ -1411,6 +1451,11 @@ The entries under Security affect privacy or configuration and come first.
 
 Behaviour changes to know about:
 
+- **fund**: the help overlay (`?`) has one line for `LIST` and one for `RISK`, `PORT` and
+  `CORR`, and folds its command-bar and mouse lines into one. A panel button no longer hides
+  its key when its cell is narrow.
+- **fund**: the frame of `RISK` and `PORT` (chips, reads, computation, painting) moved to
+  `fund.tui._views.sourced_view.SourcedView`, which `LIST` and `CORR` share.
 - **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
   has pending migrations now stops instead of migrating it. Both container entrypoints
   ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with

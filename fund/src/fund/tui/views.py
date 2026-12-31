@@ -36,6 +36,7 @@ from fund.tui._views.audit import _audit_csv_row as _audit_csv_row
 from fund.tui._views.audit import _audit_detail as _audit_detail
 from fund.tui._views.audit import _audit_label as _audit_label
 from fund.tui._views.cal import CalView
+from fund.tui._views.corr import CorrelationView
 from fund.tui._views.daily_brief import _BRIEF_DOWN as _BRIEF_DOWN
 from fund.tui._views.daily_brief import _BRIEF_FLAT as _BRIEF_FLAT
 from fund.tui._views.daily_brief import _BRIEF_UP as _BRIEF_UP
@@ -85,6 +86,7 @@ from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
 from fund.tui._views.ins import InsView
 from fund.tui._views.instrument_view import InstrumentView
+from fund.tui._views.list_screen import InstrumentListView
 from fund.tui._views.mandate import _RISK_BANDS as _RISK_BANDS
 from fund.tui._views.mandate import _SAVED_FIELDS as _SAVED_FIELDS
 from fund.tui._views.mandate import MandateView
@@ -185,6 +187,8 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("cal", "Calendars"),
     ("risk", "Risk"),
     ("port", "Portfolio analytics"),
+    ("list", "Lists"),
+    ("corr", "Correlation"),
     ("table", "Tables"),
 )
 
@@ -222,6 +226,8 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "cal": CalView,
     "risk": RiskView,
     "port": PortView,
+    "list": InstrumentListView,
+    "corr": CorrelationView,
     "table": TableView,
 }
 
@@ -246,6 +252,7 @@ __all__ = [
     "AskView",
     "AuditView",
     "CalView",
+    "CorrelationView",
     "DailyBriefView",
     "DataView",
     "DecisionsView",
@@ -261,6 +268,7 @@ __all__ = [
     "HdsView",
     "HoldView",
     "InsView",
+    "InstrumentListView",
     "InstrumentView",
     "MandateView",
     "MktsView",

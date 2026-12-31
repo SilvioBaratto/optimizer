@@ -235,7 +235,42 @@ earned the average yearly return (`h`). A benchmark with a shorter history is co
 its first day, where the growth chart then starts both lines. The arrow, page, `Home` and
 `End` keys scroll, `r` or `Reload` reads again, and the screens only read.
 
-**TABLE** (database browser) is the thirty-second function, in the menu's Research group, one
+**LIST and CORR** are the thirty-second and thirty-third functions, in the menu's Analytics
+group, one panel each. They take no instrument: both work on one source, a saved list, what
+you hold or a candidate of the latest run that stores them (the source chips or `s`; `l` or
+the `List:` chip picks a list), over `1Y 3Y 5Y MAX` (`w`). They share that choice, which is
+separate from that of RISK and PORT. A list needs no portfolio: prices are in the header
+portfolio's base currency, else EUR, and are flagged `stale` after 4 days. On opening, the
+screens take your holdings, else the first candidate, else the list used last in this
+session, else the first list by name. `r` or `Reload` reads the lists and prices again.
+
+**LIST** shows one row for each name: ticker, name, currency, first and last price date, days
+without a price, and average return and volatility a year. Each name's figures use its own
+history, so a young listing shortens no other; they need 20 daily returns, and another
+market's holiday counts as a day without a price. A name without prices stays listed with
+the reason. `↑`/`↓` move, and `enter` or a click opens the instrument (a ticker no listing
+carries says it is not in the universe). Lists are made and changed here, each key also a
+button: `c` new, `m` rename, `d` delete (behind a confirm), `+` add by name or ticker, `i`
+add the linked instrument, `-` remove the row under the cursor. With your holdings or a
+candidate shown, only `c` applies. List names are unique and at most 40 characters, and a
+list holds at most 200 names. Lists are kept in the LangGraph store, belong to no portfolio
+and are not audited; the screen says when they cannot be saved.
+
+**CORR** shows a heatmap of correlation or, on `v`, covariance a year over the days the names
+share, beside the grouping tree that orders them. `m` takes the next similarity (Pearson,
+Kendall, Spearman, Gerber covariance, distance correlation, mutual information) and `h` the
+next grouping (Ward, single, complete, average, weighted, centroid, median); the cells are
+always the sample figure, whatever ordered the names. The arrows or a click choose a cell,
+which is read out with both names and its sign; a negative cell carries a minus sign as well
+as its colour. With more names than the screen has rows, each row is a group and its cells
+are averages; `enter` or a click on a group's label opens it and `Backspace` returns. `x`
+leaves out the names that cut the shared history short and `X` puts all back. A name whose
+price never moves is left out and named, and under 20 shared days there are no figures.
+Distance correlation is slow, so it is greyed above 50 names and Pearson is used instead; it
+and mutual information ignore the sign, so opposite movements look alike. Figures are
+computed off the interface, and again only when an input changes.
+
+**TABLE** (database browser) is the thirty-fourth function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
