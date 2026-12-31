@@ -502,6 +502,12 @@ class SourcedView(ShellView):
         """
         return _CALCULATING
 
+    def after_repaint(self) -> None:
+        """Follow up a repaint, for a screen with more to keep in step than it paints.
+
+        Nothing by default.
+        """
+
     def chart_rows(self, share: float = _CHART_SHARE) -> int:
         """Return the rows a chart takes at the screen's size now.
 
@@ -738,6 +744,7 @@ class SourcedView(ShellView):
         self._paint_offers(held)
         self._paint_body(held, analysis)
         self._shell._refresh_chips()
+        self.after_repaint()
 
     def _paint_text(self, held: SourcedRead | None, analysis: Any) -> None:
         notes = "" if held is None else self.notes_line(held)

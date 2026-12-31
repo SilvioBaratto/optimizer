@@ -32,12 +32,14 @@ from test_tui_workspace import shell_env  # noqa: F401  (``opt_env``)
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
-from textual.widgets import Static
+from textual.widgets import Footer, Static
+from textual.widgets._footer import FooterKey
 
 from fund import lab_opt_figures, lab_optimise
 from fund.lab_types import LabSource, Relation, Subject, View, ViewKind, ViewMethod
 from fund.opt_rules import NO_VIEWS_REASON
 from fund.opt_types import Optimiser, OptRow
+from fund.tui import row_store
 from fund.tui._views.opt import OptimiseView
 from fund.tui.app import ShellApp
 from fund.tui.row_store import SavedRows
@@ -449,6 +451,42 @@ async def test_the_cursor_and_a_click_choose_the_row_in_the_detail(opt_env) -> N
         await shows(pilot, lambda: _detail(view), "Row 1 · HRP")
         await pilot.click("#pick-rows", offset=(4, 2))
         await shows(pilot, lambda: _detail(view), "Row 3 · Min variance")
+
+
+def _footer_keys(app: ShellApp) -> set[str]:
+    return {each.key for each in app.screen.query_one(Footer).query(FooterKey)}
+
+
+@pytest.mark.asyncio
+async def test_the_footer_follows_the_row_keys(opt_env, monkeypatch) -> None:
+    _hold_two(opt_env)
+    arrived = threading.Event()
+    real = row_store.read_saved_rows
+
+    def held_back(store: Any) -> Any:
+        arrived.wait(_GATE_SECONDS)
+        return real(store)
+
+    monkeypatch.setattr(row_store, "read_saved_rows", held_back)
+
+    app = shell(opt_env, PID)
+    async with app.run_test(size=FULL) as pilot:
+        await _open(app, pilot)
+        # The footer has to be composed before the rows arrive, or nothing is shown.
+        await waited_until(pilot, lambda: "w" in _footer_keys(app), "the screen's keys")
+        assert not {"c", "m", "d", "h"} & _footer_keys(app)
+
+        arrived.set()
+        await waited_until(
+            pilot, lambda: {"c", "h"} <= _footer_keys(app), "the keys of the rows"
+        )
+        # The source's own line is under the cursor, and it is not a row.
+        assert not {"m", "d"} & _footer_keys(app)
+
+        await pilot.press("down")
+        await waited_until(
+            pilot, lambda: {"m", "d"} <= _footer_keys(app), "the keys of one row"
+        )
 
 
 @pytest.mark.asyncio

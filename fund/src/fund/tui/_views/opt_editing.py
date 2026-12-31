@@ -136,6 +136,12 @@ class RowEditingView(LabView):
             return False
         return action not in _NEEDS_A_ROW or self.row_under_cursor() is not None
 
+    def after_repaint(self) -> None:
+        """Have the footer ask again which keys act."""
+        # Textual composes it only when the focus moves, which is before the rows and
+        # the source have been read.
+        self.refresh_bindings()
+
     @property
     def _editor(self) -> RowEditingShell:
         return cast("RowEditingShell", self.app)
