@@ -783,6 +783,82 @@ async def test_the_list_fits_80x24(table_env, reader) -> None:
         assert "10 GB" in shown
 
 
+# The longest description of the catalog, cut at 80 columns and whole at 120.
+_LONGEST_NOTE_TABLE = "public.price_history"
+_LONGEST_NOTE = "Daily bars of every listing"
+
+
+def _longest_note_is_cut(view: TableView) -> bool:
+    return _cells(view, _LONGEST_NOTE_TABLE)[-1] != _LONGEST_NOTE
+
+
+def _list_fits(view: TableView) -> bool:
+    """Whether Description is as wide as its cells and nothing scrolls sideways."""
+    table = _list_table(view)
+    description = table.ordered_columns[-1]
+    longest = max(cell.cell_len for cell in table.get_column(description.key))
+    return description.content_width == longest and table.max_scroll_x == 0
+
+
+@pytest.mark.asyncio
+async def test_a_list_painted_before_it_has_a_width_fits_once_shown(
+    table_env, monkeypatch
+) -> None:
+    slow = _SlowFirstListReader(_catalog(), _catalog())
+    _patch_reader(monkeypatch, slow)
+    app = _make_shell(table_env)
+    async with app.run_test(size=_NARROW) as pilot:
+        view = await open_view(app, "table", pilot)
+        assert isinstance(view, TableView)
+        await _until(pilot, slow.entered.is_set)
+        await open_view(app, "posture", pilot)
+        # A hidden view has no width, so the answer is painted with nothing to fit.
+        await _until(pilot, lambda: view.size.width == 0)
+        slow.release.set()
+        await _until(pilot, lambda: bool(view.tables))
+        assert not _longest_note_is_cut(view)
+
+        await open_view(app, "table", pilot)
+
+        await _until(pilot, lambda: _longest_note_is_cut(view))
+        await _until(pilot, lambda: _list_fits(view))
+
+
+@pytest.mark.asyncio
+async def test_the_list_narrows_with_the_terminal(table_env, reader) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        await _until(pilot, lambda: _list_fits(view))
+        assert not _longest_note_is_cut(view)
+
+        await pilot.resize_terminal(*_NARROW)
+
+        await _until(pilot, lambda: _longest_note_is_cut(view))
+        await _until(pilot, lambda: _list_fits(view))
+
+
+@pytest.mark.asyncio
+async def test_a_repaint_holds_the_row_and_a_new_search_starts_at_the_top(
+    table_env, reader
+) -> None:
+    app = _make_shell(table_env)
+    async with app.run_test(size=_SIZE) as pilot:
+        view = await _open_list(app, pilot)
+        table = _list_table(view)
+        table.move_cursor(row=table.get_row_index(_LONGEST_NOTE_TABLE))
+
+        await pilot.resize_terminal(*_NARROW)
+        await _until(pilot, lambda: _longest_note_is_cut(view))
+
+        assert table.cursor_row == table.get_row_index(_LONGEST_NOTE_TABLE)
+
+        view.query_one(_SEARCH, Input).value = "fx"
+        await _until(pilot, lambda: _LONGEST_NOTE_TABLE not in _keys(view))
+
+        assert table.cursor_row == 0
+
+
 # --- the grid ---------------------------------------------------------------------
 
 _GRID = "#table-grid"

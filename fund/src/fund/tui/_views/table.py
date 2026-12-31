@@ -134,6 +134,12 @@ def _matches(info: TableInfo, needle: str) -> bool:
     return needle in name or needle in info.description.casefold()
 
 
+def _add_list_columns(table: DataTable[Text]) -> None:
+    widths = (_NAME_WIDTH, _ROWS_WIDTH, _SIZE_WIDTH, None)
+    for label, width in zip(_COLUMNS, widths, strict=True):
+        table.add_column(label, width=width)
+
+
 def _heading_cells(group: str) -> tuple[Text, ...]:
     # Text objects, not strings: a string cell is parsed as markup.
     return (Text(group, style="bold"), *(Text("") for _ in _COLUMNS[1:]))
@@ -323,11 +329,8 @@ class TableView(ShellView):
         yield self.grid
 
     def on_mount(self) -> None:
-        """Add the list's columns."""
-        table = self.query_one(f"#{_LIST_ID}", DataTable)
-        widths = (_NAME_WIDTH, _ROWS_WIDTH, _SIZE_WIDTH, None)
-        for label, width in zip(_COLUMNS, widths, strict=True):
-            table.add_column(label, width=width)
+        """Add the list's columns, so the header shows while the tables are read."""
+        _add_list_columns(self.query_one(f"#{_LIST_ID}", DataTable))
 
     def focus_primary(self) -> None:
         """Move focus into the table of the screen on show."""
@@ -504,7 +507,10 @@ class TableView(ShellView):
         # The search text scopes the cursor: a repaint of the same search holds the
         # row, a new search starts at the top.
         with _keep_cursor(table, self.search):
-            table.clear()
+            # An auto-width column never shrinks while it lives, so a description cut
+            # to a narrower view would still scroll sideways.
+            table.clear(columns=True)
+            _add_list_columns(table)
             for key, cells in rows:
                 table.add_row(*cells, key=key)
         shown = sum(1 for key, _cells in rows if not key.startswith(_GROUP_KEY))

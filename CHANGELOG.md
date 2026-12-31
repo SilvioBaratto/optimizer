@@ -111,6 +111,9 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **fund**: the list of tables on the `TABLE` screen no longer scrolls sideways after the
+  panel narrows, or after it was filled while another screen was on show. The Description
+  column now shrinks to the width the panel has.
 - **tests (fund)**: the test of the job heartbeat now waits for the second pulse. It slept for
   0.15 s and expected two pulses by then, so a busy CI runner could fail it.
 - **fund**: Ask is now told to calculate straight from figures and terms you write in your
