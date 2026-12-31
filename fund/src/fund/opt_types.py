@@ -20,8 +20,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "HELD_FROM",
+    "LABEL_CHARS",
     "MAX_ROWS",
     "OBJECTIVES",
+    "RADIUS_RANGE",
     "RISK_MEASURES",
     "Figures",
     "FrontierChoice",
@@ -41,6 +43,12 @@ MAX_ROWS = 12
 # The smallest weight that counts as holding a name. A solver leaves traces below it,
 # which would otherwise count as names held and break limits they do not.
 HELD_FROM = 0.001
+
+# The radius robust CVaR takes. The form and the computation both refuse outside it.
+RADIUS_RANGE = (1e-4, 2e-3)
+
+# The most characters of a row's label; the form and the store cut to the same.
+LABEL_CHARS = 40
 
 # A percentage is held as a fraction; budgets and sector limits as (name, share) pairs.
 SettingValue = str | float | int | bool | tuple[tuple[str, float], ...]

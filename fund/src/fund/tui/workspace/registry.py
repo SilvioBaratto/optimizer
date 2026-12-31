@@ -397,6 +397,10 @@ _OPTIMISE = FunctionSpec(
         ActionChip("Leave it out", "leave_out", "x"),
         ActionChip("Put all back", "put_back", "X"),
         ActionChip("Reload", "reload", "r"),
+        ActionChip("Add row", "add_row", "c"),
+        ActionChip("Edit", "edit_row", "m"),
+        ActionChip("Remove", "remove_row", "d"),
+        ActionChip("The fund's four", "restore_rows", "h"),
     ),
 )
 

@@ -241,8 +241,15 @@ The entries under Security affect privacy or configuration and come first.
   chosen with `↑`/`↓` or a click: the settings that act on it in words and why a changed one
   does not, the limits broken, worst drawdown, CVaR 95%, names held, effective names and the
   weights, barred names marked. Rows fill in one at a time, only what a change touched is
-  computed again, and `r` computes everything again. The screen writes nothing, approves
-  nothing and ranks nothing.
+  computed again, and `r` computes everything again. The screen approves nothing and ranks
+  nothing; the only thing it writes is the rows.
+- **fund**: the rows of `OPT` are changed there, each key also a button: `c` adds a row (the
+  optimiser first, then its settings), `m` or `enter` edits the one under the cursor, `d`
+  removes it behind a confirm and `h` puts the fund's four back; the `now` line cannot be
+  changed. The form shows the settings of the optimiser, greys with its reason any that does
+  not act on the row, takes percentages as percentages and `name share` lists for sector
+  limits and risk budgets, and stores only what differs from the profile and the defaults. A
+  stacking row takes copies of two or more of the other rows. At most 12 rows.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

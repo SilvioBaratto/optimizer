@@ -56,6 +56,7 @@ _PURE_MODULES = (
     "fund.tui._views.list_model",
     "fund.tui._views.corr_model",
     "fund.tui._views.est_model",
+    "fund.tui._views.opt_form_model",
     "fund.tui._views.opt_model",
     "fund.tui._views.views_form_model",
     "fund.tui._views.views_model",

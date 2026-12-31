@@ -29,8 +29,13 @@ if TYPE_CHECKING:
     from fund.tui.row_store import SavedRows
 
 __all__ = [
+    "MEASURE_WORDS",
     "NOW_LABEL",
     "NOW_NUMBER",
+    "OBJECTIVE_WORDS",
+    "OPTIMISER_WORDS",
+    "VIEW_METHOD_WORDS",
+    "VIEW_START_WORDS",
     "Frame",
     "Line",
     "Shown",
@@ -75,7 +80,7 @@ _MAX_LABEL_WIDTH = 24
 _NAME_CHARS = 24
 _MONTHS_A_YEAR = 12
 
-_OPTIMISERS: Mapping[Optimiser, str] = MappingProxyType(
+OPTIMISER_WORDS: Mapping[Optimiser, str] = MappingProxyType(
     {
         Optimiser.MEAN_RISK: "mean-risk",
         Optimiser.ROBUST_MEAN_RISK: "robust mean-risk",
@@ -93,7 +98,7 @@ _OPTIMISERS: Mapping[Optimiser, str] = MappingProxyType(
         Optimiser.RANDOM: "random",
     }
 )
-_OBJECTIVES: Mapping[str, str] = MappingProxyType(
+OBJECTIVE_WORDS: Mapping[str, str] = MappingProxyType(
     {
         "minimize_risk": "min risk",
         "maximize_return": "max return",
@@ -101,7 +106,7 @@ _OBJECTIVES: Mapping[str, str] = MappingProxyType(
         "maximize_ratio": "max ratio",
     }
 )
-_MEASURES: Mapping[str, str] = MappingProxyType(
+MEASURE_WORDS: Mapping[str, str] = MappingProxyType(
     {
         "variance": "variance",
         "semi_variance": "semi-variance",
@@ -120,13 +125,13 @@ _MEASURES: Mapping[str, str] = MappingProxyType(
         "gini_mean_difference": "Gini mean difference",
     }
 )
-_VIEW_METHODS: Mapping[str, str] = MappingProxyType(
+VIEW_METHOD_WORDS: Mapping[str, str] = MappingProxyType(
     {
         ViewMethod.ENTROPY_POOLING.value: "entropy pooling",
         ViewMethod.BLACK_LITTERMAN.value: "Black-Litterman",
     }
 )
-_VIEW_STARTS: Mapping[str, str] = MappingProxyType(
+VIEW_START_WORDS: Mapping[str, str] = MappingProxyType(
     {
         ViewStart.CANDIDATES.value: "the candidates' estimates",
         ViewStart.EQUILIBRIUM.value: "equilibrium returns",
@@ -148,8 +153,8 @@ def _sector_limits(kind: str, pairs: Sequence[tuple[str, float]]) -> str | None:
 # only spreads the cost, so it is worded with it.
 _SETTING_WORDS: Mapping[str, Callable[[Any], str | None]] = MappingProxyType(
     {
-        "objective": _OBJECTIVES.get,
-        "risk_measure": _MEASURES.get,
+        "objective": OBJECTIVE_WORDS.get,
+        "risk_measure": MEASURE_WORDS.get,
         "risk_aversion": lambda value: f"risk aversion {value:g}",
         "tail_level": lambda value: f"tail {_share(value)}",
         "floor": lambda value: f"floor {_share(value)}" if value > 0 else None,
@@ -167,8 +172,8 @@ _SETTING_WORDS: Mapping[str, Callable[[Any], str | None]] = MappingProxyType(
         "least_return": lambda value: f"return at least {_share(value)} a year",
         "returns_method": lambda value: f"{RETURN_LABELS[value]} returns",
         "risk_method": lambda value: f"{RISK_LABELS[value]} risk",
-        "views_method": lambda value: f"your views by {_VIEW_METHODS[value]}",
-        "views_start": lambda value: f"starting from {_VIEW_STARTS[value]}",
+        "views_method": lambda value: f"your views by {VIEW_METHOD_WORDS[value]}",
+        "views_start": lambda value: f"starting from {VIEW_START_WORDS[value]}",
         "mu_confidence": lambda value: f"return confidence {_share(value)}",
         "risk_uncertain": lambda value: "uncertain risk" if value else None,
         "radius": lambda value: f"radius {value:g}",
@@ -176,10 +181,10 @@ _SETTING_WORDS: Mapping[str, Callable[[Any], str | None]] = MappingProxyType(
         "grouping": lambda value: f"{value} grouping",
         "gamma": lambda value: f"gamma {value:g}",
         "keep_monotonic": lambda value: None if value else "variance may rise",
-        "inner_objective": lambda value: f"inside groups {_OBJECTIVES[value]}",
-        "inner_measure": lambda value: f"inside on {_MEASURES[value]}",
-        "outer_objective": lambda value: f"across groups {_OBJECTIVES[value]}",
-        "outer_measure": lambda value: f"across on {_MEASURES[value]}",
+        "inner_objective": lambda value: f"inside groups {OBJECTIVE_WORDS[value]}",
+        "inner_measure": lambda value: f"inside on {MEASURE_WORDS[value]}",
+        "outer_objective": lambda value: f"across groups {OBJECTIVE_WORDS[value]}",
+        "outer_measure": lambda value: f"across on {MEASURE_WORDS[value]}",
         "budgets": lambda value: "typed risk budgets" if value else None,
         "half_life": lambda value: f"half-life {value:g} days",
     }
@@ -464,7 +469,7 @@ def _setting_words(
     values: Mapping[str, SettingValue],
     unused: Mapping[str, str],
 ) -> list[str]:
-    words = [_OPTIMISERS[row.optimiser]]
+    words = [OPTIMISER_WORDS[row.optimiser]]
     for key in settings_of(row.optimiser):
         if key in unused or key not in values or key not in _SETTING_WORDS:
             continue

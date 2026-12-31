@@ -401,7 +401,10 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
         TypedViewsView,
         ("s", "w", "x", "X", "r", "l", "c", "d", "m", "z", "up", "down"),
     ),
-    "OPT": (OptimiseView, ("s", "w", "x", "X", "r", "l", "up", "down")),
+    "OPT": (
+        OptimiseView,
+        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "h", "enter", "up", "down"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
@@ -449,7 +452,7 @@ _HELP_WORDS_BY_FUNCTION = {
     "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v m h ↵ ⌫"),
     "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
     "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
-    "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l ↑ ↓"),
+    "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l c d m h ↵ ↑ ↓"),
     "LIST": (
         "s/w source/window",
         "l list",

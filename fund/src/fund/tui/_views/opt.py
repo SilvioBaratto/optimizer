@@ -4,7 +4,8 @@ It takes the source, window and left-out names of the list screens. Its worker r
 once, then computes one thing at a time: what the data allows, the source's own weights,
 and each row in turn, so the rows fill in as they finish. A result is kept on the app by
 everything it was computed from, so only what a change touched is computed again. The
-screen writes nothing and ranks nothing.
+rows are changed by the keys of :mod:`fund.tui._views.opt_editing`; nothing else is
+written, and the screen ranks nothing.
 
 At module scope this imports Textual, the stdlib and pure modules only; the computation
 is imported inside the worker's function, so ``import fund.tui.app`` stays light.
@@ -24,7 +25,9 @@ from fund.opt_rules import profile_values
 from fund.opt_types import RowResult
 from fund.tui._views.analysis_reads import answering
 from fund.tui._views.instrument_detail import DetailIdentity, DetailStatus
-from fund.tui._views.lab_view import LabShell, LabView
+from fund.tui._views.lab_view import LabShell
+from fund.tui._views.opt_editing import RowEditingView
+from fund.tui._views.opt_form_model import FormSource
 from fund.tui._views.opt_model import (
     NOW_LABEL,
     NOW_NUMBER,
@@ -134,13 +137,14 @@ class OptShell(LabShell, Protocol):
         ...
 
 
-class OptimiseView(LabView):
+class OptimiseView(RowEditingView):
     """A table of optimiser rows, fitted and held-out figures side by side.
 
     ``↑`` and ``↓``, or a click, choose the row whose settings and weights are shown
-    under the table; ``PgUp``, ``PgDn``, ``Home`` and ``End`` scroll them. ``x`` and
-    ``X`` leave names out and put them back, ``r`` reads and computes everything again.
-    The other keys are those of the list screens.
+    under the table; ``PgUp``, ``PgDn``, ``Home`` and ``End`` scroll them. ``c``,
+    ``m``, ``d`` and ``h`` change the rows. ``x`` and ``X`` leave names out and put them
+    back, ``r`` reads and computes everything again. The other keys are those of the
+    list screens.
     """
 
     BODY_SCROLL_ID: ClassVar[str | None] = _DETAIL_ID
@@ -328,6 +332,30 @@ class OptimiseView(LabView):
         """Show the row that was clicked."""
         message.stop()
         self._move(message.row)
+
+    def form_source(self) -> FormSource | None:
+        """Return what a row is typed against; ``None`` before the source is read."""
+        held, shown = self._opt_read(), self.figures_now()
+        if held is None or shown is None or held.source is None or held.opt is None:
+            return None
+        opt = held.opt
+        sectors = sorted(
+            {each for split in opt.sector_split.values() for each in split}
+        )
+        return FormSource(
+            context=shown.frame.context(self._opt.views_of(held.source)),
+            profile=profile_values(opt.constraint_set),
+            tickers=tuple(opt.book.tickers),
+            sectors=tuple(sectors),
+        )
+
+    def row_under_cursor(self) -> tuple[int, OptRow] | None:
+        """Return the place among the rows, and the row, under the cursor."""
+        shown = self.figures_now()
+        if shown is None or not shown.lines:
+            return None
+        line = shown.lines[min(self._cursor, len(shown.lines) - 1)]
+        return None if line.row is None else (int(line.number) - 1, line.row)
 
     def action_reload(self) -> None:
         """Forget every result, then read the rows, the lists and the source again."""

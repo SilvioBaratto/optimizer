@@ -173,7 +173,7 @@ async def test_opt_is_in_the_analytics_menu(opt_env) -> None:
         True,
     )
     hints = [chip.key_hint for chip in spec.actions]
-    assert hints == ["s", "w", "l", "x", "X", "r"]
+    assert hints == ["s", "w", "l", "x", "X", "r", "c", "m", "d", "h"]
 
     app = shell(opt_env)
     async with app.run_test(size=FULL) as pilot:
@@ -193,7 +193,7 @@ def test_no_opt_key_is_an_app_key() -> None:
         for key in binding.key.split(",")
     }
 
-    assert {"x", "X", "l", "s", "w", "up", "down"} <= keys
+    assert {"x", "X", "l", "s", "w", "up", "down", "c", "m", "d", "h", "enter"} <= keys
     assert keys & app_keys == {"r"}
 
 

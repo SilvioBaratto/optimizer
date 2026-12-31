@@ -19,6 +19,7 @@ import re
 
 __all__ = [
     "MAX_MESSAGE_CHARS",
+    "clean_label",
     "clip",
     "defang_markdown",
     "describe_error",
@@ -41,6 +42,26 @@ _IMAGE = re.compile(r"!\[(?P<alt>[^\]\n]*)\]\([^)\n]*\)")
 def strip_control(text: str) -> str:
     """Remove terminal control characters, keeping line feeds and tabs."""
     return _CONTROL.sub("", text)
+
+
+def clean_label(value: object, limit: int) -> str:
+    """Make untrusted text safe for use as a one-line label.
+
+    Args:
+        value: The text to clean; anything that is not a string counts as empty.
+        limit: The most characters to keep.
+
+    Returns:
+        The text without control characters, with every run of whitespace (line feeds
+        and tabs included) collapsed to one space, and cut to ``limit`` characters.
+        Empty when nothing printable is left.
+    """
+    if not isinstance(value, str):
+        return ""
+    # Line feeds and tabs survive strip_control; splitting on whitespace also removes
+    # them so a stored label can never span lines in a panel header. A plain slice, not
+    # clip: clip appends a note, which would break the length bound.
+    return " ".join(strip_control(value).split())[:limit]
 
 
 def clip(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:

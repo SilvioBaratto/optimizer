@@ -10,7 +10,7 @@ from fund.lab_optimise_kwargs import binding_most_names, typed_pairs
 from fund.lab_types import ViewMethod
 from fund.lab_view_words import black_litterman_words
 from fund.opt_rules import NO_VIEWS_REASON, RowContext, greyed, settings_of
-from fund.opt_types import Optimiser, SettingValue
+from fund.opt_types import RADIUS_RANGE, Optimiser, SettingValue
 from fund.tools._base import thin_sample
 
 if TYPE_CHECKING:
@@ -31,7 +31,6 @@ __all__ = [
 FAILED = "The optimiser could not solve this row."
 POOLING_REMEDY = "use entropy pooling"
 _TOLERANCE = 1e-9
-_RADIUS_RANGE = (1e-4, 2e-3)
 
 
 def percent(share: float) -> str:
@@ -173,7 +172,7 @@ def _bounds_reason(values: Mapping[str, SettingValue], names: int) -> str | None
 
 def _radius_reason(values: Mapping[str, SettingValue]) -> str | None:
     radius = cast("float | None", values.get("radius"))
-    low, high = _RADIUS_RANGE
+    low, high = RADIUS_RANGE
     if radius is None or low - _TOLERANCE <= radius <= high + _TOLERANCE:
         return None
     return f"The radius must be between {percent(low)} and {percent(high)}."

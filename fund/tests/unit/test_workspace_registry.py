@@ -114,6 +114,10 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("choose_list", "l"),
         *_LEAVE_CHIPS,
         _RELOAD_CHIP,
+        ("add_row", "c"),
+        ("edit_row", "m"),
+        ("remove_row", "d"),
+        ("restore_rows", "h"),
     ],
 }
 # TABLE closes the registry, after the Analytics screens.

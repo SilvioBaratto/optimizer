@@ -28,6 +28,7 @@ from fund.lab_types import (
 )
 from fund.opt_rules import settings_of
 from fund.opt_types import (
+    LABEL_CHARS,
     MAX_ROWS,
     OBJECTIVES,
     RISK_MEASURES,
@@ -37,7 +38,7 @@ from fund.opt_types import (
     SettingValue,
     starting_rows,
 )
-from fund.tui.workspace.layout import NAME_CHARS, clean_label
+from fund.tui.workspace.layout import clean_label
 
 __all__ = [
     "UNREADABLE_ROWS",
@@ -97,8 +98,8 @@ class RowStore:
     """The optimiser rows of one user.
 
     No method raises. A stored name or label is cleaned of control characters and cut
-    to :data:`~fund.tui.workspace.layout.NAME_CHARS`, so the one read back may differ
-    from the one given.
+    to :data:`~fund.opt_types.LABEL_CHARS`, so the one read back may differ from the
+    one given.
 
     Args:
         store: A LangGraph store (``put`` / ``get``), shared with the rest of the app.
@@ -320,7 +321,7 @@ def _reject_repeats(names: Iterable[object]) -> None:
 
 
 def _stored_name(value: object) -> str:
-    text = clean_label(value, NAME_CHARS)
+    text = clean_label(value, LABEL_CHARS)
     if not text:
         raise ValueError("a stored name is empty or not text")
     return text

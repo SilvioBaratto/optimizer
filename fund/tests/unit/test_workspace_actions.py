@@ -110,6 +110,10 @@ _CONTENT_CHIPS = frozenset(
         "remove_view",
         "next_method",
         "next_start",
+        "add_row",
+        "edit_row",
+        "remove_row",
+        "restore_rows",
     }
 )
 
