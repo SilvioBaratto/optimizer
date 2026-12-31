@@ -303,6 +303,26 @@ def test_concentration_is_of_the_names_held() -> None:
     assert result.effective_names == pytest.approx(1 / (0.5**2 + 2 * 0.25**2))
 
 
+def test_a_trace_weight_is_neither_a_held_name_nor_a_broken_limit() -> None:
+    weights = {"T00": 0.999, "T01": 0.0006, "T02": 0.0004}
+    inputs = _inputs(_returns(), constraint_set=_profile(most=1))
+
+    result = now_result(weights, inputs, barred=frozenset({"T01", "T02"}))
+
+    assert result.names == 1
+    assert result.effective_names == pytest.approx(1.0)
+    assert result.breaches == ()
+
+
+def test_a_name_counts_as_held_from_a_tenth_of_a_percent() -> None:
+    weights = {"T00": 0.999, "T01": 0.001}
+
+    result = now_result(weights, _inputs(_returns()), barred=frozenset({"T01"}))
+
+    assert result.names == 2
+    assert result.breaches == ("Barred by the mandate: T01.",)
+
+
 def _book(returns: pd.DataFrame, weights: Mapping[str, float]) -> Book:
     """The book ``PORT`` would have read for these weights over these returns."""
     first = returns.index[0] - pd.offsets.BDay()

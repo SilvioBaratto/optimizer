@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from fund.analysis_types import MIN_SHARED_DAYS, Period
 from fund.lab_types import ViewMethod, ViewStart, black_litterman_allows
 from fund.opt_rules import RowContext, greyed, row_values, settings_of
-from fund.opt_types import Figures, Optimiser, held_out_days
+from fund.opt_types import HELD_FROM, Figures, Optimiser, held_out_days
 from fund.tui._views.analysis_model import NO_FIGURE, PART_GAP, percent
 from fund.tui._views.anr_actions import one_line
 from fund.tui._views.est_model import RETURN_LABELS, RISK_LABELS
@@ -527,6 +527,5 @@ def _weight_lines(
 
 
 def _weight(weight: float) -> str:
-    shown = percent(weight)
-    # A name held in a trace is counted as held, so it must not read as nothing.
-    return "<0.1%" if shown == "0.0%" else shown
+    # Rounded, a weight just under the threshold would read as a name that is held.
+    return "<0.1%" if weight < HELD_FROM else percent(weight)

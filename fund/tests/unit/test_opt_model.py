@@ -197,6 +197,14 @@ def test_a_trace_weight_is_not_shown_as_nothing() -> None:
     assert "BBB <0.1%" in shown
 
 
+def test_a_weight_that_does_not_count_as_held_reads_below_a_tenth() -> None:
+    result = _result(weights={"AAA": 0.999, "BBB": 0.00096})
+
+    shown = _detail(_line(result=result))
+
+    assert "BBB <0.1%" in shown
+
+
 def test_no_line_of_the_detail_is_wider_than_asked() -> None:
     weights = {f"LONGNAME{at:02}.MI": 0.05 for at in range(20)}
     result = _result(weights=weights, names=20, notes=("word " * 60,))

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from fund.schemas.constraint_set import ConstraintSet
 
 __all__ = [
+    "HELD_FROM",
     "MAX_ROWS",
     "OBJECTIVES",
     "RISK_MEASURES",
@@ -36,6 +37,10 @@ __all__ = [
 ]
 
 MAX_ROWS = 12
+
+# The smallest weight that counts as holding a name. A solver leaves traces below it,
+# which would otherwise count as names held and break limits they do not.
+HELD_FROM = 0.001
 
 # A percentage is held as a fraction; budgets and sector limits as (name, share) pairs.
 SettingValue = str | float | int | bool | tuple[tuple[str, float], ...]
@@ -242,8 +247,8 @@ class RowResult:
         max_drawdown: Largest fall from a peak over every day, as a positive fraction.
         cvar_95: Average loss on the worst 5% of all days, as a positive fraction.
         largest: The largest weight; ``None`` when nothing is held.
-        names: How many names have a weight above 0.
-        effective_names: One over the sum of the squared shares of what is invested;
+        names: How many names are held: a weight of ``HELD_FROM`` or more.
+        effective_names: One over the sum of the squared shares of the names held;
             ``None`` when nothing is held.
         breaches: One line for each limit of the profile the weights break.
         reason: Why there are no figures, in one line; ``None`` when there are.

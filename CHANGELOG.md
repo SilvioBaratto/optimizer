@@ -214,8 +214,9 @@ The entries under Security affect privacy or configuration and come first.
   (fitted on the first three quarters of the period, measured on the last), worst drawdown,
   CVaR 95%, the largest weight, how many names are held and the effective number of names,
   and what breaks the profile: its floor, cap or most names, or a name the mandate bars.
-  Under a most-names limit the floor is judged on the names held. A row with less history
-  than a run needs computes nothing and says why.
+  Under a most-names limit the floor is judged on the names held. A name counts as held,
+  and can break a limit, from 0.1% up: a solver leaves smaller traces, shown as `<0.1%`.
+  A row with less history than a run needs computes nothing and says why.
 - **fund**: the read behind the optimiser rows (`fund.observe_optimise`). It reads a
   source's names, prices and weights, the portfolio's profile, the names the
   mandate's eligible list bars (without a list, those the profile's exclusions and

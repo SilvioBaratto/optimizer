@@ -17,7 +17,14 @@ from fund.analysis_types import MIN_SHARED_DAYS, RiskMeasureName, RollingFigure
 from fund.lab_optimise import OptInputs, fit_row
 from fund.lab_optimise_reasons import percent, thin_reason
 from fund.opt_rules import profile_values
-from fund.opt_types import Figures, OptRow, RowFit, RowResult, held_out_days
+from fund.opt_types import (
+    HELD_FROM,
+    Figures,
+    OptRow,
+    RowFit,
+    RowResult,
+    held_out_days,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -144,7 +151,7 @@ def _over_last_quarter(
     days = held_out_days(len(inputs.returns))
     if days < MIN_SHARED_DAYS:
         return None
-    return _figures(inputs.returns.iloc[-days:], _held(weights), inputs.periods)
+    return _figures(inputs.returns.iloc[-days:], _positive(weights), inputs.periods)
 
 
 def _figures(
@@ -156,8 +163,14 @@ def _figures(
     return Figures(behaviour.annual_return, behaviour.volatility, behaviour.sharpe)
 
 
-def _held(weights: Mapping[str, float]) -> dict[str, float]:
+def _positive(weights: Mapping[str, float]) -> dict[str, float]:
+    """Return every weight that moves the figures, traces included."""
     return {name: weight for name, weight in weights.items() if weight > 0.0}
+
+
+def _held(weights: Mapping[str, float]) -> dict[str, float]:
+    """Return the weights of the names that count as held."""
+    return {name: weight for name, weight in weights.items() if weight >= HELD_FROM}
 
 
 def _unsolved(row: OptRow | None, fit: RowFit) -> RowResult:
@@ -206,7 +219,7 @@ def _measured(
     line: RowResult, weights: Mapping[str, float], inputs: OptInputs
 ) -> RowResult:
     """Return the line with the figures of its weights over every day."""
-    held = _held(weights)
+    held = _positive(weights)
     # The risk shared out between names is not shown here; the measure is arbitrary.
     risk = risk_figures(
         inputs.returns,
