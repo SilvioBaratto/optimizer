@@ -606,6 +606,22 @@ def test_most_names_with_a_floor_holds_few_names_each_at_least_the_floor() -> No
     assert held.sum() == pytest.approx(1.0, abs=1e-6)
 
 
+@pytest.mark.parametrize("starting", [None, "mean_risk", "min_risk"])
+def test_most_names_with_a_floor_solves_at_maximum_utility(
+    starting: str | None,
+) -> None:
+    # The floor on every one of the 8 names would be more than the money there is.
+    settings = {**_CVAR, "objective": "maximize_utility", "most_names": 3}
+    row = _row(Optimiser.MEAN_RISK, {**settings, "floor": 0.15}, starting=starting)
+
+    weights = _solved(row)
+
+    held = weights[weights > 1e-6]
+    assert len(held) <= 3
+    assert held.min() >= 0.15 - 1e-6
+    assert held.sum() == pytest.approx(1.0, abs=1e-6)
+
+
 def test_a_cap_too_low_for_the_most_names_is_named() -> None:
     row = _row(Optimiser.MEAN_RISK, {**_CVAR, "most_names": 3, "cap": 0.2})
 

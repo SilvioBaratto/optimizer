@@ -54,6 +54,7 @@ from optimizer.uncertainty_set import (
 from skfolio.seriation import HierarchicalSeriation
 
 from fund.lab_optimise_kwargs import (
+    binding_most_names,
     limit_arguments,
     limited_config,
     shared_budgets,
@@ -216,15 +217,30 @@ def _arguments(setup: RowSetup) -> dict[str, Any]:
 def _mean_risk_config(setup: RowSetup) -> MeanRiskConfig:
     """Return the row's mean-risk config, its risk aversion calibrated once."""
     returns, periods = setup.inputs.returns, setup.inputs.periods
+    setup = replace(
+        setup, shared=_without_floor_if_names_are_counted(setup.shared, setup)
+    )
     if setup.row.starting == "min_risk":
         # Minimum variance overwrites the objective, the measure and the penalties,
         # so the row's values go on again for the owner's changes to those to hold.
         least = cast("MeanRiskConfig", _starting_config(setup))
         changed = with_row_values(least, setup.values, periods, setup.scale)
-        return calibrate_risk_aversion(changed, returns)
+        floorless = _without_floor_if_names_are_counted(changed, setup)
+        return calibrate_risk_aversion(floorless, returns)
     if setup.row.starting == "mean_risk":
         return cast("MeanRiskConfig", _starting_config(setup))
     return calibrate_risk_aversion(setup.shared, returns)
+
+
+def _without_floor_if_names_are_counted(
+    config: MeanRiskConfig, setup: RowSetup
+) -> MeanRiskConfig:
+    """Take the floor off every name when a limit leaves some name out."""
+    # The floor then holds only the names held. The solve a risk aversion is calibrated
+    # on counts no names, so a floor on every one of them could have no solution.
+    if binding_most_names(setup.values, setup.inputs.returns.shape[1]) is None:
+        return config
+    return replace(config, min_weights=0.0)
 
 
 def _starting_config(setup: RowSetup) -> object:
