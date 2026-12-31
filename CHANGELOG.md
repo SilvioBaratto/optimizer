@@ -177,6 +177,11 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: the rules for the rows of a coming optimiser screen (`fund.opt_types`,
+  `fund.opt_rules`; no screen uses them yet): the fourteen optimisers, the settings each one
+  has, which settings are greyed with the reason because they would do nothing or change
+  meaning on a row, and which rows are not computed. The first four rows take from a
+  portfolio's profile what the run's four candidates take.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names
