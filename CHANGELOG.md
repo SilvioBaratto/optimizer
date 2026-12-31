@@ -217,6 +217,15 @@ The entries under Security affect privacy or configuration and come first.
   and what breaks the profile: its floor, cap or most names, or a name the mandate bars.
   Under a most-names limit the floor is judged on the names held. A row with less history
   than a run needs computes nothing and says why.
+- **fund**: the read behind the optimiser rows (`fund.observe_optimise`; no screen uses it
+  yet). It reads a source's names, prices and weights, the portfolio's profile, the names the
+  mandate's eligible list bars, each name's sector shares (a fund's from its newest sector
+  weights; a fund without any is named) and the benchmark, and writes nothing. A candidate is
+  read over every name of its run, and a saved profile that cannot be read is said and not
+  applied. One window of it becomes what the rows are fitted on; a benchmark that does not
+  cover that period is left out. A row on too short a history now says so in names, with the
+  key that leaves one out, and a figure that cannot be computed gives the row one line of
+  reason instead of an error.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

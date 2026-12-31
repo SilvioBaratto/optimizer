@@ -81,7 +81,17 @@ class _StoredSet(NamedTuple):
     candidates: CandidateSet
 
 
-class _Benchmark(NamedTuple):
+class Benchmark(NamedTuple):
+    """The benchmark of a portfolio's mandate, as far as it can be read.
+
+    Attributes:
+        symbol: The symbol it was read under, or the typed one when no listing
+            carries it; ``None`` when the mandate names none.
+        prices: Its closes in the base currency over its whole stored history;
+            ``None`` when it cannot be used.
+        note: Why there are no prices; ``None`` when there are.
+    """
+
     symbol: str | None
     prices: pd.Series | None
     note: BenchmarkNote | None
@@ -191,6 +201,21 @@ def _holdings(
     return Held(_invested(marked), value=_latest_nav(session, portfolio_id))
 
 
+def candidate_universe(session: Any, portfolio_id: uuid.UUID) -> tuple[str, ...] | None:
+    """Give the names the newest stored candidates of a portfolio were chosen from.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        portfolio_id: The portfolio to read.
+
+    Returns:
+        The run's whole universe, names no candidate gave a weight included; ``None``
+        without a stored candidate set.
+    """
+    stored = _newest_candidates(session, portfolio_id)
+    return None if stored is None else stored.candidates.universe
+
+
 def _proposed(session: Any, portfolio_id: uuid.UUID, source: AnalysisSource) -> Held:
     stored = _newest_candidates(session, portfolio_id)
     if stored is None:
@@ -239,9 +264,9 @@ def held_weights(
     return _proposed(session, portfolio_id, source)
 
 
-def _benchmark_history(
+def _symbol_history(
     session: Any, symbol: str, base_currency: str, today: dt.date
-) -> _Benchmark:
+) -> Benchmark:
     from fund.performance import FxCoverageError
     from fund.tools.prices import load_analysis_panel
 
@@ -254,26 +279,37 @@ def _benchmark_history(
         logger.warning(
             "analysis: no FX coverage for benchmark %s", symbol, exc_info=True
         )
-        return _Benchmark(symbol, None, BenchmarkNote.NO_FX)
+        return Benchmark(symbol, None, BenchmarkNote.NO_FX)
     if panel.left_out:
         # Read alone a listing is never stale, so each possible reason has a note.
         _, reason = panel.left_out[0]
-        return _Benchmark(symbol, None, BenchmarkNote(reason.value))
-    return _Benchmark(symbol, panel.frame[symbol], None)
+        return Benchmark(symbol, None, BenchmarkNote(reason.value))
+    return Benchmark(symbol, panel.frame[symbol], None)
 
 
-def _benchmark(
+def benchmark_history(
     session: Any, portfolio_id: uuid.UUID, base_currency: str, today: dt.date
-) -> _Benchmark:
+) -> Benchmark:
+    """Read the closes of a portfolio's benchmark, or why they cannot be used.
+
+    Args:
+        session: An injected sync ``portopt_db`` session; read-only here.
+        portfolio_id: The portfolio whose mandate names the benchmark.
+        base_currency: The currency every close is expressed in.
+        today: Closes after this date are ignored.
+
+    Returns:
+        The benchmark; without prices it carries the note that says why.
+    """
     from fund.performance import resolve_benchmark
 
     typed = benchmark_symbol(session, portfolio_id)
     if typed is None:
-        return _Benchmark(None, None, BenchmarkNote.NOT_SET)
+        return Benchmark(None, None, BenchmarkNote.NOT_SET)
     symbol = resolve_benchmark(session, typed)
     if symbol is None:
-        return _Benchmark(typed, None, BenchmarkNote.NO_PRICES)
-    return _benchmark_history(session, symbol, base_currency, today)
+        return Benchmark(typed, None, BenchmarkNote.NO_PRICES)
+    return _symbol_history(session, symbol, base_currency, today)
 
 
 def _sector_name(label: str) -> str:
@@ -337,7 +373,19 @@ def _facts_of(
     )
 
 
-def _holding_facts(session: Any, tickers: Collection[str]) -> dict[str, HoldingFacts]:
+def holding_facts(session: Any, tickers: Collection[str]) -> dict[str, HoldingFacts]:
+    """Read what is stored about each listing: asset class, sectors and currency.
+
+    Args:
+        session: An injected sync ``portopt_db`` session opened for reading; on
+            PostgreSQL a fund among the tickers leaves it read-only, with a statement
+            limit, so this is the last read to make with it.
+        tickers: yfinance tickers to read.
+
+    Returns:
+        Facts by ticker; a ticker no listing carries is absent. A company is wholly
+        in its stored sector, a fund in each sector by its newest sector weights.
+    """
     from fund.readers import price_reader, universe_reader
 
     asset_classes: dict[str, str] = {}
@@ -384,7 +432,7 @@ def analysis_book(
     held = held_weights(session, portfolio_id, chosen, base_currency=base, today=today)
     tickers = list(held.weights)
     panel = load_analysis_panel(session, tickers, base_currency=base, today=today)
-    benchmark = _benchmark(session, portfolio_id, base, today)
+    benchmark = benchmark_history(session, portfolio_id, base, today)
     return Book(
         source=chosen,
         weights=held.weights,
@@ -399,7 +447,7 @@ def analysis_book(
         benchmark_prices=benchmark.prices,
         benchmark_note=benchmark.note,
         # Read last: a fund's read makes the rest of the transaction read-only.
-        facts=_holding_facts(session, tickers),
+        facts=holding_facts(session, tickers),
     )
 
 
@@ -471,11 +519,15 @@ def analysis_figures(
 
 
 __all__ = [
+    "Benchmark",
     "Held",
     "analysis_book",
     "analysis_figures",
     "analysis_sources",
     "base_currency_of",
+    "benchmark_history",
+    "candidate_universe",
     "held_weights",
+    "holding_facts",
     "stock_sector",
 ]

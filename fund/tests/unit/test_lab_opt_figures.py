@@ -146,10 +146,31 @@ def test_under_20_held_out_days_shows_none(days: int, measured: bool) -> None:
 def test_a_thin_sample_says_why(fits: list[tuple[OptInputs, RowFit]]) -> None:
     result = row_result(_HRP, _inputs(_returns(15)), barred=_NOBODY)
 
-    assert result.reason is not None
-    assert "need at least 20" in result.reason
+    assert result.reason == (
+        "Too little shared history: 15 returns shared by all 6 names, need at least "
+        "20; T00 has only 15 priced days, so leave it out (x) or wait for more history."
+    )
     assert (result.weights, result.fitted, result.held_out) == (None, None, None)
     assert fits == []
+
+
+@pytest.mark.parametrize("figure", ["behaviour_figures", "risk_figures", "_breaches"])
+def test_a_figure_that_fails_becomes_the_lines_reason(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, figure: str
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ZeroDivisionError("trace of the library")
+
+    monkeypatch.setattr(lab_opt_figures, figure, broken)
+
+    row = row_result(_EQUAL, _inputs(_returns()), barred=_NOBODY)
+    now = now_result(_UNEVEN, _inputs(_returns()), barred=_NOBODY)
+
+    assert (row.row, now.row) == (_EQUAL, None)
+    for result in (row, now):
+        assert result.reason == "The figures could not be computed."
+        assert (result.weights, result.fitted, result.held_out) == (None, None, None)
+    assert "trace of the library" in caplog.text
 
 
 def test_a_row_needs_half_the_names_median_history() -> None:

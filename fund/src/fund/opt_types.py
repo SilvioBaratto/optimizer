@@ -1,7 +1,8 @@
-"""What a row of the optimiser screen is, and what computing it gives.
+"""What a row of the optimiser screen is, what it is fitted on, and what it gives.
 
-Standard library only, so the screens' text models and the store of rows can use them
-without loading pandas or skfolio. Which settings act on a row is in ``opt_rules``.
+Importing it loads the standard library only, so the screens' text models and the
+store of rows can use it without pandas or skfolio. Which settings act on a row is in
+``opt_rules``.
 """
 
 from __future__ import annotations
@@ -9,6 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from fund.lab_types import LabBook
+    from fund.schemas.constraint_set import ConstraintSet
 
 __all__ = [
     "MAX_ROWS",
@@ -16,6 +24,7 @@ __all__ = [
     "RISK_MEASURES",
     "Figures",
     "FrontierChoice",
+    "OptBook",
     "OptRow",
     "Optimiser",
     "RowFit",
@@ -137,6 +146,39 @@ class FrontierChoice:
 
     risk_measure: str = "variance"
     limits: tuple[tuple[str, SettingValue], ...] = ()
+
+
+# Comparing prices is elementwise, so a book is equal only to itself.
+@dataclass(frozen=True, eq=False)
+class OptBook:
+    """Everything read about one source for its rows to be fitted on.
+
+    Attributes:
+        book: The names with their prices and stored facts, and the source's weights.
+            On a candidate source the names are every name of the run, so some have
+            no weight.
+        constraint_set: The header portfolio's profile; ``None`` without a portfolio
+            or a profile, or when the saved one cannot be read.
+        profile_note: Says that the saved profile cannot be read; ``None`` otherwise.
+        barred: Names the mandate keeps out. They stay in the fit.
+        sector_split: Each name's share in each sector, by name and then sector. A
+            name with no stored sector is absent.
+        without_sectors: The funds among the priced names that have no stored sector
+            data.
+        benchmark_prices: Closes of the portfolio's benchmark in the book's currency;
+            ``None`` without a portfolio or a usable benchmark.
+        universe_size: How many names the run's candidates were chosen from; ``None``
+            for holdings, a list, or a candidate without a run.
+    """
+
+    book: LabBook
+    constraint_set: ConstraintSet | None
+    profile_note: str | None
+    barred: frozenset[str]
+    sector_split: Mapping[str, Mapping[str, float]]
+    without_sectors: tuple[str, ...]
+    benchmark_prices: pd.Series | None
+    universe_size: int | None
 
 
 @dataclass(frozen=True)

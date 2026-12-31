@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fund.lab_optimise_kwargs import binding_most_names, typed_pairs
 from fund.lab_types import ViewMethod
 from fund.lab_view_words import black_litterman_words
 from fund.opt_rules import NO_VIEWS_REASON, RowContext, greyed, settings_of
 from fund.opt_types import Optimiser, SettingValue
+from fund.tools._base import thin_sample
 
 if TYPE_CHECKING:
     from fund.lab_optimise import OptInputs
@@ -23,6 +24,7 @@ __all__ = [
     "limits_reason",
     "percent",
     "row_notes",
+    "thin_reason",
     "views_reason",
 ]
 
@@ -42,6 +44,28 @@ def percent(share: float) -> str:
         The percentage without trailing zeros.
     """
     return f"{share * 100:g}%"
+
+
+def thin_reason(prices: Any, returns: Any) -> str | None:
+    """Say that the shared history is too short to fit a row on.
+
+    Args:
+        prices: Closes of the names, each over its own history in the window.
+        returns: The names' linear returns on the days all of them have.
+
+    Returns:
+        The reason in one line, naming the name with the shortest history; ``None``
+        when the history is deep enough (``fund.tools._base.thin_sample``).
+    """
+    thin = thin_sample(prices, returns)
+    if thin is None:
+        return None
+    return (
+        f"Too little shared history: {thin.observations} returns shared by all "
+        f"{thin.assets} names, need at least {thin.required}; {thin.shortest} has "
+        f"only {thin.shortest_days} priced days, so leave it out (x) or wait for more "
+        "history."
+    )
 
 
 def views_reason(

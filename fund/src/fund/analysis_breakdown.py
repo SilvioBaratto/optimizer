@@ -22,8 +22,16 @@ from fund.analysis_types import (
 _NEGLIGIBLE = 1e-6
 
 
-def _sectors(facts: HoldingFacts | None) -> dict[str, float]:
-    """Return the fraction of a holding in each sector, the unreported rest included."""
+def sector_split(facts: HoldingFacts | None) -> dict[str, float]:
+    """Return the fraction of a holding in each sector it is stored in.
+
+    Args:
+        facts: What is stored about the holding; ``None`` when nothing is.
+
+    Returns:
+        Fractions by sector, never adding to more than 1. What they leave of 1 is not
+        known, and a holding with no sector data gives an empty mapping.
+    """
     reported = {} if facts is None else dict(facts.sector_weights)
     known = {
         sector: fraction
@@ -33,7 +41,12 @@ def _sectors(facts: HoldingFacts | None) -> dict[str, float]:
     # Funds report totals slightly over 1; scaled back, they cannot turn the rest
     # negative or count more than the holding's weight.
     scale = max(sum(known.values()), 1.0)
-    split = {sector: fraction / scale for sector, fraction in known.items()}
+    return {sector: fraction / scale for sector, fraction in known.items()}
+
+
+def _sectors(facts: HoldingFacts | None) -> dict[str, float]:
+    """Return the fraction of a holding in each sector, the unreported rest included."""
+    split = sector_split(facts)
     rest = 1.0 - sum(split.values())
     if rest > _NEGLIGIBLE:
         split[NOT_KNOWN_LABEL] = rest

@@ -17,6 +17,7 @@ from fund.tools import moments as moments_mod
 from fund.tools import optimize as optimize_mod
 from fund.tools import risk as risk_mod
 from fund.tools import universe as universe_mod
+from fund.tools._base import thin_sample_error
 
 _ASOF = "2026-10-30"
 _BARS = 1250
@@ -253,3 +254,14 @@ class TestDroppedColumnsAreReported:
 
         assert result["ok"] is False
         assert "GONE" in result["error"]
+
+
+def test_a_thin_samples_message_names_the_shortest_history(index) -> None:
+    """A run reads the message as it is, so its wording is part of the contract."""
+    frame = _panel_with_listing(index, 15).dropna()
+
+    assert thin_sample_error(frame, frame, action="optimize") == (
+        "insufficient common history to optimize: 15 return observations shared by "
+        "all 3 assets, need at least 20; A has only 15 priced days, so drop it from "
+        "the universe or wait for more history"
+    )

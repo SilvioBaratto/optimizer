@@ -12,10 +12,13 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+import pandas as pd
 from optimizer.moments import MomentEstimationConfig
 from optimizer.optimization import MeanRiskConfig
 from optimizer.validation._factory import check_index_alignment
 
+from fund.analysis_period import reweight, shared_period
+from fund.analysis_types import LIMITER_GRACE_DAYS, WINDOWS, Window
 from fund.lab_optimise_kwargs import binding_most_names
 from fund.lab_optimise_models import RowSetup, build_estimator, with_row_values
 from fund.lab_optimise_reasons import (
@@ -37,18 +40,20 @@ from fund.opt_rules import (
     row_values,
     settings_of,
 )
-from fund.opt_types import Optimiser, OptRow, RowFit, SettingValue
+from fund.opt_types import OptBook, Optimiser, OptRow, RowFit, SettingValue
+from fund.periods import periods_per_year
 from fund.schemas.candidates import CANDIDATE_IDS
 from fund.tools.optimize import clean_weights, profile_config
 
 if TYPE_CHECKING:
-    import pandas as pd
+    import datetime as dt
 
+    from fund.analysis_types import Period
     from fund.lab_types import View
     from fund.lab_views import ViewedPrior
     from fund.schemas.constraint_set import ConstraintSet
 
-__all__ = ["OptInputs", "fit_row"]
+__all__ = ["OptInputs", "fit_row", "opt_inputs"]
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +81,7 @@ class OptInputs:
         current: The source's weights by name; ``None`` for a list, which has none.
         sector_split: Each name's share in each sector, by name and then sector.
         benchmark: The benchmark's returns on the days of ``returns``; ``None``
-            without one.
+            without one, or with one that does not cover those days.
         views: The views typed on this source.
         sectors: The sector of each company, by name.
         candidate_method: The estimator the run's candidates recorded, if any.
@@ -95,6 +100,89 @@ class OptInputs:
     sectors: Mapping[str, str] = field(default_factory=dict)
     candidate_method: str | None = None
     prices: pd.DataFrame | None = None
+
+
+def opt_inputs(
+    book: OptBook,
+    *,
+    window: Window | str,
+    dropped: frozenset[str],
+    views: tuple[View, ...],
+) -> tuple[OptInputs, Period]:
+    """Cut what was read to one window, ready for the rows to be fitted on.
+
+    Nothing is read. The weight of a name left out passes to the names that stay.
+
+    Args:
+        book: What was read about the source.
+        window: A ``Window`` or its value, counted back from the period's end.
+        dropped: Names to leave out; names the book does not price are ignored.
+        views: The views typed on the source.
+
+    Returns:
+        The inputs and the period they cover. ``current`` is ``None`` for a list
+        and when no name with a weight is kept.
+
+    Raises:
+        ValueError: ``window`` is not a known value.
+    """
+    read = book.book
+    returns, period = shared_period(read.prices, window=window, dropped=dropped)
+    # Empty weights are not a book of cash: costs and turnover have no start then.
+    current = (
+        None
+        if read.weights is None
+        else reweight(read.weights, returns.columns) or None
+    )
+    inputs = OptInputs(
+        returns=returns,
+        periods=periods_per_year(returns.index),
+        constraint_set=book.constraint_set,
+        current=current,
+        sector_split=book.sector_split,
+        benchmark=_benchmark_returns(book.benchmark_prices, period, returns.index),
+        views=views,
+        sectors=read.sectors,
+        candidate_method=read.candidate_method,
+        prices=_window_closes(read.prices.loc[:, returns.columns], window, period.end),
+    )
+    return inputs, period
+
+
+def _window_closes(
+    closes: pd.DataFrame, window: Window | str, end: dt.date | None
+) -> pd.DataFrame:
+    """Cut closes to the window, each name from its own first day inside it.
+
+    Cut at the shared start instead, every name would show the same history and the
+    rule on half the median history would pass any young name.
+    """
+    if end is None:
+        return closes
+    last = pd.Timestamp(end)
+    days_back = WINDOWS[Window(window)]
+    first = None if days_back is None else last - pd.Timedelta(days=days_back)
+    return closes.loc[first:last]
+
+
+def _benchmark_returns(
+    closes: pd.Series | None, period: Period, days: pd.Index
+) -> pd.Series | None:
+    """Restate the benchmark's returns on the days of the fit.
+
+    A day its market was shut is flat, as a holding's is, and a day only it traded
+    counts in the next. ``None`` when it starts after the period or stopped before
+    it: a row would be fitted on made-up returns as if they were real.
+    """
+    if closes is None or period.start is None or days.empty:
+        return None
+    priced = closes.dropna()
+    stopped = days[-1] - pd.Timedelta(days=LIMITER_GRACE_DAYS)
+    if priced.empty or priced.index[-1] < stopped:
+        return None
+    span = days.insert(0, pd.Timestamp(period.start))
+    on_days = priced.reindex(span, method="ffill")
+    return None if on_days.isna().any() else on_days.pct_change().iloc[1:]
 
 
 def fit_row(row: OptRow, inputs: OptInputs) -> RowFit:
