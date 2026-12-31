@@ -370,6 +370,10 @@ class _Case:
         return self.objective == _MIN_RISK or self.optimiser in _HRP_AND_HERC
 
     @property
+    def blends(self) -> bool:
+        return self.values.get("views_method") == ViewMethod.BLACK_LITTERMAN.value
+
+    @property
     def under_views(self) -> bool:
         return "views_method" in self.values and _views_ban(self) is None
 
@@ -461,17 +465,8 @@ def _most_names_ban(case: _Case) -> str | None:
     return _counting_clash(case)
 
 
-def _blending_ban(case: _Case) -> str | None:
-    unmoved = case.fitted_on_risk_alone and case.measure in _TAIL_MEASURES
-    if case.optimiser is Optimiser.ROBUST_CVAR or unmoved:
-        return "Black-Litterman cannot move this tail measure; entropy pooling can."
-    if not case.context.black_litterman_ok:
-        return "Black-Litterman takes only return views that say 'is'."
-    return None
-
-
-def _views_ban(case: _Case) -> str | None:
-    """Say why the row's views cannot be applied; ``None`` when they can."""
+def _unmoved_by_views(case: _Case) -> str | None:
+    """Say why no view on any source could move the row; ``None`` when one could."""
     if case.optimiser is Optimiser.BENCHMARK_TRACKER:
         return (
             "It fits on returns over the benchmark, so a view on a name would mean "
@@ -479,19 +474,30 @@ def _views_ban(case: _Case) -> str | None:
         )
     if case.optimiser in _WITHOUT_VIEWS:
         return "This optimiser does not take your views."
-    if not case.context.has_views:
-        return NO_VIEWS_REASON
     if case.fitted_on_risk_alone and case.measure in _POOLING_BLIND_MEASURES:
         return "Your views cannot move this risk measure on this row."
-    if case.values.get("views_method") == ViewMethod.BLACK_LITTERMAN.value:
-        return _blending_ban(case)
+    unmoved = case.fitted_on_risk_alone and case.measure in _TAIL_MEASURES
+    if case.blends and (case.optimiser is Optimiser.ROBUST_CVAR or unmoved):
+        return "Black-Litterman cannot move this tail measure; entropy pooling can."
+    return None
+
+
+def _views_ban(case: _Case) -> str | None:
+    """Say why the row's views cannot be applied; ``None`` when they can."""
+    # Ahead of what the source lacks: a row no view could move says so either way.
+    if (reason := _unmoved_by_views(case)) is not None:
+        return reason
+    if not case.context.has_views:
+        return NO_VIEWS_REASON
+    if case.blends and not case.context.black_litterman_ok:
+        return "Black-Litterman takes only return views that say 'is'."
     return None
 
 
 def _views_start_ban(case: _Case) -> str | None:
     if (reason := _views_ban(case)) is not None:
         return reason
-    if case.values.get("views_method") != ViewMethod.BLACK_LITTERMAN.value:
+    if not case.blends:
         return "Only Black-Litterman starts from an estimate."
     return None
 

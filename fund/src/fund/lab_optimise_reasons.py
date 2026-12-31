@@ -91,12 +91,13 @@ def views_reason(
     method = values.get("views_method")
     if method is None or "views_method" not in settings_of(optimiser):
         return None
+    # A source that offers every view: what stays greyed there, no view could move.
+    taking_any = replace(context, has_views=True, black_litterman_ok=True)
+    if "views_method" in greyed(optimiser, values, taking_any):
+        return None
     if not context.has_views:
         return NO_VIEWS_REASON
     if method != ViewMethod.BLACK_LITTERMAN.value or context.black_litterman_ok:
-        return None
-    taking_any = replace(context, black_litterman_ok=True)
-    if "views_method" in greyed(optimiser, values, taking_any):
         return None
     return black_litterman_words(views, (), POOLING_REMEDY)
 

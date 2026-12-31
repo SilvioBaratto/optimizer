@@ -314,6 +314,25 @@ def test_a_setting_that_acts_is_not_greyed(
     assert key not in greyed(optimiser, values, _context(**changes))
 
 
+@pytest.mark.parametrize(
+    ("optimiser", "values"),
+    [
+        (_TRACKER, _EP),
+        (_MR, {**_mr("minimize_risk", "worst_realization"), **_EP}),
+        (_HRP, {"risk_measure": "max_drawdown", **_EP}),
+        (_MR, {**_mr("minimize_risk", "cvar"), **_BL}),
+        (_DRCVAR, _BL),
+    ],
+)
+def test_a_row_the_views_cannot_move_gives_one_reason_typed_or_not(
+    optimiser: Optimiser, values: dict[str, Any]
+) -> None:
+    typed = greyed(optimiser, values, _context())
+    none_typed = greyed(optimiser, values, _context(has_views=False))
+
+    assert none_typed["views_method"] == typed["views_method"]
+
+
 def test_a_tail_level_is_offered_where_the_library_has_one() -> None:
     with_a_level = {
         field.name.removesuffix("_beta")

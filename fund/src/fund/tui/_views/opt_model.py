@@ -388,7 +388,7 @@ def detail_lines(
         text += _setting_lines(line.row, line.result, profile, context, width)
     if line.result is None:
         return (*text, _COMPUTING)
-    text += _result_lines(line.row, line.result, width)
+    text += _result_lines(line.row, line.result, width, views_typed=context.has_views)
     text += _weight_lines(line.result.weights or {}, barred, width)
     return tuple(text)
 
@@ -497,11 +497,13 @@ def _not_applied(
     ]
 
 
-def _result_lines(row: OptRow | None, result: RowResult, width: int) -> list[str]:
+def _result_lines(
+    row: OptRow | None, result: RowResult, width: int, *, views_typed: bool
+) -> list[str]:
     sentences = [result.reason] if result.reason else []
     sentences += [f"{_DOT} Breaks: {breach}" for breach in result.breaches]
     sentences += result.notes
-    if row is not None and uses_views(row):
+    if row is not None and views_typed and uses_views(row):
         sentences.append(_VIEWS_NOTE)
     lines = [text for sentence in sentences for text in wrap_text(sentence, width)]
     if result.weights is None:

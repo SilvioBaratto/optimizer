@@ -20,7 +20,6 @@ from sklearn.base import clone
 from fund.lab_optimise import OptInputs, fit_row
 from fund.lab_types import Relation, Subject, View, ViewKind, ViewMethod, ViewStart
 from fund.lab_views import ViewedPrior, apply_views, viewed_prior
-from fund.opt_rules import settings_of
 from fund.opt_types import Optimiser, OptRow, RowFit, SettingValue, starting_rows
 
 _PERIODS = 252
@@ -234,19 +233,30 @@ def test_a_view_that_cannot_hold_gives_the_reason(
     assert fit.reason == reason
 
 
-@pytest.mark.parametrize(
-    "optimiser",
-    [o for o in Optimiser if "views_method" in settings_of(o)],
-    ids=str,
+_UNMOVED_BY_VIEWS: tuple[
+    tuple[Optimiser, Mapping[str, SettingValue], ViewMethod], ...
+] = (
+    (Optimiser.BENCHMARK_TRACKER, {}, _POOLING),
+    (Optimiser.BENCHMARK_TRACKER, {}, _BLENDING),
+    (Optimiser.MEAN_RISK, {"risk_measure": "worst_realization"}, _POOLING),
+    (Optimiser.HRP, {"risk_measure": "max_drawdown"}, _POOLING),
+    (Optimiser.MEAN_RISK, {"risk_measure": "cvar"}, _BLENDING),
+    (Optimiser.ROBUST_CVAR, {}, _BLENDING),
 )
-@pytest.mark.parametrize("method", list(ViewMethod))
-def test_a_views_row_without_views_computes_nothing(
-    optimiser: Optimiser, method: ViewMethod
-) -> None:
-    fit = fit_row(_row(optimiser, method), _inputs())
 
-    assert fit.weights is None
-    assert fit.reason == _NO_VIEWS
+
+@pytest.mark.parametrize(
+    ("optimiser", "settings", "method"), _UNMOVED_BY_VIEWS, ids=str
+)
+def test_a_row_the_views_cannot_move_is_computed_with_none_typed(
+    optimiser: Optimiser,
+    settings: Mapping[str, SettingValue],
+    method: ViewMethod,
+) -> None:
+    fit = fit_row(_row(optimiser, method, settings), _inputs())
+
+    plain = fit_row(_row(optimiser, None, settings), _inputs())
+    assert _weights(fit) == pytest.approx(_weights(plain))
 
 
 def test_a_stack_member_without_views_stops_the_stack() -> None:
@@ -311,6 +321,22 @@ def test_every_optimiser_that_takes_views_is_fitted_with_them(
     plain = _weights(fit_row(_row(optimiser, None, settings), inputs))
     gap = np.abs(np.subtract(list(viewed.values()), list(plain.values()))).max()
     assert gap > _MOVED
+
+
+@pytest.mark.parametrize(
+    ("optimiser", "settings", "method"),
+    [case for row in _TAKING_VIEWS for case in _moves(*row)],
+    ids=str,
+)
+def test_a_row_the_views_can_move_computes_nothing_with_none_typed(
+    optimiser: Optimiser,
+    settings: Mapping[str, SettingValue],
+    method: ViewMethod,
+) -> None:
+    fit = fit_row(_row(optimiser, method, settings), _inputs())
+
+    assert fit.weights is None
+    assert fit.reason == _NO_VIEWS
 
 
 @pytest.mark.parametrize("starting", starting_rows(), ids=lambda row: row.starting)

@@ -170,6 +170,16 @@ def test_a_changed_setting_that_does_not_act_is_said() -> None:
     assert "cost 1%" not in shown
 
 
+def test_unused_views_are_not_said_to_be_typed_when_none_are() -> None:
+    settings = (("views_method", "entropy_pooling"),)
+    row = OptRow(Optimiser.BENCHMARK_TRACKER, "Tracker", settings)
+
+    shown = " ".join(_detail(_line("Tracker", _result(row), row)).split())
+
+    assert "Not applied: It fits on returns over the benchmark" in shown
+    assert "typed" not in shown
+
+
 def test_the_detail_gives_breaches_notes_figures_and_weights() -> None:
     result = _result(
         weights={"BBB": 0.4, "AAA": 0.6, "CCC": 0.0},
