@@ -438,6 +438,18 @@ def test_a_stack_with_a_viewing_member_leaves_a_flat_name_out() -> None:
     assert "Never moves, so given no weight: FLAT." in fit.notes
 
 
+def test_a_viewing_member_of_an_inner_stack_leaves_a_flat_name_out() -> None:
+    inputs = _inputs(_VIEWS[_POOLING], returns=_with_a_flat_name())
+    viewing = (_row(Optimiser.HRP), _row(Optimiser.INVERSE_VOLATILITY, None))
+    inner = _row(Optimiser.STACKING, None, members=viewing)
+    members = (inner, _row(Optimiser.EQUAL_WEIGHT, None))
+
+    fit = fit_row(_row(Optimiser.STACKING, None, members=members), inputs)
+
+    assert _weights(fit)["FLAT"] == 0.0
+    assert "Never moves, so given no weight: FLAT." in fit.notes
+
+
 def test_a_view_that_names_nothing_here_is_noted() -> None:
     views = (_returns_view("A", 0.25), _returns_view("ELSEWHERE", 0.1))
 

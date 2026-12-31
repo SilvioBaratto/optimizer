@@ -40,7 +40,14 @@ from fund.opt_rules import (
     row_values,
     settings_of,
 )
-from fund.opt_types import OptBook, Optimiser, OptRow, RowFit, SettingValue
+from fund.opt_types import (
+    MIN_STACK_MEMBERS,
+    OptBook,
+    Optimiser,
+    OptRow,
+    RowFit,
+    SettingValue,
+)
 from fund.periods import periods_per_year
 from fund.schemas.candidates import CANDIDATE_IDS
 from fund.tools.optimize import clean_weights, profile_config
@@ -217,13 +224,20 @@ def fit_row(row: OptRow, inputs: OptInputs) -> RowFit:
 
 def _left_out_by_views(row: OptRow, inputs: OptInputs) -> tuple[str, ...]:
     """Name what a row under the views is not fitted on: what never moves."""
-    stacked = row.optimiser is Optimiser.STACKING
-    rows = (row, *row.members) if stacked else (row,)
-    # The members of a stack are fitted on the same names, so one that uses the views
-    # leaves them out for all.
-    if not any("views_method" in _acting(part, inputs)[2] for part in rows):
+    if not _reached_by_views(row, inputs):
         return ()
     return tuple(inputs.returns.columns[inputs.returns.nunique() <= 1])
+
+
+def _reached_by_views(row: OptRow, inputs: OptInputs) -> bool:
+    """Say whether the views reach a row or, however deep, one it combines."""
+    # Stacked rows are fitted on the same names, so one that uses the views leaves a
+    # name out for all of them.
+    _, _, live = _acting(row, inputs)
+    members = row.members if row.optimiser is Optimiser.STACKING else ()
+    return "views_method" in live or any(
+        _reached_by_views(member, inputs) for member in members
+    )
 
 
 def _over_every_name(fit: RowFit, names: pd.Index, left_out: tuple[str, ...]) -> RowFit:
@@ -313,7 +327,7 @@ def _viewed(values: Mapping[str, SettingValue], inputs: OptInputs) -> ViewedPrio
 
 
 def _with_members(setup: RowSetup, left_out: tuple[str, ...]) -> RowSetup | str:
-    if len(setup.row.members) < 2:
+    if len(setup.row.members) < MIN_STACK_MEMBERS:
         return _TOO_FEW_MEMBERS
     members: list[RowSetup] = []
     notes = list(setup.notes)
