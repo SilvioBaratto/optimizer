@@ -228,6 +228,11 @@ The entries under Security affect privacy or configuration and come first.
   cover that period is left out. A row on too short a history now says so in names, with the
   key that leaves one out, and a figure that cannot be computed gives the row one line of
   reason instead of an error.
+- **fund**: the optimiser rows are kept (`fund.tui.row_store`; no screen uses them yet) as
+  one record in the LangGraph store, read and written off the event loop, through no
+  `fund.actions` path, with no table and no migration. With nothing stored they are the four
+  starting rows. A record that cannot be read (edited by hand, or written by a newer
+  version) is reported and never written over, and at most 12 rows are saved.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

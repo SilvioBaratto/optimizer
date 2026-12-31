@@ -106,6 +106,7 @@ from fund.tui._mixins.flight import _single_flight as _single_flight
 from fund.tui._mixins.list_prompts import ListPromptsMixin
 from fund.tui._mixins.mandate import MandateMixin
 from fund.tui._mixins.named_layouts import NamedLayoutsMixin
+from fund.tui._mixins.optimise import OptimiseMixin
 from fund.tui._mixins.picker import PickerMixin
 from fund.tui._mixins.stack import StackMixin
 from fund.tui._mixins.workspace import (
@@ -199,6 +200,7 @@ class ShellApp(
     DbGateMixin,
     ListPromptsMixin,
     AnalysisMixin,
+    OptimiseMixin,
     App[None],
 ):
     """Mission-control shell: a status header over one workspace of up to four panels.
