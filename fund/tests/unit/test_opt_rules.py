@@ -175,9 +175,31 @@ _GREYED: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_ROBUST, _MAX, {}, "risk_uncertain"),
     (_HRP, {"similarity": "distance_correlation"}, {"names": 51}, "similarity"),
     (_MR, {**_MIN, "risk_method": "graphical_lasso_cv"}, {"names": 301}, "risk_method"),
+    # A variance measure needs no rescaled risk aversion.
+    (_MR, _mr("maximize_utility", "semi_variance"), {}, "risk_method"),
+    # The solver that counts names takes neither a robust return nor a tracking limit.
+    (_ROBUST, _mr("maximize_utility", "cvar"), {}, "most_names"),
+    (_ROBUST, _mr("minimize_risk", "cvar", least_return=0.1), {}, "most_names"),
+    (_MR, _mr("minimize_risk", "cvar", tracking_error=0.05), {}, "most_names"),
 ]
 
 _ACTS: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
+    *[
+        (optimiser, _mr("maximize_utility", measure), {}, "risk_method")
+        for optimiser in (_MR, _ROBUST)
+        for measure in ("cvar", "evar", "cdar", "max_drawdown", "semi_deviation")
+    ],
+    (_MR, {**_MIN, "least_return": 0.1}, {}, "returns_method"),
+    (_ROBUST, {**_MIN, "least_return": 0.1}, {}, "mu_confidence"),
+    (_ROBUST, _mr("maximize_return", **_CEILING), {}, "risk_uncertain"),
+    (_ROBUST, _mr("minimize_risk", "cvar"), {}, "most_names"),
+    # A tracking limit that is not applied leaves the limit on the names in use.
+    (
+        _MR,
+        _mr("minimize_risk", "cvar", tracking_error=0.05),
+        {"has_benchmark": False},
+        "most_names",
+    ),
     (_MR, _MIN, {}, "floor"),
     (_HRP, {}, {}, "cap"),
     (_TRACKER, {}, {}, "sector_caps"),

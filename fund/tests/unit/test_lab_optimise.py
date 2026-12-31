@@ -195,9 +195,9 @@ def test_the_four_starting_rows_give_a_runs_candidates(
         ), row.label
 
 
-def test_a_starting_row_keeps_the_profiles_estimator_even_when_greyed() -> None:
-    # A CVaR utility row greys the risk method, yet the covariance solves the anchor
-    # its risk aversion is calibrated on, so a run's weights depend on it.
+def test_a_starting_row_keeps_the_profiles_estimator_behind_its_risk_aversion() -> None:
+    # On a CVaR utility row the covariance only solves the anchor its risk aversion
+    # is calibrated on, yet a run's weights depend on it.
     returns = _returns()
     returns.iloc[-60:, -3:] *= 3.0
     profile = _profile(

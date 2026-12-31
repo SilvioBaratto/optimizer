@@ -40,6 +40,8 @@ _GINI = "gini_mean_difference"
 _MEASURES_WITH_A_LEVEL = frozenset({_CVAR, "evar", "cdar", "edar"})
 
 _COVARIANCE_MEASURES = frozenset({_VARIANCE, "standard_deviation"})
+# The measures a profile's risk aversion is already on the scale of.
+_SECOND_MOMENT_MEASURES = frozenset({_VARIANCE, "semi_variance"})
 # The library measures these below or around the expected return, so it moves them.
 _MEASURES_AROUND_THE_MEAN = frozenset(
     {
@@ -395,7 +397,9 @@ def _has_tail_level(case: _Case) -> bool:
 
 
 def _takes_returns_method(case: _Case) -> bool:
-    if case.objective == _MIN_RISK:
+    # A least return is a floor on the estimated return, even on a row that
+    # otherwise reads none.
+    if case.objective == _MIN_RISK and "least_return" not in case.values:
         return case.measure in _MEASURES_AROUND_THE_MEAN
     return case.mean_risk
 
@@ -403,21 +407,42 @@ def _takes_returns_method(case: _Case) -> bool:
 def _takes_risk_method(case: _Case) -> bool:
     by_covariance = case.measure in _COVARIANCE_MEASURES
     if case.mean_risk:
-        return by_covariance and case.measure_acts
+        # A utility row on another measure rescales its risk aversion on a variance
+        # solve over the estimates, so the method moves its weights too.
+        rescaled = (
+            case.objective == _MAX_UTILITY
+            and case.measure not in _SECOND_MOMENT_MEASURES
+        )
+        return rescaled or (by_covariance and case.measure_acts)
     if case.optimiser in _HRP_AND_HERC:
         return by_covariance
     return case.optimiser in _ALWAYS_TAKE_RISK_METHOD
 
 
+def _reads_a_robust_return(case: _Case) -> bool:
+    return case.objective != _MIN_RISK or "least_return" in case.values
+
+
 def _takes_uncertain_return(case: _Case) -> bool:
     robust = case.optimiser is Optimiser.ROBUST_MEAN_RISK
-    return not robust or case.objective != _MIN_RISK
+    return not robust or _reads_a_robust_return(case)
 
 
 def _takes_uncertain_risk(case: _Case) -> bool:
     if case.optimiser is not Optimiser.ROBUST_MEAN_RISK:
         return True
-    return case.measure == _VARIANCE and case.objective != _MAX_RETURN
+    return case.measure == _VARIANCE and case.measure_acts
+
+
+def _counting_clash(case: _Case) -> str | None:
+    """Name the setting the solver that counts names cannot solve with."""
+    robust = case.optimiser is Optimiser.ROBUST_MEAN_RISK
+    if robust and _reads_a_robust_return(case):
+        return "Most names cannot be solved with a robust estimate of the return."
+    tracked = "tracking_error" in case.values and case.context.has_benchmark
+    if tracked and not case.under_views:
+        return "Most names cannot be solved with a tracking-error limit."
+    return None
 
 
 def _most_names_ban(case: _Case) -> str | None:
@@ -430,7 +455,7 @@ def _most_names_ban(case: _Case) -> str | None:
         )
     if case.values.get("l2"):
         return "Most names cannot be used with an L2 penalty."
-    return None
+    return _counting_clash(case)
 
 
 def _blending_ban(case: _Case) -> str | None:
@@ -637,14 +662,14 @@ _RULES: tuple[tuple[tuple[str, ...], _Rule], ...] = (
         ("mu_confidence",),
         _unless(
             _takes_uncertain_return,
-            "A row that minimises risk uses no expected return.",
+            "A row that minimises risk uses no expected return without a least return.",
         ),
     ),
     (
         ("risk_uncertain",),
         _unless(
             _takes_uncertain_risk,
-            "Only a variance row that is not at maximum return takes this.",
+            "Only a variance row takes this; at maximum return it needs a most risk.",
         ),
     ),
     (("similarity",), _too_slow("similarity", "Pearson")),

@@ -191,6 +191,18 @@ The entries under Security affect privacy or configuration and come first.
   variance. A most-names limit a row cannot enforce is left out and noted; a floor or cap no
   weights can meet is named; any other failure gives one fixed line, with the cause in the
   log.
+- **fund**: the computation of every optimiser row with all its settings: the fourteen
+  optimisers, sector caps and floors (a fund counts in each sector by its share), a one-off
+  cost over a holding period, the most change per name, a tracking-error limit, the most
+  names, the most risk, the least return and typed risk budgets. A stacking row solves each
+  member with that member's own limits. A typed budget for a name the source does not hold,
+  a 0% sector cap on risk budgeting and limits no weights can meet are named; a sector limit
+  names the holdings it cannot count. More settings are offered where they change the
+  weights: the risk method on a utility row with a measure other than variance or
+  semi-variance, the return method and the confidence of the uncertainty set on a
+  minimum-risk row with a least return, and the uncertain risk estimate at maximum return
+  under a most risk. Most names is left out, with a note, on a robust row that reads a
+  return and on a row with a tracking-error limit, which the solver cannot solve.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names
