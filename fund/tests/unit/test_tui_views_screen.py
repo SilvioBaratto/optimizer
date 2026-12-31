@@ -193,6 +193,7 @@ async def test_views_is_in_the_analytics_menu(views_env) -> None:
         "CORR",
         "EST",
         "VIEWS",
+        "OPT",
     ]
     spec = get_function("views")
     assert (spec.title, spec.accepts, spec.singleton) == ("Views", Accepts.NONE, True)

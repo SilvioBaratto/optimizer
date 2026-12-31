@@ -98,6 +98,7 @@ from fund.tui._views.mix import ExposureView
 from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
+from fund.tui._views.opt import OptimiseView
 from fund.tui._views.performance import _PERF_DOWN as _PERF_DOWN
 from fund.tui._views.performance import _PERF_FLAT as _PERF_FLAT
 from fund.tui._views.performance import _PERF_HORIZONS as _PERF_HORIZONS
@@ -193,6 +194,7 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("corr", "Correlation"),
     ("est", "Estimates"),
     ("views", "Views"),
+    ("opt", "Optimisers"),
     ("table", "Tables"),
 )
 
@@ -234,6 +236,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "corr": CorrelationView,
     "est": EstimatesView,
     "views": TypedViewsView,
+    "opt": OptimiseView,
     "table": TableView,
 }
 
@@ -281,6 +284,7 @@ __all__ = [
     "MktsView",
     "NewsView",
     "OmonView",
+    "OptimiseView",
     "PerformanceView",
     "PortView",
     "PostureView",

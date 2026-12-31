@@ -127,6 +127,7 @@ async def test_est_is_in_the_analytics_menu(est_env) -> None:
         "CORR",
         "EST",
         "VIEWS",
+        "OPT",
     ]
     spec = get_function("est")
     assert (spec.title, spec.accepts, spec.singleton) == (

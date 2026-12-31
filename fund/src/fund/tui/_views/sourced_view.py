@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from textual.binding import BindingType
 
     from fund.analysis_types import AnalysisSource, SourceOption, Window
-    from fund.tui._views.instrument_detail import DetailAnswer
+    from fund.tui._views.instrument_detail import DetailAnswer, DetailOutcome
 
 __all__ = [
     "CHIPS_ID",
@@ -408,6 +408,27 @@ class SourcedView(ShellView):
         key = FiguresKey(self.selection().window, self.dropped_names(), options)
         return DetailIdentity(identity.symbol, self._book_serial, key), held.book
 
+    def figures_now(self) -> Any:
+        """Return the figures of the choice now made.
+
+        A screen that computes its figures in several steps returns what it has.
+
+        Returns:
+            What was computed for :meth:`figures_task` as it stands, or ``None``
+            while there is nothing to show.
+        """
+        return self._analysis()
+
+    def take_figures(self, identity: DetailIdentity, outcome: DetailOutcome) -> None:
+        """Take an answer that is still wanted, before the screen is painted again.
+
+        A screen that computes its figures in several steps keeps each one here.
+
+        Args:
+            identity: What was computed.
+            outcome: The figures, or that the computation failed.
+        """
+
     def dropped_names(self) -> frozenset[str]:
         """Return the names left out; a screen without leave-out returns none."""
         return self.selection().dropped
@@ -623,7 +644,7 @@ class SourcedView(ShellView):
         return self._answer[1]
 
     def _limiters(self) -> tuple[str, ...]:
-        analysis = self._analysis()
+        analysis = self.figures_now()
         return () if analysis is None else self.limiters(analysis)
 
     def _shown_sources(
@@ -692,6 +713,8 @@ class SourcedView(ShellView):
             self._answer = (answer.identity, outcome.value)
         elif outcome.status is DetailStatus.FAILED:
             self._failure = _UNCOMPUTED
+        if outcome.status is not DetailStatus.STALE:
+            self.take_figures(answer.identity, outcome)
         self._version += 1
         self.update_analysis()
 
@@ -709,7 +732,7 @@ class SourcedView(ShellView):
         if state == self._painted:
             return
         self._painted = state
-        held, analysis = self._held(), self._analysis()
+        held, analysis = self._held(), self.figures_now()
         self.show_chips(*self._shown_sources())
         self._paint_text(held, analysis)
         self._paint_offers(held)

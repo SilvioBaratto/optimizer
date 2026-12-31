@@ -81,7 +81,7 @@ def _side_by_side(app: ShellApp) -> None:
 async def test_corr_is_in_the_analytics_menu(corr_env) -> None:
     analytics = functions_by_group()["Analytics"]
     codes = [spec.code for spec in analytics]
-    assert codes == ["RISK", "PORT", "LIST", "CORR", "EST", "VIEWS"]
+    assert codes == ["RISK", "PORT", "LIST", "CORR", "EST", "VIEWS", "OPT"]
     spec = get_function("corr")
     assert (spec.title, spec.accepts, spec.singleton) == (
         "Correlation",

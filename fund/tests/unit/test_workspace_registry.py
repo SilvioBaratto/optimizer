@@ -25,7 +25,7 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 26
+_EXTRA_COUNT = 27
 _FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
@@ -56,6 +56,7 @@ _ANALYSIS_SCREENS = (
     ("corr", "CORR", "Correlation"),
     ("est", "EST", "Estimates"),
     ("views", "VIEWS", "Views"),
+    ("opt", "OPT", "Optimisers"),
 )
 _SOURCE_CHIPS = [("next_source", "s"), ("next_window", "w")]
 _LEAVE_CHIPS = [("leave_out", "x"), ("put_back", "X")]
@@ -108,6 +109,12 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("next_method", "m"),
         ("next_start", "z"),
     ],
+    "opt": [
+        *_SOURCE_CHIPS,
+        ("choose_list", "l"),
+        *_LEAVE_CHIPS,
+        _RELOAD_CHIP,
+    ],
 }
 # TABLE closes the registry, after the Analytics screens.
 _AFTER_MACRO_SCREENS = len(_ANALYSIS_SCREENS) + 1
@@ -159,7 +166,7 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
     screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
 
-    assert len(FUNCTIONS) == _FUNCTION_COUNT == 36
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 37
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
@@ -186,6 +193,7 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         "CORR",
         "EST",
         "VIEWS",
+        "OPT",
         "TABLE",
     ]
     assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
@@ -281,7 +289,7 @@ def test_registry_lists_table_last() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "views"
+    assert FUNCTIONS[-2].key == "opt"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 
