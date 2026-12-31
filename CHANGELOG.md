@@ -177,79 +177,64 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
-- **fund**: the rules for the rows of the optimiser screen (`fund.opt_types`,
-  `fund.opt_rules`): the fourteen optimisers, the settings each one
-  has, which settings are greyed with the reason because they would do nothing or change
-  meaning on a row, and which rows are not computed. The first four rows take from a
-  portfolio's profile what the run's four candidates take. A tail confidence level acts with
-  CVaR, EVaR, CDaR and EDaR; a row that maximises return reads its risk measure only under a
-  most-risk ceiling.
-- **fund**: the computation of those four first rows (`fund.lab_optimise`). Each goes
-  through the settings and the solve of its run candidate, so on the same returns it gives
-  the same weights. Without a profile the rows are long only and fully invested, on sample returns with Ledoit-Wolf risk, and `Mean-risk` is maximum ratio on
-  variance. A most-names limit a row cannot enforce is left out and noted; a floor or cap no
-  weights can meet is named; any other failure gives one fixed line, with the cause in the
-  log.
-- **fund**: the computation of every optimiser row with all its settings: the fourteen
-  optimisers, sector caps and floors (a fund counts in each sector by its share), a one-off
-  cost over a holding period, the most change per name, a tracking-error limit, the most
-  names, the most risk, the least return and typed risk budgets. A stacking row solves each
-  member with that member's own limits. A typed budget for a name the source does not hold,
-  a 0% sector cap on risk budgeting and limits no weights can meet are named; a sector limit
-  names the holdings it cannot count. More settings are offered where they change the
-  weights: the risk method on a utility row with a measure other than variance or
-  semi-variance, the return method and the confidence of the uncertainty set on a
-  minimum-risk row with a least return, and the uncertain risk estimate at maximum return
-  under a most risk. Most names is left out, with a note, on a robust row that reads a
-  return and on a row with a tracking-error limit, which the solver cannot solve.
-- **fund**: an optimiser row can take the views typed on `VIEWS` as its estimates, by
-  entropy pooling or Black-Litterman, with the figures `VIEWS` shows. A row that asks for
-  views the source cannot give (none typed, one that cannot hold, or one Black-Litterman
-  cannot take) computes nothing and says why. A name whose price never moves gets no weight
-  on such a row and is named. Nested clusters' two optimisers and the one that combines a
-  stacking row now put the risk aversion of a maximum-utility objective on the scale of
-  their risk measure, as the other mean-risk rows do.
-- **fund**: the figures of an optimiser row (`fund.lab_opt_figures`): return, volatility
-  and Sharpe as `PORT` computes them, on every day and held out
-  (fitted on the first three quarters of the period, measured on the last), worst drawdown,
-  CVaR 95%, the largest weight, how many names are held and the effective number of names,
-  and what breaks the profile: its floor, cap or most names, or a name the mandate bars.
-  Under a most-names limit the floor is judged on the names held. A name counts as held,
-  and can break a limit, from 0.1% up: a solver leaves smaller traces, shown as `<0.1%`.
-  A row with less history than a run needs computes nothing and says why.
-- **fund**: the read behind the optimiser rows (`fund.observe_optimise`). It reads a
-  source's names, prices and weights, the portfolio's profile, the names the
-  mandate's eligible list bars (without a list, those the profile's exclusions and
-  restrictions bar, a fund judged by its sector weights), each name's sector shares (a fund's
-  from its newest sector weights; a fund without any is named) and the benchmark, and writes
-  nothing. A candidate is
-  read over every name of its run, and a saved profile that cannot be read is said and not
-  applied. One window of it becomes what the rows are fitted on; a benchmark that does not
-  cover that period is left out. A row on too short a history now says so in names, with the
-  key that leaves one out, and a figure that cannot be computed gives the row one line of
-  reason instead of an error.
-- **fund**: the optimiser rows are kept (`fund.tui.row_store`) as
-  one record in the LangGraph store, read and written off the event loop, through no
-  `fund.actions` path, with no table and no migration. With nothing stored they are the four
-  starting rows. A record that cannot be read (edited by hand, or written by a newer
-  version) is reported and never written over, and at most 12 rows are saved.
 - **fund**: `OPT` (`Optimisers`), a new screen in the Analytics menu, thirty-seven functions in
-  all. It shows the optimiser rows side by side on the source, window and names of the other
-  list screens: return, volatility and Sharpe on every day and held out (the header says how
-  long that is), the largest weight and `● n` when a row breaks n limits of the profile. A
-  source with weights has a first line `now` with their figures. Under the table, for the row
-  chosen with `↑`/`↓` or a click: the settings that act on it in words and why a changed one
-  does not, the limits broken, worst drawdown, CVaR 95%, names held, effective names and the
-  weights, barred names marked. Rows fill in one at a time, only what a change touched is
-  computed again, and `r` computes everything again. The screen approves nothing and ranks
-  nothing; the only thing it writes is the rows.
-- **fund**: the rows of `OPT` are changed there, each key also a button: `c` adds a row (the
-  optimiser first, then its settings), `m` or `enter` edits the one under the cursor, `d`
-  removes it behind a confirm and `h` puts the fund's four back; the `now` line cannot be
-  changed. The form shows the settings of the optimiser, greys with its reason any that does
-  not act on the row, takes percentages as percentages and `name share` lists for sector
-  limits and risk budgets, and stores only what differs from the profile and the defaults. A
-  stacking row takes copies of two or more of the other rows. At most 12 rows.
+  all; it takes no instrument. It sets optimiser rows side by side on the source, window and
+  left-out names of the list screens; on a candidate the rows choose among every name of its
+  run, and the header says how many. A row shows return, volatility and Sharpe on every shared
+  day and held out (fitted on the first three quarters of the period, measured on the last; the
+  header says how long that is), the largest weight and `● n` when it breaks n limits. A source
+  with weights has a first line `now` with their figures. Under the table, for the row chosen
+  with `↑`/`↓` or a click: the settings that act on it in words and why a changed one does not,
+  the limits broken, worst drawdown, CVaR 95%, names held, effective names and the weights,
+  barred names marked. Rows fill in one at a time, only what a change touched is computed
+  again, and `r` computes everything again. The screen approves nothing and ranks nothing.
+- **fund**: the rows of `OPT`, at most 12 and one set for every source. They start as the four
+  behind the run's candidates, which go through the settings and the solve of their candidate,
+  so on the same returns they give the same weights; rows of fourteen optimisers can be added.
+  Each key is also a button: `c` adds a row (the optimiser first, then its settings), `m` or
+  `enter` edits the one under the cursor, `d` removes it behind a confirm and `h` puts the
+  fund's four back; the `now` line cannot be changed. The form greys with its reason a setting
+  that does not act on the row, takes percentages as percentages and `name share` lists for
+  sector limits and risk budgets, and stores only what differs from the profile and the
+  defaults. A stacking row takes copies of two or more of the other rows. The rows are one
+  record in the LangGraph store, read and written off the event loop, with no table, no
+  migration and no `fund.actions` path, and the only thing the screen writes. A record that
+  cannot be read (edited by hand, or written by a newer version) is reported and never written
+  over.
+- **fund**: what an `OPT` row is computed with. It starts from the profile's floor, cap, most
+  names and share to invest, where its optimiser takes them, and a starting row also from what
+  its run candidate takes; without a profile it is long only and fully invested, on sample
+  returns with Ledoit-Wolf risk, and `Mean-risk` is maximum ratio on variance. The settings are
+  each optimiser's own, among them sector caps and floors (a fund counts in each sector by its
+  share), a one-off cost over a holding period, the most change per name, a tracking-error
+  limit, the most names, the most risk, the least return and typed risk budgets. A setting that
+  would not change a row's weights, or would change its meaning, is greyed with the reason and
+  not applied. A row can take the views typed on `VIEWS` as its estimates, by entropy pooling
+  or Black-Litterman, with the figures `VIEWS` shows; a name whose price never moves then gets
+  no weight and is named. A stacking row solves each member with that member's own limits. Its
+  combining optimiser, and the two of nested clusters, put the risk aversion of a
+  maximum-utility objective on the scale of their risk measure, as the other mean-risk rows do.
+- **fund**: an `OPT` row that cannot be computed says why in one line: too short a shared
+  history (with the name that has least and the key that leaves it out), views the source
+  cannot give (none typed, one that cannot hold, or one Black-Litterman cannot take), limits no
+  weights can meet, a typed budget for a name the source does not hold, a 0% sector cap on risk
+  budgeting, no benchmark for the tracker, or a source too large for it (robust CVaR above
+  30,000 names × days, Gini mean difference above 25 names, a most-names limit on more than 100
+  names). A failed solve names the row's limits, with the cause in the log. A most-names limit
+  that cannot be applied is left out and noted, and a sector limit names the holdings it cannot
+  count.
+- **fund**: the figures of an `OPT` row. Return, volatility and Sharpe are computed as `PORT`
+  computes them. A row breaks a limit when it breaks the profile's floor, cap or most names, or
+  holds a name the mandate bars (one its eligible list does not allow; without a list, one the
+  profile's exclusions or restrictions bar, a fund judged by its sector weights). Under a
+  most-names limit the floor is judged on the names held. A name counts as held, and can break
+  a limit, from 0.1% up: a solver leaves smaller traces, shown as `<0.1%`.
+- **fund**: behind `OPT` (no table and no migration): `fund.observe_optimise` reads a source's
+  names, prices and weights, the portfolio's profile and benchmark and each name's sector
+  shares, and writes nothing; a saved profile that cannot be read is said and not applied, and
+  a benchmark that does not cover the window is left out. `fund.opt_types` and `fund.opt_rules`
+  describe the rows and which settings act on them, `fund.lab_optimise` and
+  `fund.lab_opt_figures` compute them and `fund.tui.row_store` keeps them.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

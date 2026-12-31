@@ -300,7 +300,39 @@ cannot hold with it, or one Black-Litterman does not take. A view on a name the 
 or has left out is dimmed with the reason. The views of a saved list are saved with it; those
 on holdings or a candidate last until the cockpit closes and are never written.
 
-**TABLE** (database browser) is the thirty-sixth function, in the menu's Research group, one
+**OPT** (Optimisers) is the thirty-sixth function, in the menu's Analytics group, one panel.
+It takes no instrument and shares the source, window and left-out names of LIST, CORR, EST and
+VIEWS. On a candidate its rows choose among every name the run's candidates were chosen from,
+and the header says how many. A row is an optimiser with its own settings; the screen starts
+with the four behind the run's candidates (HRP, Mean-risk, Min variance, Risk parity),
+computed with the run's own settings and solve over your window, so their weights can differ
+from a run's. `c` adds a row (mean-risk, robust mean-risk, risk budgeting, max
+diversification, robust CVaR, benchmark tracker, HRP, HERC, Schur, nested clusters, stacking,
+inverse volatility, equal weight or random), `m` or `enter` edits it, `d` removes it behind a
+confirm and `h` puts the fund's four back; at most 12 rows, one set for every source. A
+setting that would not act on a row is greyed with the reason. With a profile a row starts
+from its floor, cap, most names and share to invest, where its optimiser takes them, and the
+four also from what their candidate takes; without one a row is long only, fully invested and
+uncapped, its estimates sample returns with Ledoit-Wolf risk. Sector limits are typed on the
+row (a fund counts by its sector weights), a cost or a turnover limit is measured from the
+source's weights (a list has none), and a row can use the views typed on VIEWS as its
+estimates.
+
+Each row shows return, volatility and Sharpe over all the shared days and held out (fitted on
+the first three quarters, measured on the last; the header says how long), the largest weight
+and `● n` when it breaks n limits of the profile; a source with weights has a first line
+`now`. `↑`/`↓` or a click choose a row, whose settings, broken limits, worst drawdown, CVaR
+95%, names held (from 0.1%), effective names and weights are under the table (`PageUp`,
+`PageDown`, `Home` and `End` scroll them). A row that cannot be computed says why: too short a
+shared history (under 20 returns, under twice as many returns as names, or under half the
+names' median history), a limit no weights can meet, views the source cannot give, no
+benchmark for the tracker, or too many names (robust CVaR above 30,000 names × days, Gini mean
+difference above 25 names, a most-names limit on more than 100 names). `x`, `X`, `s`, `l` and
+`w` work as on CORR, and `r` reads and computes everything again. The rows are kept in the
+LangGraph store, are not audited and are the only thing the screen writes; nothing on it
+reaches a run, a candidate or a mandate.
+
+**TABLE** (database browser) is the thirty-seventh function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
