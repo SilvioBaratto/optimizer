@@ -184,6 +184,13 @@ The entries under Security affect privacy or configuration and come first.
   portfolio's profile what the run's four candidates take. A tail confidence level acts with
   CVaR, EVaR, CDaR and EDaR; a row that maximises return reads its risk measure only under a
   most-risk ceiling.
+- **fund**: the computation of those four first rows (`fund.lab_optimise`; no screen uses it
+  yet). Each goes through the settings and the solve of its run candidate, so on the same
+  returns it gives the same weights. Without a profile the rows are long only and fully
+  invested, on sample returns with Ledoit-Wolf risk, and `Mean-risk` is maximum ratio on
+  variance. A most-names limit a row cannot enforce is left out and noted; a floor or cap no
+  weights can meet is named; any other failure gives one fixed line, with the cause in the
+  log.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names
