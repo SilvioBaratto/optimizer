@@ -20,11 +20,15 @@ from fund.lab_optimise_kwargs import binding_most_names
 from fund.lab_optimise_models import RowSetup, build_estimator, with_row_values
 from fund.lab_optimise_reasons import (
     FAILED,
+    POOLING_REMEDY,
     failure_reason,
     limits_reason,
     row_notes,
+    views_reason,
 )
-from fund.lab_types import black_litterman_allows
+from fund.lab_types import ViewMethod, ViewStart, black_litterman_allows
+from fund.lab_view_words import named_views, refusal_words
+from fund.lab_views import viewed_prior
 from fund.opt_rules import (
     RowContext,
     greyed,
@@ -41,6 +45,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from fund.lab_types import View
+    from fund.lab_views import ViewedPrior
     from fund.schemas.constraint_set import ConstraintSet
 
 __all__ = ["OptInputs", "fit_row"]
@@ -50,6 +55,7 @@ logger = logging.getLogger(__name__)
 _NO_WEIGHTS = "the method produced no weights"
 _NON_FINITE = "the method returned non-finite weights"
 _TOO_FEW_MEMBERS = "A stack needs two or more member rows."
+_NOTHING_MOVES = "No price moved in these days, so your views cannot be used."
 _UNPROVEN = "The solver stopped early: not proven the best."
 # Their weights are solved for a share of 1 and scaled to the share to invest.
 _SOLVED_FOR_ONE = frozenset(Optimiser) - {
@@ -91,23 +97,49 @@ def fit_row(row: OptRow, inputs: OptInputs) -> RowFit:
     """Compute the weights of ``row`` on ``inputs``.
 
     Args:
-        row: The row; a setting the rules grey on this source is not used.
+        row: The row; a setting the rules grey on this source is not used. A row
+            that asks for views the source cannot give computes nothing.
         inputs: The source's returns and what its portfolio's profile sets.
 
     Returns:
         The weights of every name, with a note on each limit the row shows but could
-        not apply in full, or why there are none. Never raises: the cause of a failed
-        solve is logged and the reason names the row's limits.
+        not apply in full, or why there are none. Under the views a name that never
+        moves has weight 0. Never raises: the cause of a failed solve is logged and
+        the reason names the row's limits.
     """
     try:
-        setup = _prepare(row, inputs, member=False)
+        left_out = _left_out_by_views(row, inputs)
+        moving = [name for name in inputs.returns.columns if name not in left_out]
+        if left_out and not moving:
+            return RowFit(None, _NOTHING_MOVES)
+        fitted = replace(inputs, returns=inputs.returns[moving])
+        setup = _prepare(row, fitted, left_out, member=False)
         if isinstance(setup, str):
             return RowFit(None, setup)
-        return _solved(setup)
+        return _over_every_name(_solved(setup), inputs.returns.columns, left_out)
     except Exception:
         # Whatever the library raises, the screen shows one line, never its trace.
         logger.warning("row %r could not be fitted", row.label, exc_info=True)
         return RowFit(None, FAILED)
+
+
+def _left_out_by_views(row: OptRow, inputs: OptInputs) -> tuple[str, ...]:
+    """Name what a row under the views is not fitted on: what never moves."""
+    stacked = row.optimiser is Optimiser.STACKING
+    rows = (row, *row.members) if stacked else (row,)
+    # The members of a stack are fitted on the same names, so one that uses the views
+    # leaves them out for all.
+    if not any("views_method" in _acting(part, inputs)[2] for part in rows):
+        return ()
+    return tuple(inputs.returns.columns[inputs.returns.nunique() <= 1])
+
+
+def _over_every_name(fit: RowFit, names: pd.Index, left_out: tuple[str, ...]) -> RowFit:
+    if not left_out or fit.weights is None:
+        return fit
+    weights = {str(name): fit.weights.get(str(name), 0.0) for name in names}
+    note = f"Never moves, so given no weight: {', '.join(left_out)}."
+    return RowFit(weights, notes=(note, *fit.notes))
 
 
 def _solved(setup: RowSetup) -> RowFit:
@@ -121,17 +153,30 @@ def _solved(setup: RowSetup) -> RowFit:
     return RowFit(weights, notes=notes)
 
 
-def _prepare(row: OptRow, inputs: OptInputs, *, member: bool) -> RowSetup | str:
-    """Return the row ready to be built, or why it cannot be computed."""
+def _acting(
+    row: OptRow, inputs: OptInputs
+) -> tuple[dict[str, SettingValue], dict[str, str], dict[str, SettingValue]]:
+    """Return the row's values, why some are greyed, and those that reach it."""
     values = row_values(row, profile_values(inputs.constraint_set))
-    context = _context(inputs)
-    if (reason := refusal(row.optimiser, values, context)) is not None:
-        return reason
-    unused = greyed(row.optimiser, values, context)
+    unused = greyed(row.optimiser, values, _context(inputs))
     # A value for a setting the optimiser does not have must not reach it either.
     has = {*settings_of(row.optimiser), "budget"}
     live = {k: v for k, v in values.items() if k in has and k not in unused}
-    if (reason := limits_reason(row.optimiser, live, inputs)) is not None:
+    return values, unused, live
+
+
+def _prepare(
+    row: OptRow, inputs: OptInputs, left_out: tuple[str, ...], *, member: bool
+) -> RowSetup | str:
+    """Return the row ready to be built, or why it cannot be computed."""
+    values, unused, live = _acting(row, inputs)
+    context = _context(inputs)
+    reason = (
+        refusal(row.optimiser, values, context)
+        or views_reason(row.optimiser, values, context, inputs.views)
+        or limits_reason(row.optimiser, live, inputs, left_out)
+    )
+    if reason is not None:
         return reason
     unit = member or row.optimiser in _SOLVED_FOR_ONE
     scale = cast("float", live["budget"]) if unit else 1.0
@@ -143,16 +188,45 @@ def _prepare(row: OptRow, inputs: OptInputs, *, member: bool) -> RowSetup | str:
         scale=scale,
         notes=row_notes(values, unused, inputs),
     )
-    return _with_members(setup) if row.optimiser is Optimiser.STACKING else setup
+    if row.optimiser is Optimiser.STACKING:
+        return _with_members(setup, left_out)
+    return _with_views(setup)
 
 
-def _with_members(setup: RowSetup) -> RowSetup | str:
+def _with_views(setup: RowSetup) -> RowSetup | str:
+    """Give a row that uses the views its estimates, or say why they give none."""
+    if "views_method" not in setup.values:
+        return setup
+    viewed = _viewed(setup.values, setup.inputs)
+    if viewed.prior is None:
+        return refusal_words(setup.inputs.views, viewed.result, POOLING_REMEDY)
+    notes = setup.notes
+    if inactive := viewed.result.inactive:
+        notes += (f"Not applied to these names: {named_views(inactive)}.",)
+    return replace(setup, prior=viewed.prior, notes=notes)
+
+
+def _viewed(values: Mapping[str, SettingValue], inputs: OptInputs) -> ViewedPrior:
+    start = values.get("views_start", ViewStart.CANDIDATES.value)
+    return viewed_prior(
+        inputs.returns,
+        inputs.views,
+        method=ViewMethod(values["views_method"]),
+        start=ViewStart(start),
+        sectors=inputs.sectors,
+        weights=inputs.current,
+        candidate_method=inputs.candidate_method,
+        periods=inputs.periods,
+    )
+
+
+def _with_members(setup: RowSetup, left_out: tuple[str, ...]) -> RowSetup | str:
     if len(setup.row.members) < 2:
         return _TOO_FEW_MEMBERS
     members: list[RowSetup] = []
     notes = list(setup.notes)
     for row in setup.row.members:
-        member = _prepare(row, setup.inputs, member=True)
+        member = _prepare(row, setup.inputs, left_out, member=True)
         if isinstance(member, str):
             return f"Member {row.label}: {member}"
         members.append(member)

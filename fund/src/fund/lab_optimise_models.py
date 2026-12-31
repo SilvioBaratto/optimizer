@@ -67,6 +67,8 @@ from fund.tools.candidates import candidate_config
 from fund.tools.optimize import calibrate_risk_aversion
 
 if TYPE_CHECKING:
+    from skfolio.prior import BasePrior
+
     from fund.lab_optimise import OptInputs
 
 __all__ = ["RowSetup", "build_estimator", "with_row_values"]
@@ -100,6 +102,8 @@ class RowSetup:
         scale: What a solved weight is multiplied by to be the row's.
         members: The rows a stacking row combines.
         notes: What the row does not do as it shows.
+        prior: The estimates with the typed views, which replace those of ``shared``;
+            ``None`` for a row that uses no views.
     """
 
     row: OptRow
@@ -109,6 +113,7 @@ class RowSetup:
     scale: float
     members: tuple[RowSetup, ...] = ()
     notes: tuple[str, ...] = ()
+    prior: BasePrior | None = None
 
     @property
     def needs_benchmark(self) -> bool:
@@ -194,8 +199,13 @@ def build_estimator(setup: RowSetup) -> Any:
     return _BUILDERS[setup.row.optimiser](setup)
 
 
+def _prior(setup: RowSetup) -> dict[str, Any]:
+    return {} if setup.prior is None else {"prior_estimator": setup.prior}
+
+
 def _arguments(setup: RowSetup) -> dict[str, Any]:
-    return limit_arguments(setup.values, setup.inputs, setup.scale)
+    limits = limit_arguments(setup.values, setup.inputs, setup.scale)
+    return {**limits, **_prior(setup)}
 
 
 def _mean_risk_config(setup: RowSetup) -> MeanRiskConfig:
@@ -339,7 +349,7 @@ def _hrp(setup: RowSetup) -> Any:
         risk_measure=RiskMeasureType(setup.values["risk_measure"]),
         distance_config=_distance(setup.values),
     )
-    return build_hrp(config, **_seriation(setup.values))
+    return build_hrp(config, **_seriation(setup.values), **_prior(setup))
 
 
 def _herc(setup: RowSetup) -> Any:
@@ -352,7 +362,7 @@ def _herc(setup: RowSetup) -> Any:
         min_weights=cast("float", shared.min_weights),
         max_weights=cast("float", shared.max_weights),
     )
-    return build_herc(config)
+    return build_herc(config, **_prior(setup))
 
 
 def _schur(setup: RowSetup) -> Any:
@@ -365,24 +375,29 @@ def _schur(setup: RowSetup) -> Any:
         min_weights=cast("float", shared.min_weights),
         max_weights=cast("float", shared.max_weights),
     )
-    return build_schur_complementary(config, **_seriation(setup.values))
+    return build_schur_complementary(
+        config, **_seriation(setup.values), **_prior(setup)
+    )
 
 
-def _part(values: Mapping[str, SettingValue], side: str) -> MeanRiskConfig:
+def _part(setup: RowSetup, side: str) -> MeanRiskConfig:
     """Return the optimiser inside (``inner``) or across (``outer``) the groups."""
-    return MeanRiskConfig(
-        objective=ObjectiveFunctionType(values[f"{side}_objective"]),
-        risk_measure=RiskMeasureType(values[f"{side}_measure"]),
+    config = MeanRiskConfig(
+        objective=ObjectiveFunctionType(setup.values[f"{side}_objective"]),
+        risk_measure=RiskMeasureType(setup.values[f"{side}_measure"]),
         prior_config=MomentEstimationConfig(),
     )
+    # A part has no risk aversion of its own to type, so the library's is put on the
+    # scale of its measure, as for every other mean-risk row.
+    return calibrate_risk_aversion(config, setup.inputs.returns)
 
 
 def _nested_clusters(setup: RowSetup) -> Any:
     config = NCOConfig(
         distance_config=_distance(setup.values),
         clustering_config=_clustering(setup.values),
-        inner_default=_part(setup.values, "inner"),
-        outer_default=_part(setup.values, "outer"),
+        inner_default=_part(setup, "inner"),
+        outer_default=_part(setup, "outer"),
     )
     return build_nco(config)
 
@@ -392,7 +407,7 @@ def _stacking(setup: RowSetup) -> Any:
         (f"member_{index}", build_estimator(member))
         for index, member in enumerate(setup.members)
     ]
-    final = build_mean_risk(_part(setup.values, "outer"))
+    final = build_mean_risk(_part(setup, "outer"))
     return build_stacking(estimators=estimators, final_estimator=final)
 
 
@@ -401,7 +416,7 @@ def _inverse_volatility(setup: RowSetup) -> Any:
     # The library builds its own estimate from a half-life and takes no other.
     prior = None if half_life is not None else setup.shared.prior_config
     config = InverseVolatilityConfig(prior_config=prior, ew_half_life=half_life)
-    return build_inverse_volatility(config)
+    return build_inverse_volatility(config, **_prior(setup))
 
 
 def _equal_weight(_setup: RowSetup) -> Any:

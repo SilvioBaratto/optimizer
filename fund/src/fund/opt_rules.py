@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from fund.schemas.constraint_set import ConstraintSet
 
 __all__ = [
+    "NO_VIEWS_REASON",
     "RowContext",
     "greyed",
     "profile_values",
@@ -28,6 +29,8 @@ __all__ = [
     "row_values",
     "settings_of",
 ]
+
+NO_VIEWS_REASON = "No views are typed on VIEWS for this source."
 
 _MIN_RISK = "minimize_risk"
 _MAX_RETURN = "maximize_return"
@@ -477,7 +480,7 @@ def _views_ban(case: _Case) -> str | None:
     if case.optimiser in _WITHOUT_VIEWS:
         return "This optimiser does not take your views."
     if not case.context.has_views:
-        return "No views are typed on VIEWS for this source."
+        return NO_VIEWS_REASON
     if case.fitted_on_risk_alone and case.measure in _POOLING_BLIND_MEASURES:
         return "Your views cannot move this risk measure on this row."
     if case.values.get("views_method") == ViewMethod.BLACK_LITTERMAN.value:

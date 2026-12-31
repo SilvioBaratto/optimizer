@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import cache
 from types import SimpleNamespace
 from typing import Any
@@ -19,8 +20,10 @@ from _fund_fakes import make_constraint_set
 from optimizer.moments import MomentEstimationConfig
 from optimizer.optimization import (
     MeanRiskConfig,
+    NCOConfig,
     ObjectiveFunctionType,
     RiskMeasureType,
+    build_nco,
 )
 
 from fund import lab_optimise_models as models
@@ -541,6 +544,55 @@ def test_an_added_cvar_utility_row_rescales_its_risk_aversion(
     expected = calibrate_risk_aversion(typed, _returns()).risk_aversion
     assert expected != pytest.approx(4.0, rel=0.1)
     assert spy.calls[-1][0].risk_aversion == pytest.approx(expected, rel=1e-6)
+
+
+def _calm_returns() -> pd.DataFrame:
+    """The same days with yearly returns of 1% to 13%, as real names have."""
+    drift = np.array([1.0, 0.5, 2.0, 3.0, 1.5, 4.0, 2.0, 5.0]) * 1e-4
+    return _returns() - _returns().mean() + drift
+
+
+def _nested_on_cvar(objective: str) -> OptRow:
+    parts = ("inner", "outer")
+    settings = {f"{side}_objective": objective for side in parts}
+    settings |= {f"{side}_measure": "cvar" for side in parts}
+    return _row(Optimiser.NESTED_CLUSTERS, settings)
+
+
+def test_a_nested_clusters_utility_row_on_cvar_rescales_its_risk_aversion() -> None:
+    calm = _inputs(returns=_calm_returns())
+    part = calibrate_risk_aversion(
+        MeanRiskConfig(
+            objective=ObjectiveFunctionType.MAXIMIZE_UTILITY,
+            risk_measure=RiskMeasureType.CVAR,
+            prior_config=MomentEstimationConfig(),
+        ),
+        _calm_returns(),
+    )
+    expected = build_nco(NCOConfig(inner_default=part, outer_default=part))
+
+    weights = _solved(_nested_on_cvar("maximize_utility"), calm)
+
+    assert weights == pytest.approx(expected.fit(_calm_returns()).weights_, abs=_MOVED)
+    for extreme in ("maximize_return", "minimize_risk"):
+        other = _solved(_nested_on_cvar(extreme), calm)
+        assert np.abs(weights - other).max() > 0.1, extreme
+
+
+def test_a_stacking_utility_row_on_cvar_rescales_its_final_optimiser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spy = _Spy(monkeypatch, "build_mean_risk")
+    utility = {"outer_objective": "maximize_utility", "outer_measure": "cvar"}
+
+    _solved(_row_of(Optimiser.STACKING, utility))
+
+    final = spy.calls[-1][0]
+    unscaled = replace(final, risk_aversion=1.0)
+    expected = calibrate_risk_aversion(unscaled, _returns()).risk_aversion
+    assert final.risk_measure is RiskMeasureType.CVAR
+    assert final.risk_aversion == pytest.approx(expected, rel=1e-6)
+    assert expected != pytest.approx(1.0, rel=0.1)
 
 
 def test_most_names_with_a_floor_holds_few_names_each_at_least_the_floor() -> None:

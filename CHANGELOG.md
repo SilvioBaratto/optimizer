@@ -203,6 +203,13 @@ The entries under Security affect privacy or configuration and come first.
   minimum-risk row with a least return, and the uncertain risk estimate at maximum return
   under a most risk. Most names is left out, with a note, on a robust row that reads a
   return and on a row with a tracking-error limit, which the solver cannot solve.
+- **fund**: an optimiser row can take the views typed on `VIEWS` as its estimates, by
+  entropy pooling or Black-Litterman, with the figures `VIEWS` shows. A row that asks for
+  views the source cannot give (none typed, one that cannot hold, or one Black-Litterman
+  cannot take) computes nothing and says why. A name whose price never moves gets no weight
+  on such a row and is named. Nested clusters' two optimisers and the one that combines a
+  stacking row now put the risk aversion of a maximum-utility objective on the scale of
+  their risk measure, as the other mean-risk rows do.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names

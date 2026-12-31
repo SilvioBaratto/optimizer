@@ -26,6 +26,7 @@ from fund.lab_types import (
     ViewStart,
     black_litterman_allows,
 )
+from fund.lab_view_words import refusal_words
 from fund.tui._views.analysis_model import PART_GAP, PERCENT_FACTOR, percent
 from fund.tui._views.anr_actions import one_line
 from fund.tui._views.est_model import RETURN_LABELS, RISK_LABELS
@@ -104,8 +105,7 @@ _YEARLY = frozenset({ViewKind.RETURN, ViewKind.VOLATILITY})
 _LOSSES = frozenset({ViewKind.VALUE_AT_RISK, ViewKind.SHORTFALL})
 _SHAPES = frozenset({ViewKind.SKEW, ViewKind.KURTOSIS})
 
-_FAILED_VIEWS = "The views could not be applied to these days and names."
-_FAILED_PLAIN = "These figures could not be worked out from these days and names."
+_POOLING_KEY = "press m for entropy pooling"
 _NO_WEIGHT = "no name kept has a weight: no figures"
 _NO_MOVEMENT = "no price moved in these days, so there are no figures"
 _CANNOT_CARRY = "these names cannot carry it"
@@ -310,26 +310,6 @@ def view_lines(
     return tuple(lines)
 
 
-def _named(positions: Sequence[int]) -> str:
-    """Name views by their numbers on screen, such as ``views 1 and 3``."""
-    numbers = [str(position + 1) for position in positions]
-    if len(numbers) == 1:
-        return f"view {numbers[0]}"
-    return f"views {', '.join(numbers[:-1])} and {numbers[-1]}"
-
-
-def _not_for_black_litterman(analysis: ViewsAnalysis, result: ViewResult) -> str:
-    positions = [
-        index
-        for index, view in enumerate(analysis.views)
-        if index not in result.inactive and not black_litterman_allows([view])
-    ]
-    return (
-        'Black-Litterman takes only return views that say "is", not '
-        f"{_named(positions)}: press m for entropy pooling."
-    )
-
-
 def refusal_sentence(analysis: ViewsAnalysis) -> str:
     """Say in one sentence why there are no figures with the views applied.
 
@@ -340,22 +320,9 @@ def refusal_sentence(analysis: ViewsAnalysis) -> str:
         The sentence, naming the views concerned by their numbers, or an empty string
         when nothing was refused.
     """
-    result = analysis.result
-    if result is None or result.refusal is None:
+    if analysis.result is None:
         return ""
-    if result.refusal is ViewRefusal.NEEDS_ENTROPY_POOLING:
-        return _not_for_black_litterman(analysis, result)
-    if result.refusal is ViewRefusal.FAILED:
-        applied = len(analysis.views) > len(result.inactive)
-        return _FAILED_VIEWS if applied else _FAILED_PLAIN
-    named = _named(result.unmet).capitalize()
-    one = len(result.unmet) == 1
-    if result.refusal is ViewRefusal.BEYOND_HISTORY:
-        return (
-            f"{named} {'goes' if one else 'go'} beyond anything in the history, so no "
-            f"weighting of these days can meet {'it' if one else 'them'}."
-        )
-    return f"{named} cannot hold{'' if one else ' together'} with this history."
+    return refusal_words(analysis.views, analysis.result, _POOLING_KEY)
 
 
 def missing_sentence(book: PriceColumns, analysis: ViewsAnalysis) -> str:

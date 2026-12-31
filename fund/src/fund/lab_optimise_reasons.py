@@ -2,18 +2,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 from fund.lab_optimise_kwargs import binding_most_names, typed_pairs
+from fund.lab_types import ViewMethod
+from fund.lab_view_words import black_litterman_words
+from fund.opt_rules import NO_VIEWS_REASON, RowContext, greyed, settings_of
 from fund.opt_types import Optimiser, SettingValue
 
 if TYPE_CHECKING:
     from fund.lab_optimise import OptInputs
+    from fund.lab_types import View
 
-__all__ = ["FAILED", "failure_reason", "limits_reason", "row_notes"]
+__all__ = [
+    "FAILED",
+    "POOLING_REMEDY",
+    "failure_reason",
+    "limits_reason",
+    "row_notes",
+    "views_reason",
+]
 
 FAILED = "The optimiser could not solve this row."
+POOLING_REMEDY = "use entropy pooling"
 _TOLERANCE = 1e-9
 _RADIUS_RANGE = (1e-4, 2e-3)
 
@@ -22,8 +35,45 @@ def _percent(share: float) -> str:
     return f"{share * 100:g}%"
 
 
+def views_reason(
+    optimiser: Optimiser,
+    values: Mapping[str, SettingValue],
+    context: RowContext,
+    views: Sequence[View],
+) -> str | None:
+    """Say why the source cannot give a row the views it asks for.
+
+    Without this the rules would only grey the views, and the row would be fitted
+    without them while it says it uses them.
+
+    Args:
+        optimiser: The row's optimiser.
+        values: The row's values, greyed ones included.
+        context: The source the row would be computed on.
+        views: The views typed on the source.
+
+    Returns:
+        The reason in one line; ``None`` for a row that does not ask for the views,
+        that gets them, or whose weights they could not move.
+    """
+    method = values.get("views_method")
+    if method is None or "views_method" not in settings_of(optimiser):
+        return None
+    if not context.has_views:
+        return NO_VIEWS_REASON
+    if method != ViewMethod.BLACK_LITTERMAN.value or context.black_litterman_ok:
+        return None
+    taking_any = replace(context, black_litterman_ok=True)
+    if "views_method" in greyed(optimiser, values, taking_any):
+        return None
+    return black_litterman_words(views, (), POOLING_REMEDY)
+
+
 def limits_reason(
-    optimiser: Optimiser, values: Mapping[str, SettingValue], inputs: OptInputs
+    optimiser: Optimiser,
+    values: Mapping[str, SettingValue],
+    inputs: OptInputs,
+    left_out: Sequence[str] = (),
 ) -> str | None:
     """Name a limit no weights can meet, which a solver only calls a failure.
 
@@ -31,16 +81,40 @@ def limits_reason(
         optimiser: The row's optimiser.
         values: The row's live values.
         inputs: The source the row would be fitted on.
+        left_out: Names of the source the row is not fitted on, because it uses the
+            views and they never move; each is given no weight.
 
     Returns:
         The reason in one line, or ``None`` when the row can be tried.
     """
     return (
-        _bounds_reason(values, inputs.returns.shape[1])
+        _left_out_reason(values, inputs, left_out)
+        or _bounds_reason(values, inputs.returns.shape[1])
         or _radius_reason(values)
         or _budgets_reason(values, inputs)
         or _sector_reason(optimiser, values, inputs)
     )
+
+
+def _left_out_reason(
+    values: Mapping[str, SettingValue], inputs: OptInputs, left_out: Sequence[str]
+) -> str | None:
+    typed = typed_pairs(values, "budgets")
+    if budgeted := [name for name in left_out if name in typed]:
+        return (
+            f"A budget is typed for {', '.join(budgeted)}, which never moves, so your "
+            "views leave it out."
+        )
+    most = cast("float | None", values.get("turnover"))
+    held = inputs.current or {}
+    if most is None:
+        return None
+    if sold := [name for name in left_out if held.get(name, 0.0) > most + _TOLERANCE]:
+        return (
+            f"Your views leave out {', '.join(sold)}, which never moves: selling it "
+            "all is more than the most change per name."
+        )
+    return None
 
 
 def _bounds_reason(values: Mapping[str, SettingValue], names: int) -> str | None:
