@@ -50,6 +50,9 @@ __all__ = ["LabShell", "LabView"]
 _READ = "lab"
 _NOT_SAVED = "Lists are not saved: the store cannot be reached."
 _UNCONVERTIBLE = "the prices cannot be converted to the base currency"
+# The results kept by what they were computed for: going back and forth costs nothing,
+# and a screen resized many times does not keep them all.
+_KEPT_RESULTS = 16
 
 
 class LabShell(Protocol):
@@ -83,13 +86,56 @@ class LabView(SourcedView):
     must have a ``period``, a :class:`~fund.analysis_types.Period`, unless it replaces
     ``header_lines``, ``limiters`` and ``figures_sentence``. A screen that compares
     names declares :data:`~fund.tui._views.sourced_view.LEAVE_OUT_BINDINGS` to offer
-    leave-out.
+    leave-out. One whose computation is worth keeping calls :meth:`keep_figures` in
+    ``draw_body`` and wraps its computation in :meth:`reusing`.
     """
 
     UNIDENTIFIED_SENTENCE: ClassVar[str] = "reading the saved lists…"
     UNREAD_SENTENCE: ClassVar[str] = "could not read the prices; press r to try again"
 
     BINDINGS: ClassVar[list[BindingType]] = [Binding("l", "choose_list", "List")]
+
+    def __init__(self, view_key: str, view_title: str, **kwargs: Any) -> None:
+        super().__init__(view_key, view_title, **kwargs)
+        self._kept: dict[DetailIdentity, Any] = {}
+
+    # --- results by their inputs ----------------------------------------------------
+
+    def keep_figures(self, analysis: Any) -> None:
+        """Keep the figures of the choice now made, dropping the oldest kept.
+
+        Args:
+            analysis: The figures of the choice shown.
+        """
+        task = self.figures_task()
+        if task is None:
+            return
+        self._kept[task[0]] = analysis
+        while len(self._kept) > _KEPT_RESULTS:
+            del self._kept[next(iter(self._kept))]
+
+    def reusing(
+        self, identity: DetailIdentity, work: Callable[[], Any]
+    ) -> Callable[[], Any]:
+        """Return ``work``, or what was already worked out for ``identity``.
+
+        Args:
+            identity: What the figures are for.
+            work: Works them out.
+
+        Returns:
+            A function returning the figures.
+        """
+        kept = self._kept.get(identity)
+        return work if kept is None else lambda: kept
+
+    def analysed_names(self) -> int:
+        """Count the names with prices that are not left out; 0 before they are read."""
+        held = cast("LabRead | None", self._held())
+        if held is None or held.book is None:
+            return 0
+        dropped = self.dropped_names()
+        return sum(1 for ticker in held.book.prices.columns if ticker not in dropped)
 
     # --- the frame's choice and read ------------------------------------------------
 

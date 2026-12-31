@@ -9,23 +9,27 @@ touches a widget or the event loop, and nothing raises for a store that fails.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, Literal, NamedTuple
 
-from fund.lab_types import MAX_LIST_NAMES, InstrumentList, ListFull
+from fund.lab_types import MAX_LIST_NAMES, InstrumentList, ListFull, View
 from fund.tui._views.lab_model import SavedLists
 from fund.tui.list_store import ListStore
 
 __all__ = [
+    "VIEW_ALREADY_THERE",
     "Change",
     "ChangeOutcome",
     "Refusal",
     "add",
+    "add_view",
     "apply_change",
     "create",
     "delete",
     "full_list",
     "read_lists",
     "remove",
+    "remove_view",
     "rename",
 ]
 
@@ -46,6 +50,7 @@ class Refusal(NamedTuple):
 Change = Callable[[ListStore], Refusal | None]
 
 _NOT_SAVED = Refusal("The change was not saved.")
+VIEW_ALREADY_THERE = Refusal("That view is already there.", "information")
 
 
 class ChangeOutcome(NamedTuple):
@@ -148,6 +153,44 @@ def remove(lists: ListStore, name: str, ticker: str) -> Refusal | None:
     if kept is None:
         return _gone(name)
     return _saved(lists.save(kept.removing(ticker)))
+
+
+def add_view(lists: ListStore, name: str, view: View) -> Refusal | None:
+    """Keep one more view with a list, after those it has.
+
+    Args:
+        lists: Where the lists are kept.
+        name: The list the view is typed on.
+        view: The view.
+
+    Returns:
+        ``None`` when it was added and saved, else why not: the list is gone, already
+        has the same view, or cannot be written.
+    """
+    kept = lists.load(name)
+    if kept is None:
+        return _gone(name)
+    if view in kept.views:
+        return VIEW_ALREADY_THERE
+    return _saved(lists.save(replace(kept, views=(*kept.views, view))))
+
+
+def remove_view(lists: ListStore, name: str, view: View) -> Refusal | None:
+    """Take a view off a list, found by what it says.
+
+    Args:
+        lists: Where the lists are kept.
+        name: The list the view is kept with.
+        view: The view to take off; one the list does not keep changes nothing.
+
+    Returns:
+        ``None`` when the list was saved without it, else why not.
+    """
+    kept = lists.load(name)
+    if kept is None:
+        return _gone(name)
+    others = tuple(each for each in kept.views if each != view)
+    return _saved(lists.save(replace(kept, views=others)))
 
 
 def full_list(name: str) -> Refusal:

@@ -542,21 +542,21 @@ class DataJobFormScreen(ModalScreen["dict[str, object] | None"]):
 # columns wide (the dialog's content width) and the body at most 21 lines (24 rows less
 # the border and the header row): a new line needs another one freed. The stored-data
 # screens share family lines (scroll, paging, a mode of their own) that name each one by
-# its code, rather than a line each.
+# its code, rather than a line each; the analysis screens say once what they share.
 _HELP_TEXT = """\
 GLOBAL a approve  r reject  k killswitch  K re-arm  ctrl+s save constraints
  o override risk limit  n new portfolio  p inputs  u run now  b barge in
- t audit actor   f audit overrides   g audit this-pf   e export (Audit)
- tab/shift+tab move focus; menu bar: ↵ opens, ↑/↓ move, ↵ picks, esc closes
- / command bar (esc clears)  ?/F1 help  q quit  MOUSE click titles/buttons
+ Audit t actor  f overrides  g this-pf  e export   menu bar: ↵ picks ↑/↓ esc
+ tab/shift+tab focus  / command bar  ?/F1 help  q quit  MOUSE titles/buttons
 CHARTS wheel zooms at the pointer, drag pans, click pins the crosshair;
        ←/→ move it, +/- zoom, 0 resets; range buttons, GP style buttons
-VIEWS Posture d brief  Constraints x remove  Deliberation f follow  x expand
+FUND  Posture d brief  Constraints x remove  Deliberation f follow  x expand
  Decisions     ↵ pick gate / candidate (a confirms)  e edit weights  s steer
  Performance  ↵ drill into a holding (the NAV chart takes the CHARTS keys)
  Ask ↵ ask, /clear, e export  Daily brief ←/→ day, ↵ deliberation, e export
+ RISK PORT CORR EST VIEWS  s/w source/window  x/X out/back  r reload
+ RISK m  PORT m c h  CORR l v m h ↵ ⌫  EST l m  VIEWS l c d m z ↑ ↓
  LIST s/w source/window  l list  c new m rename d delete +/- name i linked
- RISK PORT CORR s/w x/X out/back m switch r reload  PORT c h  CORR l v h ↵ ⌫
  Data          l launch the selected job  d add instrument (each asks first)
  Stack         s start  h stop  m migrate  c setup  i status (all ask first)
  DES ANR HDS INS EVT OMON MIX  ↑ ↓ PgUp PgDn Home End scroll  r reload

@@ -77,6 +77,7 @@ from fund.tui._views.deliberation import _stream_detail as _stream_detail
 from fund.tui._views.deliberation import _transcript_detail as _transcript_detail
 from fund.tui._views.des import DesView
 from fund.tui._views.eco import EcoView
+from fund.tui._views.est import EstimatesView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
@@ -147,6 +148,7 @@ from fund.tui._views.stack import StackView
 from fund.tui._views.table import TableView
 from fund.tui._views.tickets import TicketsView
 from fund.tui._views.top import TopView
+from fund.tui._views.views_screen import TypedViewsView
 
 # The shell views in menu order: (key, human title). The key is the id fragment of the
 # view (``view-<key>``) and the key of its function in the workspace registry.
@@ -189,6 +191,8 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("port", "Portfolio analytics"),
     ("list", "Lists"),
     ("corr", "Correlation"),
+    ("est", "Estimates"),
+    ("views", "Views"),
     ("table", "Tables"),
 )
 
@@ -228,6 +232,8 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "port": PortView,
     "list": InstrumentListView,
     "corr": CorrelationView,
+    "est": EstimatesView,
+    "views": TypedViewsView,
     "table": TableView,
 }
 
@@ -259,6 +265,7 @@ __all__ = [
     "DeliberationView",
     "DesView",
     "EcoView",
+    "EstimatesView",
     "EvtView",
     "ExposureView",
     "FaView",
@@ -284,5 +291,6 @@ __all__ = [
     "TableView",
     "TicketsView",
     "TopView",
+    "TypedViewsView",
     "build_views",
 ]

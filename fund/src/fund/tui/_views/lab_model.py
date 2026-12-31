@@ -23,7 +23,8 @@ from fund.analysis_types import (
     SourceOption,
     Window,
 )
-from fund.lab_types import InstrumentList, LabSource
+from fund.lab_types import InstrumentList, LabSource, View
+from fund.text_safety import strip_control
 from fund.tui._views.analysis_model import (
     PricedBook,
     candidate_line,
@@ -37,6 +38,8 @@ __all__ = [
     "LabSelection",
     "PriceColumns",
     "SavedLists",
+    "counted",
+    "flat_line",
     "next_lab_source",
     "nothing_to_show",
     "offered_list",
@@ -185,6 +188,10 @@ class SavedLists:
         """Return the names of the list ``name``, or ``None`` when there is none."""
         return next((kept.tickers for kept in self.lists if kept.name == name), None)
 
+    def views_of(self, name: str) -> tuple[View, ...]:
+        """Return the views kept with the list ``name``; none when there is no list."""
+        return next((kept.views for kept in self.lists if kept.name == name), ())
+
 
 class PriceColumns(PricedBook, Protocol):
     """A book whose usable names are the columns of its prices."""
@@ -312,6 +319,32 @@ def shared_header_lines(
         left_out_line(book, period, whole=whole),
     )
     return tuple(line for line in lines if line)
+
+
+def counted(count: int, noun: str) -> str:
+    """Write a count with its noun, which takes an ``s`` unless the count is one.
+
+    Args:
+        count: How many there are.
+        noun: The singular, one whose plural only adds an ``s``.
+
+    Returns:
+        Such as ``1 name`` or ``3 views``.
+    """
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def flat_line(flat: Sequence[str]) -> str:
+    """Name the names whose price never moved.
+
+    Args:
+        flat: Their tickers.
+
+    Returns:
+        The sentence, or an empty string when there are none.
+    """
+    named = ", ".join(strip_control(ticker) for ticker in flat)
+    return f"No movement: {named}" if named else ""
 
 
 def shared_sentence(book: PriceColumns, period: Period) -> str:

@@ -7,9 +7,10 @@ price chart ``GP``, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``AN
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the paper
 tickets ``TICKETS``, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
 ``CAL``, the portfolio analysis screens ``RISK`` and ``PORT``, the saved-list screen
-``LIST``, the correlation screen ``CORR`` and the database table list ``TABLE`` follow
-them; their keys and titles are in :data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test
-keeps equal to this registry.
+``LIST``, the correlation screen ``CORR``, the estimates screen ``EST``, the typed-views
+screen ``VIEWS`` and the database table list ``TABLE`` follow them; their keys and
+titles are in
+:data:`fund.tui.views.EXTRA_VIEW_SPECS`, which a test keeps equal to this registry.
 
 Stdlib plus ``fund.tui.views`` only: ``fund.tui.views`` is itself agent-stack-free, so
 importing this module pulls no ``deepagents``, ``langgraph``, ``optimizer`` or
@@ -343,6 +344,45 @@ _CORRELATION = FunctionSpec(
     ),
 )
 
+_ESTIMATES = FunctionSpec(
+    key="est",
+    code="EST",
+    title="Estimates",
+    group=GROUP_ANALYTICS,
+    accepts=Accepts.NONE,
+    singleton=True,
+    actions=(
+        ActionChip("Source", "next_source", "s"),
+        ActionChip("Window", "next_window", "w"),
+        ActionChip("List", "choose_list", "l"),
+        ActionChip("Leave it out", "leave_out", "x"),
+        ActionChip("Put all back", "put_back", "X"),
+        ActionChip("Reload", "reload", "r"),
+        ActionChip("Methods", "choose_methods", "m"),
+    ),
+)
+
+_VIEWS = FunctionSpec(
+    key="views",
+    code="VIEWS",
+    title="Views",
+    group=GROUP_ANALYTICS,
+    accepts=Accepts.NONE,
+    singleton=True,
+    actions=(
+        ActionChip("Source", "next_source", "s"),
+        ActionChip("Window", "next_window", "w"),
+        ActionChip("List", "choose_list", "l"),
+        ActionChip("Leave it out", "leave_out", "x"),
+        ActionChip("Put all back", "put_back", "X"),
+        ActionChip("Reload", "reload", "r"),
+        ActionChip("Add view", "add_view", "c"),
+        ActionChip("Remove view", "remove_view", "d"),
+        ActionChip("Method", "next_method", "m"),
+        ActionChip("Start from", "next_start", "z"),
+    ),
+)
+
 FUNCTIONS: tuple[FunctionSpec, ...] = (
     *(_legacy_function(key, title) for key, title in VIEW_SPECS),
     _PRICE_CHART,
@@ -352,6 +392,8 @@ FUNCTIONS: tuple[FunctionSpec, ...] = (
     *_ANALYSIS_SCREENS,
     _LISTS,
     _CORRELATION,
+    _ESTIMATES,
+    _VIEWS,
     _TABLES,
 )
 

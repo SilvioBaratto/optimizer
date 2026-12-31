@@ -7,7 +7,7 @@ without loading pandas or skfolio.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
@@ -20,11 +20,20 @@ if TYPE_CHECKING:
     import pandas as pd
 
 __all__ = [
+    "EW_MIN_DAYS",
     "MAX_LIST_NAMES",
+    "NEEDS_SHARED_DAYS",
+    "RETURN_FAILURE",
+    "RETURN_METHODS",
+    "RISK_FAILURE",
+    "RISK_METHODS",
     "SLOW_LIMITS",
+    "TAIL_CONFIDENCE",
     "CorrAnalysis",
     "CorrFigure",
     "CorrView",
+    "EstAnalysis",
+    "Estimates",
     "Grouping",
     "InstrumentList",
     "LabBook",
@@ -36,9 +45,19 @@ __all__ = [
     "Subject",
     "View",
     "ViewKind",
+    "ViewMethod",
+    "ViewRefusal",
+    "ViewResult",
+    "ViewStart",
+    "YearFigures",
+    "black_litterman_allows",
 ]
 
 MAX_LIST_NAMES = 200
+
+# The level of the tail losses a view can be typed on. It is defined once so that the
+# solver, the figures measured and the words on screen cannot disagree.
+TAIL_CONFIDENCE = 0.95
 
 
 class ViewKind(str, Enum):
@@ -92,10 +111,34 @@ class Grouping(str, Enum):
     MEDIAN = "median"
 
 
+# The library's expected return and covariance estimators by value, without implied
+# covariance, which needs option data.
+RETURN_METHODS = ("empirical", "shrunk", "ew", "equilibrium")
+RISK_METHODS = (
+    "empirical",
+    "ledoit_wolf",
+    "oas",
+    "shrunk",
+    "ew",
+    "regime_adjusted_ew",
+    "gerber",
+    "graphical_lasso_cv",
+    "denoise",
+    "detone",
+)
+
+# A return and a risk method can share a value, so a failure names its side.
+RETURN_FAILURE = "return:"
+RISK_FAILURE = "risk:"
+# The library's exponentially weighted estimators give nothing under one half-life of
+# days, 40 by default.
+EW_MIN_DAYS = 40
+NEEDS_SHARED_DAYS = f"Needs {EW_MIN_DAYS} shared days."
+
 # Most names each method handles in under ten seconds on five years of days; a method
 # not listed stays under that for a list of any length.
-SLOW_LIMITS: Mapping[Similarity, int] = MappingProxyType(
-    {Similarity.DISTANCE_CORRELATION: 50}
+SLOW_LIMITS: Mapping[str, int] = MappingProxyType(
+    {Similarity.DISTANCE_CORRELATION: 50, "graphical_lasso_cv": 300}
 )
 
 
@@ -317,3 +360,150 @@ class CorrAnalysis:
     period: Period
     names: int
     view: CorrView | None
+
+
+@dataclass(frozen=True)
+class Estimates:
+    """Each name's yearly return and volatility under each method asked for.
+
+    Methods are keyed by their value in ``RETURN_METHODS`` or ``RISK_METHODS``. One
+    that failed has no figures, only its sentence in ``failed``.
+
+    Attributes:
+        returns_by_method: Return a year of each name, by return method.
+        volatility_by_method: Volatility a year of each name, by risk method.
+        average_correlation: Mean correlation over the pairs of names, by risk method;
+            empty with one name.
+        portfolio_return: Return a year of the weighted names, by return method;
+            empty without weights.
+        portfolio_volatility: Volatility a year of the weighted names, by risk method;
+            empty without weights.
+        failed: Why a method has no figures, keyed by ``RETURN_FAILURE`` or
+            ``RISK_FAILURE`` followed by the method.
+        names: The tickers the figures cover, in the order of the returns.
+        flat: Tickers whose price never moved, which have no figures.
+    """
+
+    returns_by_method: Mapping[str, Mapping[str, float]]
+    volatility_by_method: Mapping[str, Mapping[str, float]]
+    average_correlation: Mapping[str, float]
+    portfolio_return: Mapping[str, float]
+    portfolio_volatility: Mapping[str, float]
+    failed: Mapping[str, str]
+    names: tuple[str, ...]
+    flat: tuple[str, ...] = ()
+
+    def return_failure(self, method: str) -> str | None:
+        """Say why a return method has no figures.
+
+        Args:
+            method: A value of ``RETURN_METHODS``.
+
+        Returns:
+            The sentence, or ``None`` when the method did not fail.
+        """
+        return self.failed.get(RETURN_FAILURE + method)
+
+    def risk_failure(self, method: str) -> str | None:
+        """Say why a risk method has no figures.
+
+        Args:
+            method: A value of ``RISK_METHODS``.
+
+        Returns:
+            The sentence, or ``None`` when the method did not fail.
+        """
+        return self.failed.get(RISK_FAILURE + method)
+
+
+@dataclass(frozen=True)
+class EstAnalysis:
+    """The estimates of a source over the days its names share.
+
+    Attributes:
+        period: The shared period, with what the user left out of it.
+        figures: Each name's figures; ``None`` under ``MIN_SHARED_DAYS`` days, or when
+            the names kept carry none of the holdings' or candidate's weight.
+    """
+
+    period: Period
+    figures: Estimates | None
+
+
+class ViewMethod(str, Enum):
+    """How typed views are applied to the history."""
+
+    ENTROPY_POOLING = "entropy_pooling"
+    BLACK_LITTERMAN = "black_litterman"
+
+
+class ViewStart(str, Enum):
+    """What Black-Litterman moves its estimate away from."""
+
+    CANDIDATES = "candidates"
+    EQUILIBRIUM = "equilibrium"
+
+
+class ViewRefusal(str, Enum):
+    """Why there are no figures with the views applied."""
+
+    NEEDS_ENTROPY_POOLING = "needs_entropy_pooling"
+    BEYOND_HISTORY = "beyond_history"
+    CANNOT_HOLD = "cannot_hold"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class YearFigures:
+    """Return and volatility a year of a name or a portfolio, as fractions."""
+
+    annual_return: float
+    volatility: float
+
+
+@dataclass(frozen=True)
+class ViewResult:
+    """What typed views do to each name's figures.
+
+    Attributes:
+        before: Figures of each name without the views; a name that never moves has
+            none. Empty when the starting estimate could not be computed.
+        after: Figures with the views applied; ``None`` when ``refusal`` is set.
+        viewed: Each view's figure without and with the views, in the views' order
+            and in the units of ``View.value``; a comparison is the first return less
+            the second. ``None`` for an inactive view, for the second figure when
+            refused, and for both of a view Black-Litterman cannot take.
+        portfolio_before: Figures of the weighted names; ``None`` without weights.
+        portfolio_after: The same with the views applied, ``None`` as ``after`` is.
+        effective_days: How many days still carry weight under entropy pooling;
+            ``None`` under Black-Litterman or when refused.
+        unmet: Positions of the views that cannot hold; all those applied when the
+            library found no weighting and so does not say which.
+        inactive: Positions of the views the source cannot carry, such as one naming
+            a ticker it does not hold.
+        refusal: Why there is no ``after``, or ``None``.
+    """
+
+    before: Mapping[str, YearFigures]
+    after: Mapping[str, YearFigures] | None
+    viewed: tuple[tuple[float | None, float | None], ...]
+    portfolio_before: YearFigures | None
+    portfolio_after: YearFigures | None
+    effective_days: float | None
+    unmet: tuple[int, ...]
+    inactive: tuple[int, ...]
+    refusal: ViewRefusal | None
+
+
+def black_litterman_allows(views: Sequence[View]) -> bool:
+    """Say whether Black-Litterman can take every one of ``views``.
+
+    Args:
+        views: The views to apply; none at all is allowed.
+
+    Returns:
+        Whether each is a return view that says what the return is.
+    """
+    return all(
+        view.kind is ViewKind.RETURN and view.relation is Relation.IS for view in views
+    )

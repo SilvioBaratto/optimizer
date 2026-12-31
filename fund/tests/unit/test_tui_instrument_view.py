@@ -42,6 +42,7 @@ from fund.tui._views.cal import CalView
 from fund.tui._views.corr import CorrelationView
 from fund.tui._views.des import DesView
 from fund.tui._views.eco import EcoView
+from fund.tui._views.est import EstimatesView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
@@ -62,6 +63,7 @@ from fund.tui._views.sec import SecView
 from fund.tui._views.shell import ShellView
 from fund.tui._views.tickets import TicketsView
 from fund.tui._views.top import TopView
+from fund.tui._views.views_screen import TypedViewsView
 from fund.tui.app import ShellApp
 from fund.tui.screens import _HELP_TEXT
 from fund.tui.workspace import FUNCTIONS
@@ -393,17 +395,21 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
         CorrelationView,
         ("s", "w", "x", "X", "r", "m", "l", "v", "h", "enter", "backspace"),
     ),
+    "EST": (EstimatesView, ("s", "w", "x", "X", "r", "l", "m")),
+    "VIEWS": (
+        TypedViewsView,
+        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "z", "up", "down"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# RISK, PORT and CORR share one help line, which names keys that go together at once.
+# What RISK, PORT, CORR, EST and VIEWS share is said once, then each one's own keys.
 _ANALYSIS_HELP_WORDS = (
-    "s/w",
+    "s/w source/window",
     "x/X out/back",
     "r reload",
-    "m switch",
 )
 # The help merges the screens into family lines (scroll, row cursor, paging and one line
 # for FA), so a function is named on every line of its family and each word listed here
@@ -436,9 +442,11 @@ _HELP_WORDS_BY_FUNCTION = {
     "FX": (_MOVE_WORDS, _ENTER_WORDS, "ECO FX esc", "r reload"),
     "MKTS": (_MOVE_WORDS, _ENTER_WORDS, "MKTS ECO FX esc", "r reload"),
     "TOP": ("n/p page", _MOVE_WORDS, _ENTER_WORDS, _JUMP_WORDS, "r reload"),
-    "RISK": _ANALYSIS_HELP_WORDS,
-    "PORT": (*_ANALYSIS_HELP_WORDS, "PORT c h"),
-    "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v h ↵ ⌫"),
+    "RISK": (*_ANALYSIS_HELP_WORDS, "RISK m"),
+    "PORT": (*_ANALYSIS_HELP_WORDS, "PORT m c h"),
+    "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v m h ↵ ⌫"),
+    "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
+    "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
     "LIST": (
         "s/w source/window",
         "l list",
@@ -455,6 +463,7 @@ _HELP_WORDS_BY_FUNCTION = {
 _ROW_CURSOR_FUNCTIONS = (
     "CORR",
     "LIST",
+    "VIEWS",
     "SEC",
     "FIL",
     "N",

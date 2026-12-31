@@ -1,12 +1,14 @@
-"""The source and window chips of the RISK and PORT screens and of the list screens.
+"""The chips of the RISK and PORT screens and of the list screens.
 
 The chips are spans of one text laid out to the panel's width, so a chip is never split
 over two lines and a narrow panel wraps them. The chosen chip carries a mark and a
 source that cannot be analysed carries another and takes no click, so neither rests on
-colour. :class:`LabChips` adds the chip of a saved list after the other sources.
+colour. :class:`LabChips` adds the chip of a saved list after the other sources,
+:class:`MethodChips` switches the methods of EST on and off and :class:`ViewChips`
+picks how VIEWS applies the views.
 
-At module scope this imports Textual, Rich, the stdlib-only analysis types and the text
-safety helpers.
+At module scope this imports Textual, Rich, the stdlib-only analysis and list types and
+the text safety helpers.
 """
 
 from __future__ import annotations
@@ -20,9 +22,17 @@ from textual.message import Message
 from textual.widgets import Static
 
 from fund.analysis_types import AnalysisSource, SourceOption, Window
+from fund.lab_types import ViewMethod, ViewStart
 from fund.text_safety import strip_control
 
-__all__ = ["AnalysisChips", "LabChips", "ListChip"]
+__all__ = [
+    "AnalysisChips",
+    "LabChips",
+    "ListChip",
+    "MethodChip",
+    "MethodChips",
+    "ViewChips",
+]
 
 _CHOSEN_MARK = "● "
 _GREYED_MARK = "⊘ "
@@ -33,6 +43,16 @@ _GROUP_GAP = "    "
 _CHIP_STYLE = Style(underline=True)
 _CHOSEN_STYLE = Style(underline=True, bold=True)
 _GREYED_STYLE = Style(dim=True)
+_VIEW_METHOD_LABELS = (
+    (ViewMethod.ENTROPY_POOLING, "Entropy pooling"),
+    (ViewMethod.BLACK_LITTERMAN, "Black-Litterman"),
+)
+_VIEW_START_LABELS = (
+    (ViewStart.CANDIDATES, "candidates' estimates"),
+    (ViewStart.EQUILIBRIUM, "equilibrium"),
+)
+_START_ONLY = "(Black-Litterman only)"
+_NOT_BLENDABLE = '⊘ Black-Litterman takes only return views that say "is"'
 
 
 class _Piece(NamedTuple):
@@ -210,3 +230,203 @@ class LabChips(AnalysisChips):
     def action_pick_list(self) -> None:
         """Tell the screen that the list chip was clicked."""
         self.post_message(self.ListPicked())
+
+
+class MethodChip(NamedTuple):
+    """What the chip of one estimation method says.
+
+    Attributes:
+        method: The method's value.
+        label: Its name, with its mark.
+        chosen: Whether it is switched on.
+        greyed: Whether it cannot be switched on.
+    """
+
+    method: str
+    label: str
+    chosen: bool
+    greyed: bool = False
+
+
+def _method_pieces(
+    title: str, chips: Sequence[MethodChip], action: str
+) -> tuple[_Piece, ...]:
+    pieces = (
+        _Piece(Text(f"{_GREYED_MARK}{chip.label}", _GREYED_STYLE), _GAP)
+        if chip.greyed
+        else _Piece(_chip(chip.label, chip.chosen, f"{action}({position})"), _GAP)
+        for position, chip in enumerate(chips)
+    )
+    return (_Piece(Text(title), ""), *pieces)
+
+
+class MethodChips(Static):
+    """A row of chips for the return methods and one for the risk methods."""
+
+    class Toggled(Message):
+        """The user clicked a method that can be switched.
+
+        Attributes:
+            method: The method's value.
+            risk: Whether it is a risk method.
+        """
+
+        def __init__(self, method: str, *, risk: bool) -> None:
+            super().__init__()
+            self.method = method
+            self.risk = risk
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Build empty rows.
+
+        Args:
+            **kwargs: Passed to the widget, such as ``id``.
+        """
+        super().__init__("", markup=False, **kwargs)
+        self._returns: Sequence[MethodChip] = ()
+        self._risks: Sequence[MethodChip] = ()
+
+    def show(
+        self,
+        returns: Sequence[MethodChip],
+        risks: Sequence[MethodChip],
+        *,
+        legend: str,
+        notes: Sequence[str],
+        width: int,
+    ) -> None:
+        """Draw the two rows and what goes with them.
+
+        Args:
+            returns: The return methods, in the order to draw them.
+            risks: The risk methods, on the same terms.
+            legend: What the marks of the labels mean, after the last chip; may be
+                empty.
+            notes: One line each, under the chips.
+            width: The width of a line.
+        """
+        self._returns, self._risks = returns, risks
+        marked = (_Piece(Text(legend), _GROUP_GAP),) if legend else ()
+        rows = (
+            _wrapped(_method_pieces("Return:", returns, "toggle_return"), width),
+            _wrapped(
+                (*_method_pieces("Risk:  ", risks, "toggle_risk"), *marked), width
+            ),
+        )
+        self.update(Text("\n").join((*rows, *(Text(note) for note in notes))))
+
+    def action_toggle_return(self, position: int) -> None:
+        """Tell the screen which return method was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        self._toggle(self._returns, position, risk=False)
+
+    def action_toggle_risk(self, position: int) -> None:
+        """Tell the screen which risk method was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        self._toggle(self._risks, position, risk=True)
+
+    def _toggle(
+        self, chips: Sequence[MethodChip], position: int, *, risk: bool
+    ) -> None:
+        if 0 <= position < len(chips):
+            self.post_message(self.Toggled(chips[position].method, risk=risk))
+
+
+class ViewChips(Static):
+    """A row for how typed views are applied and one for what Black-Litterman uses."""
+
+    class MethodPicked(Message):
+        """The user clicked a method that can be chosen.
+
+        Attributes:
+            method: The method.
+        """
+
+        def __init__(self, method: ViewMethod) -> None:
+            super().__init__()
+            self.method = method
+
+    class StartPicked(Message):
+        """The user clicked a starting point that can be chosen.
+
+        Attributes:
+            start: The starting point.
+        """
+
+        def __init__(self, start: ViewStart) -> None:
+            super().__init__()
+            self.start = start
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Build empty rows.
+
+        Args:
+            **kwargs: Passed to the widget, such as ``id``.
+        """
+        super().__init__("", markup=False, **kwargs)
+
+    def show(
+        self,
+        method: ViewMethod,
+        start: ViewStart,
+        *,
+        blendable: bool,
+        width: int,
+    ) -> None:
+        """Draw the two rows, with why a method cannot be chosen.
+
+        Args:
+            method: The method in force.
+            start: Black-Litterman's starting point, greyed under entropy pooling.
+            blendable: Whether every view applied is one Black-Litterman takes.
+            width: The width of a line.
+        """
+        blending = method is ViewMethod.BLACK_LITTERMAN
+        methods = tuple(
+            MethodChip(
+                each.value,
+                label,
+                each is method,
+                not (blendable or each is method or each is ViewMethod.ENTROPY_POOLING),
+            )
+            for each, label in _VIEW_METHOD_LABELS
+        )
+        starts = tuple(
+            MethodChip(each.value, label, blending and each is start, not blending)
+            for each, label in _VIEW_START_LABELS
+        )
+        only = () if blending else (_Piece(Text(_START_ONLY), _GAP),)
+        rows = [
+            _wrapped(_method_pieces("Method:    ", methods, "pick_method"), width),
+            _wrapped(
+                (*_method_pieces("Start from:", starts, "pick_start"), *only), width
+            ),
+        ]
+        # Once chosen, the refusal below the header names the views it cannot take.
+        if not (blendable or blending):
+            rows.append(Text(_NOT_BLENDABLE))
+        self.update(Text("\n").join(rows))
+
+    def action_pick_method(self, position: int) -> None:
+        """Tell the screen which method was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        if 0 <= position < len(_VIEW_METHOD_LABELS):
+            self.post_message(self.MethodPicked(_VIEW_METHOD_LABELS[position][0]))
+
+    def action_pick_start(self, position: int) -> None:
+        """Tell the screen which starting point was clicked.
+
+        Args:
+            position: The zero-based chip. One that is not on the row is ignored.
+        """
+        if 0 <= position < len(_VIEW_START_LABELS):
+            self.post_message(self.StartPicked(_VIEW_START_LABELS[position][0]))

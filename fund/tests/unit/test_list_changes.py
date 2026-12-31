@@ -8,12 +8,26 @@ import pytest
 from langgraph.store.memory import InMemoryStore
 from test_list_store import RaisingStore
 
-from fund.lab_types import MAX_LIST_NAMES, InstrumentList
+from fund.lab_types import (
+    MAX_LIST_NAMES,
+    InstrumentList,
+    Relation,
+    Subject,
+    View,
+    ViewKind,
+)
 from fund.tui import list_changes
 from fund.tui.list_store import ListStore
 
 _NAMESPACE = ("workspace", "lists")
 _UNREADABLE = {"tickers": "not a list", "views": []}
+_VIEW = View(ViewKind.RETURN, Subject("AAA"), Relation.IS, 0.08)
+_OTHER_VIEW = View(ViewKind.SKEW, Subject("AAA"), Relation.AT_MOST, -0.2)
+
+
+def _views(store: Any, name: str) -> tuple[View, ...] | None:
+    kept = ListStore(store).load(name)
+    return None if kept is None else kept.views
 
 
 def _store(*kept: InstrumentList) -> InMemoryStore:
@@ -138,6 +152,59 @@ def test_a_list_gone_from_the_store_is_not_made_again(change) -> None:
     ],
 )
 def test_a_store_that_is_down_says_the_change_was_not_saved(change) -> None:
+    refusal = change(ListStore(RaisingStore()))
+
+    assert refusal is not None
+    assert "not saved" in refusal.sentence
+
+
+def test_a_view_is_added_at_the_end_and_removed_by_what_it_says() -> None:
+    store = _store(InstrumentList("banks", ("AAA",), (_VIEW,)))
+    lists = ListStore(store)
+
+    assert list_changes.add_view(lists, "banks", _OTHER_VIEW) is None
+    assert _views(store, "banks") == (_VIEW, _OTHER_VIEW)
+    assert list_changes.remove_view(lists, "banks", _VIEW) is None
+    assert _views(store, "banks") == (_OTHER_VIEW,)
+    assert _tickers(store, "banks") == ("AAA",)
+
+
+def test_a_view_already_there_is_said_and_is_no_warning() -> None:
+    store = _store(InstrumentList("banks", ("AAA",), (_VIEW,)))
+
+    refusal = list_changes.add_view(ListStore(store), "banks", _VIEW)
+
+    assert refusal is not None
+    assert "already" in refusal.sentence
+    assert refusal.severity == "information"
+    assert _views(store, "banks") == (_VIEW,)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda lists: list_changes.add_view(lists, "gone", _VIEW),
+        lambda lists: list_changes.remove_view(lists, "gone", _VIEW),
+    ],
+)
+def test_a_view_of_a_list_gone_from_the_store_is_not_saved(change) -> None:
+    store = _store()
+
+    refusal = change(ListStore(store))
+
+    assert refusal is not None
+    assert "not saved" in refusal.sentence
+    assert _tickers(store, "gone") is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda lists: list_changes.add_view(lists, "banks", _VIEW),
+        lambda lists: list_changes.remove_view(lists, "banks", _VIEW),
+    ],
+)
+def test_a_store_that_is_down_says_the_view_was_not_saved(change) -> None:
     refusal = change(ListStore(RaisingStore()))
 
     assert refusal is not None

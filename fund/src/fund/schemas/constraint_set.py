@@ -31,6 +31,8 @@ the PM reads from ``estimate_moments`` is the covariance the optimizer solves un
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,7 +50,13 @@ if TYPE_CHECKING:  # import only for the annotation; runtime import is method-lo
     from optimizer.moments import MomentEstimationConfig
     from optimizer.optimization import MeanRiskConfig
 
-__all__ = ["Bounds", "ConstraintSet", "EsgPolicy", "UniverseFilters"]
+__all__ = [
+    "MOMENT_ESTIMATOR_MAP",
+    "Bounds",
+    "ConstraintSet",
+    "EsgPolicy",
+    "UniverseFilters",
+]
 
 
 class Bounds(BaseModel):
@@ -174,7 +182,7 @@ class ConstraintSet(BaseModel):
             MuEstimatorType,
         )
 
-        mu, cov = _MOMENT_ESTIMATOR_MAP[self.moments_estimator]
+        mu, cov = MOMENT_ESTIMATOR_MAP[self.moments_estimator]
         return MomentEstimationConfig(
             mu_estimator=MuEstimatorType(mu), cov_estimator=CovEstimatorType(cov)
         )
@@ -233,11 +241,13 @@ _OBJECTIVE_MAP: dict[ObjectiveChoice, str] = {
 # Fund MomentsEstimator -> (optimizer mu estimator, covariance estimator) values.
 # ``EW`` is the library's own adaptive pairing, exponentially weighted on both
 # moments; the others keep the plain empirical mean and vary the covariance.
-_MOMENT_ESTIMATOR_MAP: dict[MomentsEstimator, tuple[str, str]] = {
-    MomentsEstimator.LEDOIT_WOLF: ("empirical", "ledoit_wolf"),
-    MomentsEstimator.EMPIRICAL: ("empirical", "empirical"),
-    MomentsEstimator.EW: ("ew", "ew"),
-}
+MOMENT_ESTIMATOR_MAP: Mapping[MomentsEstimator, tuple[str, str]] = MappingProxyType(
+    {
+        MomentsEstimator.LEDOIT_WOLF: ("empirical", "ledoit_wolf"),
+        MomentsEstimator.EMPIRICAL: ("empirical", "empirical"),
+        MomentsEstimator.EW: ("ew", "ew"),
+    }
+)
 
 # The downside subset maps 1:1 by name onto RiskMeasureType.
 _RISK_MEASURE_MAP: dict[RiskMeasureChoice, str] = {

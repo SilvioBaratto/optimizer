@@ -197,6 +197,13 @@ def test_a_greyed_similarity_says_why() -> None:
     assert similarity_notes(Similarity.PEARSON, 50) == ()
 
 
+def test_a_slow_risk_method_is_not_named_among_the_similarities() -> None:
+    # Above the size at which graphical lasso, a risk method, is slow too.
+    assert similarity_notes(Similarity.PEARSON, 301) == (
+        "⊘ Distance correlation: too slow above 50 names",
+    )
+
+
 @pytest.mark.parametrize(
     "similarity", [Similarity.DISTANCE_CORRELATION, Similarity.MUTUAL_INFORMATION]
 )

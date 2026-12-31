@@ -235,11 +235,11 @@ earned the average yearly return (`h`). A benchmark with a shorter history is co
 its first day, where the growth chart then starts both lines. The arrow, page, `Home` and
 `End` keys scroll, `r` or `Reload` reads again, and the screens only read.
 
-**LIST and CORR** are the thirty-second and thirty-third functions, in the menu's Analytics
-group, one panel each. They take no instrument: both work on one source, a saved list, what
-you hold or a candidate of the latest run that stores them (the source chips or `s`; `l` or
-the `List:` chip picks a list), over `1Y 3Y 5Y MAX` (`w`). They share that choice, which is
-separate from that of RISK and PORT. A list needs no portfolio: prices are in the header
+**LIST, CORR, EST and VIEWS** are the thirty-second to thirty-fifth functions, in the menu's
+Analytics group, one panel each. They take no instrument: all four work on one source, a saved
+list, what you hold or a candidate of the latest run that stores them (the source chips or
+`s`; `l` or the `List:` chip picks a list), over `1Y 3Y 5Y MAX` (`w`). They share that choice,
+which is separate from that of RISK and PORT. A list needs no portfolio: prices are in the header
 portfolio's base currency, else EUR, and are flagged `stale` after 4 days. On opening, the
 screens take your holdings, else the first candidate, else the list used last in this
 session, else the first list by name. `r` or `Reload` reads the lists and prices again.
@@ -270,7 +270,37 @@ Distance correlation is slow, so it is greyed above 50 names and Pearson is used
 and mutual information ignore the sign, so opposite movements look alike. Figures are
 computed off the interface, and again only when an input changes.
 
-**TABLE** (database browser) is the thirty-fourth function, in the menu's Research group, one
+**EST** sets estimation methods side by side over the days the names share: a table of
+volatility a year under each risk method, with the average correlation, then one of return a
+year under each return method, each with a portfolio row for your holdings or a candidate.
+The risk methods are sample, Ledoit-Wolf, OAS, shrunk, exponentially weighted (EW), regime
+EW, Gerber, graphical lasso, denoised and detoned; the return methods are sample, shrunk, EW
+and equilibrium. It opens with the sample return and with sample, Ledoit-Wolf and EW risk; a
+click on a method's chip, or the chooser on `m`, switches methods on and off. `*` marks the
+methods behind the run's candidates, or the default ones, and the screen says which. A method
+that cannot run says so in its column (the EW ones need 40 shared days), graphical lasso is
+greyed above 300 names, equilibrium returns use equal weights for a list, and the screen says
+when the shrunk return spreads the names further apart than the sample one. `x`, `X` and the
+20-day floor work as on CORR.
+
+**VIEWS** applies views you type to the names and shows each name's return and volatility a
+year before and after, with a portfolio row for your holdings or a candidate. `c` opens a
+form that offers only what the kind of figure allows: return, volatility, correlation, skew,
+kurtosis, value at risk or expected shortfall (the last two for one day, at 95%). A return
+view is about a name or a sector, alone or against another; a correlation takes two names. A
+shortfall can only say `is`, the others `is`, `at least` or `at most`, and the figure may be a
+multiple of the one before, except when two returns are compared. `↑`/`↓` move among the views
+(past the first and last they scroll) and `d` removes one. `m` switches between two methods.
+Entropy pooling re-weights the days of history until the views hold, and says how many days
+still count. Black-Litterman moves an estimate part of the way towards them: it takes only
+return views that say `is` (it is greyed, with the reason, otherwise) and starts from the
+candidates' estimates or from equilibrium returns (`z`). When the views cannot be met the
+screen names them and shows no "after": a figure beyond anything in the history, views that
+cannot hold with it, or one Black-Litterman does not take. A view on a name the source lacks
+or has left out is dimmed with the reason. The views of a saved list are saved with it; those
+on holdings or a candidate last until the cockpit closes and are never written.
+
+**TABLE** (database browser) is the thirty-sixth function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,

@@ -1,13 +1,13 @@
 """``fund-tui`` — the ``ShellApp`` multi-view oversight cockpit.
 
-A mission-control shell of thirty-four functions: ten views (Posture · Deliberation ·
+A mission-control shell of thirty-six functions: ten views (Posture · Deliberation ·
 Decisions · Constraints · Audit · Performance · Ask · Daily brief · Data · Stack), the
 ``GP`` price chart, the twelve instrument screens ``SEC``, ``DES``, ``FA``, ``ANR``,
 ``HDS``, ``INS``, ``OMON``, ``FIL``, ``N``, ``EVT``, ``HOLD`` and ``MIX``, the
 ``TICKETS`` screen, the market-wide screens ``ECO``, ``FX``, ``MKTS``, ``TOP`` and
 ``CAL``, the ``RISK`` and ``PORT`` analysis screens, the ``LIST`` screen of saved lists,
-the ``CORR`` correlation screen and the ``TABLE`` browser of the database's tables,
-hosted one to four panels at a time in a
+the ``CORR`` correlation screen, the ``EST`` estimates screen and the ``TABLE`` browser
+of the database's tables, hosted one to four panels at a time in a
 :class:`~fund.tui.workspace.Workspace`, that can land fund-wide or focused on one
 portfolio. A menu bar and a command bar open the functions, and each panel carries a
 row of action chips that run the same actions as the keys. Every data surface is read

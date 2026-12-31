@@ -80,7 +80,8 @@ def _side_by_side(app: ShellApp) -> None:
 @pytest.mark.asyncio
 async def test_corr_is_in_the_analytics_menu(corr_env) -> None:
     analytics = functions_by_group()["Analytics"]
-    assert [spec.code for spec in analytics] == ["RISK", "PORT", "LIST", "CORR"]
+    codes = [spec.code for spec in analytics]
+    assert codes == ["RISK", "PORT", "LIST", "CORR", "EST", "VIEWS"]
     spec = get_function("corr")
     assert (spec.title, spec.accepts, spec.singleton) == (
         "Correlation",
