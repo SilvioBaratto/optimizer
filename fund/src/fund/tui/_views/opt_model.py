@@ -54,6 +54,8 @@ NOW_LABEL = "As held"
 _COMPUTING = "computing…"
 _DOT = "●"
 _FITTED = "fitted on all days"
+# A held-out stretch shorter than this many months is said in days.
+_FEWEST_MONTHS = 2
 _VIEWS_NOTE = "The views were typed knowing the held-out period."
 _BENCHMARK_UNCOVERED = (
     "The stored benchmark does not cover this period, so rows do not use it."
@@ -292,7 +294,7 @@ def held_out_heading(days: int, periods: int) -> str:
     if kept_back < MIN_SHARED_DAYS:
         return f"held out: under {MIN_SHARED_DAYS} days"
     months = round(kept_back / periods * _MONTHS_A_YEAR)
-    span = f"{months} months" if months >= 2 else f"{kept_back} days"
+    span = f"{months} months" if months >= _FEWEST_MONTHS else f"{kept_back} days"
     return f"held out (last {span})"
 
 

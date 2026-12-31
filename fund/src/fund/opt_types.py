@@ -56,6 +56,10 @@ DEFAULT_MU_CONFIDENCE = 0.95
 # The fewest rows a stacking row combines.
 MIN_STACK_MEMBERS = 2
 
+# Of the period's four quarters, those a row is fitted on to be measured on the rest.
+_FITTED_QUARTERS = 3
+_QUARTERS = 4
+
 # The most characters of a row's label; the form and the store cut to the same.
 LABEL_CHARS = 40
 
@@ -232,7 +236,7 @@ def held_out_days(days: int) -> int:
     Returns:
         What is left after three quarters of them, rounded down, are fitted on.
     """
-    return days - days * 3 // 4
+    return days - days * _FITTED_QUARTERS // _QUARTERS
 
 
 @dataclass(frozen=True)
