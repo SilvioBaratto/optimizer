@@ -322,8 +322,8 @@ class RowContext:
 
     Attributes:
         has_benchmark: Whether the header portfolio has a benchmark.
-        has_weights: Whether the source has weights to measure trades from; a list
-            has none.
+        has_weights: Whether there are current weights to measure trades from; a
+            list has none, nor has a source whose weighted names are all left out.
         names: How many names a row would be fitted on.
         days: How many daily returns it would be fitted on.
         has_views: Whether views are typed on this source.
@@ -538,7 +538,7 @@ _RULES: tuple[tuple[tuple[str, ...], _Rule], ...] = (
         ("cost", "holding_years"),
         _unless(
             lambda case: case.context.has_weights,
-            "A cost is paid on trades from the source's weights; a list has none.",
+            "A cost on trades has no current weights to measure from.",
         ),
     ),
     (
@@ -552,7 +552,7 @@ _RULES: tuple[tuple[tuple[str, ...], _Rule], ...] = (
         ("turnover",),
         _unless(
             lambda case: case.context.has_weights,
-            "The most change per name is counted from weights; a list has none.",
+            "The most change per name has no current weights to measure from.",
         ),
     ),
     (

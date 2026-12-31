@@ -219,8 +219,10 @@ The entries under Security affect privacy or configuration and come first.
   than a run needs computes nothing and says why.
 - **fund**: the read behind the optimiser rows (`fund.observe_optimise`; no screen uses it
   yet). It reads a source's names, prices and weights, the portfolio's profile, the names the
-  mandate's eligible list bars, each name's sector shares (a fund's from its newest sector
-  weights; a fund without any is named) and the benchmark, and writes nothing. A candidate is
+  mandate's eligible list bars (without a list, those the profile's exclusions and
+  restrictions bar, a fund judged by its sector weights), each name's sector shares (a fund's
+  from its newest sector weights; a fund without any is named) and the benchmark, and writes
+  nothing. A candidate is
   read over every name of its run, and a saved profile that cannot be read is said and not
   applied. One window of it becomes what the rows are fitted on; a benchmark that does not
   cover that period is left out. A row on too short a history now says so in names, with the

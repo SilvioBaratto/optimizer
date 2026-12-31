@@ -23,6 +23,8 @@ from fund.opt_types import OptBook
 logger = logging.getLogger(__name__)
 
 _FUND_TYPE = "ETF"
+# How the eligibility reasons of an excluded or unplaceable sector start.
+_EXCLUDED_PREFIX = "esg"
 _UNREADABLE_PROFILE = "The saved profile cannot be read, so its limits are not applied."
 
 
@@ -74,7 +76,33 @@ def _barred(
     eligible = resolve_mandate_eligibility(
         session, mandate, today, constraint_set=constraint_set
     )
-    return frozenset() if eligible is None else frozenset(eligible.offenders(names))
+    if eligible is not None:
+        return frozenset(eligible.offenders(names))
+    if constraint_set is None:
+        return frozenset()
+    return _barred_by_profile(session, constraint_set, names, today)
+
+
+def _barred_by_profile(
+    session: Any, constraint_set: Any, names: Sequence[str], today: dt.date
+) -> frozenset[str]:
+    """Name what the profile bars when the mandate has no eligible list.
+
+    A fund is judged by its sector weights, as beside an eligible list. A run without
+    one screens funds by a stored sector, which none has, so it would mark them all.
+    """
+    from fund.tools.eligibility import resolve_eligibility
+    from fund.tools.mandate import constraint_set_breaches
+
+    breaches = constraint_set_breaches(
+        session, constraint_set, names, funds_by_look_through=True
+    )
+    judged = resolve_eligibility(session, names, today, constraint_set=constraint_set)
+    # Only its exclusion reasons: the price read already reports the names without data.
+    reasons = () if judged is None else judged.barred
+    return frozenset(breach["asset"] for breach in breaches) | {
+        ticker for ticker, reason in reasons if reason.startswith(_EXCLUDED_PREFIX)
+    }
 
 
 def _funds(session: Any, names: Collection[str]) -> set[str]:

@@ -343,6 +343,15 @@ def test_the_turnover_reason_is_worded_most_change_per_name() -> None:
     assert "most change per name" in reasons["turnover"].lower()
 
 
+@pytest.mark.parametrize("key", ["cost", "turnover"])
+def test_a_source_without_current_weights_is_not_called_a_list(key: str) -> None:
+    # Holdings or a candidate with every weighted name left out has none either.
+    reason = greyed(_MR, _RATIO, _context(has_weights=False))[key]
+
+    assert "no current weights to measure from" in reason
+    assert "list" not in reason
+
+
 @pytest.mark.parametrize(
     ("optimiser", "key", "value", "names", "words"),
     [

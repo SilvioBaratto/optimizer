@@ -35,7 +35,7 @@ from fund.observe_lab import lab_book
 from fund.observe_optimise import optimiser_book
 from fund.opt_types import Optimiser, OptRow
 from fund.periods import periods_per_year
-from fund.schemas.constraint_set import EsgPolicy
+from fund.schemas.constraint_set import EsgPolicy, UniverseFilters
 from fund.schemas.enums import GicsSector
 from fund.schemas.mandate import PortfolioMandate, RunTriggers
 
@@ -262,6 +262,84 @@ def test_an_eligible_name_in_an_excluded_sector_is_barred(db_session) -> None:
     )
 
     assert read.barred == {"OIL"}
+
+
+def _exclude_energy(session: Session, portfolio_id: uuid.UUID) -> None:
+    excluding = make_constraint_set(portfolio_id).model_copy(
+        update={"esg": EsgPolicy(exclusions=(GicsSector.ENERGY,))}
+    )
+    _save_profile(session, portfolio_id, excluding.model_dump(mode="json"))
+
+
+def test_an_exclusion_without_an_eligible_list_marks_that_sector_only(
+    db_session,
+) -> None:
+    portfolio_id = uuid.uuid4()
+    _company(db_session, "OIL", "Energy")
+    _company(db_session, "CHIP", "Technology")
+    _mandate(db_session, portfolio_id)
+    _exclude_energy(db_session, portfolio_id)
+
+    read = optimiser_book(
+        db_session,
+        _BANKS,
+        portfolio_id=portfolio_id,
+        tickers=["OIL", "CHIP"],
+        today=_TODAY,
+    )
+
+    assert read.barred == {"OIL"}
+    assert list(read.book.prices.columns) == ["OIL", "CHIP"]
+
+
+def test_an_exclusion_judges_a_fund_by_its_sector_weights(db_session) -> None:
+    portfolio_id = uuid.uuid4()
+    _fund(db_session, "CLEAN", {"technology": 1.0})
+    _fund(db_session, "OILY", {"energy": 0.4, "technology": 0.6})
+    # Without weights nothing shows the fund is clean, as for an eligible one.
+    _fund(db_session, "BARE", {})
+    _exclude_energy(db_session, portfolio_id)
+
+    read = optimiser_book(
+        db_session,
+        _BANKS,
+        portfolio_id=portfolio_id,
+        tickers=["CLEAN", "OILY", "BARE"],
+        today=_TODAY,
+    )
+
+    assert read.barred == {"OILY", "BARE"}
+
+
+def test_a_restriction_without_an_eligible_list_marks_the_complex_name(
+    db_session,
+) -> None:
+    portfolio_id = uuid.uuid4()
+    _listings(db_session, "PLAIN")
+    _listing(db_session, "NOTE", _closes(30)).instrument_type = "ETC"
+    restricted = make_constraint_set(portfolio_id).model_copy(
+        update={"universe_filters": UniverseFilters(no_complex=True)}
+    )
+    _save_profile(db_session, portfolio_id, restricted.model_dump(mode="json"))
+
+    read = optimiser_book(
+        db_session,
+        _BANKS,
+        portfolio_id=portfolio_id,
+        tickers=["PLAIN", "NOTE"],
+        today=_TODAY,
+    )
+
+    assert read.barred == {"NOTE"}
+
+
+def test_a_source_without_names_bars_none(db_session) -> None:
+    portfolio_id = uuid.uuid4()
+    _exclude_energy(db_session, portfolio_id)
+
+    read = optimiser_book(db_session, _BANKS, portfolio_id=portfolio_id, today=_TODAY)
+
+    assert read.barred == frozenset()
 
 
 # --- sectors ------------------------------------------------------------------

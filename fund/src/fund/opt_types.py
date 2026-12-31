@@ -160,7 +160,9 @@ class OptBook:
         constraint_set: The header portfolio's profile; ``None`` without a portfolio
             or a profile, or when the saved one cannot be read.
         profile_note: Says that the saved profile cannot be read; ``None`` otherwise.
-        barred: Names the mandate keeps out. They stay in the fit.
+        barred: Names the mandate keeps out: those its eligible list does not allow,
+            or, without one, those the profile's exclusions and restrictions bar.
+            They stay in the fit.
         sector_split: Each name's share in each sector, by name and then sector. A
             name with no stored sector is absent.
         without_sectors: The funds among the priced names that have no stored sector
