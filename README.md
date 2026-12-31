@@ -521,11 +521,12 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-four functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-six functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
 brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
 data, TICKETS (a portfolio's paper tickets), the five market-wide screens of the Macro
-menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST and CORR of the Analytics menu and TABLE,
+menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST, CORR, EST and VIEWS of the Analytics
+menu and TABLE,
 a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
 chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
 on an indexed column, and the cockpit adds no index). The twelve screens follow the linked
@@ -560,15 +561,20 @@ earned the return. Both look back 1, 3 or 5 years or over all shared prices, nam
 they had to leave out, can leave out a holding whose short history cuts the period, and
 only read.
 
-**LIST** and **CORR** work on a list you saved, on what the portfolio holds or on a candidate
-of its latest run, and share that choice; a list needs no portfolio. LIST shows each name's
-currency, first and last price date, days without a price, average return and volatility a
-year, all from the name's own history (another market's holiday counts as a day without a
-price). It is also where lists are made, renamed, deleted, filled and emptied; a list holds
-at most 200 names. CORR shows a heatmap of correlation or covariance over the days the names
-share, ordered by a grouping tree, and more names than the screen has rows are shown as
-groups that open. The only thing either screen writes is your lists, and a change to one is
-not written to the audit log.
+**LIST**, **CORR**, **EST** and **VIEWS** work on a list you saved, on what the portfolio holds
+or on a candidate of its latest run, and share that choice; a list needs no portfolio. LIST
+shows each name's currency, first and last price date, days without a price, average return
+and volatility a year, all from the name's own history (another market's holiday counts as a
+day without a price). It is also where lists are made, renamed, deleted, filled and emptied;
+a list holds at most 200 names. CORR shows a heatmap of correlation or covariance over the
+days the names share, ordered by a grouping tree, and more names than the screen has rows are
+shown as groups that open. EST sets each name's volatility and return a year under several
+estimation methods side by side, marking the methods behind the run's candidates. VIEWS
+applies views you type (on a return, volatility, correlation, skew, kurtosis, value at risk or
+expected shortfall) by entropy pooling or Black-Litterman, shows each name's return and
+volatility before and after, and names the views that cannot be met. The only thing these
+screens write is your lists, with the views typed on them; a view on holdings or a candidate
+lasts until the cockpit closes, and no change is written to the audit log.
 
 Every action it takes on the fund (approve, reject, freeze, settings edits, starting a data
 job) lands in the audit log;

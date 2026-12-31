@@ -174,38 +174,13 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
-- **fund**: `VIEWS`, in the Analytics menu, applies typed views to the names of a saved list,
-  the holdings or a candidate, and shows each name's return and volatility a year before and
-  after. `c` opens a form that offers only what the kind of figure allows (return,
-  volatility, correlation, skew, kurtosis, value at risk or expected shortfall; only a
-  return takes a sector, and a comparison of returns takes no multiple of "before"), `d`
-  removes the view under the cursor, `m` switches between entropy pooling and
-  Black-Litterman and `z` chooses what Black-Litterman starts from (the candidates'
-  estimates or equilibrium returns). When the views cannot be met the screen names them and
-  shows no "after"; a view on a name the source lacks is greyed with the reason. It shares
-  its source, window and left-out names with `LIST`, `CORR` and `EST`. The views of a saved
-  list are saved with it; those of holdings or a candidate last until the cockpit closes and
-  are never written. Figures are computed off the interface and only when an input or a
-  view changes.
-- **fund**: `EST`, in the Analytics menu, shows each name's volatility and return a year
-  under each estimation method, side by side, over the days the names share, with the
-  average correlation under each risk method and, for the holdings or a candidate, the
-  portfolio under each. It opens with the sample average and with sample, Ledoit-Wolf and
-  exponentially weighted risk; a click on a method's chip, or `m`, switches methods on and
-  off. `*` marks the methods the candidate's run used, or the default ones, said as such.
-  It shares its source, window and left-out names with `LIST` and `CORR`.
-- **fund**: on `EST`, a method that cannot run says why in its column (the exponentially
-  weighted ones need 40 shared days), graphical lasso is greyed above 300 names, and
-  equilibrium returns use equal weights for a list, as the screen says. The shrunk return is
-  shown as the library computes it, and the screen says so when it spreads the names further
-  apart than the sample average does. Nothing is ranked or recommended.
-- **fund**: two new screens in the Analytics menu, `LIST` and `CORR`, for thirty-six
-  functions in all with `EST` and `VIEWS`; neither takes an instrument. Both work on a saved
-  list, the holdings or a candidate of the latest run, and share that choice and the window:
-  `s` goes to the next source, `l` (or the `List:` chip) picks a list, `w` changes the window and `r` reads the
-  lists and prices again. A list needs no portfolio; prices are in the header portfolio's
-  base currency, else EUR. On opening they take the holdings, else the first candidate, else
-  the list used last in this session, else the first list by name.
+- **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
+  thirty-six functions in all; none takes an instrument. They work on a saved list, the
+  holdings or a candidate of the latest run, and share that choice, the window and the names
+  left out: `s` goes to the next source, `l` (or the `List:` chip) picks a list, `w` changes
+  the window and `r` reads the lists and prices again. A list needs no portfolio; prices are
+  in the header portfolio's base currency, else EUR. On opening they take the holdings, else
+  the first candidate, else the list used last in this session, else the first list by name.
 - **fund**: `LIST` shows one row for each name: ticker, name, currency, first and last price
   date, days without a price, and average return and volatility a year. Each name's figures
   use its own history, so a young listing shortens no other; they need 20 daily returns, and
@@ -234,30 +209,41 @@ The entries under Security affect privacy or configuration and come first.
   every other similarity stayed under 10 s for 200 names (measured on the host, not in the
   container). The screen also says that distance correlation and mutual information ignore
   the sign. Figures are computed off the interface and only when an input changes.
-- **fund**: behind the two screens, `fund.tui.list_store.ListStore` saves, loads, renames and
-  deletes lists (types in `fund.lab_types`; a list also keeps the views typed on it with
-  `VIEWS`, and a record that cannot be read is not listed), `fund.observe_lab.lab_book`
-  reads the prices and stored facts of a source, and `fund.lab_measures.list_rows` and
-  `fund.lab_correlation.correlation_view` compute the figures.
-- **fund**: the figures behind `EST`, for comparing estimation methods.
-  `fund.lab_estimates.estimates` gives each name's return a year under the sample, shrunk,
-  exponentially weighted and equilibrium estimators, its volatility a year under every
-  covariance estimator of the library but implied, the average correlation and, for holdings
-  and candidates, the portfolio's figures (equilibrium uses their weights, or equal ones for a
-  list). A method that cannot run on the data says so in one fixed sentence; the
-  exponentially weighted ones need 40 days. A name whose price never moves is named and left
-  out. `candidate_marks` names the methods behind a run's candidates. Graphical lasso is
-  marked as slow above 300 names: it needed 3 s for 200 names over 1,250 made-up days, 7 to
-  8 s for 300 and 12 to 15 s for 400 (measured on the host).
-- **fund**: the figures behind `VIEWS`, for typed views. `fund.lab_views.apply_views`
-  applies them by entropy pooling, which re-weights the days of history until they hold, or
-  by Black-Litterman, which takes return views that say "is" and moves an estimate part of
-  the way. It gives each name's return and volatility a year before and after, each view's own
-  figure and, for holdings or a candidate, the portfolio's. A sector stands for the average
-  of its names. Every view is measured on the entropy pooling result, and when one is missed
-  by more than the tolerance for its kind there are no "after" figures. The library's default
-  solver gives up on, or misses, some views that can hold, so its second solver is then
-  tried; with three shortfall views on 200 names it took up to 23 s (measured on the host).
+- **fund**: `EST` shows, over the days the names share, each name's volatility a year under
+  each risk method, with the average correlation, and its return a year under each return
+  method, side by side, with the portfolio under each for the holdings or a candidate. The
+  risk methods are the library's covariance estimators but implied, the return methods
+  sample, shrunk, exponentially weighted and equilibrium. It opens with the sample return and
+  with sample, Ledoit-Wolf and exponentially weighted risk; a click on a method's chip, or
+  the chooser on `m`, switches methods on and off. `*` marks the methods the candidate's run
+  used, or the default ones, said as such. Nothing is ranked or recommended.
+- **fund**: on `EST`, a method that cannot run says so in its column (the exponentially
+  weighted ones need 40 shared days), and equilibrium returns use equal weights for a list, as
+  the screen says. The shrunk return is shown as the library computes it, and the screen says
+  so when it spreads the names further apart than the sample average does. Graphical lasso is
+  greyed above 300 names: it needed 3 s for 200 names over 1,250 made-up days, 7 to 8 s for
+  300 and 12 to 15 s for 400 (measured on the host).
+- **fund**: `VIEWS` applies typed views to the names and shows each name's return and
+  volatility a year before and after. `c` opens a form that offers only what the kind of
+  figure allows (return, volatility, correlation, skew, kurtosis, value at risk or expected
+  shortfall; only a return takes a sector, a shortfall can only say "is", and a comparison of
+  returns takes no multiple of "before"), and `d` removes the view under the cursor. `m`
+  switches between entropy pooling, which re-weights the days of history until the views
+  hold, and Black-Litterman, which takes return views that say "is" and moves an estimate
+  part of the way; `z` chooses what it starts from (the candidates' estimates or equilibrium
+  returns). Figures are computed off the interface and only when an input or a view changes.
+- **fund**: on `VIEWS`, when the views cannot be met the screen names them and shows no
+  "after"; entropy pooling measures each view on its result, within a tolerance for the
+  view's kind. A view on a name the source lacks is dimmed with the reason. The views of a saved list are saved with it;
+  those of holdings or a candidate last until the cockpit closes and are never written. The
+  library's default solver gives up on, or misses, some views that can hold, so its second
+  solver is then tried; with three shortfall views on 200 names it took up to 23 s (measured
+  on the host).
+- **fund**: behind the four screens, `fund.tui.list_store.ListStore` saves, loads, renames and
+  deletes lists, with their views (types in `fund.lab_types`; a record that cannot be read is
+  not listed), `fund.observe_lab.lab_book` reads the prices and stored facts of a source, and
+  `fund.lab_measures.list_rows`, `fund.lab_correlation.correlation_view`,
+  `fund.lab_estimates.estimates` and `fund.lab_views.apply_views` compute the figures.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run
