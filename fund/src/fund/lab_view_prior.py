@@ -17,6 +17,9 @@ from fund.lab_view_figures import History, library_frame, with_a_second_column
 
 __all__ = ["ViewsPrior"]
 
+# An optimiser takes daily estimates, so the moments are not scaled to a year.
+_PER_DAY = 1
+
 
 class ViewsPrior(BasePrior):
     """Give an optimiser the estimates the typed views were checked on.
@@ -75,7 +78,7 @@ class ViewsPrior(BasePrior):
         fitted = clone(estimator).fit(frame).return_distribution_
         weights = fitted.sample_weight
         counted = np.full(len(values), 1 / len(values)) if weights is None else weights
-        mean, covariance = History(values, counted, 1).moments()
+        mean, covariance = History(values, counted, periods=_PER_DAY).moments()
         return ReturnDistribution(
             mu=mean, covariance=covariance, returns=values, sample_weight=weights
         )
