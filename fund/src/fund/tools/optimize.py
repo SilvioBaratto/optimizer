@@ -63,6 +63,8 @@ if TYPE_CHECKING:
     import pandas as pd
     from sqlalchemy.orm import Session
 
+    from fund.schemas import ConstraintSet
+
 # Each key maps 1:1 onto a ``MeanRiskConfig`` field; anything else is silently ignored.
 # These are exactly the fields ``ConstraintSet.to_mean_risk_config`` populates.
 _CONSTRAINT_FIELDS: frozenset[str] = frozenset(
@@ -105,7 +107,7 @@ _SECOND_MOMENT_MEASURES: frozenset[RiskMeasureType] = frozenset(
 
 # Variance is homogeneous of degree 2 in the weights, so its marginal price along the
 # direction of scaling the portfolio is twice its level; a first-order measure's is
-# its level (see ``_calibrate_risk_aversion``).
+# its level (see ``calibrate_risk_aversion``).
 _VARIANCE_DEGREE = 2.0
 
 
@@ -127,7 +129,7 @@ def _resolve_config(constraints: dict[str, Any] | None) -> MeanRiskConfig:
     return replace(base, **overrides) if overrides else base
 
 
-def _calibrate_risk_aversion(
+def calibrate_risk_aversion(
     config: MeanRiskConfig, returns: pd.DataFrame
 ) -> MeanRiskConfig:
     """Put ``risk_aversion`` on the scale of the config's risk measure.
@@ -151,6 +153,17 @@ def _calibrate_risk_aversion(
     Only ``MAXIMIZE_UTILITY`` reads ``risk_aversion``; other objectives, the
     second-moment measures and a degenerate anchor (no measurable risk) keep the
     config unchanged.
+
+    Args:
+        config: The configuration whose ``risk_aversion`` is still on the
+            variance-utility scale.
+        returns: Linear returns, one column per asset, the anchor is solved on.
+
+    Returns:
+        The configuration with the rescaled coefficient, or ``config`` unchanged.
+
+    Raises:
+        OptimizationError: The anchor problem has no solution.
     """
     if (
         config.objective is not ObjectiveFunctionType.MAXIMIZE_UTILITY
@@ -183,12 +196,19 @@ def _calibrate_risk_aversion(
     )
 
 
-def _clean_weights(weights: np.ndarray, config: MeanRiskConfig) -> np.ndarray:
+def clean_weights(weights: np.ndarray, config: MeanRiskConfig) -> np.ndarray:
     """Strip solver noise: zero the dust, restore the budget, respect the bounds.
 
     Scalar bounds are re-applied after the budget rescale because that rescale can
     push an asset pinned at its cap a relative ~1e-9 over it. Non-scalar or absent
     bounds leave the corresponding step out.
+
+    Args:
+        weights: One weight per asset, as solved.
+        config: The budget and bounds the weights have to meet.
+
+    Returns:
+        A new array of cleaned weights, in the same order.
     """
     cleaned = np.where(np.abs(weights) < _WEIGHT_DUST, 0.0, weights)
     total = float(cleaned.sum())
@@ -255,6 +275,62 @@ def _with_annual_risk_free_rate(
     return replace(config, risk_free_rate=per_period_rate(float(annual), periods))
 
 
+def profile_constraints(constraint_set: ConstraintSet) -> dict[str, Any]:
+    """Map a client profile onto the constraints ``compute_candidates`` consumes.
+
+    The risk-free rate, which a client quotes annually while the optimiser compares
+    it with per-bar returns, travels as ``annual_risk_free_rate``: only the tool knows
+    the return calendar, so it compounds the rate to the same bars per year it
+    annualises the returns by. The moment estimators of ``moments_estimator`` ride
+    along as ``prior_config``, the same configuration ``estimate_moments`` is shown
+    with.
+
+    Args:
+        constraint_set: The client's profile.
+
+    Returns:
+        The mapped ``MeanRiskConfig`` fields, with the rate under its annual key in
+        place of ``risk_free_rate``.
+
+    Raises:
+        KeyError: The profile holds an objective or risk measure the optimiser
+            mapping does not list.
+    """
+    config = constraint_set.to_mean_risk_config()
+    constraints = {
+        name: getattr(config, name)
+        for name in _CONSTRAINT_FIELDS
+        if name != "risk_free_rate"
+    }
+    constraints[ANNUAL_RISK_FREE_RATE_KEY] = config.risk_free_rate
+    return constraints
+
+
+def profile_config(constraint_set: ConstraintSet, periods: int) -> MeanRiskConfig:
+    """Return the shared configuration a run fits a client profile with.
+
+    It equals the ``ReturnsPanel.config`` of a panel loaded under
+    ``profile_constraints``, for a caller that holds its own returns. The
+    ``risk_aversion`` is still on the variance-utility scale (see
+    ``calibrate_risk_aversion``).
+
+    Args:
+        constraint_set: The client's profile.
+        periods: Bars a year of the returns the configuration will be fitted on.
+
+    Returns:
+        The long-only ``MeanRiskConfig``, its risk-free rate per bar.
+
+    Raises:
+        KeyError: The profile holds an objective or risk measure the optimiser
+            mapping does not list.
+    """
+    constraints = profile_constraints(constraint_set)
+    return _with_annual_risk_free_rate(
+        _resolve_config(constraints), constraints, periods
+    )
+
+
 def load_returns_panel(
     session: Session,
     asof: dt.date | str,
@@ -312,7 +388,7 @@ def fit_mean_risk(returns: pd.DataFrame, config: MeanRiskConfig) -> np.ndarray:
 
     The one mean-risk solve behind ``optimize_portfolio`` and the mean-risk
     candidates of ``fund.tools.candidates``. The weights still carry solver noise;
-    ``_clean_weights`` strips it.
+    ``clean_weights`` strips it.
 
     Args:
         returns: Linear returns, one column per asset.
@@ -403,8 +479,8 @@ def optimize_portfolio(
     if isinstance(panel, str):
         return err(panel)
     returns = panel.returns
-    config = _calibrate_risk_aversion(panel.config, returns)
-    cleaned = _clean_weights(fit_mean_risk(returns, config), config)
+    config = calibrate_risk_aversion(panel.config, returns)
+    cleaned = clean_weights(fit_mean_risk(returns, config), config)
     portfolio = _in_sample_portfolio(returns, cleaned, config)
 
     assets = [str(col) for col in returns.columns]
@@ -428,7 +504,11 @@ def optimize_portfolio(
 __all__ = [
     "ANNUAL_RISK_FREE_RATE_KEY",
     "ReturnsPanel",
+    "calibrate_risk_aversion",
+    "clean_weights",
     "fit_mean_risk",
     "load_returns_panel",
     "optimize_portfolio",
+    "profile_config",
+    "profile_constraints",
 ]

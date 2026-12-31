@@ -59,8 +59,8 @@ from fund.tools._base import ToolResult, coerce_date, err, ok, tool_envelope
 from fund.tools.mandate import HELD_TOL
 from fund.tools.optimize import (
     ReturnsPanel,
-    _calibrate_risk_aversion,
-    _clean_weights,
+    calibrate_risk_aversion,
+    clean_weights,
     fit_mean_risk,
     load_returns_panel,
 )
@@ -119,14 +119,30 @@ def _budget(shared: MeanRiskConfig) -> float:
 
 
 # HRP and risk budgeting solve on the shared bounds divided by the budget, and
-# ``_clean_weights`` then scales their unit-sum book to the budget, so the final
+# ``clean_weights`` then scales their unit-sum book to the budget, so the final
 # weights meet the same absolute floor, cap and budget as the mean-risk methods. A
 # unit-sum book cannot hold more than one in a name, so a cap above that binds nothing.
-def _unit_floor(shared: MeanRiskConfig) -> float:
+def unit_floor(shared: MeanRiskConfig) -> float:
+    """Return the weight floor a method that solves a unit budget is given.
+
+    Args:
+        shared: The configuration every candidate shares.
+
+    Returns:
+        The shared floor per unit of budget; zero when the floor is open.
+    """
     return _floor(shared) / _budget(shared)
 
 
-def _unit_cap(shared: MeanRiskConfig) -> float:
+def unit_cap(shared: MeanRiskConfig) -> float:
+    """Return the weight cap a method that solves a unit budget is given.
+
+    Args:
+        shared: The configuration every candidate shares.
+
+    Returns:
+        The shared cap per unit of budget, at most one; one when the cap is open.
+    """
     return min(_cap(shared) / _budget(shared), _UNIT_BUDGET)
 
 
@@ -134,13 +150,13 @@ def _hrp_config(_returns: pd.DataFrame, shared: MeanRiskConfig) -> HRPConfig:
     return HRPConfig(
         risk_measure=RiskMeasureType.VARIANCE,
         prior_config=shared.prior_config,
-        min_weights=_unit_floor(shared),
-        max_weights=_unit_cap(shared),
+        min_weights=unit_floor(shared),
+        max_weights=unit_cap(shared),
     )
 
 
 def _mean_risk_config(returns: pd.DataFrame, shared: MeanRiskConfig) -> MeanRiskConfig:
-    return _calibrate_risk_aversion(shared, returns)
+    return calibrate_risk_aversion(shared, returns)
 
 
 def _min_risk_config(_returns: pd.DataFrame, shared: MeanRiskConfig) -> MeanRiskConfig:
@@ -160,8 +176,8 @@ def _risk_parity_config(
 ) -> RiskBudgetingConfig:
     return RiskBudgetingConfig(
         prior_config=shared.prior_config,
-        min_weights=_unit_floor(shared),
-        max_weights=_unit_cap(shared),
+        min_weights=unit_floor(shared),
+        max_weights=unit_cap(shared),
     )
 
 
@@ -213,6 +229,28 @@ _FITTERS: dict[CandidateId, _Fitter] = {
         _constant(_RISK_PARITY_LABEL), _risk_parity_config, _fit_risk_parity
     ),
 }
+
+
+def candidate_config(
+    candidate_id: CandidateId, returns: pd.DataFrame, shared: MeanRiskConfig
+) -> HRPConfig | MeanRiskConfig | RiskBudgetingConfig:
+    """Return the configuration a run fits one candidate method with.
+
+    Args:
+        candidate_id: The method to configure.
+        returns: Linear returns, one column per asset; only ``mean_risk`` reads them,
+            to put its risk aversion on the scale of its risk measure.
+        shared: The settings every candidate shares, as in ``ReturnsPanel.config``.
+
+    Returns:
+        The method's own configuration. HRP and risk parity carry the shared bounds
+        per unit of budget.
+
+    Raises:
+        OptimizationError: The solve that ``mean_risk`` calibrates its risk aversion
+            on has no solution.
+    """
+    return _FITTERS[candidate_id].configure(returns, shared)
 
 
 @dataclass(frozen=True)
@@ -399,7 +437,7 @@ def _solved_weights(fitter: _Fitter, config: Any, panel: ReturnsPanel) -> np.nda
     solved = fitter.fit(panel.returns, config)
     if not np.all(np.isfinite(solved)):
         raise ValueError(_NON_FINITE)
-    return _clean_weights(solved, panel.config)
+    return clean_weights(solved, panel.config)
 
 
 def _by_ticker(panel: ReturnsPanel, weights: np.ndarray) -> dict[str, float]:
@@ -416,7 +454,7 @@ def _candidate(
     # Everything from configuring the method to measuring its weights sits in here:
     # one method failing must not cost the user the other three.
     try:
-        config = fitter.configure(panel.returns, panel.config)
+        config = candidate_config(candidate_id, panel.returns, panel.config)
         settings = _settings(config, panel.config)
         weights = _solved_weights(fitter, config, panel)
         by_ticker = _by_ticker(panel, weights)
@@ -560,8 +598,11 @@ __all__ = [
     "CVAR_BETA",
     "SOLVER_FAILED",
     "apply_constraint_check",
+    "candidate_config",
     "compute_candidates",
     "constraint_check_from",
     "get_candidates",
     "recheck_candidates",
+    "unit_cap",
+    "unit_floor",
 ]

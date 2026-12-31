@@ -1493,6 +1493,10 @@ Behaviour changes to know about:
   key when its cell is narrow.
 - **fund**: the frame of `RISK` and `PORT` (chips, reads, computation, painting) moved to
   `fund.tui._views.sourced_view.SourcedView`, which `LIST`, `CORR`, `EST` and `VIEWS` share.
+- **fund**: the run's mapping of a profile onto the optimiser and each candidate's
+  configuration are now public (`fund.tools.optimize.profile_constraints` and
+  `profile_config`, `fund.tools.candidates.candidate_config`), so the cockpit can reuse
+  them. A run computes its candidates as before.
 - **ingestion, fund (BREAKING for upgrades)**: a start on a database that holds data and
   has pending migrations now stops instead of migrating it. Both container entrypoints
   ask `python -m portopt_db.migration_state` before the Alembic upgrade and exit with
