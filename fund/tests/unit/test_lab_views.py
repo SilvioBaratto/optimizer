@@ -9,17 +9,21 @@ more on each day, so its worst days can be counted.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from types import SimpleNamespace
 
 import numpy as np
 import optimizer.views
 import pandas as pd
 import pytest
+from skfolio.exceptions import SolverError
 from sklearn.covariance import ledoit_wolf
 
+from fund import lab_view_figures, lab_views
 from fund.analysis_types import Window
 from fund.lab_types import (
     LabBook,
@@ -720,6 +724,146 @@ def test_a_book_that_gives_no_figures_has_no_result(returns, weights) -> None:
 
     assert analysis.result is None
     assert analysis.names == ()
+
+
+class _GivesUp:
+    """A model whose solver finds no weighting."""
+
+    def fit(self, _: pd.DataFrame) -> None:
+        raise SolverError("made up")
+
+
+def _on_one_day(days: int) -> SimpleNamespace:
+    """A model that "solves" by putting all the weight on the first day."""
+    weights = np.zeros(days)
+    weights[0] = 1.0
+    return SimpleNamespace(
+        fit=lambda _: None,
+        return_distribution_=SimpleNamespace(sample_weight=weights),
+        effective_number_of_scenarios_=1.0,
+    )
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == "fund.lab_views"]
+
+
+def test_a_solver_that_gives_up_before_another_succeeds_is_logged_as_routine(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    build = optimizer.views.build_entropy_pooling
+    monkeypatch.setattr(
+        optimizer.views,
+        "build_entropy_pooling",
+        lambda config: _GivesUp() if config.solver == "TNC" else build(config),
+    )
+    caplog.set_level(logging.INFO, logger="fund.lab_views")
+
+    result = _apply(_noise(), [_returns_view("A", 0.3)])
+
+    assert result.refusal is None
+    [record] = _logged(caplog)
+    assert record.levelno == logging.INFO
+    assert "TNC" in record.getMessage() and "return" in record.getMessage()
+    assert record.exc_info is not None and record.exc_info[0] is SolverError
+
+
+def test_views_no_solver_can_weight_the_days_for_are_logged_with_the_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(optimizer.views, "build_entropy_pooling", lambda _: _GivesUp())
+    caplog.set_level(logging.INFO, logger="fund.lab_views")
+
+    result = _apply(_noise(), [_returns_view("A", 0.3)])
+
+    _assert_refused(result, ViewRefusal.CANNOT_HOLD, (0,))
+    first, last = _logged(caplog)
+    assert (first.levelno, last.levelno) == (logging.INFO, logging.WARNING)
+    assert "CLARABEL" in last.getMessage() and "return" in last.getMessage()
+    assert last.exc_info is not None and last.exc_info[0] is SolverError
+    assert "0.3" not in first.getMessage() + last.getMessage()
+
+
+def test_weights_resting_on_too_few_days_are_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    returns = _noise()
+    monkeypatch.setattr(
+        optimizer.views,
+        "build_entropy_pooling",
+        lambda _: _on_one_day(len(returns)),
+    )
+    caplog.set_level(logging.INFO, logger="fund.lab_views")
+
+    result = _apply(returns, [_returns_view("A", 0.3)])
+
+    _assert_refused(result, ViewRefusal.CANNOT_HOLD, (0,))
+    first, last = _logged(caplog)
+    assert (first.levelno, last.levelno) == (logging.INFO, logging.WARNING)
+    assert "CLARABEL" in last.getMessage() and "too few days" in last.getMessage()
+
+
+def test_views_every_solver_only_claims_to_meet_are_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    build = optimizer.views.build_entropy_pooling
+    monkeypatch.setattr(
+        optimizer.views,
+        "build_entropy_pooling",
+        lambda _: build(optimizer.views.EntropyPoolingConfig()),
+    )
+    caplog.set_level(logging.INFO, logger="fund.lab_views")
+
+    _apply(_noise(), [_returns_view("A", 0.3)])
+
+    first, last = _logged(caplog)
+    assert (first.levelno, last.levelno) == (logging.INFO, logging.WARNING)
+    assert "TNC missed" in first.getMessage()
+    assert "CLARABEL missed" in last.getMessage()
+
+
+def test_a_view_figure_that_is_not_finite_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _apply(_noise(), [_returns_view("A", float("nan"))])
+
+    [record] = _logged(caplog)
+    assert record.levelno == logging.WARNING
+    assert "not finite" in record.getMessage() and "return" in record.getMessage()
+
+
+def test_estimates_that_are_not_finite_are_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        lab_views,
+        "_fitted_moments",
+        lambda *_: (np.full(3, np.nan), np.eye(3)),
+    )
+
+    result = _apply(_noise(), [], method=ViewMethod.BLACK_LITTERMAN)
+
+    assert result.refusal is ViewRefusal.FAILED
+    [record] = _logged(caplog)
+    assert record.levelno == logging.WARNING
+    assert "Black-Litterman" in record.getMessage()
+    assert "not finite" in record.getMessage()
+
+
+def test_one_tail_level_drives_both_the_solver_and_the_figures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lab_views, "TAIL_CONFIDENCE", 0.9)
+    monkeypatch.setattr(lab_view_figures, "TAIL_CONFIDENCE", 0.9)
+    returns = _noise()
+    worst = np.sort(returns["A"].to_numpy())
+    usual = -float(worst[round(0.1 * len(returns))])
+
+    result = _apply(returns, [_view(ViewKind.VALUE_AT_RISK, "A", usual * 1.3)])
+
+    before, after = _viewed(result)
+    assert before == pytest.approx(usual)
+    assert after == pytest.approx(usual * 1.3, abs=0.0025)
 
 
 def test_importing_the_module_loads_no_library() -> None:

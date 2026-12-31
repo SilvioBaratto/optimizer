@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 from fund.lab_types import (
+    EW_MIN_DAYS,
     NEEDS_SHARED_DAYS,
     RETURN_METHODS,
     RISK_METHODS,
@@ -27,7 +28,12 @@ from fund.lab_types import (
 )
 from fund.tui._views.analysis_model import NO_FIGURE, percent
 from fund.tui._views.anr_actions import one_line
-from fund.tui._views.lab_model import PriceColumns, flat_line, shared_sentence
+from fund.tui._views.lab_model import (
+    PriceColumns,
+    counted,
+    flat_line,
+    shared_sentence,
+)
 from fund.tui._views.stored_text import COLUMN_GAP, Column, table_lines, wrap_text
 
 __all__ = [
@@ -72,7 +78,7 @@ _VOLATILITY_TITLE = "Volatility a year"
 _RETURN_TITLE = "Return a year"
 _PORTFOLIO = "Portfolio"
 _CORRELATION = "Average correlation"
-_NEEDS_CELL = "needs 40"
+_NEEDS_CELL = f"needs {EW_MIN_DAYS}"
 _FAILED_CELL = "not computed"
 # Two spreads that differ by less than this differ by rounding alone.
 _SPREAD_ROUNDING = 1e-9
@@ -275,8 +281,8 @@ def working_sentence(names: int, methods: int) -> str:
         The sentence.
     """
     return (
-        f"calculating the estimates of {_counted(names, 'name')} "
-        f"under {_counted(methods, 'method')}…"
+        f"calculating the estimates of {counted(names, 'name')} "
+        f"under {counted(methods, 'method')}…"
     )
 
 
@@ -420,7 +426,3 @@ def _shrunk_spreads_wider(estimates: Estimates) -> bool:
 
 def _spread(by_name: Mapping[str, float]) -> float:
     return max(by_name.values()) - min(by_name.values())
-
-
-def _counted(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"

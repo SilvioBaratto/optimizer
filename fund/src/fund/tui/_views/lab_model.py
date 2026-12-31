@@ -38,6 +38,7 @@ __all__ = [
     "LabSelection",
     "PriceColumns",
     "SavedLists",
+    "counted",
     "flat_line",
     "next_lab_source",
     "nothing_to_show",
@@ -318,6 +319,19 @@ def shared_header_lines(
         left_out_line(book, period, whole=whole),
     )
     return tuple(line for line in lines if line)
+
+
+def counted(count: int, noun: str) -> str:
+    """Write a count with its noun, which takes an ``s`` unless the count is one.
+
+    Args:
+        count: How many there are.
+        noun: The singular, one whose plural only adds an ``s``.
+
+    Returns:
+        Such as ``1 name`` or ``3 views``.
+    """
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def flat_line(flat: Sequence[str]) -> str:

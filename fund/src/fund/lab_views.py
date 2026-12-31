@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -15,6 +15,7 @@ import pandas as pd
 
 from fund.lab_estimates import candidate_marks
 from fund.lab_types import (
+    TAIL_CONFIDENCE,
     Relation,
     View,
     ViewKind,
@@ -138,16 +139,17 @@ def apply_views(
     return _result(case, _entropy_pooling(case))
 
 
-def _guarded(solve: Callable[[], _Applied], unsolved: _Applied) -> _Applied:
+def _guarded(step: str, solve: Callable[[], _Applied], unsolved: _Applied) -> _Applied:
     """Run a step of the library, falling back to ``unsolved`` as a failure."""
     try:
         applied = solve()
     # The library raises many kinds on data it cannot use, none worth showing.
     except Exception:
-        _log.warning("views: could not be applied", exc_info=True)
+        _log.warning("views: %s could not be computed", step, exc_info=True)
     else:
         if applied.is_finite():
             return applied
+        _log.warning("views: %s gave figures that are not finite", step)
     return replace(unsolved, refusal=ViewRefusal.FAILED)
 
 
@@ -164,11 +166,21 @@ def _entropy_pooling(case: _Case) -> _Applied:
         case.history.moments(), {index: (now, None) for index, now in current.items()}
     )
     targets = {index: _target(case.views[index], now) for index, now in current.items()}
-    return _guarded(lambda: _pooled(case, unsolved, targets), unsolved)
+    return _guarded(
+        "entropy pooling", lambda: _pooled(case, unsolved, targets), unsolved
+    )
+
+
+def _kinds(case: _Case, positions: Iterable[int]) -> str:
+    """Name what some views are about, for the log: no names, no figures."""
+    return ", ".join(sorted({case.views[index].kind.value for index in positions}))
 
 
 def _pooled(case: _Case, unsolved: _Applied, targets: Mapping[int, float]) -> _Applied:
     if not np.isfinite(list(targets.values())).all():
+        _log.warning(
+            "views: a target of the %s views is not finite", _kinds(case, targets)
+        )
         return replace(unsolved, refusal=ViewRefusal.FAILED)
     bounds = {
         index: (
@@ -199,11 +211,30 @@ def _solved(
     outcome = replace(unsolved, unmet=tuple(sent), refusal=ViewRefusal.CANNOT_HOLD)
     for solver in _SOLVERS:
         solved = _reweighted(case, targets, sent, solver)
-        if solved is not None:
-            outcome = _checked(case, unsolved, targets, *solved)
-            if outcome.refusal is None:
-                break
+        if solved is None:
+            continue
+        outcome = _checked(case, unsolved, targets, *solved)
+        if outcome.refusal is None:
+            break
+        _log_solver_failure(solver, "missed", _kinds(case, outcome.unmet))
     return outcome
+
+
+def _log_solver_failure(
+    solver: str, failure: str, kinds: str, *, with_error: bool = False
+) -> None:
+    """Log that one solver did not meet the views."""
+    # A solver that a later one makes up for is routine; the last one failing is what
+    # leaves the user without figures.
+    level = logging.WARNING if solver == _SOLVERS[-1] else logging.INFO
+    _log.log(
+        level,
+        "views: solver %s %s the %s views",
+        solver,
+        failure,
+        kinds,
+        exc_info=with_error,
+    )
 
 
 def _clashing_shortfalls(case: _Case, targets: Mapping[int, float]) -> tuple[int, ...]:
@@ -243,10 +274,14 @@ def _reweighted(
     try:
         model.fit(_labelled(returns))
     except SolverError:
+        _log_solver_failure(
+            solver, "could not meet", _kinds(case, sent), with_error=True
+        )
         return None
     weights = np.asarray(model.return_distribution_.sample_weight, dtype=float)
     effective_days = float(model.effective_number_of_scenarios_)
     if effective_days < _MIN_EFFECTIVE_DAYS:
+        _log_solver_failure(solver, "left too few days for", _kinds(case, sent))
         return None
     return replace(case.history, weights=weights), effective_days
 
@@ -263,17 +298,19 @@ def _pooling_config(
         bound = _daily(view.kind, targets[index], case.history.periods)
         written[view.kind][_expression(view, case.placed[index], bound)] = None
 
-    def of(kind: ViewKind) -> tuple[str, ...] | None:
+    def written_views_of(kind: ViewKind) -> tuple[str, ...] | None:
         return tuple(written[kind]) or None
 
     return EntropyPoolingConfig(
-        mean_views=of(ViewKind.RETURN),
-        variance_views=of(ViewKind.VOLATILITY),
-        correlation_views=of(ViewKind.CORRELATION),
-        skew_views=of(ViewKind.SKEW),
-        kurtosis_views=of(ViewKind.KURTOSIS),
-        value_at_risk_views=of(ViewKind.VALUE_AT_RISK),
-        cvar_views=of(ViewKind.SHORTFALL),
+        mean_views=written_views_of(ViewKind.RETURN),
+        variance_views=written_views_of(ViewKind.VOLATILITY),
+        correlation_views=written_views_of(ViewKind.CORRELATION),
+        skew_views=written_views_of(ViewKind.SKEW),
+        kurtosis_views=written_views_of(ViewKind.KURTOSIS),
+        value_at_risk_views=written_views_of(ViewKind.VALUE_AT_RISK),
+        cvar_views=written_views_of(ViewKind.SHORTFALL),
+        value_at_risk_beta=TAIL_CONFIDENCE,
+        cvar_beta=TAIL_CONFIDENCE,
         solver=solver,
     )
 
@@ -350,7 +387,11 @@ def _black_litterman(
         1.0 if case.held is None else case.held,
         index=_labelled(case.history.returns).columns,
     )
-    started = _guarded(lambda: _estimated(case, config, market), _Applied(None))
+    started = _guarded(
+        "the Black-Litterman start",
+        lambda: _estimated(case, config, market),
+        _Applied(None),
+    )
     before = started.before
     if before is None:
         return started
@@ -363,7 +404,11 @@ def _black_litterman(
     unsolved = replace(started, viewed=viewed)
     if not black_litterman_allows([case.views[index] for index in case.placed]):
         return replace(unsolved, refusal=ViewRefusal.NEEDS_ENTROPY_POOLING)
-    return _guarded(lambda: _posterior(case, before, current, config, market), unsolved)
+    return _guarded(
+        "the Black-Litterman views",
+        lambda: _posterior(case, before, current, config, market),
+        unsolved,
+    )
 
 
 def _estimated(

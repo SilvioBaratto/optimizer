@@ -7,10 +7,12 @@ deviation and correlation can be read off their loads.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping, Sequence
 
 import numpy as np
+import optimizer.moments
 import pandas as pd
 import pytest
 from optimizer.moments import CovEstimatorType, MuEstimatorType
@@ -246,6 +248,56 @@ def test_an_ew_run_marks_ew() -> None:
 @pytest.mark.parametrize("recorded", [None, "nonsense"])
 def test_an_unknown_run_marks_the_default_as_default(recorded: str | None) -> None:
     assert candidate_marks(recorded) == ("empirical", "ledoit_wolf", True)
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == "fund.lab_estimates"]
+
+
+def test_a_recorded_method_that_is_not_known_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    candidate_marks("nonsense")
+
+    [record] = _logged(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None and record.exc_info[0] is ValueError
+
+
+def test_no_recorded_method_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    candidate_marks(None)
+
+    assert _logged(caplog) == []
+
+
+class _NotFinite:
+    """A covariance estimator whose every figure is not a number."""
+
+    def fit(self, returns: pd.DataFrame) -> _NotFinite:
+        self.covariance_ = np.full((returns.shape[1], returns.shape[1]), np.nan)
+        return self
+
+
+def test_a_method_whose_figures_are_not_finite_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        optimizer.moments, "build_cov_estimator", lambda _: _NotFinite()
+    )
+
+    figures = estimates(
+        _two_names(),
+        None,
+        return_methods=(),
+        risk_methods=("ledoit_wolf",),
+        periods=_PERIODS,
+    )
+
+    assert figures.risk_failure("ledoit_wolf") == METHOD_FAILED
+    [record] = _logged(caplog)
+    assert record.levelno == logging.WARNING
+    assert "risk:ledoit_wolf" in record.getMessage()
+    assert "not finite" in record.getMessage()
 
 
 @pytest.mark.parametrize("recorded", list(MomentsEstimator))

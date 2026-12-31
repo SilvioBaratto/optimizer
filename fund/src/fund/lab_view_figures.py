@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from fund.lab_types import Relation, Subject, View, ViewKind
+from fund.lab_types import TAIL_CONFIDENCE, Relation, Subject, View, ViewKind
 
 _Array = npt.NDArray[np.floating[Any]]
 # The column and coefficient of each name a view is about.
@@ -30,8 +30,6 @@ TOLERANCES: Mapping[ViewKind, float] = MappingProxyType(
         ViewKind.SHORTFALL: 0.001,
     }
 )
-# The level of both tail measures, the library's default for its views.
-_CONFIDENCE = 0.95
 # The library meets a share of the weight far more closely than this.
 _WEIGHT_SLACK = 1e-5
 
@@ -238,7 +236,7 @@ class History:
         # Loads skfolio, which importing this module must not.
         from skfolio.measures import cvar
 
-        return float(cvar(series, beta=_CONFIDENCE, sample_weight=self.weights))
+        return float(cvar(series, beta=TAIL_CONFIDENCE, sample_weight=self.weights))
 
 
 def _tail_losses(series: _Array, weights: _Array) -> tuple[float, float]:
@@ -248,7 +246,7 @@ def _tail_losses(series: _Array, weights: _Array) -> tuple[float, float]:
     usual reading takes the next day and solver noise would decide which.
     """
     order = np.argsort(series, kind="stable")
-    tail = 1.0 - _CONFIDENCE
+    tail = 1.0 - TAIL_CONFIDENCE
     days = np.searchsorted(
         np.cumsum(weights[order]), [tail + _WEIGHT_SLACK, tail - _WEIGHT_SLACK]
     )

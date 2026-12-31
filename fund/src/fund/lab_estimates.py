@@ -64,6 +64,7 @@ def _attempt(
     else:
         if all(np.isfinite(part).all() for part in figures if part is not None):
             return figures
+        _log.warning("estimates: %s gave figures that are not finite", key)
     failed[key] = METHOD_FAILED
     return None
 
@@ -283,6 +284,13 @@ def candidate_marks(candidate_method: str | None) -> tuple[str, str, bool]:
     try:
         recorded = MomentsEstimator(candidate_method)
     except ValueError:
+        # Nothing recorded is ordinary; a recorded value nobody knows is not.
+        if candidate_method is not None:
+            _log.warning(
+                "estimates: the run's moment estimator is not known; marking the "
+                "default",
+                exc_info=True,
+            )
         return (*MOMENT_ESTIMATOR_MAP[MomentsEstimator.LEDOIT_WOLF], True)
     return (*MOMENT_ESTIMATOR_MAP[recorded], False)
 

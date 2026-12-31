@@ -28,6 +28,7 @@ __all__ = [
     "RISK_FAILURE",
     "RISK_METHODS",
     "SLOW_LIMITS",
+    "TAIL_CONFIDENCE",
     "CorrAnalysis",
     "CorrFigure",
     "CorrView",
@@ -53,6 +54,10 @@ __all__ = [
 ]
 
 MAX_LIST_NAMES = 200
+
+# The level of the tail losses a view can be typed on. It is defined once so that the
+# solver, the figures measured and the words on screen cannot disagree.
+TAIL_CONFIDENCE = 0.95
 
 
 class ViewKind(str, Enum):

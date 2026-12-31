@@ -8,6 +8,7 @@ from typing import Any
 
 from fund.analysis_types import Period
 from fund.lab_types import (
+    EW_MIN_DAYS,
     NEEDS_SHARED_DAYS,
     RETURN_METHODS,
     RISK_METHODS,
@@ -160,6 +161,18 @@ def test_a_failed_method_shows_why_in_its_column() -> None:
     assert f"EW, regime EW: {NEEDS_SHARED_DAYS}" in text
     assert f"graphical lasso: {_FAILED}" in text
     assert NEEDS_SHARED_DAYS == "Needs 40 shared days."
+
+
+def test_the_short_history_cell_names_the_days_the_method_needs() -> None:
+    figures = _figures(
+        returns_by_method={},
+        portfolio_return={},
+        failed={"return:ew": NEEDS_SHARED_DAYS},
+    )
+
+    rows = estimate_rows(figures, _DEFAULT, width=80)
+
+    assert f"needs {EW_MIN_DAYS}" in "\n".join(rows)
 
 
 def test_a_side_with_every_method_failed_still_has_its_table() -> None:

@@ -243,7 +243,9 @@ The entries under Security affect privacy or configuration and come first.
   deletes lists, with their views (types in `fund.lab_types`; a record that cannot be read is
   not listed), `fund.observe_lab.lab_book` reads the prices and stored facts of a source, and
   `fund.lab_measures.list_rows`, `fund.lab_correlation.correlation_view`,
-  `fund.lab_estimates.estimates` and `fund.lab_views.apply_views` compute the figures.
+  `fund.lab_estimates.estimates` and `fund.lab_views.apply_views` compute the figures. A
+  method or a solver that gives none is logged: a solver that a later one makes up for at
+  INFO, everything else at WARNING.
 - **fund**: the cockpit registers two functions, `RISK` (risk) and `PORT` (portfolio
   analytics), in a new Analytics menu; neither takes an
   instrument. They analyse the header portfolio's holdings or a candidate of its latest run

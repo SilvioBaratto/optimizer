@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 from fund.lab_types import (
+    TAIL_CONFIDENCE,
     Relation,
     Subject,
     View,
@@ -28,7 +29,12 @@ from fund.lab_types import (
 from fund.tui._views.analysis_model import PART_GAP, PERCENT_FACTOR, percent
 from fund.tui._views.anr_actions import one_line
 from fund.tui._views.est_model import RETURN_LABELS, RISK_LABELS
-from fund.tui._views.lab_model import PriceColumns, flat_line, shared_sentence
+from fund.tui._views.lab_model import (
+    PriceColumns,
+    counted,
+    flat_line,
+    shared_sentence,
+)
 from fund.tui._views.stored_text import CURSOR_WIDTH, Column, table_lines
 from fund.tui._views.views_form_model import PERCENT_KINDS, TIMES
 
@@ -90,8 +96,8 @@ _FIGURE_WORDS = MappingProxyType(
         ViewKind.CORRELATION: "correlation",
         ViewKind.SKEW: "skew of daily returns",
         ViewKind.KURTOSIS: "kurtosis of daily returns",
-        ViewKind.VALUE_AT_RISK: "value at risk (1 day, 95%)",
-        ViewKind.SHORTFALL: "expected shortfall (1 day, 95%)",
+        ViewKind.VALUE_AT_RISK: f"value at risk (1 day, {TAIL_CONFIDENCE:.0%})",
+        ViewKind.SHORTFALL: f"expected shortfall (1 day, {TAIL_CONFIDENCE:.0%})",
     }
 )
 _YEARLY = frozenset({ViewKind.RETURN, ViewKind.VOLATILITY})
@@ -463,10 +469,6 @@ def footnotes(
     return tuple(notes)
 
 
-def _counted(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
-
-
 def working_sentence(names: int, views: int, method: ViewMethod) -> str:
     """Say what is being worked out.
 
@@ -480,8 +482,8 @@ def working_sentence(names: int, views: int, method: ViewMethod) -> str:
         view its first solver misses is tried by a slower one.
     """
     if not views:
-        return f"working out the figures of {_counted(names, 'name')}…"
-    applying = f"applying {_counted(views, 'view')} to {_counted(names, 'name')}"
+        return f"working out the figures of {counted(names, 'name')}…"
+    applying = f"applying {counted(views, 'view')} to {counted(names, 'name')}"
     if method is ViewMethod.BLACK_LITTERMAN:
         return f"{applying} by Black-Litterman…"
     return f"{applying} by entropy pooling; this can take 20 seconds…"

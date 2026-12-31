@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from fund.lab_types import Relation, Subject, View, ViewKind
+from fund.lab_types import TAIL_CONFIDENCE, Relation, Subject, View, ViewKind
 from fund.tui._views.analysis_model import PERCENT_FACTOR
 from fund.tui._views.anr_actions import one_line
 
@@ -60,14 +60,20 @@ _RELATION_OPTIONS: tuple[tuple[str, Relation], ...] = (
 _NOT_NEGATIVE = frozenset(
     {ViewKind.VOLATILITY, ViewKind.VALUE_AT_RISK, ViewKind.SHORTFALL}
 )
+_TAIL_LEVEL = f"{TAIL_CONFIDENCE:.0%}"
+_TAIL_DAYS = f"1 day in {round(1 / (1 - TAIL_CONFIDENCE))}"
 _HINTS = {
     ViewKind.RETURN: "Compared with another: the first beats the second by the figure.",
     ViewKind.VOLATILITY: "",
     ViewKind.CORRELATION: "",
     ViewKind.SKEW: "Of daily returns.",
     ViewKind.KURTOSIS: "Of daily returns; a normal distribution has 3.",
-    ViewKind.VALUE_AT_RISK: "One day, 95%: the loss that 1 day in 20 goes beyond.",
-    ViewKind.SHORTFALL: "One day, 95%: the average loss of the worst 1 day in 20.",
+    ViewKind.VALUE_AT_RISK: (
+        f"One day, {_TAIL_LEVEL}: the loss that {_TAIL_DAYS} goes beyond."
+    ),
+    ViewKind.SHORTFALL: (
+        f"One day, {_TAIL_LEVEL}: the average loss of the worst {_TAIL_DAYS}."
+    ),
 }
 _SECTOR_HINT = "A sector: the plain average of its names."
 _NOTHING = "(nothing)"

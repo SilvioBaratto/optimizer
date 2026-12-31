@@ -13,6 +13,7 @@ import pytest
 
 from fund.analysis_types import Period
 from fund.lab_types import (
+    TAIL_CONFIDENCE,
     Relation,
     Subject,
     View,
@@ -29,6 +30,7 @@ from fund.tui._views.views_form_model import (
     FormError,
     FormNames,
     form_names,
+    kind_hint,
     multiple_allowed,
     other_options,
     relation_options,
@@ -303,6 +305,16 @@ def test_the_units_follow_the_kind() -> None:
 )
 def test_views_read_as_sentences(view, sentence) -> None:
     assert view_sentence(view) == sentence
+
+
+@pytest.mark.parametrize("kind", [ViewKind.VALUE_AT_RISK, ViewKind.SHORTFALL])
+def test_the_tail_level_on_screen_is_the_one_computed_with(kind: ViewKind) -> None:
+    level = f"{TAIL_CONFIDENCE:.0%}"
+    hint = kind_hint(kind, sector=False)
+
+    assert f"(1 day, {level})" in view_sentence(_view(kind, value=0.03))
+    assert f"One day, {level}:" in hint
+    assert f"1 day in {round(1 / (1 - TAIL_CONFIDENCE))}" in hint
 
 
 def test_names_are_cleaned_and_never_markup() -> None:
