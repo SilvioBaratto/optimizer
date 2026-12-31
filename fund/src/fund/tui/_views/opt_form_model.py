@@ -24,6 +24,7 @@ from fund.lab_types import RETURN_METHODS, RISK_METHODS
 from fund.opt_rules import RowContext, greyed, row_values, settings_of
 from fund.opt_types import (
     LABEL_CHARS,
+    MIN_STACK_MEMBERS,
     OBJECTIVES,
     RADIUS_RANGE,
     RISK_MEASURES,
@@ -81,7 +82,6 @@ OPTIMISER_NAMES: Mapping[Optimiser, str] = MappingProxyType(
     {each: words[0].upper() + words[1:] for each, words in OPTIMISER_WORDS.items()}
 )
 
-_MIN_STACK_MEMBERS = 2
 _NAME_WIDTH = 32
 _YEARLY_RISKS = frozenset(
     {"variance", "semi_variance", "standard_deviation", "semi_deviation"}
@@ -524,7 +524,7 @@ class RowForm:
                 sector, the floor is above the cap, or a stack has under two members.
         """
         optimiser = self.row.optimiser
-        if optimiser is Optimiser.STACKING and len(members) < _MIN_STACK_MEMBERS:
+        if optimiser is Optimiser.STACKING and len(members) < MIN_STACK_MEMBERS:
             raise FormError("A stack needs two or more member rows.")
         typed_row = replace(
             self.row,

@@ -15,7 +15,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from fund.lab_types import SLOW_LIMITS, Grouping, Similarity, ViewMethod, ViewStart
-from fund.opt_types import RISK_MEASURES, Optimiser, OptRow, SettingValue
+from fund.opt_types import (
+    DEFAULT_MU_CONFIDENCE,
+    RISK_MEASURES,
+    Optimiser,
+    OptRow,
+    SettingValue,
+)
 
 if TYPE_CHECKING:
     from fund.schemas.constraint_set import ConstraintSet
@@ -227,7 +233,7 @@ _DEFAULTS: Mapping[str, SettingValue] = MappingProxyType(
         "returns_method": "empirical",
         "risk_method": "ledoit_wolf",
         "views_start": ViewStart.CANDIDATES.value,
-        "mu_confidence": 0.95,
+        "mu_confidence": DEFAULT_MU_CONFIDENCE,
         "risk_uncertain": False,
         "radius": 5e-4,
         "similarity": Similarity.PEARSON.value,

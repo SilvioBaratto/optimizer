@@ -60,7 +60,12 @@ from fund.lab_optimise_kwargs import (
     typed_pairs,
 )
 from fund.lab_types import Grouping, Similarity
-from fund.opt_types import Optimiser, OptRow, SettingValue
+from fund.opt_types import (
+    DEFAULT_MU_CONFIDENCE,
+    Optimiser,
+    OptRow,
+    SettingValue,
+)
 from fund.schemas.candidates import CandidateId
 from fund.tools._base import per_period_rate
 from fund.tools.candidates import candidate_config
@@ -238,7 +243,7 @@ def _mean_risk(setup: RowSetup) -> Any:
 
 
 def _robust(setup: RowSetup) -> Any:
-    confidence = cast("float", setup.values.get("mu_confidence", 0.95))
+    confidence = cast("float", setup.values.get("mu_confidence", DEFAULT_MU_CONFIDENCE))
     uncertain_risk = None
     if setup.values.get("risk_uncertain"):
         uncertain_risk = CovarianceUncertaintySetConfig()

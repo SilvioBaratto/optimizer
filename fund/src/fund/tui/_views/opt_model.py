@@ -535,4 +535,4 @@ def _weight_lines(
 
 def _weight(weight: float) -> str:
     # Rounded, a weight just under the threshold would read as a name that is held.
-    return "<0.1%" if weight < HELD_FROM else percent(weight)
+    return f"<{_share(HELD_FROM)}" if weight < HELD_FROM else percent(weight)

@@ -19,9 +19,11 @@ if TYPE_CHECKING:
     from fund.schemas.constraint_set import ConstraintSet
 
 __all__ = [
+    "DEFAULT_MU_CONFIDENCE",
     "HELD_FROM",
     "LABEL_CHARS",
     "MAX_ROWS",
+    "MIN_STACK_MEMBERS",
     "OBJECTIVES",
     "RADIUS_RANGE",
     "RISK_MEASURES",
@@ -46,6 +48,13 @@ HELD_FROM = 0.001
 
 # The radius robust CVaR takes. The form and the computation both refuse outside it.
 RADIUS_RANGE = (1e-4, 2e-3)
+
+# The confidence of a robust row's return set. A row that minimises risk does not show
+# it, and the library's set is still built at this one.
+DEFAULT_MU_CONFIDENCE = 0.95
+
+# The fewest rows a stacking row combines.
+MIN_STACK_MEMBERS = 2
 
 # The most characters of a row's label; the form and the store cut to the same.
 LABEL_CHARS = 40
