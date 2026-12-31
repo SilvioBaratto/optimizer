@@ -7,6 +7,7 @@ setting acts.
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 import sys
 import textwrap
@@ -90,6 +91,7 @@ _RATIO = _mr("maximize_ratio")
 _UTILITY = _mr("maximize_utility")
 _MIN = _mr("minimize_risk")
 _MAX = _mr("maximize_return")
+_CEILING = {"most_risk": 0.02}
 _EP = {"views_method": "entropy_pooling"}
 _BL = {"views_method": "black_litterman"}
 
@@ -123,11 +125,18 @@ _GREYED: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_MR, _RATIO, {}, "risk_aversion"),
     (_HRP, {}, {}, "risk_aversion"),
     (_MR, _UTILITY, {}, "risk_free_rate"),
-    (_MR, _MAX, {}, "risk_measure"),
-    (_ROBUST, _MAX, {}, "risk_measure"),
+    *[
+        (optimiser, _mr("maximize_return", "cvar"), {}, key)
+        for optimiser in (_MR, _ROBUST)
+        for key in ("risk_measure", "tail_level")
+    ],
+    (_MR, _MAX, {}, "risk_method"),
+    (_ROBUST, _MAX, {}, "risk_method"),
+    (_MR, _mr("maximize_return", "cvar", **_CEILING), {}, "risk_method"),
+    (_MR, _mr("maximize_return", **_CEILING), {}, "tail_level"),
     (_MR, _MIN, {}, "tail_level"),
+    (_MR, _mr("minimize_risk", "max_drawdown"), {}, "tail_level"),
     (_HRP, {}, {}, "tail_level"),
-    (_MR, _mr("minimize_risk", "cdar"), {}, "tail_level"),
     (_MR, _MIN, {}, "most_risk"),
     (_MR, _MAX, {}, "least_return"),
     (_MR, _MIN, {}, "most_names"),
@@ -138,7 +147,6 @@ _GREYED: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_MR, _mr("minimize_risk", "cvar"), {}, "returns_method"),
     (_BUDGET, {}, {}, "returns_method"),
     (_MR, {**_RATIO, **_EP}, {}, "returns_method"),
-    (_MR, _MAX, {}, "risk_method"),
     (_MR, _mr("minimize_risk", "cvar"), {}, "risk_method"),
     (_HRP, {"risk_measure": "cvar"}, {}, "risk_method"),
     (_EQUAL, {}, {}, "risk_method"),
@@ -154,7 +162,9 @@ _GREYED: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_HRP, {"risk_measure": "max_drawdown"}, {}, "views_method"),
     (_HERC, {"risk_measure": "gini_mean_difference"}, {}, "views_method"),
     (_MR, {**_mr("minimize_risk", "cvar"), **_BL}, {}, "views_method"),
-    (_MR, {**_mr("maximize_ratio", "cdar"), **_BL}, {}, "views_method"),
+    (_ROBUST, {**_mr("minimize_risk", "cdar"), **_BL}, {}, "views_method"),
+    (_HRP, {"risk_measure": "cvar", **_BL}, {}, "views_method"),
+    (_HERC, {"risk_measure": "cdar", **_BL}, {}, "views_method"),
     (_DRCVAR, _BL, {}, "views_method"),
     (_MR, {**_RATIO, **_BL}, {"black_litterman_ok": False}, "views_method"),
     (_MR, {**_RATIO, **_EP}, {}, "views_start"),
@@ -186,8 +196,25 @@ _ACTS: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_DRCVAR, {}, {}, "risk_aversion"),
     (_MR, _RATIO, {}, "risk_free_rate"),
     (_MR, _MIN, {}, "risk_measure"),
-    (_MR, _mr("minimize_risk", "cvar"), {}, "tail_level"),
+    *[
+        (_MR, _mr("minimize_risk", measure), {}, "tail_level")
+        for measure in ("cvar", "evar", "cdar", "edar")
+    ],
     (_DRCVAR, {}, {}, "tail_level"),
+    *[
+        (optimiser, _mr("maximize_return", "cvar", **_CEILING), {}, key)
+        for optimiser in (_MR, _ROBUST)
+        for key in ("risk_measure", "tail_level")
+    ],
+    (_MR, _mr("maximize_return", **_CEILING), {}, "risk_method"),
+    (_MR, _mr("maximize_return", "standard_deviation", **_CEILING), {}, "risk_method"),
+    # A tail measure ignores Black-Litterman, but the expected return does not.
+    *[
+        (optimiser, {**_mr(objective, "cvar"), **_BL}, {}, key)
+        for optimiser in (_MR, _ROBUST)
+        for objective in ("maximize_return", "maximize_utility", "maximize_ratio")
+        for key in ("views_method", "views_start")
+    ],
     (_MR, _MAX, {}, "most_risk"),
     (_MR, _MIN, {}, "least_return"),
     *[
@@ -236,7 +263,7 @@ _ACTS: list[tuple[Optimiser, dict[str, Any], dict[str, Any], str]] = [
     (_HRP, {"similarity": "pearson"}, {"names": 5000}, "similarity"),
     (_MR, {**_MIN, "risk_method": "graphical_lasso_cv"}, {"names": 300}, "risk_method"),
     # Views that cannot act leave the row's own estimates in use.
-    (_MR, {**_mr("maximize_ratio", "cvar"), **_BL}, {}, "returns_method"),
+    (_MR, {**_RATIO, **_BL}, {"black_litterman_ok": False}, "returns_method"),
     (_MR, {**_MIN, **_EP}, {"has_views": False}, "risk_method"),
 ]
 
@@ -263,6 +290,29 @@ def test_a_setting_that_acts_is_not_greyed(
     key: str,
 ) -> None:
     assert key not in greyed(optimiser, values, _context(**changes))
+
+
+def test_a_tail_level_is_offered_where_the_library_has_one() -> None:
+    with_a_level = {
+        field.name.removesuffix("_beta")
+        for field in dataclasses.fields(MeanRiskConfig)
+        if field.name.endswith("_beta")
+    }
+
+    offered = {
+        measure
+        for measure in RISK_MEASURES
+        if "tail_level" not in greyed(_MR, _mr("minimize_risk", measure), _context())
+    }
+
+    assert offered == with_a_level
+
+
+def test_a_maximum_return_row_says_what_would_bring_its_measure_in() -> None:
+    reasons = greyed(_MR, _mr("maximize_return", "cvar"), _context())
+
+    assert "most risk" in reasons["risk_measure"]
+    assert "most risk" in reasons["tail_level"]
 
 
 def test_the_turnover_reason_is_worded_most_change_per_name() -> None:

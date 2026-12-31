@@ -36,6 +36,8 @@ _MAX_RATIO = "maximize_ratio"
 _VARIANCE = "variance"
 _CVAR = "cvar"
 _GINI = "gini_mean_difference"
+# The measures the library has a confidence level for.
+_MEASURES_WITH_A_LEVEL = frozenset({_CVAR, "evar", "cdar", "edar"})
 
 _COVARIANCE_MEASURES = frozenset({_VARIANCE, "standard_deviation"})
 # The library measures these below or around the expected return, so it moves them.
@@ -47,8 +49,8 @@ _MEASURES_AROUND_THE_MEAN = frozenset(
         "first_lower_partial_moment",
     }
 )
-# Read from the days alone, so Black-Litterman, which moves only the mean and the
-# covariance, cannot move them.
+# Read from the days alone: Black-Litterman, which moves only the mean and the
+# covariance, cannot move them, though it still moves a row's expected return.
 _TAIL_MEASURES = (
     frozenset(RISK_MEASURES) - _COVARIANCE_MEASURES - _MEASURES_AROUND_THE_MEAN
 )
@@ -354,6 +356,15 @@ class _Case:
         return self.values.get("risk_measure")
 
     @property
+    def measure_acts(self) -> bool:
+        # A row that maximises return reads its measure only as the ceiling on risk.
+        return self.objective != _MAX_RETURN or "most_risk" in self.values
+
+    @property
+    def fitted_on_risk_alone(self) -> bool:
+        return self.objective == _MIN_RISK or self.optimiser in _HRP_AND_HERC
+
+    @property
     def under_views(self) -> bool:
         return "views_method" in self.values and _views_ban(self) is None
 
@@ -378,8 +389,9 @@ def _takes_risk_aversion(case: _Case) -> bool:
     return case.optimiser is Optimiser.ROBUST_CVAR or case.objective == _MAX_UTILITY
 
 
-def _takes_tail_level(case: _Case) -> bool:
-    return case.optimiser is Optimiser.ROBUST_CVAR or case.measure == _CVAR
+def _has_tail_level(case: _Case) -> bool:
+    robust_cvar = case.optimiser is Optimiser.ROBUST_CVAR
+    return robust_cvar or case.measure in _MEASURES_WITH_A_LEVEL
 
 
 def _takes_returns_method(case: _Case) -> bool:
@@ -391,7 +403,7 @@ def _takes_returns_method(case: _Case) -> bool:
 def _takes_risk_method(case: _Case) -> bool:
     by_covariance = case.measure in _COVARIANCE_MEASURES
     if case.mean_risk:
-        return by_covariance and case.objective != _MAX_RETURN
+        return by_covariance and case.measure_acts
     if case.optimiser in _HRP_AND_HERC:
         return by_covariance
     return case.optimiser in _ALWAYS_TAKE_RISK_METHOD
@@ -422,8 +434,9 @@ def _most_names_ban(case: _Case) -> str | None:
 
 
 def _blending_ban(case: _Case) -> str | None:
-    if case.optimiser is Optimiser.ROBUST_CVAR or case.measure in _TAIL_MEASURES:
-        return "Black-Litterman does not act on a tail measure; entropy pooling does."
+    unmoved = case.fitted_on_risk_alone and case.measure in _TAIL_MEASURES
+    if case.optimiser is Optimiser.ROBUST_CVAR or unmoved:
+        return "Black-Litterman cannot move this tail measure; entropy pooling can."
     if not case.context.black_litterman_ok:
         return "Black-Litterman takes only return views that say 'is'."
     return None
@@ -440,8 +453,7 @@ def _views_ban(case: _Case) -> str | None:
         return "This optimiser does not take your views."
     if not case.context.has_views:
         return "No views are typed on VIEWS for this source."
-    narrow = case.objective == _MIN_RISK or case.optimiser in _HRP_AND_HERC
-    if narrow and case.measure in _POOLING_BLIND_MEASURES:
+    if case.fitted_on_risk_alone and case.measure in _POOLING_BLIND_MEASURES:
         return "Your views cannot move this risk measure on this row."
     if case.values.get("views_method") == ViewMethod.BLACK_LITTERMAN.value:
         return _blending_ban(case)
@@ -565,16 +577,17 @@ _RULES: tuple[tuple[tuple[str, ...], _Rule], ...] = (
         ),
     ),
     (
-        ("risk_measure",),
+        ("tail_level",),
         _unless(
-            lambda case: case.objective != _MAX_RETURN,
-            "A row that maximises return does not weigh a risk measure.",
+            _has_tail_level,
+            "A tail confidence level acts only with CVaR, EVaR, CDaR or EDaR.",
         ),
     ),
     (
-        ("tail_level",),
+        ("risk_measure", "tail_level"),
         _unless(
-            _takes_tail_level, "A tail confidence level is offered only with CVaR."
+            lambda case: case.measure_acts,
+            "A row that maximises return reads this only with a most risk ceiling.",
         ),
     ),
     (
@@ -787,8 +800,7 @@ def _robust_cvar_too_large(case: _Case) -> str | None:
 
 def _measures_in_use(case: _Case) -> list[SettingValue | None]:
     measures = [case.values.get("inner_measure"), case.values.get("outer_measure")]
-    # A row that maximises return reads its measure only for a ceiling on the risk.
-    if case.objective != _MAX_RETURN or "most_risk" in case.values:
+    if case.measure_acts:
         measures.append(case.measure)
     return measures
 

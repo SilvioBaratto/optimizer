@@ -181,7 +181,9 @@ The entries under Security affect privacy or configuration and come first.
   `fund.opt_rules`; no screen uses them yet): the fourteen optimisers, the settings each one
   has, which settings are greyed with the reason because they would do nothing or change
   meaning on a row, and which rows are not computed. The first four rows take from a
-  portfolio's profile what the run's four candidates take.
+  portfolio's profile what the run's four candidates take. A tail confidence level acts with
+  CVaR, EVaR, CDaR and EDaR; a row that maximises return reads its risk measure only under a
+  most-risk ceiling.
 - **fund**: four new screens in the Analytics menu, `LIST`, `CORR`, `EST` and `VIEWS`, for
   thirty-six functions in all; none takes an instrument. They work on a saved list, the
   holdings or a candidate of the latest run, and share that choice, the window and the names
