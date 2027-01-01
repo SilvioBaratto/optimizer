@@ -17,6 +17,7 @@ from fund.opt_types import (
     Optimiser,
     OptRow,
     RowResult,
+    frontier_row,
 )
 from fund.tui._views.front_model import (
     MEASURES,
@@ -32,7 +33,6 @@ from fund.tui._views.front_model import (
     chart_parts,
     curve_kinds,
     curve_refusal,
-    frontier_row,
     legend_entries,
     limits_of,
     list_lines,

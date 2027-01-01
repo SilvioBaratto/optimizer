@@ -29,13 +29,13 @@ from fund.lab_optimise_models import RowSetup, mean_risk_parts
 from fund.lab_optimise_reasons import failure_reason
 from fund.opt_rules import profile_values
 from fund.opt_types import (
+    FRONTIER_SUBJECT,
     RISK_MEASURES,
     Curve,
     CurveKind,
     CurvePoint,
     FrontierChoice,
-    Optimiser,
-    OptRow,
+    frontier_row,
     held_out_days,
 )
 
@@ -51,7 +51,6 @@ _MOST_POINTS = 20
 # Expected returns this close are one target, and weights this close one portfolio.
 _SAME_EXPECTED_RETURN = 1e-9
 _SAME_WEIGHTS = 1e-4
-_SUBJECT = "the frontier"
 _NO_NAME_GAINS = "No name is expected to gain, so there is no frontier."
 _TOO_FEW_KEPT_BACK = (
     f"Fewer than {MIN_SHARED_DAYS} days are kept back to measure it on."
@@ -59,7 +58,6 @@ _TOO_FEW_KEPT_BACK = (
 _MOST_NAMES_NOTE = (
     "Each most-names solve has a time limit, so a portfolio may not be the best."
 )
-_METHOD_KEYS = ("returns_method", "risk_method")
 # The expected return and risk method of each curve drawn by estimate.
 _METHODS_BY_KIND: Mapping[CurveKind, tuple[str, str]] = MappingProxyType(
     {
@@ -104,7 +102,7 @@ def curve(kind: CurveKind, inputs: OptInputs, choice: FrontierChoice) -> Curve:
     except Exception:
         # The screen computes curves on a worker, where a raised error loses the curve.
         logger.warning("the %s curve could not be computed", kind, exc_info=True)
-        return Curve(kind, (), failure_reason({}, _SUBJECT))
+        return Curve(kind, (), failure_reason({}, FRONTIER_SUBJECT))
 
 
 def history_point(
@@ -155,7 +153,7 @@ def _computed(kind: CurveKind, inputs: OptInputs, choice: FrontierChoice) -> Cur
         solved, missed = _solved(setup)
     except Exception:
         logger.warning("the %s curve could not be solved", kind, exc_info=True)
-        return Curve(kind, (), failure_reason(setup.values, _SUBJECT))
+        return Curve(kind, (), failure_reason(setup.values, FRONTIER_SUBJECT))
     if not solved:
         return Curve(kind, (), _NO_NAME_GAINS)
     if missed:
@@ -184,22 +182,12 @@ def _prepared(
 ) -> RowSetup | str:
     """Return a curve as a mean-risk row ready to be solved, or why it cannot be."""
     profile = profile_values(inputs.constraint_set)
-    estimates = {key: profile[key] for key in _METHOD_KEYS if key in profile}
-    if methods := _METHODS_BY_KIND.get(kind):
-        estimates = dict(zip(_METHOD_KEYS, methods, strict=True))
-    limits = dict(choice.limits)
     if kind is CurveKind.WITHOUT_LIMITS:
-        inputs, limits = replace(inputs, constraint_set=None), {}
-    settings = (
-        # Only which estimates act is read from this: each solve sets its own
-        # objective. Maximum ratio reads the expected returns and the risk, as the
-        # frontier does, where minimum risk would drop the expected returns.
-        ("objective", ObjectiveFunctionType.MAXIMIZE_RATIO.value),
-        ("risk_measure", choice.risk_measure),
-        *estimates.items(),
-        *limits.items(),
+        inputs = replace(inputs, constraint_set=None)
+        choice = replace(choice, limits=())
+    return prepare_row(
+        frontier_row(choice, profile, _METHODS_BY_KIND.get(kind)), inputs
     )
-    return prepare_row(OptRow(Optimiser.MEAN_RISK, _SUBJECT, settings), inputs)
 
 
 def _solved(setup: RowSetup) -> tuple[list[np.ndarray], int]:

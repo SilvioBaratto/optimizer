@@ -192,9 +192,9 @@ The entries under Security affect privacy or configuration and come first.
   `←`/`→` walk the main curve and a click picks its point nearest in risk; the point's risk,
   return and weights are listed under the chart, with one line when a row lies above the
   curve. The limits (`c`) are floor, cap, most names and sector limits; they start from the
-  profile and are saved with the risk measure in the same record as the `OPT` rows. Held out
-  and by estimate start off when a most-names limit applies. Curves are computed one at a
-  time, the main one first, and one that cannot be is greyed with the reason: above 400 names
+  profile and are saved with the risk measure in the same record as the `OPT` rows. By
+  estimate starts off, and so does held out when a most-names limit applies. Curves are
+  computed one at a time, the main one first, and one that cannot be is greyed with the reason: above 400 names
   for variance and standard deviation, above 50 for the tail measures and under a most-names
   limit, above 100 for the others. The screen approves nothing and ranks nothing.
 - **fund**: behind `FRONT`: `fund.lab_frontier` computes a curve of at most 20 portfolios from

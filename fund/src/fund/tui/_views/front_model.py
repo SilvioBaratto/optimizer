@@ -16,7 +16,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
 from fund.opt_rules import RowContext, greyed, row_values
-from fund.opt_types import RISK_MEASURES, CurveKind, Optimiser, OptRow
+from fund.opt_types import RISK_MEASURES, CurveKind, OptRow, frontier_row
 from fund.tui._views.analysis_model import PART_GAP, PERCENT_FACTOR, percent
 from fund.tui._views.anr_actions import one_line
 from fund.tui._views.opt_model import (
@@ -59,7 +59,6 @@ __all__ = [
     "chart_parts",
     "curve_kinds",
     "curve_refusal",
-    "frontier_row",
     "legend_entries",
     "limits_of",
     "list_lines",
@@ -150,6 +149,9 @@ _NUMBER_COLUMN = 4
 _FIGURE_COLUMN = 8
 _LABEL_COLUMNS = (10, 24)
 _DAILY_DECIMALS = 2
+_PERCENT_POINT_DECIMALS = 10
+# What stands before the words that take the figures' place in a list row.
+_TAIL_LEAD = "  "
 
 
 class Addition(str, Enum):
@@ -282,31 +284,6 @@ class LegendEntry(NamedTuple):
 
 
 # --- what is computed -------------------------------------------------------------
-
-
-def frontier_row(choice: FrontierChoice, profile: Mapping[str, SettingValue]) -> OptRow:
-    """Return the optimiser row whose settings the main curve is computed with.
-
-    Args:
-        choice: The saved risk measure and the limits changed from the profile's.
-        profile: What the header portfolio's profile sets on a row.
-
-    Returns:
-        A mean-risk row, as the computation builds it, which the limits form and the
-        rules of which limits act can both read.
-    """
-    estimates = (
-        (key, profile[key])
-        for key in ("returns_method", "risk_method")
-        if key in profile
-    )
-    settings = (
-        ("objective", "maximize_ratio"),
-        ("risk_measure", choice.risk_measure),
-        *estimates,
-        *choice.limits,
-    )
-    return OptRow(Optimiser.MEAN_RISK, "the frontier", settings=settings)
 
 
 def limits_of(row: OptRow) -> tuple[tuple[str, SettingValue], ...]:
@@ -483,7 +460,10 @@ def axis_labels(measure: str) -> tuple[str, str]:
 
 def _percent_point(risk: float, annual_return: float) -> tuple[float, float]:
     # Rounding drops the noise of the multiplication, which would move a mark a cell.
-    return round(risk * PERCENT_FACTOR, 10), round(annual_return * PERCENT_FACTOR, 10)
+    return (
+        round(risk * PERCENT_FACTOR, _PERCENT_POINT_DECIMALS),
+        round(annual_return * PERCENT_FACTOR, _PERCENT_POINT_DECIMALS),
+    )
 
 
 def chart_parts(shown: Shown, cursor: int) -> ChartParts:
@@ -781,11 +761,11 @@ def _list_figures(measure: str, point: Figure) -> str:
 
 def _list_tail(computed: RowPoint | None, measure: str, room: int) -> str:
     if computed is None:
-        return f"  {_COMPUTING}"
+        return f"{_TAIL_LEAD}{_COMPUTING}"
     if computed.point is not None:
         return _list_figures(measure, computed.point)
     reason = None if computed.result is None else computed.result.reason
-    return f"  {one_line(reason or _UNCOMPUTED, room - 2)}"
+    return f"{_TAIL_LEAD}{one_line(reason or _UNCOMPUTED, room - len(_TAIL_LEAD))}"
 
 
 def marks_line(shown: Shown) -> str:

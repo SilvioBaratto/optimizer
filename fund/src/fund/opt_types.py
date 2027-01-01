@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_MU_CONFIDENCE",
+    "FRONTIER_SUBJECT",
     "HELD_FROM",
     "LABEL_CHARS",
     "MAX_ROWS",
@@ -38,6 +39,7 @@ __all__ = [
     "RowFit",
     "RowResult",
     "SettingValue",
+    "frontier_row",
     "held_out_days",
     "restore_starting",
     "starting_rows",
@@ -65,6 +67,9 @@ _QUARTERS = 4
 
 # The most characters of a row's label; the form and the store cut to the same.
 LABEL_CHARS = 40
+
+# What a sentence about a curve calls it, and the label of the row it is solved as.
+FRONTIER_SUBJECT = "the frontier"
 
 # A percentage is held as a fraction; budgets and sector limits as (name, share) pairs.
 SettingValue = str | float | int | bool | tuple[tuple[str, float], ...]
@@ -175,6 +180,37 @@ class FrontierChoice:
 
     risk_measure: str = "variance"
     limits: tuple[tuple[str, SettingValue], ...] = ()
+
+
+def frontier_row(
+    choice: FrontierChoice,
+    profile: Mapping[str, SettingValue],
+    methods: tuple[str, str] | None = None,
+) -> OptRow:
+    """Return the mean-risk row whose settings a frontier curve is computed with.
+
+    Args:
+        choice: The risk measure and the limits changed from the profile's.
+        profile: What the portfolio's profile sets on a row.
+        methods: The return and risk estimates to use instead of the profile's.
+
+    Returns:
+        A mean-risk row. Its objective decides only which estimates act, since each
+        solve sets its own: maximum ratio reads the expected returns and the risk, as
+        a frontier does, where minimum risk would drop the expected returns.
+    """
+    keys = ("returns_method", "risk_method")
+    if methods is None:
+        estimates = tuple((key, profile[key]) for key in keys if key in profile)
+    else:
+        estimates = tuple(zip(keys, methods, strict=True))
+    settings = (
+        ("objective", "maximize_ratio"),
+        ("risk_measure", choice.risk_measure),
+        *estimates,
+        *choice.limits,
+    )
+    return OptRow(Optimiser.MEAN_RISK, FRONTIER_SUBJECT, settings=settings)
 
 
 class CurveKind(str, Enum):

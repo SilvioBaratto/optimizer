@@ -24,7 +24,7 @@ from textual.widgets import Static
 
 from fund.analysis_types import MIN_SHARED_DAYS
 from fund.opt_rules import profile_values
-from fund.opt_types import Curve, CurveKind, FrontierChoice
+from fund.opt_types import Curve, CurveKind, FrontierChoice, frontier_row
 from fund.tui._views.analysis_reads import answering
 from fund.tui._views.anr_model import layout_width
 from fund.tui._views.front_model import (
@@ -43,7 +43,6 @@ from fund.tui._views.front_model import (
     chart_parts,
     curve_kinds,
     curve_refusal,
-    frontier_row,
     legend_entries,
     limits_of,
     list_lines,
