@@ -214,8 +214,8 @@ the ticker is a stored listing.
 **RISK and PORT** are the thirtieth and thirty-first functions, in the menu's Analytics
 group, one panel each, and read well side by side. They take no instrument: both follow the
 portfolio picked in the header and analyse the same thing. The source chips (or `s`) choose
-what you hold or one of the four candidates of the latest run that stores them, and
-`1Y 3Y 5Y MAX` (or `w`) how far back to look. The figures apply today's weights, held
+what you hold, one of the four candidates of the latest run that stores them or `From OPT`
+(see below), and `1Y 3Y 5Y MAX` (or `w`) how far back to look. The figures apply today's weights, held
 constant, to stored prices: a simulated history, not what the portfolio did (that is
 **Performance**), and the header says so. Holdings are weighted at market value with cash,
 which earns nothing; a book that cannot be marked uses the weights it was bought at, and
@@ -332,7 +332,28 @@ difference above 25 names, a most-names limit on more than 100 names). `x`, `X`,
 LangGraph store, are not audited and are the only thing the screen writes; nothing on it
 reaches a run, a candidate or a mandate.
 
-**TABLE** (database browser) is the thirty-seventh function, in the menu's Research group, one
+**FRONT** (Frontier) is the thirty-seventh function, in the menu's Analytics group, one panel.
+It takes no instrument and shares the source, window and left-out names of LIST, CORR, EST,
+VIEWS and OPT. It draws the efficient frontier of those names on a risk measure (`z`; Gini
+mean difference is not offered): portfolios from the least risk to the most return within
+limits that start from the profile (`c`), without limits (`j`), held out (`h`: fitted on the
+first three quarters, measured on the last) and by estimate (`m`: sample, Ledoit-Wolf,
+exponentially weighted), each curve marked by a letter. Each OPT row is a numbered point, the
+source's own weights are `N` and each name is a dot, all measured the same way on history
+(average return a year against the chosen risk). Marks that would cover each other are left
+out, and the list under the chart has every row. `←`/`→` or a click walk the main curve, and
+the point's weights are listed under the chart. Curves are computed one at a time; a
+most-names limit makes them slow, so held out then starts off, and a curve too slow to try says
+why. The only thing it writes is its risk measure and limits, saved with the OPT rows.
+
+**Open on RISK**: `v` on OPT (the row under the cursor) or on FRONT (the point under the
+cursor) shows those weights on RISK, and PORT offers them as **From OPT**. It is a copy made at
+that moment with the names and period it was fitted on, so it opens on the same history even
+when a young name got no weight, and both screens say the weights were fitted on the history
+shown. One copy is held, only while the cockpit is open, and another header portfolio drops it.
+Without a portfolio it is in EUR with no benchmark; it never shows amounts.
+
+**TABLE** (database browser) is the thirty-eighth function, in the menu's Research group, one
 panel at a time. It lists the 71 tables of the `public` and `langgraph` schemas under their domain
 group, each with the planner's estimated row count (`~33.0M`; a table never analysed shows
 its exact count while small and `unknown` otherwise), its size and a one-line description,
