@@ -404,11 +404,11 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
     ),
     "OPT": (
         OptimiseView,
-        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "h", "enter", "up", "down"),
+        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "h", "v", "enter", "up", "down"),
     ),
     "FRONT": (
         FrontierView,
-        ("s", "w", "x", "X", "r", "l", "z", "c", "j", "h", "m", "left", "right"),
+        ("s", "w", "x", "X", "r", "l", "z", "c", "j", "h", "m", "v", "left", "right"),
     ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
@@ -456,9 +456,9 @@ _HELP_WORDS_BY_FUNCTION = {
     "PORT": (*_ANALYSIS_HELP_WORDS, "PORT m c h"),
     "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v m h ↵ ⌫"),
     "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
-    "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
-    "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l c d m h ↵ ↑ ↓"),
-    "FRONT": (*_ANALYSIS_HELP_WORDS, "FRONT l z c j h m ← →"),
+    "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑↓"),
+    "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l c d m h v ↵ ↑↓"),
+    "FRONT": (*_ANALYSIS_HELP_WORDS, "FRONT l z c j h m v ← →"),
     "LIST": (
         "s/w source/window",
         "LIST s/w source/window l c m d",

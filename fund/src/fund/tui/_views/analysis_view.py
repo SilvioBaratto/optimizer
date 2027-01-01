@@ -2,7 +2,8 @@
 
 ``AnalysisView`` is a :class:`~fund.tui._views.sourced_view.SourcedView` over the header
 portfolio and the choice the two screens share (source, window and left-out holdings,
-held by the app). It reads the portfolio's sources and the chosen one's book, computes
+held by the app), with the OPT copy the app holds as one more source, with or without a
+portfolio. It reads the sources and the chosen one's book, computes
 ``analysis_figures`` from it and words the header.
 
 A screen supplies its body through ``compose_body`` and ``draw_body`` and, when it
@@ -15,13 +16,18 @@ At module scope this imports Textual, the stdlib, the pure modules and the light
 
 from __future__ import annotations
 
-import uuid
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
+from fund.analysis_types import AnalysisSource
 from fund.tui._views.analysis_model import figures_sentence as missing_figures_sentence
+from fund.tui._views.analysis_model import fitted_line
 from fund.tui._views.analysis_model import header_lines as history_lines
-from fund.tui._views.analysis_reads import make_book_read, make_figures_read
+from fund.tui._views.analysis_reads import (
+    BookKey,
+    make_book_read,
+    make_figures_read,
+)
 from fund.tui._views.instrument_detail import DetailIdentity
 from fund.tui._views.shell import _short_session
 from fund.tui._views.sourced_view import (
@@ -36,7 +42,7 @@ if TYPE_CHECKING:
 
     from textual.binding import BindingType
 
-    from fund.analysis_types import Analysis, Book
+    from fund.analysis_types import Analysis, Book, OptCopy
     from fund.tui._views.analysis_model import AnalysisSelection
     from fund.tui._views.analysis_reads import SourceRead
     from fund.tui._views.instrument_detail import DetailAnswer
@@ -47,9 +53,10 @@ _BOOK_READ = "book"
 
 
 class _AnalysisShell(SourcedShell, Protocol):
-    """What RISK and PORT need of the app: the choice they share."""
+    """What RISK and PORT need of the app: the choice they share and the copy held."""
 
     analysis_selection: AnalysisSelection
+    opt_copy: OptCopy | None
 
     def choose_analysis(self, selection: AnalysisSelection) -> None:
         """Replace the shared choice and let every visible screen follow it."""
@@ -82,21 +89,22 @@ class AnalysisView(SourcedView):
         self._shell.choose_analysis(selection)
 
     def book_identity(self) -> DetailIdentity | None:
-        """Identify the read by the header portfolio and the source picked.
+        """Identify the read by the header portfolio, the source picked and the copy.
 
         Returns:
-            The identity, or ``None`` without a header portfolio.
+            The identity, or ``None`` without a header portfolio and without a copy.
         """
-        portfolio_id = self._shell._portfolio_id
-        if portfolio_id is None:
+        portfolio_id, copy = self._shell._portfolio_id, self._shell.opt_copy
+        if portfolio_id is None and copy is None:
             return None
-        source = self.selection().source
-        return DetailIdentity(str(portfolio_id), _BOOK_READ, source)
+        symbol = "" if portfolio_id is None else str(portfolio_id)
+        key = BookKey(self.selection().source, copy)
+        return DetailIdentity(symbol, _BOOK_READ, key)
 
     def book_read(
         self, request: int, identity: DetailIdentity
     ) -> Callable[[], DetailAnswer]:
-        """Build the read of the portfolio's sources and of the one to analyse.
+        """Build the read of the sources on offer and of the one to analyse.
 
         Args:
             request: The number to stamp on the answer.
@@ -109,7 +117,7 @@ class AnalysisView(SourcedView):
             request,
             identity,
             partial(_short_session, self._shell._session_factory),
-            portfolio_id=uuid.UUID(identity.symbol),
+            portfolio_id=self._shell._portfolio_id,
             today=self._today(),
         )
 
@@ -140,7 +148,11 @@ class AnalysisView(SourcedView):
         """
         # The frame asks only once there are figures, which need a book.
         book = cast("Book", read.book)
-        return history_lines(book, analysis, today=self._today(), option=read.option)
+        lines = history_lines(book, analysis, today=self._today(), option=read.option)
+        copy = self._shell.opt_copy
+        if book.source is not AnalysisSource.OPT or copy is None:
+            return lines
+        return (fitted_line(copy.label), *lines)
 
     def limiters(self, analysis: Analysis) -> tuple[str, ...]:
         """Name the holdings that cut the shared history short.

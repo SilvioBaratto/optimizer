@@ -17,21 +17,35 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from fund import observe_analysis
+from fund.analysis_types import AnalysisSource
 from fund.tui._views.analysis_model import resolve_source
 from fund.tui._views.instrument_detail import DetailAnswer, DetailIdentity
 from fund.tui._views.shell import logger
 
 if TYPE_CHECKING:
-    from fund.analysis_types import AnalysisSource, Book, SourceOption, Window
+    from fund.analysis_types import Book, OptCopy, SourceOption, Window
     from fund.tui._views.table_reads import SessionScope
 
 __all__ = [
+    "BookKey",
     "FiguresKey",
     "SourceRead",
     "answering",
     "make_book_read",
     "make_figures_read",
 ]
+
+
+class BookKey(NamedTuple):
+    """What decides what one read of RISK or PORT brings back.
+
+    Attributes:
+        source: The source the user picked, or ``None``.
+        copy: The OPT copy held, or ``None``; it is a source of its own.
+    """
+
+    source: AnalysisSource | None
+    copy: OptCopy | None
 
 
 class FiguresKey(NamedTuple):
@@ -70,39 +84,36 @@ def make_book_read(
     identity: DetailIdentity,
     scope: SessionScope,
     *,
-    portfolio_id: uuid.UUID,
+    portfolio_id: uuid.UUID | None,
     today: dt.date,
 ) -> Callable[[], DetailAnswer]:
-    """Build the read of a portfolio's sources and of the one to analyse.
+    """Build the read of the sources on offer and of the one to analyse.
 
     Args:
         request: The number the read was started under.
-        identity: What the read is for; its ``detail_key`` is the source the user
-            picked, or ``None``.
+        identity: What the read is for; its ``detail_key`` is a :class:`BookKey`.
         scope: Opens a fresh read-only session; each of the two reads takes its own.
-        portfolio_id: The portfolio to read.
+        portfolio_id: The portfolio to read; ``None`` only when a copy is held, which
+            is then the only source.
         today: Prices and paper fills after this date are ignored.
 
     Returns:
         The function to run on the worker; its outcome is a :class:`SourceRead`.
     """
+    key = cast("BookKey", identity.detail_key)
 
     def read() -> SourceRead:
         # Loading fund.performance is left to the worker, which needs it anyway.
         from fund.performance import FxCoverageError
 
-        with scope() as session:
-            options = observe_analysis.analysis_sources(session, portfolio_id)
-        wanted = cast("AnalysisSource | None", identity.detail_key)
-        source = resolve_source(options, wanted)
+        options = _sources(scope, portfolio_id, key.copy)
+        source = resolve_source(options, key.source)
         if source is None:
             return SourceRead(options, None, None)
         option = next(each for each in options if each.source is source)
         try:
             with scope() as session:
-                book = observe_analysis.analysis_book(
-                    session, portfolio_id, source, today=today
-                )
+                book = _book(session, source, key.copy, portfolio_id, today)
         except FxCoverageError:
             logger.warning(
                 "analysis: no FX coverage for %s", portfolio_id, exc_info=True
@@ -111,6 +122,33 @@ def make_book_read(
         return SourceRead(options, option, book)
 
     return answering(request, identity, read)
+
+
+def _sources(
+    scope: SessionScope, portfolio_id: uuid.UUID | None, copy: OptCopy | None
+) -> tuple[SourceOption, ...]:
+    options: tuple[SourceOption, ...] = ()
+    if portfolio_id is not None:
+        with scope() as session:
+            options = observe_analysis.analysis_sources(session, portfolio_id)
+    return options if copy is None else (*options, observe_analysis.COPY_OPTION)
+
+
+def _book(
+    session: Any,
+    source: AnalysisSource,
+    copy: OptCopy | None,
+    portfolio_id: uuid.UUID | None,
+    today: dt.date,
+) -> Book:
+    if source is AnalysisSource.OPT:
+        return observe_analysis.copy_book(
+            session, cast("OptCopy", copy), portfolio_id=portfolio_id, today=today
+        )
+    # Every other source is offered only with a portfolio.
+    return observe_analysis.analysis_book(
+        session, cast("uuid.UUID", portfolio_id), source, today=today
+    )
 
 
 def make_figures_read(

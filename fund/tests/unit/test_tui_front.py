@@ -168,7 +168,8 @@ async def test_front_is_in_the_analytics_menu(front_env) -> None:
         True,
     )
     hints = [chip.key_hint for chip in spec.actions]
-    assert hints == ["s", "w", "l", "x", "X", "r", "←", "→", "z", "c", "j", "h", "m"]
+    shared = ["s", "w", "l", "x", "X", "r"]
+    assert hints == [*shared, "←", "→", "z", "c", "j", "h", "m", "v"]
 
     app = shell(front_env)
     async with app.run_test(size=FULL) as pilot:

@@ -121,6 +121,7 @@ _CONTENT_CHIPS = frozenset(
         "toggle_without_limits",
         "toggle_held_out",
         "toggle_by_estimate",
+        "open_on_risk",
     }
 )
 

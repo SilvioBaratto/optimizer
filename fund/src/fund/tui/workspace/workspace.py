@@ -217,6 +217,27 @@ class Workspace(Container):
         self._commit()
         return panel
 
+    def open_beside(self, key: str, source: str) -> None:
+        """Show ``key`` next to the screen ``source`` and move focus into it.
+
+        With several panels visible it opens in the slot that follows ``source``'s,
+        wrapping from the last slot to the first. With one panel it takes that screen's
+        own slot, so the screen is replaced and keeps its state. A function that is
+        already visible is only made active. It is repainted before focus moves, which
+        starts its read, as the menu bar's route does through the app's refresh.
+
+        Args:
+            key: The function to show.
+            source: The function key of the screen that asked; one that is not visible
+                leaves the choice of slot to :meth:`show`.
+
+        Raises:
+            ValueError: When ``key`` is not hosted.
+        """
+        panel = self.show(key, slot=self._slot_after(source))
+        panel.view.refresh_view()
+        panel.view.focus_primary()
+
     def hide(self, key: str) -> bool:
         """Hide a visible panel, shrinking the arrangement to what is left.
 
@@ -387,16 +408,16 @@ class Workspace(Container):
     def on_sec_view_selected(self, message: SecView.Selected) -> None:
         """Open the function a row of the SEC hub names, and move focus into it.
 
-        The function opens as :meth:`_open_beside` places it. The workspace ticker
+        The function opens as :meth:`open_beside` places it. The workspace ticker
         needs no handing over: every linked panel, shown or hidden, already holds it.
         """
         message.stop()
-        self._open_beside(message.key, message.hub)
+        self.open_beside(message.key, message.hub)
 
     def on_open_instrument(self, message: OpenInstrument) -> None:
         """Link the instrument a screen lists and show its description.
 
-        The description opens as :meth:`_open_beside` places it, so the screen that
+        The description opens as :meth:`open_beside` places it, so the screen that
         asked stays visible whenever a second panel is on screen. A description panel
         that does not follow the ticker is handed the instrument all the same, because
         the user asked to see this one, and it stays unlinked.
@@ -406,7 +427,7 @@ class Workspace(Container):
         description = self._panel(_DESCRIPTION_KEY)
         if not description.linked and isinstance(description.view, TickerAware):
             description.view.set_ticker(self._ticker)
-        self._open_beside(_DESCRIPTION_KEY, message.source)
+        self.open_beside(_DESCRIPTION_KEY, message.source)
 
     def on_panel_link_toggled(self, message: Panel.LinkToggled) -> None:
         """Announce a link flip; the panel has already stored the new value.
@@ -445,19 +466,6 @@ class Workspace(Container):
         if not 0 <= slot < len(visible):
             raise ValueError(f"slot {slot} is not one of the {len(visible)} visible")
         return slot
-
-    def _open_beside(self, key: str, source: str) -> None:
-        """Show ``key`` next to the screen ``source`` and move focus into it.
-
-        With several panels visible it opens in the slot that follows ``source``'s,
-        wrapping from the last slot to the first. With one panel it takes that screen's
-        own slot, so the screen is replaced and keeps its state. A function that is
-        already visible is only made active. It is repainted before focus moves, which
-        starts its read, as the menu bar's route does through the app's refresh.
-        """
-        panel = self.show(key, slot=self._slot_after(source))
-        panel.view.refresh_view()
-        panel.view.focus_primary()
 
     def _slot_after(self, key: str) -> int | None:
         """The visible slot after ``key``'s, wrapping; ``None`` when it is hidden."""

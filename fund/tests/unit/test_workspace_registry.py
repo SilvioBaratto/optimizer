@@ -119,6 +119,7 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("edit_row", "m"),
         ("remove_row", "d"),
         ("restore_rows", "h"),
+        ("open_on_risk", "v"),
     ],
     "front": [
         *_SOURCE_CHIPS,
@@ -132,6 +133,7 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("toggle_without_limits", "j"),
         ("toggle_held_out", "h"),
         ("toggle_by_estimate", "m"),
+        ("open_on_risk", "v"),
     ],
 }
 # TABLE closes the registry, after the Analytics screens.

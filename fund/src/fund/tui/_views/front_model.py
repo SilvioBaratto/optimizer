@@ -66,6 +66,7 @@ __all__ = [
     "marks_line",
     "most_names_applies",
     "point_at",
+    "point_label",
     "point_lines",
     "settings_lines",
     "status_lines",
@@ -443,6 +444,19 @@ def main_points(shown: Shown) -> tuple[CurvePoint, ...]:
 
 
 # --- the chart --------------------------------------------------------------------
+
+
+def point_label(number: int, measure: str) -> str:
+    """Name a point of the main curve where it is shown away from the chart.
+
+    Args:
+        number: Its place on the curve, from 1.
+        measure: The risk measure of the curve.
+
+    Returns:
+        The label.
+    """
+    return f"frontier point {number}, {MEASURE_WORDS[measure]}"
 
 
 def axis_labels(measure: str) -> tuple[str, str]:

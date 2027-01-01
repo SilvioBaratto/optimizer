@@ -71,7 +71,7 @@ class EarnedByGrouping(str, Enum):
 
 
 class AnalysisSource(str, Enum):
-    """Whose weights are analysed: the book held, or one of a run's candidates.
+    """Whose weights are analysed: the book held, a run's candidate or an OPT copy.
 
     A candidate's value is its stored candidate id.
     """
@@ -81,6 +81,34 @@ class AnalysisSource(str, Enum):
     MEAN_RISK = "mean_risk"
     MIN_RISK = "min_risk"
     RISK_PARITY = "risk_parity"
+    OPT = "opt"
+
+
+# The sources read from the database. An OPT copy is handed over in memory instead.
+STORED_SOURCES: tuple[AnalysisSource, ...] = tuple(
+    source for source in AnalysisSource if source is not AnalysisSource.OPT
+)
+
+
+# A mapping cannot be hashed, and each opening must read anew even when it repeats an
+# earlier one, so a copy is equal only to itself.
+@dataclass(frozen=True, eq=False)
+class OptCopy:
+    """Weights optimised on OPT or FRONT, handed to RISK and PORT and never saved.
+
+    Attributes:
+        weights: Weight of each name; what they leave of 1 is cash.
+        tickers: Every name of the fit, those given no weight included.
+        start: Date of the first price of the fit.
+        end: Date of its last price.
+        label: The row's name, or which point of the frontier it is.
+    """
+
+    weights: Mapping[str, float]
+    tickers: tuple[str, ...]
+    start: dt.date
+    end: dt.date
+    label: str
 
 
 class SourceNote(str, Enum):
@@ -104,12 +132,14 @@ class BenchmarkNote(str, Enum):
 
     Attributes:
         NOT_SET: The mandate names no benchmark.
+        NO_PORTFOLIO: No portfolio is picked, so no mandate names one.
         NO_PRICES: No instrument carries the symbol, or it has no stored close.
         DELISTED: The benchmark's listing was delisted.
         NO_FX: Its closes cannot be expressed in the base currency.
     """
 
     NOT_SET = "not_set"
+    NO_PORTFOLIO = "no_portfolio"
     NO_PRICES = "no_prices"
     DELISTED = "delisted"
     NO_FX = "no_fx"

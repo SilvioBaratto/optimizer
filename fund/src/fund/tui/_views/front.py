@@ -4,7 +4,8 @@ It takes the source, window and left-out names of the list screens and the saved
 OPT. Its worker reads once, then computes one thing at a time: the single points, then
 each curve with the main one first, then where each row sits. Every result is kept by
 everything it was computed from, so a change computes again only what it touched. The
-one thing written is the risk measure and the limits, saved beside the rows.
+one thing written is the risk measure and the limits, saved beside the rows. ``v`` shows
+the point under the cursor on RISK, as a copy that is never saved.
 
 At module scope this imports Textual, the stdlib and pure modules only; the computation
 is imported inside the worker's function, so ``import fund.tui.app`` stays light.
@@ -50,6 +51,7 @@ from fund.tui._views.front_model import (
     marks_line,
     most_names_applies,
     point_at,
+    point_label,
     point_lines,
     settings_lines,
     status_lines,
@@ -59,9 +61,11 @@ from fund.tui._views.front_model import (
 from fund.tui._views.instrument_detail import DetailIdentity, DetailStatus
 from fund.tui._views.lab_view import LabView
 from fund.tui._views.opt import (
+    OPEN_ON_RISK_BINDING,
     FrameKey,
     LineKey,
     OptShell,
+    copy_of,
     form_source_of,
     frame_of,
 )
@@ -87,6 +91,7 @@ if TYPE_CHECKING:
     from textual.app import ComposeResult
     from textual.binding import BindingType
 
+    from fund.analysis_types import OptCopy
     from fund.lab_optimise import OptInputs
     from fund.lab_types import LabBook
     from fund.opt_types import OptBook, OptRow, RowResult, SettingValue
@@ -167,11 +172,12 @@ class FrontierView(LabView):
     """A chart of efficient frontiers with every row of OPT placed on it.
 
     ``←`` and ``→``, or a click on the chart, walk the main curve; the weights of the
-    point are listed under the chart, and ``↑``, ``↓`` and the page keys scroll. ``z``
-    picks the risk measure and ``c`` the limits, both saved beside the rows. ``j``,
-    ``h`` and ``m`` draw the curve without limits, the held-out curve and a curve for
-    each estimate. ``x`` and ``X`` leave names out and put them back, ``r`` reads and
-    computes everything again. The other keys are those of the list screens.
+    point are listed under the chart, and ``↑``, ``↓`` and the page keys scroll; ``v``
+    shows them on RISK. ``z`` picks the risk measure and ``c`` the limits, both saved
+    beside the rows. ``j``, ``h`` and ``m`` draw the curve without limits, the held-out
+    curve and a curve for each estimate. ``x`` and ``X`` leave names out and put them
+    back, ``r`` reads and computes everything again. The other keys are those of the
+    list screens.
     """
 
     BODY_SCROLL_ID: ClassVar[str | None] = _SCROLL_ID
@@ -185,6 +191,7 @@ class FrontierView(LabView):
         Binding("j", "toggle_without_limits", "Without limits"),
         Binding("h", "toggle_held_out", "Held out"),
         Binding("m", "toggle_by_estimate", "By estimate"),
+        OPEN_ON_RISK_BINDING,
     ]
 
     DEFAULT_CSS = f"""
@@ -419,6 +426,12 @@ class FrontierView(LabView):
         """Draw a curve for each estimate, or take them off."""
         self._toggle(Addition.BY_ESTIMATE)
 
+    def action_open_on_risk(self) -> None:
+        """Show the weights of the point under the cursor on RISK."""
+        copy = self._copy_under_cursor()
+        if copy is not None:
+            self._front.open_copy(copy)
+
     def form_source(self) -> FormSource | None:
         """Return what the limits are typed against; ``None`` before the read."""
         held, shown = self._opt_read(), self.figures_now()
@@ -449,6 +462,8 @@ class FrontierView(LabView):
             return self._editable() and self.form_source() is not None
         if action in _TOGGLES:
             return self.figures_now() is not None
+        if action == OPEN_ON_RISK_BINDING.action:
+            return self._copy_under_cursor() is not None
         return super().check_action(action, parameters)
 
     # --- what is held ---------------------------------------------------------------
@@ -474,6 +489,21 @@ class FrontierView(LabView):
     def _editable(self) -> bool:
         saved = self._front.saved_rows
         return saved is not None and saved.readable
+
+    def _copy_under_cursor(self) -> OptCopy | None:
+        """Copy the point of the main curve under the cursor, once it has one."""
+        shown, held, choice = self.figures_now(), self._opt_read(), self._choice()
+        points = () if shown is None else main_points(shown)
+        if shown is None or held is None or choice is None or not points:
+            return None
+        at = walked(self._cursor, 0, len(points))
+        return copy_of(
+            held,
+            shown.period,
+            self.dropped_names(),
+            weights=points[at].weights,
+            label=point_label(at + 1, choice.risk_measure),
+        )
 
     def _frame_key(self) -> FrameKey | None:
         held, identity = self._opt_read(), self.book_identity()

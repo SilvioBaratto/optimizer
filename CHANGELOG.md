@@ -181,6 +181,14 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: `v` (`Open on RISK`) on `OPT` and `FRONT` shows the row, or the point of the main
+  curve, under the cursor on `RISK`, and `PORT` offers the same source as `From OPT`; both say
+  `From OPT: <row or frontier point>. Fitted on the history shown.` It is a copy of the weights
+  with the names and period they were fitted on, so a young name that got no weight still sets
+  the history, and it is measured over the whole of that period. With a header portfolio its
+  base currency and benchmark apply; without one the copy is shown in EUR, with no benchmark
+  and no amounts. One copy is held at a time, in memory only: nothing is saved, and another
+  header portfolio drops it. The own weights of a source (`now`) are not opened.
 - **fund**: `FRONT` (`Frontier`), a new screen in the Analytics menu, thirty-eight functions in
   all; it takes no instrument. It draws the efficient frontier of the source, window and
   left-out names of the list screens, on a risk measure chosen with `z` (Gini mean difference
