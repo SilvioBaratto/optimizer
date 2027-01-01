@@ -9,14 +9,14 @@ chart with nothing to draw, becomes one line of text instead (:func:`summary_lin
 Lines, areas, steps, scatters, candles, bars and heatmaps are drawn; a series of a kind
 that has no builder in :data:`fund.tui.charts.plan.BUILDERS` is skipped. Each series
 paints itself onto the plot area of its pane, which the layout, the axes and the
-geometry define independently of the series kind. A heatmap pane has no y scale: its row
-labels fill the gutter, and when every drawn pane is one the row under the plots holds
-their column labels in place of the x axis. A pane with ``rebase`` set shows its series
-as 100 at the first bar of the window, with side labels that carry no unit, and a
-logarithmic pane leaves out the values at
-or below zero and says how many. Panes that do not fit the height are dropped by
-priority first (:mod:`fund.tui.charts.layout`), then the side labels shrink to a
-minimum and a maximum.
+geometry define independently of the series kind. The glyphs that mark points are
+written after every series of the pane has painted. A heatmap pane has no y scale: its
+row labels fill the gutter, and when every drawn pane is one the row under the plots
+holds their column labels in place of the x axis. A pane with ``rebase`` set shows its
+series as 100 at the first bar of the window, with side labels that carry no unit, and a
+logarithmic pane leaves out the values at or below zero and says how many. Panes that do
+not fit the height are dropped by priority first (:mod:`fund.tui.charts.layout`), then
+the side labels shrink to a minimum and a maximum.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from fund.tui.charts.axes import (
     x_axis_row,
 )
 from fund.tui.charts.downsample import window_slice
-from fund.tui.charts.drawable import first_scaleless
+from fund.tui.charts.drawable import Marked, first_scaleless, stamp_marks
 from fund.tui.charts.frame import (
     BLANK_CELL,
     Cell,
@@ -129,6 +129,16 @@ def _paint_band(grid: list[list[Cell]], band: Band, geometry: Geometry) -> None:
         return
     for item in band.plan.items:
         item.paint(grid, band.box, geometry)
+    # Marks go on last, so no later series draws its dots over one.
+    stamp_marks(
+        grid,
+        [
+            mark
+            for item in band.plan.items
+            if isinstance(item, Marked)
+            for mark in item.marks(band.box, geometry)
+        ],
+    )
 
 
 def _bottom_row(
@@ -186,8 +196,8 @@ def render(spec: ChartSpec, window: Window, width: int, height: int) -> Frame:
     """Draw a chart into a frame of the requested size.
 
     Never raises: any size, window and data give a frame. Points are sorted by position
-    first, a repeated position keeps its last value, and a value that is ``None``, NaN
-    or infinite is a gap.
+    first and a repeated position keeps its last value, except on an ordered line, and a
+    value that is ``None``, NaN or infinite is a gap.
 
     Args:
         spec: The chart to draw; its line, area, step, scatter, candle, bar and heatmap

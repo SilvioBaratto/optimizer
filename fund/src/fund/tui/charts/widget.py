@@ -34,9 +34,11 @@ from fund.tui.charts.buttons import (
 )
 from fund.tui.charts.controller import ChartController, RangeKey
 from fund.tui.charts.frame import Geometry, clean_text
-from fund.tui.charts.model import ChartSpec
+from fund.tui.charts.model import ChartSpec, XAxis
 from fund.tui.charts.overlay import (
+    KEY_HINTS,
     NO_OVERLAY,
+    POINTER_HINTS,
     Overlay,
     build_overlay,
     readout_strip,
@@ -77,7 +79,13 @@ class ChartView(Widget, can_focus=True):
     pins the crosshair and a second click unpins it. ``left`` and ``right`` step the
     crosshair, ``plus`` and ``minus`` zoom, ``0`` shows everything and ``escape``
     unpins. The range buttons post :class:`RangeChosen` and the toggle buttons post
-    :class:`ToggleChanged`, both after the view applied the change.
+    :class:`ToggleChanged`, both after the view applied the change, and a click on the
+    plot posts :class:`Clicked`. A chart of a number axis offers ``MAX`` alone, as
+    the other ranges are measured in days.
+
+    A host that keeps a selection of its own, such as a point on a curve, builds the
+    view with ``host_selects``: the view then never takes the keyboard, so the keys
+    reach the host, and a click pins nothing.
 
     Attributes:
         controller: The interaction state. Drive it through the view's input: a change
@@ -117,6 +125,17 @@ class ChartView(Widget, can_focus=True):
             super().__init__()
             self.key = key
 
+    class Clicked(Message):
+        """The plot was pressed and released without panning it.
+
+        Attributes:
+            x: The position under the pointer, not snapped to any data point.
+        """
+
+        def __init__(self, x: float) -> None:
+            super().__init__()
+            self.x = x
+
     class ToggleChanged(Message):
         """A toggle button was pressed and has flipped.
 
@@ -136,6 +155,7 @@ class ChartView(Widget, can_focus=True):
         name: str | None = None,
         id: str | None = None,
         classes: str | None = None,
+        host_selects: bool = False,
     ) -> None:
         """Start with no chart, no message, no toggles and the whole range shown.
 
@@ -143,8 +163,13 @@ class ChartView(Widget, can_focus=True):
             name: Textual widget name.
             id: Textual widget id.
             classes: Textual CSS classes.
+            host_selects: Whether the host owns the selection. The view then takes no
+                focus, a click only posts :class:`Clicked`, and the hint line names
+                the mouse alone.
         """
         super().__init__(name=name, id=id, classes=classes)
+        self._host_selects = host_selects
+        self.can_focus = not host_selects
         self.controller = ChartController(_EMPTY_SPEC)
         self.paint_count = 0
         self._message: str | None = ""
@@ -195,6 +220,7 @@ class ChartView(Widget, can_focus=True):
         else:
             self._message = None
             self.controller.set_spec(spec)
+            self._buttons.offer_date_ranges(spec.x_axis is XAxis.DATE)
         if following:
             self._range_window = self.controller.window
         self._sync_toggles()
@@ -340,19 +366,25 @@ class ChartView(Widget, can_focus=True):
         event.stop()
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
-        """End a drag; one that never travelled pins or unpins where it started."""
+        """End a drag; one that never travelled is a click where it started."""
         drag, self._drag = self._drag, None
         if drag is None:
             return
         self.release_mouse()
         if not drag.panning:
-            self.controller.toggle_pin(drag.start_x)
+            self._click(drag.start_x)
         self._touched()
         event.stop()
 
     def on_mouse_release(self, event: events.MouseRelease) -> None:
         """Drop a drag whose mouse capture something else took over."""
         self._drag = None
+
+    def _click(self, x: float) -> None:
+        # A pin would be a second selection beside the host's, at a point of its own.
+        if not self._host_selects:
+            self.controller.toggle_pin(x)
+        self.post_message(self.Clicked(x))
 
     def _wheel(self, event: events.MouseEvent, factor: float) -> None:
         column, row = self._plot_point(event)
@@ -429,7 +461,8 @@ class ChartView(Widget, can_focus=True):
     def _overlay(self) -> Overlay:
         if self._message is not None:
             return NO_OVERLAY
-        return build_overlay(self.controller, self.plot_geometry)
+        hints = POINTER_HINTS if self._host_selects else KEY_HINTS
+        return build_overlay(self.controller, self.plot_geometry, hints)
 
     def _repaint_overlay(self) -> None:
         before, self._painted = self._painted, self._overlay()

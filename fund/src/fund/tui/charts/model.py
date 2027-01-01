@@ -78,6 +78,11 @@ class Series:
         matrix: Rows of cells for a heatmap; ``None`` marks a missing cell.
         row_labels: One label per matrix row.
         col_labels: One label per matrix column.
+        ordered: Whether a line series is drawn through its points in the order
+            given, never sorted or merged, so it may turn back along x and hold two
+            points at one position. The other kinds ignore it.
+        glyph: Up to two characters drawn at each point of a line, area, step or
+            scatter series, over whatever is drawn there; empty draws none.
 
     Raises:
         ValueError: When ``y`` or ``ohlc`` is given and its length differs from ``x``.
@@ -93,6 +98,8 @@ class Series:
     matrix: tuple[tuple[float | None, ...], ...] = ()
     row_labels: tuple[str, ...] = ()
     col_labels: tuple[str, ...] = ()
+    ordered: bool = False
+    glyph: str = ""
 
     def __post_init__(self) -> None:
         for name, values in (("y", self.y), ("ohlc", self.ohlc)):

@@ -179,6 +179,10 @@ def _change_text(point: _Point, x: float) -> str | None:
 
 def _change_part(points: list[_Point], x: float) -> str | None:
     for point in points:
+        # The point before on an ordered line is a neighbour on a path, not an earlier
+        # value, so a change against it would mean nothing.
+        if point.series.ordered:
+            continue
         if point.is_candle or point.series.kind in _LINE_LIKE:
             return _change_text(point, x)
     return None
@@ -197,8 +201,9 @@ def build_readout(spec: ChartSpec, x: float) -> Readout:
         has the position too, ``V`` instead of a line of its own. The text ends with
         the signed change of the first line, area, step or candle series against its
         previous point in the whole series (``▲ +1.30 (+1.3%)``), left out when there
-        is no previous point. Missing and non-finite values print ``n/a``. Text that
-        came from the caller is cleaned of control characters.
+        is no previous point and never taken on an ordered series. Missing and
+        non-finite values print ``n/a``. Text that came from the caller is cleaned of
+        control characters.
     """
     points = _points_at(spec, x)
     volume = next((point for point in points if point.is_volume), None)

@@ -1,8 +1,9 @@
 """The x positions a chart cursor can sit on, and the window arithmetic over them.
 
-One series, the anchor, decides where the crosshair may stop, so the cursor always
-lands on a real data point and a refresh or a hidden series never moves it to a
-position that has no value behind it.
+On a date axis one series, the anchor, decides where the crosshair may stop, so the
+cursor always lands on a real data point and a refresh or a hidden series never moves it
+to a position that has no value behind it. On a number axis the series are points of
+their own in a plane, so every series gives its positions and the window holds them all.
 """
 
 from __future__ import annotations
@@ -11,7 +12,8 @@ import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 
-from fund.tui.charts.model import ChartSpec, Series, SeriesKind, Window
+from fund.tui.charts.model import ChartSpec, Series, SeriesKind, Window, XAxis, YScale
+from fund.tui.charts.scales import make_scale
 
 # Fewer points than this make a zoomed or ranged chart a few isolated dots.
 MIN_POINTS = 5
@@ -34,6 +36,26 @@ def anchor_series(spec: ChartSpec) -> Series | None:
     return None
 
 
+def _positioning_series(spec: ChartSpec) -> list[Series]:
+    if spec.x_axis is XAxis.NUMBER:
+        return [
+            series
+            for pane in spec.panes
+            for series in pane.series
+            if series.kind is not SeriesKind.HEATMAP
+        ]
+    anchor = anchor_series(spec)
+    return [] if anchor is None else [anchor]
+
+
+def _room_around(xs: tuple[float, ...], x_axis: XAxis) -> float:
+    # A window without width cannot be drawn, and points in a plane can share one x.
+    if x_axis is not XAxis.NUMBER or len(xs) != 1:
+        return 0.0
+    scale = make_scale(YScale.LINEAR, xs[0], xs[0])
+    return scale.hi - xs[0]
+
+
 def _smallest_span(xs: tuple[float, ...]) -> float:
     if len(xs) < MIN_POINTS:
         return xs[-1] - xs[0] if xs else 0.0
@@ -43,17 +65,21 @@ def _smallest_span(xs: tuple[float, ...]) -> float:
 
 @dataclass(frozen=True)
 class Anchor:
-    """The sorted, distinct, finite positions of the anchor series.
+    """The sorted, distinct, finite positions the cursor can sit on.
 
     Attributes:
-        xs: Ascending positions; empty when the chart has no anchor.
+        xs: Ascending positions of the anchor series, or of every series on a number
+            axis; empty when there is none.
         min_width: The narrowest window a zoom may reach: the smallest span of
             ``MIN_POINTS`` consecutive positions, or the whole extent when there are
             fewer.
+        margin: Room the extent leaves beyond each end: zero, except on a number axis
+            whose points all share one position.
     """
 
     xs: tuple[float, ...] = ()
     min_width: float = 0.0
+    margin: float = 0.0
 
     @classmethod
     def of(cls, spec: ChartSpec) -> Anchor:
@@ -65,16 +91,17 @@ class Anchor:
         Returns:
             The anchor; empty when the chart has no usable series.
         """
-        series = anchor_series(spec)
-        if series is None:
-            return cls()
-        xs = tuple(sorted({x for x in series.x if math.isfinite(x)}))
-        return cls(xs, _smallest_span(xs))
+        positions = (x for series in _positioning_series(spec) for x in series.x)
+        xs = tuple(sorted({x for x in positions if math.isfinite(x)}))
+        margin = _room_around(xs, spec.x_axis)
+        return cls(xs, max(_smallest_span(xs), 2 * margin), margin)
 
     @property
     def extent(self) -> Window | None:
-        """The span from the first to the last position, or ``None`` when empty."""
-        return Window(self.xs[0], self.xs[-1]) if self.xs else None
+        """The span a full view shows, or ``None`` when there is no position."""
+        if not self.xs:
+            return None
+        return Window(self.xs[0] - self.margin, self.xs[-1] + self.margin)
 
     def overlaps(self, window: Window) -> bool:
         """Tell whether a window touches the extent of the data."""
@@ -140,7 +167,8 @@ class Anchor:
 
     def clamp_width(self, width: float) -> float:
         """Bring a window width between the narrowest zoom and the whole extent."""
-        full = self.xs[-1] - self.xs[0] if self.xs else 0.0
+        extent = self.extent
+        full = 0.0 if extent is None else extent.x1 - extent.x0
         return min(max(width, self.min_width), full)
 
     def fit(self, x0: float, width: float) -> Window | None:
@@ -154,12 +182,13 @@ class Anchor:
             A window that lies inside the extent, or ``None`` when the chart has no
             positions or an input is NaN.
         """
-        if not self.xs or math.isnan(x0) or math.isnan(width):
+        extent = self.extent
+        if extent is None or math.isnan(x0) or math.isnan(width):
             return None
         fitted = self.clamp_width(width)
-        left = max(self.xs[0], min(x0, self.xs[-1] - fitted))
-        # left + fitted can round one step past the last position.
-        return Window(left, min(left + fitted, self.xs[-1]))
+        left = max(extent.x0, min(x0, extent.x1 - fitted))
+        # left + fitted can round one step past the end of the extent.
+        return Window(left, min(left + fitted, extent.x1))
 
     def _slice(self, bounds: Window | None) -> tuple[int, int]:
         if bounds is None:

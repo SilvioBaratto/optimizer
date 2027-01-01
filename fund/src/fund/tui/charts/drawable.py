@@ -90,6 +90,62 @@ class Scaleless(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Mark:
+    """A short text that marks one point of a series.
+
+    Attributes:
+        row: Frame row of the point.
+        column: Frame column where the text starts.
+        text: Characters one column wide each.
+        style: Theme key of the series.
+    """
+
+    row: int
+    column: int
+    text: str
+    style: str
+
+
+@runtime_checkable
+class Marked(Protocol):
+    """A drawable that marks its points with text, over what the pane has drawn."""
+
+    def marks(self, box: PaneBox, geometry: Geometry) -> list[Mark]:
+        """Return the marks of the points inside the window, none without a glyph."""
+        ...
+
+
+def _has_room(taken: dict[tuple[int, int], str], mark: Mark) -> bool:
+    end = mark.column + len(mark.text)
+    if any((mark.row, column) in taken for column in range(mark.column, end)):
+        return False
+    # Two words or numbers side by side would read as one: "1" and "2" as "12".
+    before = taken.get((mark.row, mark.column - 1), " ")
+    after = taken.get((mark.row, end), " ")
+    return not (
+        (before.isalnum() and mark.text[0].isalnum())
+        or (after.isalnum() and mark.text[-1].isalnum())
+    )
+
+
+def stamp_marks(grid: list[list[Cell]], marks: list[Mark]) -> None:
+    """Write marks onto frame cells, each one whole or not at all.
+
+    Args:
+        grid: The frame cells, indexed ``[row][column]``.
+        marks: The marks in paint order. A later one wins: an earlier one that would
+            cover it, or run into it as one word, is left out.
+    """
+    taken: dict[tuple[int, int], str] = {}
+    for mark in reversed(marks):
+        if not _has_room(taken, mark):
+            continue
+        for column, char in enumerate(mark.text, start=mark.column):
+            taken[mark.row, column] = char
+            grid[mark.row][column] = Cell(char, mark.style)
+
+
 def first_scaleless(items: tuple[Drawable, ...]) -> Scaleless | None:
     """Return the first drawable of a pane that needs no y scale, if there is one."""
     return next((item for item in items if isinstance(item, Scaleless)), None)

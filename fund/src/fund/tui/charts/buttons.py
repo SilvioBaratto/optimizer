@@ -158,6 +158,11 @@ class ChartButtons(Vertical):
         yield Horizontal(*self._ranges, classes="chart-row")
         yield self._toggle_row
 
+    def offer_date_ranges(self, offered: bool) -> None:
+        """Show or hide the ranges measured in days; ``MAX`` is always there."""
+        for button in self._ranges:
+            button.display = offered or button.range_key is RangeKey.MAX
+
     def mark_range(self, key: RangeKey | None) -> None:
         """Mark the button of the range on screen; ``None`` marks none."""
         if key is self._marked:

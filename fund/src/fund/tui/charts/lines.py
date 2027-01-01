@@ -1,9 +1,10 @@
-"""Line series: tidy the points and draw the polyline.
+"""Line series: tidy the points, draw the polyline and mark the points.
 
 A line is drawn one of two ways. While the window holds no more points than the plot
 has dot columns, the polyline runs through the points themselves and breaks at a gap.
 Beyond that the series is reduced to the lowest and highest value of every cell column,
-so a spike survives however many bars are squeezed into the window.
+so a spike survives however many bars are squeezed into the window. An ordered line is
+neither sorted nor reduced: it is a path, such as a frontier, and not a history.
 """
 
 from __future__ import annotations
@@ -14,14 +15,23 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import TypeVar
 
-from fund.tui.charts.canvas import DOTS_PER_CELL_X, BrailleCanvas, grid_index
+from rich.cells import cell_len
+
+from fund.tui.charts.canvas import (
+    DOTS_PER_CELL_X,
+    DOTS_PER_CELL_Y,
+    BrailleCanvas,
+    grid_index,
+)
 from fund.tui.charts.downsample import to_columns, window_slice
-from fund.tui.charts.drawable import Extent, not_positive_note, stamp_canvas
-from fund.tui.charts.frame import Cell, Geometry, PaneBox
+from fund.tui.charts.drawable import Extent, Mark, not_positive_note, stamp_canvas
+from fund.tui.charts.frame import Cell, Geometry, PaneBox, clean_text
 from fund.tui.charts.model import Series, Window, YScale
 from fund.tui.charts.scales import LinearScale, LogScale, positive_only
 
 _Points = TypeVar("_Points", bound="LinePoints")
+
+_GLYPH_LIMIT = 2
 
 
 @dataclass(frozen=True)
@@ -38,12 +48,14 @@ class LinePoints:
         style: Theme key of the series.
         non_positive_xs: Positions of the finite values a logarithmic pane could not
             show because they are zero or below; empty on a linear pane.
+        glyph: The characters that mark each point; empty marks none.
     """
 
     xs: list[float]
     ys: list[float | None]
     style: str
     non_positive_xs: tuple[float, ...] = ()
+    glyph: str = ""
 
     def extent(self, window: Window) -> Extent | None:
         """Return the lowest and highest finite value inside the window, if any."""
@@ -64,6 +76,25 @@ class LinePoints:
         self.draw(canvas, geometry.window, box.scale)
         stamp_canvas(grid, canvas, box.top, geometry.plot_left, self.style)
 
+    def marks(self, box: PaneBox, geometry: Geometry) -> list[Mark]:
+        """Return the glyph at each point inside the window, kept within the plot."""
+        if not self.glyph:
+            return []
+        window = geometry.window
+        dots_across = geometry.plot_width * DOTS_PER_CELL_X
+        dots_down = box.height * DOTS_PER_CELL_Y
+        last_start = geometry.plot_width - len(self.glyph)
+        found = []
+        for x, y in zip(self.xs, self.ys, strict=True):
+            if y is None or not window.x0 <= x <= window.x1:
+                continue
+            # The cell of the dot the line itself would set at this point.
+            column = dot_column(x, window, dots_across) // DOTS_PER_CELL_X
+            row = dot_row(box.scale.unit(y), dots_down) // DOTS_PER_CELL_Y
+            start = geometry.plot_left + min(column, last_start)
+            found.append(Mark(box.top + row, start, self.glyph, self.style))
+        return found
+
     def draw(
         self, canvas: BrailleCanvas, window: Window, scale: LinearScale | LogScale
     ) -> None:
@@ -77,6 +108,48 @@ class LinePoints:
                 (1).
         """
         draw_line(canvas, self, window, scale)
+
+
+class OrderedPoints(LinePoints):
+    """The points of a line drawn in the order given, which may turn back along x.
+
+    ``xs`` is not sorted and may repeat, so nothing here searches it.
+    """
+
+    def extent(self, window: Window) -> Extent | None:
+        """Return the lowest and highest finite value inside the window, if any."""
+        values = [
+            y
+            for x, y in zip(self.xs, self.ys, strict=True)
+            if y is not None and window.x0 <= x <= window.x1
+        ]
+        if not values:
+            return None
+        return Extent(min(values), max(values), len(values))
+
+    def draw(
+        self, canvas: BrailleCanvas, window: Window, scale: LinearScale | LogScale
+    ) -> None:
+        """Join each point to the next one given.
+
+        A gap breaks the line, and so does a point outside the window.
+
+        Args:
+            canvas: The canvas; one cell per plot cell.
+            window: The slice of the x axis the canvas columns cover; it must have a
+                finite width.
+            scale: Maps a value to a position between the canvas bottom (0) and top
+                (1).
+        """
+        previous: tuple[int, int] | None = None
+        for x, y in zip(self.xs, self.ys, strict=True):
+            if y is None or not window.x0 <= x <= window.x1:
+                previous = None
+                continue
+            column = dot_column(x, window, canvas.width_dots)
+            row = dot_row(scale.unit(y), canvas.height_dots)
+            canvas.line(*(previous or (column, row)), column, row)
+            previous = (column, row)
 
 
 def tidy_pairs(
@@ -112,12 +185,18 @@ def _non_positive_positions(
     )
 
 
+def _narrow_glyph(glyph: str) -> str:
+    # A frame cell is one column, so a wide or zero-width character would shift its row.
+    cleaned = clean_text(glyph, _GLYPH_LIMIT)
+    return "".join(char for char in cleaned if cell_len(char) == 1)
+
+
 def prepare_points(cls: type[_Points], series: Series, kind: YScale) -> _Points:
     """Tidy the points of a line-like series for drawing.
 
     Args:
         cls: The points class to build: :class:`LinePoints` or one of its subclasses.
-        series: The series; only ``x``, ``y`` and ``style`` are read.
+        series: The series; only ``x``, ``y``, ``style`` and ``glyph`` are read.
         kind: The scale of the pane; a logarithmic one drops every point that is not
             positive first and remembers where they were, so the pane can say so.
 
@@ -134,20 +213,40 @@ def prepare_points(cls: type[_Points], series: Series, kind: YScale) -> _Points:
         xs, kept, _ = positive_only(xs, ys)
         ys = kept
     tidy_xs, tidy_ys = tidy_pairs(list(xs), list(ys))
-    return cls(tidy_xs, tidy_ys, series.style, hidden)
+    return cls(tidy_xs, tidy_ys, series.style, hidden, _narrow_glyph(series.glyph))
+
+
+def _ordered_points(series: Series, kind: YScale) -> OrderedPoints:
+    if not series.y:
+        return OrderedPoints([], [], series.style)
+    logarithmic = kind is YScale.LOG
+    hidden = _non_positive_positions(series.x, series.y) if logarithmic else ()
+    # A value that cannot be shown becomes a gap, so its neighbours stay apart.
+    ys = [
+        y
+        if y is not None and math.isfinite(y) and not (logarithmic and y <= 0)
+        else None
+        for y in series.y
+    ]
+    glyph = _narrow_glyph(series.glyph)
+    return OrderedPoints(list(series.x), ys, series.style, hidden, glyph)
 
 
 def prepare_line(series: Series, kind: YScale) -> LinePoints:
     """Tidy the points of a line series for drawing.
 
     Args:
-        series: The series; only ``x`` and ``y`` are read.
+        series: The series; only ``x``, ``y``, ``style``, ``glyph`` and ``ordered``
+            are read.
         kind: The scale of the pane; a logarithmic one drops every point that is not
             positive first.
 
     Returns:
-        The points, sorted by position with a repeated position keeping its last value.
+        The points, sorted by position with a repeated position keeping its last value;
+        for an ordered series, every point in the order given.
     """
+    if series.ordered:
+        return _ordered_points(series, kind)
     return prepare_points(LinePoints, series, kind)
 
 
