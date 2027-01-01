@@ -57,6 +57,7 @@ from fund.tui._views.mix import ExposureView
 from fund.tui._views.mkts import MktsView
 from fund.tui._views.news import NewsView
 from fund.tui._views.omon import OmonView
+from fund.tui._views.opt import OptimiseView
 from fund.tui._views.port import PortView
 from fund.tui._views.risk import RiskView
 from fund.tui._views.sec import SecView
@@ -400,12 +401,16 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
         TypedViewsView,
         ("s", "w", "x", "X", "r", "l", "c", "d", "m", "z", "up", "down"),
     ),
+    "OPT": (
+        OptimiseView,
+        ("s", "w", "x", "X", "r", "l", "c", "d", "m", "h", "enter", "up", "down"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
 _JUMP_WORDS = "PgUp PgDn Home End jump"
 _ENTER_WORDS = "↵ opens"
-# What RISK, PORT, CORR, EST and VIEWS share is said once, then each one's own keys.
+# What the Analytics screens share is said once, then each one's own keys.
 _ANALYSIS_HELP_WORDS = (
     "s/w source/window",
     "x/X out/back",
@@ -447,6 +452,7 @@ _HELP_WORDS_BY_FUNCTION = {
     "CORR": (*_ANALYSIS_HELP_WORDS, "CORR l v m h ↵ ⌫"),
     "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
     "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
+    "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l c d m h ↵ ↑ ↓"),
     "LIST": (
         "s/w source/window",
         "l list",
@@ -464,6 +470,7 @@ _ROW_CURSOR_FUNCTIONS = (
     "CORR",
     "LIST",
     "VIEWS",
+    "OPT",
     "SEC",
     "FIL",
     "N",

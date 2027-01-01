@@ -230,23 +230,11 @@ def _bounds_args(cs: ConstraintSet) -> dict[str, Any]:
 def _optimizer_constraints(cs: ConstraintSet) -> dict[str, Any]:
     """The mapped ``MeanRiskConfig`` fields ``compute_candidates`` consumes.
 
-    The risk-free rate, which a client quotes annually while the optimiser compares
-    it with per-bar returns, travels as ``annual_risk_free_rate``: only the tool knows
-    the return calendar, so it compounds the rate to the same bars per year it
-    annualises the returns by. The moment estimators of ``moments_estimator`` ride
-    along as ``prior_config``, the same configuration ``estimate_moments`` is shown
-    with.
+    See :func:`fund.tools.optimize.profile_constraints`.
     """
-    from fund.tools.optimize import _CONSTRAINT_FIELDS, ANNUAL_RISK_FREE_RATE_KEY
+    from fund.tools.optimize import profile_constraints
 
-    config = cs.to_mean_risk_config()
-    constraints = {
-        name: getattr(config, name)
-        for name in _CONSTRAINT_FIELDS
-        if name != "risk_free_rate"
-    }
-    constraints[ANNUAL_RISK_FREE_RATE_KEY] = config.risk_free_rate
-    return constraints
+    return profile_constraints(cs)
 
 
 def _instrument_breaches(

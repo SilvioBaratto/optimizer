@@ -81,6 +81,7 @@ def lab_book(
     *,
     portfolio_id: uuid.UUID | None,
     tickers: Sequence[str] = (),
+    names: Sequence[str] | None = None,
     today: dt.date,
 ) -> LabBook:
     """Read everything the figures of one source are computed from.
@@ -92,6 +93,8 @@ def lab_book(
             only takes its base currency from it.
         tickers: The names of a list, repeats read once; ignored for holdings and
             candidates, which are named by their weights.
+        names: Read these instead of the source's own names, such as every name a
+            candidate was chosen from; the weights stay the source's.
         today: Prices and paper fills after this date are ignored.
 
     Returns:
@@ -106,7 +109,8 @@ def lab_book(
 
     base = base_currency_of(session, portfolio_id)
     held = _weighed(session, source, portfolio_id, base, today)
-    named = tuple(dict.fromkeys(tickers) if held is None else held.weights)
+    own = tickers if held is None else held.weights
+    named = tuple(dict.fromkeys(own if names is None else names))
     panel = load_analysis_panel(session, named, base_currency=base, today=today)
     facts = _name_facts(session, named)
     run_id = None if held is None else held.run_id

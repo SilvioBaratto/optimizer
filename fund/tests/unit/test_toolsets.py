@@ -2454,8 +2454,9 @@ _VIEWS_SKILL_DIR = _SKILLS_DIR / "views-construction"
 _VIEW_OR_PRIOR_NAME = re.compile(r"view|prior|black|litterman", re.IGNORECASE)
 _VIEW_BRIDGE_NAMES = frozenset({"ViewSet", "BlackLittermanConfig"})
 # The VIEWS screen's computation applies what the user typed to figures it only shows.
-# It is not run code, and nothing but that screen may import it. It is let off only for
-# what that takes: the library's view builders and the config it builds with them.
+# It is not run code, and nothing but that screen and the optimiser screen's rows, which
+# are only shown too, may import it. It is let off only for what that takes: the
+# library's view builders and the config it builds with them.
 _SCREEN_VIEWS_PATH = "lab_views.py"
 _SCREEN_VIEWS_NAMES = frozenset({"BlackLittermanConfig"})
 _SCREEN_VIEWS_MODULES = frozenset({"fund.lab_views", "fund.lab_views_book"})
@@ -2624,6 +2625,7 @@ def test_only_the_views_screen_imports_its_computation_of_views() -> None:
     }
 
     assert importers == {
+        "lab_optimise.py",
         "lab_views_book.py",
         "tui/_views/views_model.py",
         "tui/_views/views_screen.py",

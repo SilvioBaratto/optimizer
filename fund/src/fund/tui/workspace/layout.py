@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from fund.text_safety import strip_control
+from fund.text_safety import clean_label
 from fund.tui.workspace.registry import FUNCTIONS, LEGACY_KEYS
 
 # A singleton function is open in at most one panel, so a repeated key is repaired.
@@ -188,26 +188,6 @@ def _parse_arrangement(value: object) -> Arrangement | None:
         return Arrangement(value)
     except ValueError:
         return None
-
-
-def clean_label(value: object, limit: int) -> str:
-    """Make untrusted text safe for use as a one-line label.
-
-    Args:
-        value: The text to clean; anything that is not a string counts as empty.
-        limit: The most characters to keep.
-
-    Returns:
-        The text without control characters, with every run of whitespace (line feeds
-        and tabs included) collapsed to one space, and cut to ``limit`` characters.
-        Empty when nothing printable is left.
-    """
-    if not isinstance(value, str):
-        return ""
-    # Line feeds and tabs survive strip_control; splitting on whitespace also removes
-    # them so a stored label can never span lines in a panel header. A plain slice, not
-    # fund.text_safety.clip: clip appends a note, which would break the length bound.
-    return " ".join(strip_control(value).split())[:limit]
 
 
 def _repair_slots(

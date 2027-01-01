@@ -27,7 +27,7 @@ import math
 import threading
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, ParamSpec
+from typing import TYPE_CHECKING, Any, NamedTuple, ParamSpec
 
 from fund.periods import (
     DEFAULT_PERIODS_PER_YEAR,
@@ -97,24 +97,41 @@ def depth_floor(depths: Any) -> int:
     return max(MIN_RETURN_OBSERVATIONS, math.ceil(MIN_DEPTH_SHARE * median))
 
 
-def thin_sample_error(prices: Any, returns: Any, *, action: str) -> str | None:
-    """Explain why the common return sample is too thin to ``action``, if it is.
+class ThinSample(NamedTuple):
+    """Why a common return sample is too thin to fit on.
+
+    Attributes:
+        observations: Return rows the assets share.
+        assets: Assets sharing them.
+        required: Return rows the fit needs.
+        shortest: Label of the asset with the shortest history.
+        shortest_days: Days that asset has a price on.
+    """
+
+    observations: int
+    assets: int
+    required: int
+    shortest: str
+    shortest_days: int
+
+
+def thin_sample(prices: Any, returns: Any) -> ThinSample | None:
+    """Judge whether the common return sample is deep enough to fit on.
 
     The required depth is the largest of ``MIN_RETURN_OBSERVATIONS``, ``2 *
     n_assets`` (a wide universe needs proportionally more history to keep the sample
     covariance well conditioned) and ``MIN_DEPTH_SHARE`` of the assets' median own
     history (so one recent listing cannot swap a multi-year sample for a few weeks
-    without the caller noticing). The message names the shortest-history asset
-    because dropping it is the usual remedy.
+    without the caller noticing).
 
     Args:
         prices: The wide price frame the returns were derived from.
         returns: The linear-returns frame after ``prices_to_returns`` (rows before
             the youngest asset's first quote already dropped).
-        action: Verb phrase for the message, e.g. ``"optimize"``.
 
     Returns:
-        An error message, or ``None`` when the sample is deep enough.
+        What falls short, for the caller to say in its own words; ``None`` when the
+        sample is deep enough.
     """
     n_obs, n_assets = returns.shape
     priced_days = prices.count()
@@ -125,12 +142,32 @@ def thin_sample_error(prices: Any, returns: Any, *, action: str) -> str | None:
     )
     if n_obs >= required:
         return None
-    shortest = priced_days.idxmin()
+    shortest = str(priced_days.idxmin())
+    return ThinSample(n_obs, n_assets, required, shortest, int(priced_days.min()))
+
+
+def thin_sample_error(prices: Any, returns: Any, *, action: str) -> str | None:
+    """Explain why the common return sample is too thin to ``action``, if it is.
+
+    :func:`thin_sample` holds the rule. The message names the shortest-history asset
+    because dropping it is the usual remedy.
+
+    Args:
+        prices: The wide price frame the returns were derived from.
+        returns: The linear-returns frame derived from ``prices``.
+        action: Verb phrase for the message, e.g. ``"optimize"``.
+
+    Returns:
+        An error message, or ``None`` when the sample is deep enough.
+    """
+    thin = thin_sample(prices, returns)
+    if thin is None:
+        return None
     return (
-        f"insufficient common history to {action}: {n_obs} return observations "
-        f"shared by all {n_assets} assets, need at least {required}; "
-        f"{shortest} has only {int(priced_days.min())} priced days, so drop it "
-        "from the universe or wait for more history"
+        f"insufficient common history to {action}: {thin.observations} return "
+        f"observations shared by all {thin.assets} assets, need at least "
+        f"{thin.required}; {thin.shortest} has only {thin.shortest_days} priced days, "
+        "so drop it from the universe or wait for more history"
     )
 
 
@@ -432,6 +469,7 @@ __all__ = [
     "MIN_DEPTH_SHARE",
     "MIN_PERIODS_PER_YEAR",
     "MIN_RETURN_OBSERVATIONS",
+    "ThinSample",
     "ToolResult",
     "annualized_metrics",
     "coerce_date",
@@ -444,6 +482,7 @@ __all__ = [
     "savepoint_owner",
     "session_scope",
     "summarize_frame",
+    "thin_sample",
     "thin_sample_error",
     "tool_envelope",
 ]

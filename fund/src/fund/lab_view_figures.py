@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 
 from fund.lab_types import TAIL_CONFIDENCE, Relation, Subject, View, ViewKind
 
@@ -93,6 +94,37 @@ def _pair(first: int, other: Subject | None, members: _Members) -> Loadings | No
     if not second or second[0] == first:
         return None
     return ((first, 1.0), (second[0], 1.0))
+
+
+def library_frame(returns: _Array) -> pd.DataFrame:
+    """Give returns the column names the views are written with.
+
+    No ticker or sector then reaches the library's parser, whatever its spelling.
+
+    Args:
+        returns: A row a day and a column a name.
+
+    Returns:
+        The same figures in columns ``a0``, ``a1`` and so on.
+    """
+    return pd.DataFrame(returns, columns=[f"a{at}" for at in range(returns.shape[1])])
+
+
+def with_a_second_column(returns: _Array) -> _Array:
+    """Return ``returns`` in the two columns or more entropy pooling needs.
+
+    The library cannot return the covariance of one column, and refuses one that never
+    moves. No view is on the column added, which moves on the first day.
+
+    Args:
+        returns: A row a day and a column a name.
+
+    Returns:
+        ``returns`` itself, or a single column followed by the one added.
+    """
+    if returns.shape[1] > 1:
+        return returns
+    return np.hstack([returns, np.eye(len(returns), 1)])
 
 
 def miss(relation: Relation, figure: float, target: float) -> float:

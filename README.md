@@ -521,12 +521,12 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-six functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-seven functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
 brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
 data, TICKETS (a portfolio's paper tickets), the five market-wide screens of the Macro
-menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST, CORR, EST and VIEWS of the Analytics
-menu and TABLE,
+menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST, CORR, EST, VIEWS and OPT of the
+Analytics menu and TABLE,
 a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
 chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
 on an indexed column, and the cockpit adds no index). The twelve screens follow the linked
@@ -575,6 +575,16 @@ expected shortfall) by entropy pooling or Black-Litterman, shows each name's ret
 volatility before and after, and names the views that cannot be met. The only thing these
 screens write is your lists, with the views typed on them; a view on holdings or a candidate
 lasts until the cockpit closes, and no change is written to the audit log.
+
+**OPT** sets optimisers side by side on the same choice. It starts with the four methods
+behind the run's candidates, and you can add rows from fourteen optimisers, each with its own
+settings, up to 12 rows. A row shows return, volatility and Sharpe over all the shared days
+and held out (fitted on the first three quarters of the period, measured on the last), its
+largest weight and a mark when it breaks a limit of the portfolio's profile; under the table
+are the chosen row's settings, broken limits and weights. On a candidate it chooses among
+every name the run chose from. `c` adds a row, `m` edits it, `d` removes it and `h` puts the
+four back. The only thing it writes is the rows: nothing on it reaches a run, a candidate or
+a mandate, and no row is ranked.
 
 Every action it takes on the fund (approve, reject, freeze, settings edits, starting a data
 job) lands in the audit log;

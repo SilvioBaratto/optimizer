@@ -790,11 +790,11 @@ def _utility_weights(returns, measure, risk_aversion, *, calibrate: bool):
     import numpy as np
     from optimizer.optimization import build_mean_risk
 
-    from fund.tools.optimize import _calibrate_risk_aversion
+    from fund.tools.optimize import calibrate_risk_aversion
 
     config = _utility_config(measure, risk_aversion)
     if calibrate:
-        config = _calibrate_risk_aversion(config, returns)
+        config = calibrate_risk_aversion(config, returns)
     model = build_mean_risk(config)
     model.fit(returns)
     return np.asarray(model.weights_)
@@ -828,11 +828,11 @@ class TestRiskAversionCalibration:
     ) -> None:
         from optimizer.optimization import RiskMeasureType
 
-        from fund.tools.optimize import _calibrate_risk_aversion
+        from fund.tools.optimize import calibrate_risk_aversion
 
         config = _utility_config(RiskMeasureType.CVAR, a_gamma)
 
-        calibrated = _calibrate_risk_aversion(config, _stock_panel())
+        calibrated = calibrate_risk_aversion(config, _stock_panel())
 
         assert calibrated.risk_aversion == pytest.approx(expected, rel=1e-2)
 
@@ -891,13 +891,13 @@ class TestRiskAversionCalibration:
 
         from optimizer.optimization import RiskMeasureType
 
-        from fund.tools.optimize import _calibrate_risk_aversion
+        from fund.tools.optimize import calibrate_risk_aversion
 
         returns = _stock_panel()
         config = _utility_config(RiskMeasureType.CVAR, 8.0)
 
-        free = _calibrate_risk_aversion(config, returns)
-        capped = _calibrate_risk_aversion(replace(config, max_weights=0.1), returns)
+        free = calibrate_risk_aversion(config, returns)
+        capped = calibrate_risk_aversion(replace(config, max_weights=0.1), returns)
 
         assert capped.risk_aversion != pytest.approx(free.risk_aversion, rel=1e-3)
 
@@ -905,22 +905,22 @@ class TestRiskAversionCalibration:
     def test_second_moment_measures_keep_the_quoted_scale(self, measure: str) -> None:
         from optimizer.optimization import RiskMeasureType
 
-        from fund.tools.optimize import _calibrate_risk_aversion
+        from fund.tools.optimize import calibrate_risk_aversion
 
         config = _utility_config(RiskMeasureType(measure), 5.0)
 
-        assert _calibrate_risk_aversion(config, _synthetic_returns()) == config
+        assert calibrate_risk_aversion(config, _synthetic_returns()) == config
 
     def test_objectives_that_ignore_risk_aversion_are_untouched(self) -> None:
         from dataclasses import replace
 
         from optimizer.optimization import MeanRiskConfig, RiskMeasureType
 
-        from fund.tools.optimize import _calibrate_risk_aversion
+        from fund.tools.optimize import calibrate_risk_aversion
 
         config = replace(MeanRiskConfig(), risk_measure=RiskMeasureType.CVAR)
 
-        assert _calibrate_risk_aversion(config, _synthetic_returns()) == config
+        assert calibrate_risk_aversion(config, _synthetic_returns()) == config
 
     @pytest.mark.parametrize("measure", ["cvar", "cdar", "max_drawdown"])
     def test_more_aversion_stays_closer_to_the_minimum_risk_portfolio(
@@ -936,13 +936,13 @@ class TestRiskAversionCalibration:
             build_mean_risk,
         )
 
-        from fund.tools.optimize import _calibrate_risk_aversion
+        from fund.tools.optimize import calibrate_risk_aversion
 
         returns = _synthetic_returns()
         risk_measure = RiskMeasureType(measure)
 
         def weights(config: MeanRiskConfig) -> np.ndarray:
-            model = build_mean_risk(_calibrate_risk_aversion(config, returns))
+            model = build_mean_risk(calibrate_risk_aversion(config, returns))
             model.fit(returns)
             return np.asarray(model.weights_)
 

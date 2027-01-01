@@ -41,7 +41,7 @@ from fund.tui.workspace.menubar import COLLAPSE_BELOW_WIDTH, MenuBar
 
 _SIZE = (120, 40)
 # Narrow enough to fold the menu and tall enough to show the whole folded list.
-_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 47)
+_TALL_FOLDED_SIZE = (COLLAPSE_BELOW_WIDTH - 1, 48)
 _WIDE = (200, 50)
 _ARROW = " ▾"
 
@@ -286,7 +286,7 @@ def test_the_command_bar_opens_an_instrument_screen_on_a_symbol(
         ("descr", ["des"]),
         ("holders", ["hds"]),
         ("insid", ["ins"]),
-        ("opti", ["omon"]),
+        ("opti", ["omon", "opt"]),
         ("filin", ["fil"]),
         ("news", ["n", "top"]),
         ("event", ["evt"]),

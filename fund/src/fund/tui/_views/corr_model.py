@@ -30,6 +30,8 @@ from fund.tui._views.lab_model import PriceColumns, flat_line, shared_sentence
 
 __all__ = [
     "CELL_WIDTH",
+    "GROUPING_WORDS",
+    "SIMILARITY_WORDS",
     "HeatCell",
     "HeatRow",
     "effective_similarity",
@@ -77,7 +79,7 @@ _PLURAL_FIGURES = {
     CorrFigure.CORRELATION: "correlations",
     CorrFigure.COVARIANCE: "covariances",
 }
-_SIMILARITY_WORDS = {
+SIMILARITY_WORDS = {
     Similarity.PEARSON: "Pearson",
     Similarity.KENDALL: "Kendall",
     Similarity.SPEARMAN: "Spearman",
@@ -85,7 +87,7 @@ _SIMILARITY_WORDS = {
     Similarity.DISTANCE_CORRELATION: "Distance correlation",
     Similarity.MUTUAL_INFORMATION: "Mutual information",
 }
-_GROUPING_WORDS = {
+GROUPING_WORDS = {
     Grouping.WARD: "Ward",
     Grouping.SINGLE: "single",
     Grouping.COMPLETE: "complete",
@@ -203,8 +205,8 @@ def settings_line(
         for each, words in _FIGURE_WORDS.items()
     )
     methods = (
-        f"Similarity: {_SIMILARITY_WORDS[similarity]}"
-        f"   Grouping: {_GROUPING_WORDS[grouping]}"
+        f"Similarity: {SIMILARITY_WORDS[similarity]}"
+        f"   Grouping: {GROUPING_WORDS[grouping]}"
     )
     line = f"{figures}   {methods}"
     return line if len(line) <= width else f"{figures}\n{methods}"
@@ -256,14 +258,13 @@ def similarity_notes(chosen: Similarity, names: int) -> tuple[str, ...]:
         limit = SLOW_LIMITS.get(similarity)
         if limit is None or names <= limit:
             continue
-        note = f"{_GREYED}{_SIMILARITY_WORDS[similarity]}: too slow above {limit} names"
+        note = f"{_GREYED}{SIMILARITY_WORDS[similarity]}: too slow above {limit} names"
         if similarity is chosen:
-            note += f", so {_SIMILARITY_WORDS[used]} is used"
+            note += f", so {SIMILARITY_WORDS[used]} is used"
         notes.append(note)
     if used in _SIGNLESS:
         notes.append(
-            f"{_SIMILARITY_WORDS[used]} ignores the sign: "
-            "opposite movements look alike."
+            f"{SIMILARITY_WORDS[used]} ignores the sign: opposite movements look alike."
         )
     return tuple(notes)
 
@@ -322,7 +323,7 @@ def working_sentence(
     """
     return (
         f"calculating the {_PLURAL_FIGURES[figure]} of {names} names "
-        f"({_SIMILARITY_WORDS[similarity]}, {_GROUPING_WORDS[grouping]})…"
+        f"({SIMILARITY_WORDS[similarity]}, {GROUPING_WORDS[grouping]})…"
     )
 
 

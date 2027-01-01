@@ -26,7 +26,14 @@ if TYPE_CHECKING:
     from fund.tui._views.instrument_detail import DetailAnswer, DetailIdentity
     from fund.tui._views.table_reads import SessionScope
 
-__all__ = ["LabRead", "LabReadKey", "lab_read_key", "make_lab_read"]
+__all__ = [
+    "LabRead",
+    "LabReadKey",
+    "PickedSource",
+    "lab_read_key",
+    "make_lab_read",
+    "pick_source",
+]
 
 
 class LabReadKey(NamedTuple):
@@ -65,6 +72,22 @@ class LabRead:
     option: SourceOption | None
     book: LabBook | None
     source: LabSource | None
+
+
+class PickedSource(NamedTuple):
+    """The sources of a portfolio and the one to show.
+
+    Attributes:
+        options: The holdings and candidates; empty without a portfolio.
+        source: The source to show; ``None`` when there is none.
+        option: Its entry among ``options``; ``None`` for a list or without a source.
+        tickers: The names of a list; empty for another source.
+    """
+
+    options: tuple[SourceOption, ...]
+    source: LabSource | None
+    option: SourceOption | None
+    tickers: tuple[str, ...]
 
 
 def lab_read_key(
@@ -108,21 +131,40 @@ def make_lab_read(
     key = cast("LabReadKey", identity.detail_key)
 
     def read() -> LabRead:
-        options: tuple[SourceOption, ...] = ()
-        if portfolio_id is not None:
-            with scope() as session:
-                options = observe_analysis.analysis_sources(session, portfolio_id)
-        offered = None if key.listed is None else key.listed[0]
-        source = resolve_lab_source(options, key.wanted, offered)
-        if source is None:
-            return LabRead(options, None, None, None)
-        option = next((o for o in options if o.source is source.analysis), None)
-        listed = key.listed if source.list_name is not None else None
-        tickers = () if listed is None else listed[1]
-        book = _book(scope, source, portfolio_id, tickers, today)
-        return LabRead(options, option, book, source)
+        picked = pick_source(scope, key, portfolio_id)
+        if picked.source is None:
+            return LabRead(picked.options, None, None, None)
+        book = _book(scope, picked.source, portfolio_id, picked.tickers, today)
+        return LabRead(picked.options, picked.option, book, picked.source)
 
     return answering(request, identity, read)
+
+
+def pick_source(
+    scope: SessionScope, key: LabReadKey, portfolio_id: uuid.UUID | None
+) -> PickedSource:
+    """Read the sources of the header portfolio and choose the one to show.
+
+    Args:
+        scope: Opens a fresh read-only session.
+        key: What the choice depends on.
+        portfolio_id: The header portfolio, or ``None``.
+
+    Returns:
+        The sources and the one chosen.
+    """
+    options: tuple[SourceOption, ...] = ()
+    if portfolio_id is not None:
+        with scope() as session:
+            options = observe_analysis.analysis_sources(session, portfolio_id)
+    offered = None if key.listed is None else key.listed[0]
+    source = resolve_lab_source(options, key.wanted, offered)
+    if source is None:
+        return PickedSource(options, None, None, ())
+    analysed = source.analysis
+    option = next((each for each in options if each.source is analysed), None)
+    listed = key.listed if source.list_name is not None else None
+    return PickedSource(options, source, option, () if listed is None else listed[1])
 
 
 def _book(
