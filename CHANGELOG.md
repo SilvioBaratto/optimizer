@@ -111,6 +111,10 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Fixed
 
+- **fund**: the cockpit no longer lets a library's own printing reach its screen. SciPy's
+  mixed-integer solver, which an `OPT` row with a most-names limit uses, could write a
+  line of its own over the cockpit. While the cockpit is open, what native code writes to
+  standard output is dropped.
 - **fund**: the list of tables on the `TABLE` screen no longer scrolls sideways after the
   panel narrows, or after it was filled while another screen was on show. The Description
   column now shrinks to the width the panel has.

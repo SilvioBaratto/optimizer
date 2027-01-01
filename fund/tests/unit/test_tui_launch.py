@@ -10,7 +10,9 @@ persistence and a fake shell, so no database, model or terminal is involved.
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -154,12 +156,17 @@ class _FakePool:
         self.closed += 1
 
 
-def _shell_stand_in(return_code: int | None, run_error: Exception | None = None):
+def _shell_stand_in(
+    return_code: int | None,
+    run_error: Exception | None = None,
+    on_run: Callable[[], object] | None = None,
+):
     """A ``ShellApp`` replacement that records its construction and returns a status.
 
     Args:
         return_code: The status the stand-in reports once it has run.
         run_error: When given, ``run`` raises it, as a crashing shell would.
+        on_run: When given, ``run`` calls it, as work done under the screen would.
 
     Returns:
         The class and the list its instances append their constructor arguments to,
@@ -179,6 +186,8 @@ def _shell_stand_in(return_code: int | None, run_error: Exception | None = None)
 
         def run(self) -> None:
             """Return at once, as if the user had quit at the first frame."""
+            if on_run is not None:
+                on_run()
             if run_error is not None:
                 raise run_error
 
@@ -224,6 +233,20 @@ def test_launch_exits_with_the_status_the_app_returned(
     assert excinfo.value.exit_code == (return_code or 0)
     assert persistence.pool.closed == 1
     assert _opened_on(built) == [(PORTFOLIO_ID, "decisions")]
+
+
+def test_launch_keeps_native_output_off_the_screen(
+    persistence, monkeypatch, capfd
+) -> None:
+    """Validates launch(): what a library writes to descriptor 1 while the shell runs
+    never reaches the terminal the shell is drawn on."""
+    shell, _built = _shell_stand_in(0, on_run=lambda: os.write(1, b"solver line\n"))
+    monkeypatch.setattr(tui_app, "ShellApp", shell)
+
+    with pytest.raises(typer.Exit):
+        launch(PORTFOLIO_ID, "audit")
+
+    assert "solver line" not in capfd.readouterr().out
 
 
 @pytest.mark.criterion("REQ-ING-044")
