@@ -27,6 +27,9 @@ __all__ = [
     "OBJECTIVES",
     "RADIUS_RANGE",
     "RISK_MEASURES",
+    "Curve",
+    "CurveKind",
+    "CurvePoint",
     "Figures",
     "FrontierChoice",
     "OptBook",
@@ -172,6 +175,53 @@ class FrontierChoice:
 
     risk_measure: str = "variance"
     limits: tuple[tuple[str, SettingValue], ...] = ()
+
+
+class CurveKind(str, Enum):
+    """Which of the frontier screen's curves is meant."""
+
+    LIMITS = "limits"
+    WITHOUT_LIMITS = "without_limits"
+    HELD_OUT = "held_out"
+    SAMPLE = "sample"
+    LEDOIT_WOLF = "ledoit_wolf"
+    EW = "ew"
+
+
+@dataclass(frozen=True)
+class CurvePoint:
+    """One portfolio of a curve, as it is drawn.
+
+    Attributes:
+        weights: Weight of each name.
+        annual_return: Average return a year over the days measured, as a fraction.
+        risk: The chosen risk measure over the same days, as a fraction: a volatility
+            a year for variance, standard deviation and the semi forms, over the
+            period for drawdown measures, a day for the rest.
+    """
+
+    weights: Mapping[str, float]
+    annual_return: float
+    risk: float
+
+
+@dataclass(frozen=True)
+class Curve:
+    """What computing one curve gave.
+
+    Attributes:
+        kind: Which curve it is.
+        points: Its portfolios from the least risk to the most return, which is the
+            order to draw them in; their risk need not rise along it.
+        reason: Why there are no points, in one line; ``None`` when there are.
+        notes: What the owner should know about the points, such as a limit that
+            could not be applied.
+    """
+
+    kind: CurveKind
+    points: tuple[CurvePoint, ...]
+    reason: str | None = None
+    notes: tuple[str, ...] = ()
 
 
 # Comparing prices is elementwise, so a book is equal only to itself.

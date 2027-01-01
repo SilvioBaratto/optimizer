@@ -77,7 +77,7 @@ if TYPE_CHECKING:
 
     from fund.lab_optimise import OptInputs
 
-__all__ = ["RowSetup", "build_estimator", "with_row_values"]
+__all__ = ["RowSetup", "build_estimator", "mean_risk_parts", "with_row_values"]
 
 # The settings a mean-risk config holds as they are, with the fields each one writes.
 # The tail level is the confidence of whichever measure the row uses.
@@ -254,8 +254,26 @@ def _limited(setup: RowSetup) -> MeanRiskConfig:
     return limited_config(config, setup.values, inputs.periods, inputs.returns.shape[1])
 
 
+def mean_risk_parts(setup: RowSetup) -> tuple[MeanRiskConfig, dict[str, Any]]:
+    """Return what a mean-risk row's estimator is built from.
+
+    Args:
+        setup: A mean-risk row, its live settings and its source.
+
+    Returns:
+        The config, with the row's limits, solver and risk aversion, and the keyword
+        arguments of ``build_mean_risk`` for the limits a config cannot hold.
+
+    Raises:
+        Exception: Whatever the library raises on the solve a risk aversion is
+            calibrated on.
+    """
+    return _limited(setup), _arguments(setup)
+
+
 def _mean_risk(setup: RowSetup) -> Any:
-    return build_mean_risk(_limited(setup), **_arguments(setup))
+    config, arguments = mean_risk_parts(setup)
+    return build_mean_risk(config, **arguments)
 
 
 def _robust(setup: RowSetup) -> Any:

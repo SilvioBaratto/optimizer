@@ -29,7 +29,7 @@ from fund.opt_types import (
 if TYPE_CHECKING:
     import pandas as pd
 
-__all__ = ["held_out_days", "now_result", "row_result"]
+__all__ = ["first_days", "held_out_days", "history_reason", "now_result", "row_result"]
 
 logger = logging.getLogger(__name__)
 
@@ -110,13 +110,25 @@ def _now_line(
     return replace(line, held_out=_over_last_quarter(weights, inputs))
 
 
-def _fit(row: OptRow, inputs: OptInputs) -> RowFit:
-    """Fit the row when its history is as deep as a run would need."""
+def history_reason(inputs: OptInputs) -> str | None:
+    """Say why the history is less deep than a run needs to fit on.
+
+    Args:
+        inputs: The returns to fit on and the prices behind them.
+
+    Returns:
+        The reason in one line; ``None`` when the history is deep enough.
+    """
     returns = inputs.returns
     if returns.empty:
-        return RowFit(None, _NO_DAYS)
+        return _NO_DAYS
     priced = returns if inputs.prices is None else inputs.prices[returns.columns]
-    reason = thin_reason(priced, returns)
+    return thin_reason(priced, returns)
+
+
+def _fit(row: OptRow, inputs: OptInputs) -> RowFit:
+    """Fit the row when its history is as deep as a run would need."""
+    reason = history_reason(inputs)
     return fit_row(row, inputs) if reason is None else RowFit(None, reason)
 
 
@@ -126,14 +138,22 @@ def _held_out(row: OptRow, inputs: OptInputs) -> tuple[Figures | None, tuple[str
     kept_back = held_out_days(days)
     if kept_back < MIN_SHARED_DAYS:
         return None, ()
-    fit = _fit(row, _first_days(inputs, days - kept_back))
+    fit = _fit(row, first_days(inputs, days - kept_back))
     if fit.weights is None:
         return None, (f"No held-out figures: {fit.reason}",)
     return _over_last_quarter(fit.weights, inputs), ()
 
 
-def _first_days(inputs: OptInputs, days: int) -> OptInputs:
-    """Cut the inputs to their first ``days`` days, so that a fit sees nothing later."""
+def first_days(inputs: OptInputs, days: int) -> OptInputs:
+    """Cut the inputs to their first days, so that a fit sees nothing later.
+
+    Args:
+        inputs: The whole period.
+        days: How many days of returns to keep, at least one.
+
+    Returns:
+        The inputs with returns, benchmark and prices up to the last day kept.
+    """
     returns = inputs.returns.iloc[:days]
     last = returns.index[-1]
     benchmark, prices = inputs.benchmark, inputs.prices

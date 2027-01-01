@@ -28,7 +28,8 @@ __all__ = [
     "views_reason",
 ]
 
-FAILED = "The optimiser could not solve this row."
+_CANNOT_SOLVE = "The optimiser could not solve"
+FAILED = f"{_CANNOT_SOLVE} this row."
 POOLING_REMEDY = "use entropy pooling"
 _TOLERANCE = 1e-9
 
@@ -258,11 +259,14 @@ def row_notes(
     return tuple(notes)
 
 
-def failure_reason(values: Mapping[str, SettingValue]) -> str:
-    """Say that a row could not be solved, naming the limits it was given.
+def failure_reason(
+    values: Mapping[str, SettingValue], subject: str = "this row"
+) -> str:
+    """Say that a solve failed, naming the limits it was given.
 
     Args:
-        values: The row's live values.
+        values: The live values of what was solved.
+        subject: What was solved, as the sentence names it.
 
     Returns:
         One sentence without the solver's own words.
@@ -281,6 +285,6 @@ def failure_reason(values: Mapping[str, SettingValue]) -> str:
         "a least return" if "least_return" in values else "",
     ]
     if not any(limits):
-        return FAILED
+        return f"{_CANNOT_SOLVE} {subject}."
     named = ", ".join(limit for limit in limits if limit)
-    return f"The optimiser could not solve this row with its limits: {named}."
+    return f"{_CANNOT_SOLVE} {subject} with its limits: {named}."
