@@ -521,11 +521,11 @@ without a terminal and its output is plain text.
 
 #### The cockpit
 
-`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-seven functions: ten
+`optimizer` opens the cockpit, a Textual oversight cockpit with thirty-eight functions: ten
 views (Posture, Deliberation, Decisions, Constraints, Audit, Performance, Ask, Daily
 brief, Data, Stack), the GP price chart, twelve read-only screens of one listing's stored
 data, TICKETS (a portfolio's paper tickets), the five market-wide screens of the Macro
-menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST, CORR, EST, VIEWS and OPT of the
+menu (ECO, FX, MKTS, TOP and CAL), RISK, PORT, LIST, CORR, EST, VIEWS, OPT and FRONT of the
 Analytics menu and TABLE,
 a read-only browser of the database's 71 tables (paged by key, with sort, filters, a column
 chooser, a chart and CSV export; a table of over a million rows is filtered and sorted only
@@ -585,6 +585,12 @@ are the chosen row's settings, broken limits and weights. On a candidate it choo
 every name the run chose from. `c` adds a row, `m` edits it, `d` removes it and `h` puts the
 four back. The only thing it writes is the rows: nothing on it reaches a run, a candidate or
 a mandate, and no row is ranked.
+
+**FRONT** draws the efficient frontier of the same choice, from the least risk to the most
+return: within limits that start from the portfolio's profile, without limits and held out,
+with each OPT row and each name as a point. It saves only its risk measure and limits, beside
+the rows. `v` on OPT or FRONT shows the row or point under the cursor on RISK, and PORT offers
+it **From OPT**: a copy that is never saved, measured on the history it was fitted on.
 
 Every action it takes on the fund (approve, reject, freeze, settings edits, starting a data
 job) lands in the audit log;

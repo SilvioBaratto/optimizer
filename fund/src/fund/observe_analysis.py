@@ -1,10 +1,10 @@
 """The reads behind the RISK and PORT screens, and the figures computed from them.
 
-``analysis_sources`` and ``analysis_book`` read the database and never write.
-``analysis_figures`` works from a :class:`~fund.analysis_types.Book` alone, so a change
-of window or of what is left out reads nothing. Readers, tools and computation are
-imported inside the functions, so importing this module loads neither skfolio nor the
-agent stack.
+``analysis_sources``, ``analysis_book`` and ``copy_book`` read the database and never
+write. ``analysis_figures`` works from a :class:`~fund.analysis_types.Book` alone, so a
+change of window or of what is left out reads nothing. Readers, tools and computation
+are imported inside the functions, so importing this module loads neither skfolio nor
+the agent stack.
 """
 
 from __future__ import annotations
@@ -13,10 +13,12 @@ import datetime as dt
 import logging
 import uuid
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fund.analysis_types import (
     MIN_SHARED_DAYS,
+    STORED_SOURCES,
     Analysis,
     AnalysisSource,
     BenchmarkNote,
@@ -24,6 +26,7 @@ from fund.analysis_types import (
     EarnedByGrouping,
     HoldingFacts,
     MadeOfGrouping,
+    OptCopy,
     Period,
     RiskMeasureName,
     RollingFigure,
@@ -51,7 +54,10 @@ _LABELS = {
     AnalysisSource.MEAN_RISK: "Mean-risk",
     AnalysisSource.MIN_RISK: "Min variance",
     AnalysisSource.RISK_PARITY: "Risk parity",
+    AnalysisSource.OPT: "From OPT",
 }
+# The one source that is not read: it is offered while the app holds a copy.
+COPY_OPTION = SourceOption(AnalysisSource.OPT, _LABELS[AnalysisSource.OPT], True, None)
 
 
 class Held(NamedTuple):
@@ -157,7 +163,7 @@ def analysis_sources(session: Any, portfolio_id: uuid.UUID) -> tuple[SourceOptio
         portfolio_id: The portfolio to read.
 
     Returns:
-        One option per ``AnalysisSource``, in the order of the enum, available or not.
+        One option per ``STORED_SOURCES``, in that order, available or not.
     """
     stored = _newest_candidates(session, portfolio_id)
     candidates = None if stored is None else stored.candidates
@@ -165,7 +171,7 @@ def analysis_sources(session: Any, portfolio_id: uuid.UUID) -> tuple[SourceOptio
         _holdings_option(session, portfolio_id),
         *(
             _candidate_option(source, candidates)
-            for source in AnalysisSource
+            for source in STORED_SOURCES
             if source is not AnalysisSource.HOLDINGS
         ),
     )
@@ -451,6 +457,69 @@ def analysis_book(
     )
 
 
+def _fitted_span(prices: pd.DataFrame, start: dt.date, end: dt.date) -> pd.DataFrame:
+    """Cut closes to the period of a fit, filled as the fit filled them."""
+    import pandas as pd
+
+    # Filled before cutting, so a holiday on the first day keeps its earlier close.
+    filled = prices.dropna(how="all").ffill()
+    return filled.loc[pd.Timestamp(start) : pd.Timestamp(end)]
+
+
+def copy_book(
+    session: Any, copy: OptCopy, *, portfolio_id: uuid.UUID | None, today: dt.date
+) -> Book:
+    """Read what the figures of weights optimised on OPT or FRONT are computed from.
+
+    The closes are cut to the fitted period, so a name that got no weight still sets
+    it.
+
+    Args:
+        session: An injected sync ``portopt_db`` session opened for reading; it is
+            left read-only on PostgreSQL when a holding is a fund.
+        copy: The weights with the names and period they were fitted on.
+        portfolio_id: The header portfolio, whose base currency and benchmark apply;
+            ``None`` gives EUR and no benchmark.
+        today: Prices after this date are ignored.
+
+    Returns:
+        The book, which has no portfolio value, so no amounts are shown.
+
+    Raises:
+        fund.performance.FxCoverageError: A name is in a foreign currency and the
+            prices cannot be converted to the base currency at all.
+    """
+    from fund.tools.prices import load_analysis_panel
+
+    base = base_currency_of(session, portfolio_id)
+    names = list(copy.tickers)
+    panel = load_analysis_panel(session, names, base_currency=base, today=today)
+    benchmark = (
+        Benchmark(None, None, BenchmarkNote.NO_PORTFOLIO)
+        if portfolio_id is None
+        else benchmark_history(session, portfolio_id, base, today)
+    )
+    weights = _invested(copy.weights)
+    prices = _fitted_span(panel.frame, copy.start, copy.end)
+    return Book(
+        source=AnalysisSource.OPT,
+        weights=weights,
+        weights_as_bought=False,
+        value=None,
+        base_currency=base,
+        run_asof=None,
+        prices=prices,
+        # A name without a weight is no part of what is shown, so it is not missing.
+        left_out=tuple(entry for entry in panel.left_out if entry[0] in weights),
+        asof=None if prices.empty else prices.index[-1].date(),
+        benchmark=benchmark.symbol,
+        benchmark_prices=benchmark.prices,
+        benchmark_note=benchmark.note,
+        # Read last: a fund's read makes the rest of the transaction read-only.
+        facts=holding_facts(session, list(weights)),
+    )
+
+
 def _full_analysis(
     book: Book,
     returns: pd.DataFrame,
@@ -512,6 +581,9 @@ def analysis_figures(
     from fund.analysis_period import reweight, shared_period
 
     returns, period = shared_period(book.prices, window=window, dropped=dropped)
+    if book.source is AnalysisSource.OPT:
+        # Its closes are the fitted period: leaving a name out reaches no further back.
+        period = replace(period, limiters=())
     weights = reweight(book.weights, returns.columns)
     if period.days < MIN_SHARED_DAYS or not weights:
         return Analysis(period, weights, None, None, {}, {})
@@ -519,6 +591,7 @@ def analysis_figures(
 
 
 __all__ = [
+    "COPY_OPTION",
     "Benchmark",
     "Held",
     "analysis_book",
@@ -527,6 +600,7 @@ __all__ = [
     "base_currency_of",
     "benchmark_history",
     "candidate_universe",
+    "copy_book",
     "held_weights",
     "holding_facts",
     "stock_sector",

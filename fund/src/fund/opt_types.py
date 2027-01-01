@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_MU_CONFIDENCE",
+    "FRONTIER_SUBJECT",
     "HELD_FROM",
     "LABEL_CHARS",
     "MAX_ROWS",
@@ -27,6 +28,9 @@ __all__ = [
     "OBJECTIVES",
     "RADIUS_RANGE",
     "RISK_MEASURES",
+    "Curve",
+    "CurveKind",
+    "CurvePoint",
     "Figures",
     "FrontierChoice",
     "OptBook",
@@ -35,6 +39,7 @@ __all__ = [
     "RowFit",
     "RowResult",
     "SettingValue",
+    "frontier_row",
     "held_out_days",
     "restore_starting",
     "starting_rows",
@@ -62,6 +67,9 @@ _QUARTERS = 4
 
 # The most characters of a row's label; the form and the store cut to the same.
 LABEL_CHARS = 40
+
+# What a sentence about a curve calls it, and the label of the row it is solved as.
+FRONTIER_SUBJECT = "the frontier"
 
 # A percentage is held as a fraction; budgets and sector limits as (name, share) pairs.
 SettingValue = str | float | int | bool | tuple[tuple[str, float], ...]
@@ -172,6 +180,84 @@ class FrontierChoice:
 
     risk_measure: str = "variance"
     limits: tuple[tuple[str, SettingValue], ...] = ()
+
+
+def frontier_row(
+    choice: FrontierChoice,
+    profile: Mapping[str, SettingValue],
+    methods: tuple[str, str] | None = None,
+) -> OptRow:
+    """Return the mean-risk row whose settings a frontier curve is computed with.
+
+    Args:
+        choice: The risk measure and the limits changed from the profile's.
+        profile: What the portfolio's profile sets on a row.
+        methods: The return and risk estimates to use instead of the profile's.
+
+    Returns:
+        A mean-risk row. Its objective decides only which estimates act, since each
+        solve sets its own: maximum ratio reads the expected returns and the risk, as
+        a frontier does, where minimum risk would drop the expected returns.
+    """
+    keys = ("returns_method", "risk_method")
+    if methods is None:
+        estimates = tuple((key, profile[key]) for key in keys if key in profile)
+    else:
+        estimates = tuple(zip(keys, methods, strict=True))
+    settings = (
+        ("objective", "maximize_ratio"),
+        ("risk_measure", choice.risk_measure),
+        *estimates,
+        *choice.limits,
+    )
+    return OptRow(Optimiser.MEAN_RISK, FRONTIER_SUBJECT, settings=settings)
+
+
+class CurveKind(str, Enum):
+    """Which of the frontier screen's curves is meant."""
+
+    LIMITS = "limits"
+    WITHOUT_LIMITS = "without_limits"
+    HELD_OUT = "held_out"
+    SAMPLE = "sample"
+    LEDOIT_WOLF = "ledoit_wolf"
+    EW = "ew"
+
+
+@dataclass(frozen=True)
+class CurvePoint:
+    """One portfolio of a curve, as it is drawn.
+
+    Attributes:
+        weights: Weight of each name.
+        annual_return: Average return a year over the days measured, as a fraction.
+        risk: The chosen risk measure over the same days, as a fraction: a volatility
+            a year for variance, standard deviation and the semi forms, over the
+            period for drawdown measures, a day for the rest.
+    """
+
+    weights: Mapping[str, float]
+    annual_return: float
+    risk: float
+
+
+@dataclass(frozen=True)
+class Curve:
+    """What computing one curve gave.
+
+    Attributes:
+        kind: Which curve it is.
+        points: Its portfolios from the least risk to the most return, which is the
+            order to draw them in; their risk need not rise along it.
+        reason: Why there are no points, in one line; ``None`` when there are.
+        notes: What the owner should know about the points, such as a limit that
+            could not be applied.
+    """
+
+    kind: CurveKind
+    points: tuple[CurvePoint, ...]
+    reason: str | None = None
+    notes: tuple[str, ...] = ()
 
 
 # Comparing prices is elementwise, so a book is equal only to itself.

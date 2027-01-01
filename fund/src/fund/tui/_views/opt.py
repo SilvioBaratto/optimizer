@@ -5,7 +5,8 @@ once, then computes one thing at a time: what the data allows, the source's own 
 and each row in turn, so the rows fill in as they finish. A result is kept on the app by
 everything it was computed from, so only what a change touched is computed again. The
 rows are changed by the keys of :mod:`fund.tui._views.opt_editing`; nothing else is
-written, and the screen ranks nothing.
+written, and the screen ranks nothing. ``v`` shows a row's weights on RISK, as a copy
+that is never saved.
 
 At module scope this imports Textual, the stdlib and pure modules only; the computation
 is imported inside the worker's function, so ``import fund.tui.app`` stays light.
@@ -20,7 +21,7 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
-from fund.analysis_types import MIN_SHARED_DAYS
+from fund.analysis_types import MIN_SHARED_DAYS, OptCopy
 from fund.opt_rules import profile_values
 from fund.opt_types import RowResult
 from fund.tui._views.analysis_reads import answering
@@ -48,7 +49,8 @@ from fund.tui._views.sourced_view import FIGURES_ID, LEAVE_OUT_BINDINGS
 from fund.tui._views.stored_text import CURSOR_WIDTH, layout_width, with_cursor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable, Sequence
+    import datetime as dt
+    from collections.abc import Callable, Hashable, Mapping, Sequence
 
     from textual.app import ComposeResult
     from textual.binding import BindingType
@@ -57,13 +59,26 @@ if TYPE_CHECKING:
     from fund.analysis_types import Period, Window
     from fund.lab_optimise import OptInputs
     from fund.lab_types import LabBook, LabSource, View
+    from fund.opt_rules import RowContext
     from fund.opt_types import OptBook, OptRow
     from fund.tui._views.instrument_detail import DetailAnswer, DetailOutcome
     from fund.tui._views.lab_reads import LabRead
     from fund.tui._views.opt_reads import OptRead
     from fund.tui.row_store import SavedRows
 
-__all__ = ["OptShell", "OptimiseView"]
+__all__ = [
+    "OPEN_ON_RISK_BINDING",
+    "FrameKey",
+    "LineKey",
+    "OptShell",
+    "OptimiseView",
+    "copy_of",
+    "form_source_of",
+    "frame_of",
+]
+
+# Declared by the screens whose weights RISK can show: OPT and FRONT.
+OPEN_ON_RISK_BINDING = Binding("v", "open_on_risk", "Open on RISK")
 
 _GROUPS_ID = "opt-groups"
 _TABLE_ID = "opt-table"
@@ -136,15 +151,19 @@ class OptShell(LabShell, Protocol):
         """Return the views typed on a source."""
         ...
 
+    def open_copy(self, copy: OptCopy) -> None:
+        """Show an optimiser result on RISK."""
+        ...
+
 
 class OptimiseView(RowEditingView):
     """A table of optimiser rows, fitted and held-out figures side by side.
 
     ``↑`` and ``↓``, or a click, choose the row whose settings and weights are shown
     under the table; ``PgUp``, ``PgDn``, ``Home`` and ``End`` scroll them. ``c``,
-    ``m``, ``d`` and ``h`` change the rows. ``x`` and ``X`` leave names out and put them
-    back, ``r`` reads and computes everything again. The other keys are those of the
-    list screens.
+    ``m``, ``d`` and ``h`` change the rows; ``v`` shows the row's weights on RISK.
+    ``x`` and ``X`` leave names out and put them back, ``r`` reads and computes
+    everything again. The other keys are those of the list screens.
     """
 
     BODY_SCROLL_ID: ClassVar[str | None] = _DETAIL_ID
@@ -153,6 +172,7 @@ class OptimiseView(RowEditingView):
         *LEAVE_OUT_BINDINGS,
         Binding("up", "cursor_up", "Row up", show=False),
         Binding("down", "cursor_down", "Row down", show=False),
+        OPEN_ON_RISK_BINDING,
     ]
 
     DEFAULT_CSS = f"""
@@ -338,24 +358,27 @@ class OptimiseView(RowEditingView):
         held, shown = self._opt_read(), self.figures_now()
         if held is None or shown is None or held.source is None or held.opt is None:
             return None
-        opt = held.opt
-        sectors = sorted(
-            {each for split in opt.sector_split.values() for each in split}
-        )
-        return FormSource(
-            context=shown.frame.context(self._opt.views_of(held.source)),
-            profile=profile_values(opt.constraint_set),
-            tickers=tuple(opt.book.tickers),
-            sectors=tuple(sectors),
-        )
+        context = shown.frame.context(self._opt.views_of(held.source))
+        return form_source_of(held.opt, context)
 
     def row_under_cursor(self) -> tuple[int, OptRow] | None:
         """Return the place among the rows, and the row, under the cursor."""
-        shown = self.figures_now()
-        if shown is None or not shown.lines:
+        line = self._line_under_cursor()
+        if line is None or line.row is None:
             return None
-        line = shown.lines[min(self._cursor, len(shown.lines) - 1)]
-        return None if line.row is None else (int(line.number) - 1, line.row)
+        return int(line.number) - 1, line.row
+
+    def action_open_on_risk(self) -> None:
+        """Show the weights of the row under the cursor on RISK."""
+        copy = self._copy_under_cursor()
+        if copy is not None:
+            self._opt.open_copy(copy)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        """Say whether a key would do anything now, which greys out its chip."""
+        if action == OPEN_ON_RISK_BINDING.action:
+            return self._copy_under_cursor() is not None
+        return super().check_action(action, parameters)
 
     def action_reload(self) -> None:
         """Forget every result, then read the rows, the lists and the source again."""
@@ -379,6 +402,26 @@ class OptimiseView(RowEditingView):
 
     def _opt_read(self) -> OptRead | None:
         return cast("OptRead | None", self._held())
+
+    def _line_under_cursor(self) -> Line | None:
+        shown = self.figures_now()
+        if shown is None or not shown.lines:
+            return None
+        return shown.lines[min(self._cursor, len(shown.lines) - 1)]
+
+    def _copy_under_cursor(self) -> OptCopy | None:
+        """Copy the row under the cursor; the source's own weights were not fitted."""
+        shown, held = self.figures_now(), self._opt_read()
+        line = self._line_under_cursor()
+        if shown is None or held is None or line is None or line.row is None:
+            return None
+        weights = None if line.result is None else line.result.weights
+        if weights is None:
+            return None
+        dropped = self.dropped_names()
+        return copy_of(
+            held, shown.period, dropped, weights=weights, label=line.row.label
+        )
 
     def _frame_key(self) -> FrameKey | None:
         held, identity = self._opt_read(), self.book_identity()
@@ -443,14 +486,73 @@ def _step(book: OptBook, key: FrameKey | LineKey) -> Frame | RowResult:
         book, window=key.window, dropped=key.dropped, views=views
     )
     if not isinstance(key, LineKey):
-        return _frame(book, inputs, period)
+        return frame_of(book, inputs, period)
     if key.row is None:
         weights = inputs.current or {}
         return lab_opt_figures.now_result(weights, inputs, barred=book.barred)
     return lab_opt_figures.row_result(key.row, inputs, barred=book.barred)
 
 
-def _frame(book: OptBook, inputs: OptInputs, period: Period) -> Frame:
+def form_source_of(opt: OptBook, context: RowContext) -> FormSource:
+    """Return what a row or the frontier's limits are typed against.
+
+    Args:
+        opt: What was read about the source.
+        context: What decides which settings act.
+
+    Returns:
+        The form's source.
+    """
+    sectors = sorted({each for split in opt.sector_split.values() for each in split})
+    return FormSource(
+        context=context,
+        profile=profile_values(opt.constraint_set),
+        tickers=tuple(opt.book.tickers),
+        sectors=tuple(sectors),
+    )
+
+
+def copy_of(
+    read: OptRead,
+    period: Period,
+    dropped: frozenset[str],
+    *,
+    weights: Mapping[str, float],
+    label: str,
+) -> OptCopy:
+    """Copy weights with the names and period they were fitted on, for RISK and PORT.
+
+    Args:
+        read: The read the weights were computed from; it has a book.
+        period: The span of the returns they were fitted on, which has both ends.
+        dropped: Names left out of the fit.
+        weights: Weight of each name.
+        label: What RISK and PORT call them.
+
+    Returns:
+        The copy.
+    """
+    prices = cast("LabBook", read.book).prices
+    return OptCopy(
+        weights=dict(weights),
+        tickers=tuple(str(name) for name in prices.columns if name not in dropped),
+        start=cast("dt.date", period.start),
+        end=cast("dt.date", period.end),
+        label=label,
+    )
+
+
+def frame_of(book: OptBook, inputs: OptInputs, period: Period) -> Frame:
+    """Say what a source's data lets the rows and curves do.
+
+    Args:
+        book: What was read about the source.
+        inputs: The returns it is fitted on.
+        period: The span of those returns.
+
+    Returns:
+        The frame.
+    """
     covered = inputs.benchmark is not None
     return Frame(
         period=period,

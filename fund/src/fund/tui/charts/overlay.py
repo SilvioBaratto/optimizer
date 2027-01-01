@@ -21,6 +21,7 @@ from fund.tui.charts.theme import style_for
 __all__ = [
     "KEY_HINTS",
     "NO_OVERLAY",
+    "POINTER_HINTS",
     "Overlay",
     "build_overlay",
     "readout_strip",
@@ -29,6 +30,7 @@ __all__ = [
 ]
 
 KEY_HINTS = "←/→ move  +/- zoom  0 reset  click pin"
+POINTER_HINTS = "click selects  wheel zooms  drag pans"
 _OUTSIDE_NOTICE = "pinned, outside the window: "
 
 
@@ -74,23 +76,26 @@ def _outside_notice(controller: ChartController, geometry: Geometry | None) -> s
     return _OUTSIDE_NOTICE
 
 
-def build_overlay(controller: ChartController, geometry: Geometry | None) -> Overlay:
+def build_overlay(
+    controller: ChartController, geometry: Geometry | None, hints: str = KEY_HINTS
+) -> Overlay:
     """Work out the overlay for the controller's present state.
 
     Args:
         controller: The interaction state.
         geometry: Where the plot columns sit in the chart on screen, or ``None`` when no
             chart is drawn.
+        hints: How to work the chart, for the readout line while nothing is selected.
 
     Returns:
         The pinned crosshair, else the hover one, only where its column is inside the
         plot; and the readout of the selected point, saying so when a pinned point lies
-        outside the window, or the key hints when nothing is selected.
+        outside the window, or ``hints`` when nothing is selected.
     """
     cursor = _cursor(controller, geometry)
     text = controller.readout().text
     if not text:
-        return Overlay(cursor, KEY_HINTS, True)
+        return Overlay(cursor, hints, True)
     return Overlay(cursor, _outside_notice(controller, geometry) + text, False)
 
 

@@ -81,6 +81,7 @@ from fund.tui._views.est import EstimatesView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
+from fund.tui._views.front import FrontierView
 from fund.tui._views.fx import FxView
 from fund.tui._views.gp import GpView
 from fund.tui._views.hds import HdsView
@@ -195,6 +196,7 @@ EXTRA_VIEW_SPECS: tuple[tuple[str, str], ...] = (
     ("est", "Estimates"),
     ("views", "Views"),
     ("opt", "Optimisers"),
+    ("front", "Frontier"),
     ("table", "Tables"),
 )
 
@@ -237,6 +239,7 @@ _VIEW_CLASSES: dict[str, type[ShellView]] = {
     "est": EstimatesView,
     "views": TypedViewsView,
     "opt": OptimiseView,
+    "front": FrontierView,
     "table": TableView,
 }
 
@@ -273,6 +276,7 @@ __all__ = [
     "ExposureView",
     "FaView",
     "FilView",
+    "FrontierView",
     "FxView",
     "GpView",
     "HdsView",

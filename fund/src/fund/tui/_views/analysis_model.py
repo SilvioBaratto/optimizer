@@ -40,6 +40,7 @@ __all__ = [
     "benchmark_sentence",
     "candidate_line",
     "figures_sentence",
+    "fitted_line",
     "header_lines",
     "history_line",
     "left_out_line",
@@ -79,6 +80,7 @@ _SOURCE_WORDS = {
 }
 _BENCHMARK_WORDS = {
     BenchmarkNote.NOT_SET: "the mandate names no benchmark",
+    BenchmarkNote.NO_PORTFOLIO: "no portfolio, so no benchmark",
     BenchmarkNote.NO_PRICES: "benchmark {symbol} has no stored prices",
     BenchmarkNote.DELISTED: "benchmark {symbol} was delisted",
     BenchmarkNote.NO_FX: "benchmark {symbol} cannot be converted to your currency",
@@ -304,6 +306,18 @@ def header_lines(
         left_out_line(book, analysis.period),
     )
     return tuple(line for line in lines if line)
+
+
+def fitted_line(label: str) -> str:
+    """Say which optimiser result is shown, and that it was fitted on that history.
+
+    Args:
+        label: The row's name, or which point of the frontier it is.
+
+    Returns:
+        The line.
+    """
+    return f"From OPT: {strip_control(label)}. Fitted on the history shown."
 
 
 def nothing_to_analyse(options: Sequence[SourceOption]) -> str:

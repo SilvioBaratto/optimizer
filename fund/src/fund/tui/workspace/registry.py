@@ -273,6 +273,10 @@ _ANALYSIS_ACTIONS: tuple[ActionChip, ...] = (
 )
 
 
+# Of the screens whose weights RISK can show.
+_OPEN_ON_RISK = ActionChip("Open on RISK", "open_on_risk", "v")
+
+
 def _analysis_screen(key: str, title: str, *own: ActionChip) -> FunctionSpec:
     """Build a screen of the header portfolio's figures, which follows no instrument.
 
@@ -401,6 +405,32 @@ _OPTIMISE = FunctionSpec(
         ActionChip("Edit", "edit_row", "m"),
         ActionChip("Remove", "remove_row", "d"),
         ActionChip("The fund's four", "restore_rows", "h"),
+        _OPEN_ON_RISK,
+    ),
+)
+
+_FRONTIER = FunctionSpec(
+    key="front",
+    code="FRONT",
+    title="Frontier",
+    group=GROUP_ANALYTICS,
+    accepts=Accepts.NONE,
+    singleton=True,
+    actions=(
+        ActionChip("Source", "next_source", "s"),
+        ActionChip("Window", "next_window", "w"),
+        ActionChip("List", "choose_list", "l"),
+        ActionChip("Leave it out", "leave_out", "x"),
+        ActionChip("Put all back", "put_back", "X"),
+        ActionChip("Reload", "reload", "r"),
+        ActionChip("Previous point", "previous_point", "←"),
+        ActionChip("Next point", "next_point", "→"),
+        ActionChip("Risk measure", "choose_measure", "z"),
+        ActionChip("Limits", "change_limits", "c"),
+        ActionChip("Without limits", "toggle_without_limits", "j"),
+        ActionChip("Held out", "toggle_held_out", "h"),
+        ActionChip("By estimate", "toggle_by_estimate", "m"),
+        _OPEN_ON_RISK,
     ),
 )
 
@@ -416,6 +446,7 @@ FUNCTIONS: tuple[FunctionSpec, ...] = (
     _ESTIMATES,
     _VIEWS,
     _OPTIMISE,
+    _FRONTIER,
     _TABLES,
 )
 

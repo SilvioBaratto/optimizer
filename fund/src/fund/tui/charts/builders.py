@@ -1,4 +1,4 @@
-"""Pure builders that turn price bars and NAV points into a chart spec.
+"""Pure builders that turn price bars, NAV points and frontiers into a chart spec.
 
 A caller maps its own rows onto the plain tuples taken here, so this module imports
 nothing from ``fund.observe`` and the chart package stays free of the database and the
@@ -32,6 +32,7 @@ __all__ = [
     "BarData",
     "PriceStyle",
     "column_spec",
+    "frontier_spec",
     "growth_spec",
     "nav_spec",
     "price_spec",
@@ -56,6 +57,11 @@ _DRAWDOWN_STYLE = "drawdown"
 _PERCENT_UNIT = "%"
 _PERCENT_SCALE = 100.0
 _PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
+_FRONTIER_TITLE = "Frontier"
+_MARK_STYLE = "label"
+_SELECTED_LABEL = "selected"
+_SELECTED_GLYPH = "◆"
+_SELECTED_STYLE = "cross"
 
 
 class PriceStyle(str, Enum):
@@ -338,6 +344,66 @@ def growth_spec(
     )
     pane = Pane(lines, title=_GROWTH_TITLE, rebase=True, draw_flat=True)
     return ChartSpec((pane,), XAxis.DATE, _GROWTH_TITLE, asof)
+
+
+def _ordered_line(
+    label: str,
+    style: str,
+    points: Sequence[tuple[float, float]],
+    *,
+    glyph: str = "",
+) -> Series:
+    return Series(
+        SeriesKind.LINE,
+        label,
+        style,
+        tuple(x for x, _ in points),
+        y=tuple(y for _, y in points),
+        ordered=True,
+        glyph=glyph,
+    )
+
+
+def frontier_spec(
+    curves: Sequence[tuple[str, str, Sequence[tuple[float, float]]]],
+    marks: Sequence[tuple[str, float, float]],
+    selected: tuple[float, float] | None,
+    *,
+    x_label: str,
+    y_label: str,
+) -> ChartSpec:
+    """Build the chart of efficient frontiers with single points marked on it.
+
+    Args:
+        curves: ``(label, style, points)`` per curve, the points ``(x, y)`` in the
+            order of their portfolios; each is joined in that order. A curve without
+            points is left out. ``style`` is a theme key.
+        marks: ``(glyph, x, y)`` per marked point, the glyph up to two characters. A
+            later mark is drawn over an earlier one, and one that cannot be drawn
+            whole and apart from it is left out, so the least important come first.
+        selected: The ``(x, y)`` of the point to highlight, drawn over every mark, or
+            ``None``.
+        x_label: What the horizontal axis measures, and over what time.
+        y_label: What the vertical axis measures, and over what time.
+
+    Returns:
+        A spec on a number axis whose one pane holds the curves, then the marks, then
+        the selected point. Its note names the two axes.
+    """
+    lines = [_ordered_line(*curve) for curve in curves if curve[2]]
+    lines += [
+        _ordered_line(glyph, _MARK_STYLE, ((x, y),), glyph=glyph)
+        for glyph, x, y in marks
+    ]
+    if selected is not None:
+        lines.append(
+            _ordered_line(
+                _SELECTED_LABEL, _SELECTED_STYLE, (selected,), glyph=_SELECTED_GLYPH
+            )
+        )
+    pane = Pane(tuple(lines), title=_FRONTIER_TITLE, draw_flat=True)
+    axes = f"across: {x_label} · up: {y_label}"
+    return ChartSpec((pane,), XAxis.NUMBER, _FRONTIER_TITLE, notes=(axes,))
 
 
 def column_spec(

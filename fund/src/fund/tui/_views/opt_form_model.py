@@ -443,20 +443,31 @@ class RowForm:
     Args:
         row: The row to change, or a new one with no settings.
         source: The source on screen.
+        keys: The settings asked for; ``None`` for all the optimiser's. The others
+            keep what the row holds.
 
     Attributes:
-        fields: The settings of the row's optimiser, in form order.
+        fields: The settings asked for, in form order.
         opening: What each control holds when the form opens, by setting: the text of
             a figure, the value of a choice or whether a box is ticked.
     """
 
-    def __init__(self, row: OptRow, source: FormSource) -> None:
+    def __init__(
+        self,
+        row: OptRow,
+        source: FormSource,
+        keys: Sequence[str] | None = None,
+    ) -> None:
         self.row = row
         self.source = source
         # What the row would be computed with had the owner changed nothing.
         self._base = row_values(replace(row, settings=()), source.profile)
         self._opened = row_values(row, source.profile)
-        self.fields = tuple(self._field(key) for key in settings_of(row.optimiser))
+        self.fields = tuple(
+            self._field(key)
+            for key in settings_of(row.optimiser)
+            if keys is None or key in keys
+        )
         self.opening: Mapping[str, str | bool] = MappingProxyType(
             {f.key: _shown(f, self._opened.get(f.key)) for f in self.fields}
         )

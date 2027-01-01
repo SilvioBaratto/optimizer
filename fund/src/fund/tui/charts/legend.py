@@ -28,11 +28,14 @@ def legend_text(spec: ChartSpec, *, say_rebased: bool = True) -> Text:
             caller whose heading already says so.
 
     Returns:
-        The legend, on one line.
+        The legend, on one line. A series that marks its points with a glyph is not
+        named.
     """
     pane = spec.panes[0]
     legend = Text()
-    for index, series in enumerate(pane.series):
+    # A series with a glyph is a marked point: its glyph on the plot already says it.
+    lines = (series for series in pane.series if not series.glyph)
+    for index, series in enumerate(lines):
         if index:
             legend.append("  ")
         legend.append(_DOT, style=style_for(series.style))

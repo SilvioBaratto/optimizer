@@ -25,7 +25,7 @@ from fund.tui.workspace import (
 )
 
 _LEGACY_COUNT = 10
-_EXTRA_COUNT = 27
+_EXTRA_COUNT = 28
 _FUNCTION_COUNT = _LEGACY_COUNT + _EXTRA_COUNT
 _INSTRUMENT_SCREENS = (
     ("sec", "SEC", "Security"),
@@ -57,6 +57,7 @@ _ANALYSIS_SCREENS = (
     ("est", "EST", "Estimates"),
     ("views", "VIEWS", "Views"),
     ("opt", "OPT", "Optimisers"),
+    ("front", "FRONT", "Frontier"),
 )
 _SOURCE_CHIPS = [("next_source", "s"), ("next_window", "w")]
 _LEAVE_CHIPS = [("leave_out", "x"), ("put_back", "X")]
@@ -118,6 +119,21 @@ _ANALYSIS_CHIPS: dict[str, list[tuple[str, str]]] = {
         ("edit_row", "m"),
         ("remove_row", "d"),
         ("restore_rows", "h"),
+        ("open_on_risk", "v"),
+    ],
+    "front": [
+        *_SOURCE_CHIPS,
+        ("choose_list", "l"),
+        *_LEAVE_CHIPS,
+        _RELOAD_CHIP,
+        ("previous_point", "←"),
+        ("next_point", "→"),
+        ("choose_measure", "z"),
+        ("change_limits", "c"),
+        ("toggle_without_limits", "j"),
+        ("toggle_held_out", "h"),
+        ("toggle_by_estimate", "m"),
+        ("open_on_risk", "v"),
     ],
 }
 # TABLE closes the registry, after the Analytics screens.
@@ -170,7 +186,7 @@ def test_registry_lists_gp_after_the_ten_legacy_functions() -> None:
 def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
     screens = FUNCTIONS[_LEGACY_COUNT + 1 : -_AFTER_INSTRUMENT_SCREENS]
 
-    assert len(FUNCTIONS) == _FUNCTION_COUNT == 37
+    assert len(FUNCTIONS) == _FUNCTION_COUNT == 38
     assert [function.code for function in FUNCTIONS[_LEGACY_COUNT:]] == [
         "GP",
         "SEC",
@@ -198,6 +214,7 @@ def test_registry_lists_the_instrument_screens_between_gp_and_table() -> None:
         "EST",
         "VIEWS",
         "OPT",
+        "FRONT",
         "TABLE",
     ]
     assert [(f.key, f.code, f.title) for f in screens] == list(_INSTRUMENT_SCREENS)
@@ -293,7 +310,7 @@ def test_registry_lists_table_last() -> None:
         accepts=Accepts.NONE,
         singleton=True,
     )
-    assert FUNCTIONS[-2].key == "opt"
+    assert FUNCTIONS[-2].key == "front"
     assert "table" not in LEGACY_KEYS
     assert get_function("table") is table
 

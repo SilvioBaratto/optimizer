@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from fund.lab_views import ViewedPrior
     from fund.schemas.constraint_set import ConstraintSet
 
-__all__ = ["OptInputs", "fit_row", "opt_inputs"]
+__all__ = ["OptInputs", "fit_row", "named_weights", "opt_inputs", "prepare_row"]
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +212,7 @@ def fit_row(row: OptRow, inputs: OptInputs) -> RowFit:
         if left_out and not moving:
             return RowFit(None, _NOTHING_MOVES)
         fitted = replace(inputs, returns=inputs.returns[moving])
-        setup = _prepare(row, fitted, left_out, member=False)
+        setup = prepare_row(row, fitted, left_out)
         if isinstance(setup, str):
             return RowFit(None, setup)
         return _over_every_name(_solved(setup), inputs.returns.columns, left_out)
@@ -271,10 +271,25 @@ def _acting(
     return values, unused, live
 
 
-def _prepare(
-    row: OptRow, inputs: OptInputs, left_out: tuple[str, ...], *, member: bool
+def prepare_row(
+    row: OptRow,
+    inputs: OptInputs,
+    left_out: tuple[str, ...] = (),
+    *,
+    member: bool = False,
 ) -> RowSetup | str:
-    """Return the row ready to be built, or why it cannot be computed."""
+    """Settle what a row is solved with: its live settings, limits and estimates.
+
+    Args:
+        row: The row.
+        inputs: The returns it is solved on and what the profile sets.
+        left_out: Names of the source not in ``inputs``, because the row uses the
+            views and they never move.
+        member: Whether a stacking row combines this one.
+
+    Returns:
+        The row ready to be built, or in one line why it cannot be computed.
+    """
     values, unused, live = _acting(row, inputs)
     context = _context(inputs)
     reason = (
@@ -332,7 +347,7 @@ def _with_members(setup: RowSetup, left_out: tuple[str, ...]) -> RowSetup | str:
     members: list[RowSetup] = []
     notes = list(setup.notes)
     for row in setup.row.members:
-        member = _prepare(row, setup.inputs, left_out, member=True)
+        member = prepare_row(row, setup.inputs, left_out, member=True)
         if isinstance(member, str):
             return f"Member {row.label}: {member}"
         members.append(member)
@@ -380,10 +395,23 @@ def _weights(model: Any, setup: RowSetup) -> dict[str, float]:
     solved = np.asarray(model.weights_, dtype=float)
     if not np.all(np.isfinite(solved)):
         raise ValueError(_NON_FINITE)
+    return named_weights(solved, setup)
+
+
+def named_weights(solved: np.ndarray, setup: RowSetup) -> dict[str, float]:
+    """Return solved weights by name, without solver noise and within the row's bounds.
+
+    Args:
+        solved: One finite weight per name of the row, as its solver left them.
+        setup: The row they were solved for.
+
+    Returns:
+        The weight of each name, adding to the share the row invests.
+    """
     cleaned = clean_weights(solved, _final_bounds(setup))
     return {
         str(name): float(weight)
-        for name, weight in zip(returns.columns, cleaned, strict=True)
+        for name, weight in zip(setup.inputs.returns.columns, cleaned, strict=True)
     }
 
 

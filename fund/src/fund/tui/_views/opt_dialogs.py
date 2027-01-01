@@ -1,13 +1,13 @@
-"""The two dialogs that add or change an optimiser row.
+"""The dialogs that choose from a list and that type an optimiser row's settings.
 
-The chooser asks which optimiser a new row runs; the form shows its settings, greyed as
-:mod:`fund.tui._views.opt_form_model` says and greyed again at every change. Neither
-writes anything: each dismisses what was chosen, or ``None``.
+A chooser asks for one of a list, such as which optimiser a new row runs; the form shows
+a row's settings, greyed as :mod:`fund.tui._views.opt_form_model` says and greyed again
+at every change. Neither writes anything: each dismisses what was chosen, or ``None``.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from rich.text import Text
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from textual.binding import BindingType
     from textual.widget import Widget
 
-__all__ = ["ChooseOptimiserScreen", "RowFormScreen"]
+__all__ = ["ChooseOptimiserScreen", "ChooseScreen", "RowFormScreen"]
 
 _MEMBERS_TITLE = "Combines these rows (two or more), as copies:"
 _HINT = (
@@ -41,15 +41,20 @@ _HINT = (
 )
 
 
-class ChooseOptimiserScreen(ModalScreen[Optimiser | None]):
-    """A modal that asks which optimiser a new row runs.
+class ChooseScreen(ModalScreen[Any]):
+    """A modal that asks for one of a list of choices.
 
-    ``Enter`` or a click dismisses the optimiser; ``Cancel`` and ``Escape`` dismiss
-    ``None``.
+    ``Enter`` or a click dismisses the value of the choice; ``Cancel`` and ``Escape``
+    dismiss ``None``.
+
+    Args:
+        title: The question asked.
+        choices: ``(words, value)`` for each choice.
+        current: The value to open on; the first choice when it is not among them.
     """
 
     DEFAULT_CSS = """
-    ChooseOptimiserScreen { align: center middle; }
+    ChooseScreen { align: center middle; }
     .opt-chooser {
         width: 40; height: auto; max-height: 100%; padding: 0 2;
         border: thick $accent; background: $surface;
@@ -61,24 +66,36 @@ class ChooseOptimiserScreen(ModalScreen[Optimiser | None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "Cancel")]
 
+    def __init__(
+        self,
+        title: str,
+        choices: Sequence[tuple[str, object]],
+        current: object = None,
+    ) -> None:
+        super().__init__()
+        self._title = title
+        self._words = [words for words, _ in choices]
+        self._values = [value for _, value in choices]
+        found = current in self._values
+        self._opening = self._values.index(current) if found else 0
+
     def compose(self) -> ComposeResult:
-        """Yield the fourteen optimisers above ``Cancel``."""
+        """Yield the choices above ``Cancel``."""
         with Vertical(classes="opt-chooser"):
-            yield Static("Which optimiser?", markup=False)
-            names = (OPTIMISER_NAMES[each] for each in Optimiser)
-            yield OptionList(*names, id="opt-choices")
+            yield Static(self._title, markup=False)
+            yield OptionList(*self._words, id="opt-choices")
             yield Button("Cancel", id="opt-cancel", compact=True)
 
     def on_mount(self) -> None:
-        """Put the keyboard on the first optimiser."""
+        """Put the keyboard on the choice to open on."""
         choices = self.query_one(OptionList)
-        choices.highlighted = 0
+        choices.highlighted = self._opening
         choices.focus()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        """Dismiss the optimiser picked."""
+        """Dismiss the value picked."""
         event.stop()
-        self.dismiss(list(Optimiser)[event.option_index])
+        self.dismiss(self._values[event.option_index])
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Cancel."""
@@ -88,6 +105,14 @@ class ChooseOptimiserScreen(ModalScreen[Optimiser | None]):
     def action_cancel(self) -> None:
         """``Escape`` dismisses the dialog as a cancel."""
         self.dismiss(None)
+
+
+class ChooseOptimiserScreen(ChooseScreen):
+    """A :class:`ChooseScreen` of which optimiser a new row runs."""
+
+    def __init__(self) -> None:
+        names = [(OPTIMISER_NAMES[each], each) for each in Optimiser]
+        super().__init__("Which optimiser?", names)
 
 
 class RowFormScreen(ModalScreen[OptRow | None]):
@@ -102,7 +127,14 @@ class RowFormScreen(ModalScreen[OptRow | None]):
         source: The source on screen.
         others: ``(number, row)`` of every other row, for a stacking row to combine.
         title: What the dialog is headed.
+
+    Attributes:
+        HAS_LABEL: Whether the form asks for the row's label.
+        SETTINGS: The settings asked for; ``None`` for all the optimiser's.
     """
+
+    HAS_LABEL: ClassVar[bool] = True
+    SETTINGS: ClassVar[tuple[str, ...] | None] = None
 
     DEFAULT_CSS = """
     RowFormScreen { align: center middle; }
@@ -136,7 +168,7 @@ class RowFormScreen(ModalScreen[OptRow | None]):
         title: str,
     ) -> None:
         super().__init__()
-        self._form = RowForm(row, source)
+        self._form = RowForm(row, source, self.SETTINGS)
         stacking = row.optimiser is Optimiser.STACKING
         self._members = member_choices(row, others) if stacking else ()
         self._title = title
@@ -155,9 +187,9 @@ class RowFormScreen(ModalScreen[OptRow | None]):
                 yield Button("Cancel", id="opt-cancel", compact=True)
 
     def on_mount(self) -> None:
-        """Grey what does not act and put the keyboard on the label."""
+        """Grey what does not act and put the keyboard on the first field."""
         self._follow()
-        self.query_one("#opt-label", Input).focus()
+        self._first_control().focus()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         """Grey again for the choice made."""
@@ -191,17 +223,24 @@ class RowFormScreen(ModalScreen[OptRow | None]):
         """``Escape`` dismisses the dialog as a cancel."""
         self.dismiss(None)
 
+    def _first_control(self) -> Widget:
+        if self.HAS_LABEL:
+            return self.query_one("#opt-label", Input)
+        open_fields = (each for each in self._controls.values() if not each.disabled)
+        return next(open_fields, self.query_one("#opt-save", Button))
+
     def _compose_fields(self) -> Iterable[Widget]:
         row = self._form.row
-        label = Input(
-            row.label,
-            placeholder=OPTIMISER_NAMES[row.optimiser],
-            id="opt-label",
-            compact=True,
-            max_length=LABEL_CHARS,
-            classes="opt-wide",
-        )
-        yield self._line("Label", label)
+        if self.HAS_LABEL:
+            label = Input(
+                row.label,
+                placeholder=OPTIMISER_NAMES[row.optimiser],
+                id="opt-label",
+                compact=True,
+                max_length=LABEL_CHARS,
+                classes="opt-wide",
+            )
+            yield self._line("Label", label)
         if row.optimiser is Optimiser.STACKING:
             yield from self._compose_members()
         for field in self._form.fields:
@@ -291,7 +330,7 @@ class RowFormScreen(ModalScreen[OptRow | None]):
             for choice, box in zip(self._members, self._boxes, strict=True)
             if box.value
         ]
-        label = self.query_one("#opt-label", Input).value
+        label = self.query_one("#opt-label", Input).value if self.HAS_LABEL else ""
         try:
             row = self._form.row_from(label, self._typed(), members)
         except FormError as problem:

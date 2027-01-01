@@ -164,10 +164,10 @@ def _add_row(app: ShellApp, row: OptRow) -> None:
 
 @pytest.mark.asyncio
 async def test_opt_is_in_the_analytics_menu(opt_env) -> None:
-    assert len(FUNCTIONS) == 37
+    assert len(FUNCTIONS) == 38
     analytics = functions_by_group()["Analytics"]
     codes = [spec.code for spec in analytics]
-    assert codes == ["RISK", "PORT", "LIST", "CORR", "EST", "VIEWS", "OPT"]
+    assert codes == ["RISK", "PORT", "LIST", "CORR", "EST", "VIEWS", "OPT", "FRONT"]
     spec = get_function("opt")
     assert (spec.title, spec.accepts, spec.singleton) == (
         "Optimisers",
@@ -175,7 +175,7 @@ async def test_opt_is_in_the_analytics_menu(opt_env) -> None:
         True,
     )
     hints = [chip.key_hint for chip in spec.actions]
-    assert hints == ["s", "w", "l", "x", "X", "r", "c", "m", "d", "h"]
+    assert hints == ["s", "w", "l", "x", "X", "r", "c", "m", "d", "h", "v"]
 
     app = shell(opt_env)
     async with app.run_test(size=FULL) as pilot:

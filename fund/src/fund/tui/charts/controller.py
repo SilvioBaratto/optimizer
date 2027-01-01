@@ -75,7 +75,8 @@ class ChartController:
         """Replace the chart data, as after a refresh, without jumping the view.
 
         The window stays when it still overlaps the new data (pulled inside it when
-        the data got shorter) and otherwise returns to the full extent. A cursor
+        the data got shorter) and otherwise returns to the full extent. On a number
+        axis a window that showed everything keeps showing everything. A cursor
         snaps to the nearest new position, or is dropped when it lies outside the new
         data; hidden labels of series that no longer exist are forgotten.
 
@@ -83,12 +84,14 @@ class ChartController:
             spec: The new chart data.
         """
         had_data = bool(self._anchor.xs)
+        # Points in a plane arrive on every side, so a full view must grow with them.
+        was_whole = spec.x_axis is XAxis.NUMBER and self.window == self._anchor.extent
         self.spec = spec
         self._anchor = Anchor.of(spec)
         self.hidden = self.hidden & _labels(spec)
         self.hover_x = self._resnap(self.hover_x)
         self.pinned_x = self._resnap(self.pinned_x)
-        self.window = self._refreshed_window(had_data)
+        self.window = self._refreshed_window(had_data and not was_whole)
 
     def set_range(self, key: RangeKey) -> None:
         """Show the trailing range, measured back from the last data position.
@@ -246,10 +249,10 @@ class ChartController:
         elif x > self.window.x1:
             self._place(x - self._width, self._width)
 
-    def _refreshed_window(self, had_data: bool) -> Window:
+    def _refreshed_window(self, may_keep: bool) -> Window:
         extent = self._anchor.extent
         if extent is None:
             return _NO_DATA_WINDOW
-        if had_data and self._anchor.overlaps(self.window):
+        if may_keep and self._anchor.overlaps(self.window):
             return self._anchor.fit(self.window.x0, self._width) or extent
         return extent

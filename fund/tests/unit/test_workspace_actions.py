@@ -91,8 +91,8 @@ _KEY_HINTS = {
     "minus": "-",
 }
 
-# RISK, PORT, LIST, CORR and VIEWS grey these chips by what the screen holds, whatever
-# the database does.
+# RISK, PORT, LIST, CORR, VIEWS, OPT and FRONT grey these chips by what the screen
+# holds, whatever the database does.
 _CONTENT_CHIPS = frozenset(
     {
         "next_source",
@@ -114,6 +114,14 @@ _CONTENT_CHIPS = frozenset(
         "edit_row",
         "remove_row",
         "restore_rows",
+        "previous_point",
+        "next_point",
+        "choose_measure",
+        "change_limits",
+        "toggle_without_limits",
+        "toggle_held_out",
+        "toggle_by_estimate",
+        "open_on_risk",
     }
 )
 

@@ -44,8 +44,11 @@ __all__ = [
     "header_note",
     "held_out_heading",
     "opt_table",
+    "packed",
     "rows_sentence",
+    "setting_word",
     "uses_views",
+    "weight_lines",
 ]
 
 NOW_NUMBER = "now"
@@ -391,7 +394,7 @@ def detail_lines(
     if line.result is None:
         return (*text, _COMPUTING)
     text += _result_lines(line.row, line.result, width, views_typed=context.has_views)
-    text += _weight_lines(line.result.weights or {}, barred, width)
+    text += weight_lines(line.result.weights or {}, barred, width)
     return tuple(text)
 
 
@@ -440,8 +443,17 @@ def _row_text(
     return f"{lead}{'':{_GAPS[0]}}{sentence}"
 
 
-def _packed(items: Sequence[str], gap: str, width: int) -> list[str]:
-    """Join items into lines, breaking between items and inside none that fits."""
+def packed(items: Sequence[str], gap: str, width: int) -> list[str]:
+    """Join items into lines, breaking between items and inside none that fits.
+
+    Args:
+        items: The pieces of text, in order.
+        gap: What separates two items on one line.
+        width: The width of a line; a wider item is wrapped on its own.
+
+    Returns:
+        The lines, none wider than ``width``.
+    """
     lines: list[str] = []
     for item in items:
         if lines and len(lines[-1]) + len(gap) + len(item) <= width:
@@ -460,7 +472,7 @@ def _setting_lines(
 ) -> list[str]:
     values = row_values(row, profile)
     unused = greyed(row.optimiser, values, context)
-    lines = _packed(_setting_words(row, values, unused), PART_GAP, width)
+    lines = packed(_setting_words(row, values, unused), PART_GAP, width)
     for sentence in _not_applied(row, result, unused):
         lines.extend(wrap_text(sentence, width))
     return lines
@@ -473,9 +485,9 @@ def _setting_words(
 ) -> list[str]:
     words = [OPTIMISER_WORDS[row.optimiser]]
     for key in settings_of(row.optimiser):
-        if key in unused or key not in values or key not in _SETTING_WORDS:
+        if key in unused or key not in values:
             continue
-        said = _SETTING_WORDS[key](values[key])
+        said = setting_word(key, values[key])
         if said is not None and key == "cost":
             said += f" over {values['holding_years']:g} years"
         if said is not None:
@@ -517,12 +529,37 @@ def _result_lines(
         counted(result.names, "name"),
         f"effective {NO_FIGURE if effective is None else f'{effective:.1f}'}",
     ]
-    return lines + _packed(figures, PART_GAP, width)
+    return lines + packed(figures, PART_GAP, width)
 
 
-def _weight_lines(
+def setting_word(key: str, value: SettingValue) -> str | None:
+    """Put one setting of a row in words.
+
+    Args:
+        key: The setting.
+        value: What it is set to.
+
+    Returns:
+        The words, or ``None`` for a setting without words and for a value that
+        limits nothing.
+    """
+    said = _SETTING_WORDS.get(key)
+    return None if said is None else said(value)
+
+
+def weight_lines(
     weights: Mapping[str, float], barred: frozenset[str], width: int
 ) -> list[str]:
+    """List the names held and their weights, largest first.
+
+    Args:
+        weights: Weight of each name.
+        barred: Names the mandate bars, which are marked.
+        width: The width of a line.
+
+    Returns:
+        The lines; none when nothing is held.
+    """
     held = sorted(
         ((name, weight) for name, weight in weights.items() if weight > 0.0),
         key=lambda pair: (-pair[1], pair[0]),
@@ -532,7 +569,7 @@ def _weight_lines(
         f"{_weight(weight)}"
         for name, weight in held
     ]
-    return _packed(items, "  ", width)
+    return packed(items, "  ", width)
 
 
 def _weight(weight: float) -> str:
