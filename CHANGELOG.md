@@ -181,6 +181,25 @@ The entries under Security affect privacy or configuration and come first.
 
 ### Added
 
+- **fund**: `FRONT` (`Frontier`), a new screen in the Analytics menu, thirty-eight functions in
+  all; it takes no instrument. It draws the efficient frontier of the source, window and
+  left-out names of the list screens, on a risk measure chosen with `z` (Gini mean difference
+  is not offered). The curves are the one within your limits, the one without limits (`j`),
+  the weights of the first three quarters of the period measured on the last (`h`) and, with
+  `m`, the frontier on sample, Ledoit-Wolf and exponentially weighted estimates. Each drawn
+  curve carries a letter at its right end, named under the chart. Every `OPT` row is a
+  numbered point, the holdings of a source with weights are `N` and each name is a dot.
+  `←`/`→` walk the main curve and a click picks its point nearest in risk; the point's risk,
+  return and weights are listed under the chart, with one line when a row lies above the
+  curve. The limits (`c`) are floor, cap, most names and sector limits; they start from the
+  profile and are saved with the risk measure in the same record as the `OPT` rows. Held out
+  and by estimate start off when a most-names limit applies. Curves are computed one at a
+  time, the main one first, and one that cannot be is greyed with the reason: above 400 names
+  for variance and standard deviation, above 50 for the tail measures and under a most-names
+  limit, above 100 for the others. The screen approves nothing and ranks nothing.
+- **fund**: behind `FRONT`: `fund.lab_frontier` computes a curve of at most 20 portfolios from
+  the least risk up, and places a row's weights on the same axes; the chart engine of
+  `fund.tui.charts` draws a line in its own order with point marks.
 - **fund**: `OPT` (`Optimisers`), a new screen in the Analytics menu, thirty-seven functions in
   all; it takes no instrument. It sets optimiser rows side by side on the source, window and
   left-out names of the list screens; on a candidate the rows choose among every name of its

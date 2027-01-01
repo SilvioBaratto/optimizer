@@ -57,13 +57,21 @@ if TYPE_CHECKING:
     from fund.analysis_types import Period, Window
     from fund.lab_optimise import OptInputs
     from fund.lab_types import LabBook, LabSource, View
+    from fund.opt_rules import RowContext
     from fund.opt_types import OptBook, OptRow
     from fund.tui._views.instrument_detail import DetailAnswer, DetailOutcome
     from fund.tui._views.lab_reads import LabRead
     from fund.tui._views.opt_reads import OptRead
     from fund.tui.row_store import SavedRows
 
-__all__ = ["OptShell", "OptimiseView"]
+__all__ = [
+    "FrameKey",
+    "LineKey",
+    "OptShell",
+    "OptimiseView",
+    "form_source_of",
+    "frame_of",
+]
 
 _GROUPS_ID = "opt-groups"
 _TABLE_ID = "opt-table"
@@ -338,16 +346,8 @@ class OptimiseView(RowEditingView):
         held, shown = self._opt_read(), self.figures_now()
         if held is None or shown is None or held.source is None or held.opt is None:
             return None
-        opt = held.opt
-        sectors = sorted(
-            {each for split in opt.sector_split.values() for each in split}
-        )
-        return FormSource(
-            context=shown.frame.context(self._opt.views_of(held.source)),
-            profile=profile_values(opt.constraint_set),
-            tickers=tuple(opt.book.tickers),
-            sectors=tuple(sectors),
-        )
+        context = shown.frame.context(self._opt.views_of(held.source))
+        return form_source_of(held.opt, context)
 
     def row_under_cursor(self) -> tuple[int, OptRow] | None:
         """Return the place among the rows, and the row, under the cursor."""
@@ -443,14 +443,43 @@ def _step(book: OptBook, key: FrameKey | LineKey) -> Frame | RowResult:
         book, window=key.window, dropped=key.dropped, views=views
     )
     if not isinstance(key, LineKey):
-        return _frame(book, inputs, period)
+        return frame_of(book, inputs, period)
     if key.row is None:
         weights = inputs.current or {}
         return lab_opt_figures.now_result(weights, inputs, barred=book.barred)
     return lab_opt_figures.row_result(key.row, inputs, barred=book.barred)
 
 
-def _frame(book: OptBook, inputs: OptInputs, period: Period) -> Frame:
+def form_source_of(opt: OptBook, context: RowContext) -> FormSource:
+    """Return what a row or the frontier's limits are typed against.
+
+    Args:
+        opt: What was read about the source.
+        context: What decides which settings act.
+
+    Returns:
+        The form's source.
+    """
+    sectors = sorted({each for split in opt.sector_split.values() for each in split})
+    return FormSource(
+        context=context,
+        profile=profile_values(opt.constraint_set),
+        tickers=tuple(opt.book.tickers),
+        sectors=tuple(sectors),
+    )
+
+
+def frame_of(book: OptBook, inputs: OptInputs, period: Period) -> Frame:
+    """Say what a source's data lets the rows and curves do.
+
+    Args:
+        book: What was read about the source.
+        inputs: The returns it is fitted on.
+        period: The span of those returns.
+
+    Returns:
+        The frame.
+    """
     covered = inputs.benchmark is not None
     return Frame(
         period=period,

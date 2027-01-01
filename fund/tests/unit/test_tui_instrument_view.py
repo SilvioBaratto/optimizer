@@ -46,6 +46,7 @@ from fund.tui._views.est import EstimatesView
 from fund.tui._views.evt import EvtView
 from fund.tui._views.fa import FaView
 from fund.tui._views.fil import FilView
+from fund.tui._views.front import FrontierView
 from fund.tui._views.fx import FxView
 from fund.tui._views.hds import HdsView
 from fund.tui._views.hold import HoldView
@@ -405,6 +406,10 @@ _HELP_KEYS_BY_FUNCTION: dict[str, tuple[type[ShellView], tuple[str, ...]]] = {
         OptimiseView,
         ("s", "w", "x", "X", "r", "l", "c", "d", "m", "h", "enter", "up", "down"),
     ),
+    "FRONT": (
+        FrontierView,
+        ("s", "w", "x", "X", "r", "l", "z", "c", "j", "h", "m", "left", "right"),
+    ),
 }
 _SCROLL_WORDS = "↑ ↓ PgUp PgDn Home End scroll"
 _MOVE_WORDS = "↑ ↓ move"
@@ -453,14 +458,11 @@ _HELP_WORDS_BY_FUNCTION = {
     "EST": (*_ANALYSIS_HELP_WORDS, "EST l m"),
     "VIEWS": (*_ANALYSIS_HELP_WORDS, "VIEWS l c d m z ↑ ↓"),
     "OPT": (*_ANALYSIS_HELP_WORDS, "OPT l c d m h ↵ ↑ ↓"),
+    "FRONT": (*_ANALYSIS_HELP_WORDS, "FRONT l z c j h m ← →"),
     "LIST": (
         "s/w source/window",
-        "l list",
-        "c new",
-        "m rename",
-        "d delete",
-        "+/- name",
-        "i linked",
+        "LIST s/w source/window l c m d",
+        "+/- i linked",
         _MOVE_WORDS,
         _ENTER_WORDS,
         "r reload",
