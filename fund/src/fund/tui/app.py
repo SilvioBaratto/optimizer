@@ -117,6 +117,7 @@ from fund.tui._mixins.workspace import (
     ticker_indicator,
 )
 from fund.tui.exports import export_path
+from fund.tui.native_output import native_output_dropped
 from fund.tui.screens import _HELP_TEXT as _HELP_TEXT
 from fund.tui.screens import ConfirmScreen as ConfirmScreen
 from fund.tui.screens import HelpScreen
@@ -844,16 +845,18 @@ def launch(portfolio_id: uuid.UUID | None, view: str | None) -> None:
     initial_view = resolve_view(view)
     persistence = setup_langgraph(settings)
     try:
-        app = ShellApp(
-            portfolio_id,
-            session_factory=get_session,
-            persistence=persistence,
-            model_factory=lambda: build_primary(settings),
-            fallback_factory=lambda: build_fallback(settings),
-            initial_view=initial_view,
-        )
-        app.watch_db_breaker(database_manager.breaker)
-        app.run()
+        # Textual keeps ``sys.__stdout__`` from the moment the app is built.
+        with native_output_dropped():
+            app = ShellApp(
+                portfolio_id,
+                session_factory=get_session,
+                persistence=persistence,
+                model_factory=lambda: build_primary(settings),
+                fallback_factory=lambda: build_fallback(settings),
+                initial_view=initial_view,
+            )
+            app.watch_db_breaker(database_manager.breaker)
+            app.run()
     finally:
         persistence.pool.close()
     raise typer.Exit(app.return_code or 0)
