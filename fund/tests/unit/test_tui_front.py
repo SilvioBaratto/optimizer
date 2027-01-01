@@ -416,6 +416,36 @@ async def test_a_click_on_the_chart_picks_the_nearest_point(front_env) -> None:
 # --- the choices that are saved -------------------------------------------------
 
 
+async def _choose_cvar(app, pilot, view) -> None:
+    """Pick CVaR from the measures and wait for the curves drawn with it."""
+    await pilot.press("z")
+    await waited_until(
+        pilot, lambda: bool(app.screen.query("#opt-choices")), "the measures"
+    )
+    choices = app.screen.query_one("#opt-choices", OptionList)
+    assert choices.option_count == len(MEASURES)
+    choices.highlighted = MEASURES.index("cvar")
+    await pilot.press("enter")
+    await waited_until(
+        pilot, lambda: "CVaR" in _settings(view) and _settled(view), "the new measure"
+    )
+
+
+async def _type_cap_of_40(app, pilot, view) -> None:
+    """Type a cap in the limits form and wait for the curves drawn with it."""
+    await pilot.press("c")
+    await waited_until(
+        pilot, lambda: bool(app.screen.query("#opt-field-cap")), "the limits"
+    )
+    assert not app.screen.query("#opt-label")
+    assert not app.screen.query("#opt-field-objective")
+    app.screen.query_one("#opt-field-cap", Input).value = "40"
+    await pilot.press("enter")
+    await waited_until(
+        pilot, lambda: "cap 40%" in _settings(view) and _settled(view), "the new limit"
+    )
+
+
 @pytest.mark.asyncio
 async def test_measure_and_limits_are_saved(front_env, monkeypatch) -> None:
     curves = _Curves(monkeypatch)
@@ -425,37 +455,12 @@ async def test_measure_and_limits_are_saved(front_env, monkeypatch) -> None:
     async with app.run_test(size=FULL) as pilot:
         view = await _drawn(app, pilot)
 
-        await pilot.press("z")
-        await waited_until(
-            pilot, lambda: bool(app.screen.query("#opt-choices")), "the measures"
-        )
-        choices = app.screen.query_one("#opt-choices", OptionList)
-        assert choices.option_count == len(MEASURES)
-        choices.highlighted = MEASURES.index("cvar")
-        await pilot.press("enter")
-        await waited_until(
-            pilot,
-            lambda: "CVaR" in _settings(view) and _settled(view),
-            "the new measure",
-        )
+        await _choose_cvar(app, pilot, view)
         assert _frontier_record(front_env) == {"risk_measure": "cvar", "limits": []}
         assert curves.kinds == [*_USUAL, *_USUAL]
         assert "CVaR 95%" in _point(view)
 
-        await pilot.press("c")
-        await waited_until(
-            pilot, lambda: bool(app.screen.query("#opt-field-cap")), "the limits"
-        )
-        assert not app.screen.query("#opt-label")
-        assert not app.screen.query("#opt-field-objective")
-        app.screen.query_one("#opt-field-cap", Input).value = "40"
-        await pilot.press("enter")
-        await waited_until(
-            pilot,
-            lambda: "cap 40%" in _settings(view) and _settled(view),
-            "the new limit",
-        )
-
+        await _type_cap_of_40(app, pilot, view)
         saved = _frontier_record(front_env)
         assert saved == {"risk_measure": "cvar", "limits": [["cap", 0.4]]}
         # Neither the curve without limits nor any row takes the frontier's limits.
